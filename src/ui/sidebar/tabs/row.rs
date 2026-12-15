@@ -302,7 +302,7 @@ pub(super) fn tab_row(
     let leading = with_audio(icon, tab, active, theme);
     let renaming = tab_name::renaming(state, id);
     let mut title = if renaming {
-        tab_name::field(state, id, theme)
+        tab_name::field(state, id, active, theme)
     } else {
         current_row_title(label, active, color)
     };

@@ -17,9 +17,11 @@ const EDGE: f32 = space::S3;
 const GAP: f32 = space::S2;
 
 /// The field. Return or leaving it saves the name; Escape keeps the old one. Return and Escape
-/// give focus back to the tab.
-pub(in crate::ui) fn field(state: &AppState, tab: TabId, theme: &Theme) -> El {
-    text_input(&state.tab_name_input, type_::BODY)
+/// give focus back to the tab. A `current` field takes the heavier current title's font, so the
+/// name keeps its weight as the field opens and closes.
+pub(in crate::ui) fn field(state: &AppState, tab: TabId, current: bool, theme: &Theme) -> El {
+    let font = if current { type_::TITLE } else { type_::BODY };
+    text_input(&state.tab_name_input, font)
         .key(rename_key(tab))
         .single_line()
         .grow(1.0)
@@ -96,7 +98,7 @@ pub(super) fn card(state: &AppState, cx: &mut Cx<AppState>, theme: &Theme) -> Op
             .shadow(8.0, 24.0, theme.overlay_shadow)
             .role("dialog")
             .label("Rename tab")
-            .child(field(state, id, theme)),
+            .child(field(state, id, false, theme)),
     ))
 }
 

@@ -193,7 +193,7 @@ fn closing_the_tab_closes_its_name_field() {
 
 mod ui {
     use elaris_core::settings::TabLayout;
-    use elaris_ui::{Env, Ime, Key, KeyEvent, Mods, PointerPress, Runtime};
+    use elaris_ui::{ElementInfo, Env, Ime, Key, KeyEvent, Mods, PointerPress, Runtime};
 
     use super::*;
     use crate::app::tab_rename::rename_key;
@@ -295,6 +295,30 @@ mod ui {
         assert_eq!(runtime.state.renaming_tab, None);
         assert_eq!(label(&runtime, mail), "Mail");
         assert!(runtime.find(&rename_key(mail)).is_none());
+    }
+
+    #[test]
+    fn the_name_field_keeps_the_current_title_weight() {
+        let (state, mail, _) = two_tabs(TabLayout::Vertical);
+        let mut runtime = runtime(state);
+        let row = format!("tab-{}", mail.raw());
+        click(&mut runtime, &row, 1);
+        let weight = |runtime: &Runtime<AppState>, pick: &dyn Fn(&ElementInfo) -> bool| {
+            let element = runtime.elements().into_iter().find(|element| pick(element));
+            element
+                .and_then(|element| element.text_style)
+                .unwrap()
+                .weight
+        };
+        let title = weight(&runtime, &|element| {
+            element.text.as_deref() == Some("Inbox")
+        });
+
+        click(&mut runtime, &row, 2);
+        let field = weight(&runtime, &|element| {
+            element.key.as_deref() == Some(rename_key(mail).as_str())
+        });
+        assert_eq!(field, title, "the name keeps its weight as the field opens");
     }
 
     #[test]

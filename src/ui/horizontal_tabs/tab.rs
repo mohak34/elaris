@@ -226,7 +226,7 @@ fn split_view(
                 tab_icon(state, tab, active, theme::ICON, theme)
             };
             let title = if tab_name::renaming(state, id) {
-                tab_name::field(state, id, theme)
+                tab_name::field(state, id, active, theme)
             } else {
                 current_row_title(tab.label(), active, color)
             };
@@ -298,7 +298,7 @@ pub(super) fn tab_view(state: &AppState, tab: &Tab, theme: &Theme) -> El {
     let mut tile = if full_tab(state, section) {
         let color = if active { theme.text } else { theme.text_muted };
         let title = if tab_name::renaming(state, id) {
-            tab_name::field(state, id, theme)
+            tab_name::field(state, id, false, theme)
         } else {
             row_title(label, color)
         };
