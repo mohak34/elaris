@@ -88,7 +88,8 @@ pub(crate) fn poll(state: &mut AppState, clock: f64, tx: &mut Tx) -> bool {
     let focused = tx.focused() == Some(page_key);
     let focus_changed = state.browser.set_viewport_focus(focused);
     // A press on plain chrome clears focus; keys go back to the page unless something else took it.
-    if focus_changed && tx.focused().is_none() {
+    let refocusing = focus_changed && tx.focused().is_none();
+    if refocusing {
         tx.focus_when_shown(page_key, false);
     }
     // Before this frame's page updates, so a load that starts now is drawn empty once first.
@@ -168,12 +169,13 @@ pub(crate) fn poll(state: &mut AppState, clock: f64, tx: &mut Tx) -> bool {
     state.poll_tab_close(&polled, tx);
     let page_fullscreen = state.browser.fullscreen_tab().is_some();
     let new_page_key = crate::ui::viewport::page_focus_key(&state.browser);
-    if previous_fullscreen != page_fullscreen
-        && page_key != new_page_key
-        && tx.focused() == Some(page_key)
-    {
+    if previous_fullscreen != page_fullscreen && page_key != new_page_key {
         // A split's active page moves to the only pane and back.
-        tx.return_focus(new_page_key, false);
+        if refocusing {
+            tx.focus_when_shown(new_page_key, false);
+        } else if tx.focused() == Some(page_key) {
+            tx.return_focus(new_page_key, false);
+        }
     }
     if let Some(fullscreen) = state.fullscreen.update_page(page_fullscreen) {
         tx.set_full_screen(fullscreen);

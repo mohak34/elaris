@@ -215,3 +215,29 @@ fn page_keeps_keys_after_a_press_that_focuses_nothing_else() {
         assert!(page_takes_f(&mut runtime, &fake, id), "{spot}");
     }
 }
+
+#[test]
+fn split_page_takes_keys_when_fullscreen_lands_as_focus_clears() {
+    let (mut runtime, fake) = super::page_undo::window();
+    runtime.poll = Some(crate::app::poll);
+    let id = runtime.state.browser.active_tab().unwrap().id();
+    runtime.update(|state, tx| {
+        let other = state.browser.open_tab("other.example").unwrap();
+        state.browser.split = crate::browser::split::Split::of(&[other, id], 0.5);
+        state.browser.activate_tab(id);
+        tx.focus_when_shown(crate::ui::viewport::focus_key(&state.browser), false);
+    });
+    runtime.frame(0.15);
+    runtime.frame(0.15);
+    runtime.update(|_, tx| tx.blur());
+    runtime.frame(0.016);
+    // The next poll is the first to see focus gone.
+    fake.updates
+        .send(Update::Tab(id, TabUpdate::WebFullscreen(true)))
+        .unwrap();
+    for _ in 0..3 {
+        runtime.frame(0.1);
+    }
+    assert!(runtime.state.browser.fullscreen_tab().is_some());
+    assert!(page_takes_f(&mut runtime, &fake, id));
+}
