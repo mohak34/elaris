@@ -137,3 +137,81 @@ fn fullscreen_resizes_even_when_the_compositor_keeps_the_window_size() {
         )
     )));
 }
+
+/// Whether the next plain `f` goes to page `id`, as YouTube's fullscreen key needs.
+fn page_takes_f(
+    runtime: &mut elaris_ui::Runtime<crate::app::AppState>,
+    fake: &crate::engine::FakeEngine,
+    id: crate::tab::TabId,
+) -> bool {
+    fake.commands.try_iter().for_each(drop);
+    runtime.key(KeyEvent {
+        key: Key::Text("f".into()),
+        mods: Mods::default(),
+    });
+    runtime.frame(0.016);
+    fake.commands
+        .try_iter()
+        .any(|command| matches!(command, Command::View(tab, ViewCommand::Key(_)) if tab == id))
+}
+
+#[test]
+fn page_takes_keys_at_startup_without_a_click() {
+    let mut state = crate::app::AppState::new(Some("youtube.com"));
+    let (engine, fake) = crate::engine::Engine::fake();
+    state.browser.connect(engine);
+    let mut runtime = elaris_ui::Runtime::new(
+        state,
+        crate::ui::view,
+        (1280.0, 800.0),
+        elaris_ui::Env::new(false, 1.0),
+    );
+    runtime.on_key = Some(crate::shortcuts::on_key);
+    runtime.poll = Some(crate::app::poll);
+    runtime.frame(0.0);
+    runtime.window_focus(true);
+    for _ in 0..5 {
+        runtime.frame(0.05);
+    }
+    let id = runtime.state.browser.active_tab().unwrap().id();
+    assert!(page_takes_f(&mut runtime, &fake, id));
+}
+
+#[test]
+fn page_takes_keys_after_its_sidebar_tab_is_clicked() {
+    let (mut runtime, fake) = super::page_undo::window();
+    runtime.poll = Some(crate::app::poll);
+    let first = runtime.state.browser.active_tab().unwrap().id();
+    let video = runtime.state.browser.open_tab("youtube.com").unwrap();
+    runtime.state.browser.activate_tab(first);
+    runtime.update(|_, _| {});
+    runtime.frame(0.1);
+    let (x, y) = runtime.find(&format!("tab-{}", video.raw())).unwrap();
+    runtime.pointer_down(x, y);
+    runtime.pointer_up(x, y);
+    runtime.frame(0.1);
+    assert_eq!(runtime.state.browser.active_tab().unwrap().id(), video);
+    assert!(page_takes_f(&mut runtime, &fake, video));
+}
+
+#[test]
+fn page_keeps_keys_after_a_press_that_focuses_nothing_else() {
+    for spot in ["empty sidebar", "toggle-sidebar", "back"] {
+        let (mut runtime, fake) = super::page_undo::window();
+        runtime.poll = Some(crate::app::poll);
+        runtime.frame(0.1);
+        let id = runtime.state.browser.active_tab().unwrap().id();
+        let (x, y) = if spot == "empty sidebar" {
+            let ([x, y, w, h], _) = runtime.presented("sidebar").unwrap();
+            (x + w / 2.0, y + h * 0.7)
+        } else {
+            runtime.find(spot).unwrap()
+        };
+        runtime.pointer_down(x, y);
+        runtime.pointer_up(x, y);
+        for _ in 0..3 {
+            runtime.frame(0.1);
+        }
+        assert!(page_takes_f(&mut runtime, &fake, id), "{spot}");
+    }
+}

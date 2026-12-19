@@ -87,6 +87,10 @@ pub(crate) fn poll(state: &mut AppState, clock: f64, tx: &mut Tx) -> bool {
     let page_key = crate::ui::viewport::page_focus_key(&state.browser);
     let focused = tx.focused() == Some(page_key);
     let focus_changed = state.browser.set_viewport_focus(focused);
+    // A press on plain chrome clears focus; keys go back to the page unless something else took it.
+    if focus_changed && tx.focused().is_none() {
+        tx.focus_when_shown(page_key, false);
+    }
     // Before this frame's page updates, so a load that starts now is drawn empty once first.
     let load_released = state.browser.release_load_progress();
     let settling = crate::ui::settle_sidebar(state, tx);
