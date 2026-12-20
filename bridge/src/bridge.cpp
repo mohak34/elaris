@@ -1160,9 +1160,8 @@ static void await_fullscreen_frames(ElarisLadybirdView* handle, NonnullRefPtr<Co
     // A running animation can finish one old frame after layout. If nothing painted throughout
     // the resize, a still page may only produce the single frame we need.
     auto target = still ? handle->fullscreen_start_serial + 1 : handle->view->serial() + 2;
-    handle->fullscreen_probe =
-        Core::Timer::create_repeating(FULLSCREEN_SHOW_INTERVAL, [=, weak_view = handle->view->make_weak_ptr(),
-                                                                 laid_out = MonotonicTime::now()] {
+    handle->fullscreen_probe = Core::Timer::create_repeating(
+        FULLSCREEN_SHOW_INTERVAL, [=, weak_view = handle->view->make_weak_ptr(), laid_out = MonotonicTime::now()] {
             if (!weak_view)
                 return;
             if (handle->fullscreen_wait != wait) {
@@ -1170,8 +1169,7 @@ static void await_fullscreen_frames(ElarisLadybirdView* handle, NonnullRefPtr<Co
                 return;
             }
             auto waited = MonotonicTime::now() - laid_out;
-            if (waited < FULLSCREEN_SHOW_DELAY ||
-                (handle->view->serial() < target && waited < FULLSCREEN_SHOW_LIMIT) ||
+            if (waited < FULLSCREEN_SHOW_DELAY || (handle->view->serial() < target && waited < FULLSCREEN_SHOW_LIMIT) ||
                 !handle->view->shows_frame_of_its_size())
                 return;
             handle->fullscreen_probe->stop();
