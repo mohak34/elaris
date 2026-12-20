@@ -1223,8 +1223,6 @@ static void probe_fullscreen_layout(ElarisLadybirdView* handle, NonnullRefPtr<Co
 
 // A heavy page can take half a second to lay out anew. The host shows the frame it has until then.
 static void await_fullscreen_layout(ElarisLadybirdView& handle) {
-    if (auto wait = AK::move(handle.fullscreen_wait))
-        wait->stop();
     auto wait = Core::Timer::create_single_shot(FULLSCREEN_LAYOUT_LIMIT,
                                                 [weak_view = handle.view->make_weak_ptr(), handle = &handle] {
                                                     if (weak_view)
@@ -1254,6 +1252,10 @@ static void set_web_fullscreen(ElarisLadybirdView& handle, bool fullscreen) {
         return;
 #if defined(AK_OS_LINUX)
     apply_web_fullscreen(handle);
+    if (auto wait = AK::move(handle.fullscreen_wait))
+        wait->stop();
+    if (auto probe = AK::move(handle.fullscreen_probe))
+        probe->stop();
 #endif
     handle.web_fullscreen = fullscreen;
     // The host hears first, so it can hold on to the frame in the old layout.
