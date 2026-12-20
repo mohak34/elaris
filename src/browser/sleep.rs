@@ -156,7 +156,12 @@ impl Browser {
         self.dismiss_peek();
         self.forget_all_keys();
         let engine = self.engine.clone();
-        for tab in self.tabs.iter_mut().filter(|tab| !tab.is_internal()) {
+        for tab in &mut self.tabs {
+            tab.extension_prompt = None;
+            tab.extension_review = None;
+            if tab.is_internal() {
+                continue;
+            }
             if let Some(engine) = &engine {
                 engine.discard_tab_updates(tab.id());
                 if tab.engine.restore || tab.engine.sleep_requested {
