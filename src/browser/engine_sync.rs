@@ -89,8 +89,11 @@ impl Browser {
                     polled.changed = true;
                 }
                 Update::Tab(id, update) => {
-                    if matches!(update, crate::engine::TabUpdate::WebFullscreen(true))
-                        && self.selection.active() != Some(id)
+                    if matches!(
+                        update,
+                        crate::engine::TabUpdate::FullscreenAsked(true)
+                            | crate::engine::TabUpdate::WebFullscreen(true)
+                    ) && self.selection.active() != Some(id)
                     {
                         self.send(id, ViewCommand::ExitWebFullscreen);
                         continue;
@@ -526,7 +529,14 @@ impl Browser {
             }
             // Hidden tabs keep their last layout, unless they have yet to load their first page.
             if on_screen || (applied.pending_load.is_some() && !applied.deferred_load) {
-                let size = if is_peek {
+                // A page lays out for the size it is going to while the window still shows its last.
+                let entering = tab.fullscreen_change == Some(true);
+                let leaving = applied
+                    .windowed
+                    .filter(|_| tab.fullscreen_change == Some(false));
+                let size = if entering {
+                    window.size
+                } else if is_peek {
                     popup_size.unwrap_or_else(|| peek::geometry(window.viewport).page_size())
                 } else {
                     side.zip(split).map_or(window.viewport, |(side, split)| {
@@ -538,11 +548,14 @@ impl Browser {
                 };
                 let [width, height] = size.map(|points| input::device(points, scale));
                 let scale = f64::from(scale);
-                let wanted = (width, height, scale);
+                let wanted = leaving.unwrap_or((width, height, scale));
+                let (width, height, scale) = wanted;
                 if width > 0
                     && height > 0
                     && applied.viewport != Some(wanted)
-                    && (window.fullscreen_resize_deadline.is_none() || applied.viewport.is_none())
+                    && (window.fullscreen_resize_deadline.is_none()
+                        || applied.viewport.is_none()
+                        || leaving.is_some())
                 {
                     #[cfg(all(feature = "ladybird-bridge", target_os = "macos"))]
                     if hosted && on_screen && applied.viewport.is_some() {

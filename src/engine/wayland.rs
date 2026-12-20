@@ -21,6 +21,7 @@ use std::ffi::c_void;
 use std::os::fd::{AsFd, OwnedFd};
 use std::ptr::NonNull;
 use std::sync::{Arc, Mutex, OnceLock, PoisonError, Weak};
+use std::time::{Duration, Instant};
 
 use elaris_ui::native_surface::linux::WaylandSurface;
 use wayland_backend::client::Backend;
@@ -44,6 +45,8 @@ mod device;
 #[cfg(feature = "ladybird-bridge")]
 pub(super) use device::presentation as compositor_presentation;
 
+/// The longest a frame waits for the window to give the page a new place.
+const PLACE_WAIT: Duration = Duration::from_millis(100);
 /// A backing store is rarely more than a handful; this only bounds a resize's leftovers.
 const KEPT_BUFFERS: usize = 32;
 
@@ -206,6 +209,8 @@ struct Held {
     current: Option<Current>,
     /// The size of the page's place, in the window's logical pixels, once Rune has placed it.
     place: Option<(i32, i32)>,
+    /// Until then, a frame of another size than the place waits for the window to move the page.
+    awaits_place_until: Option<Instant>,
     /// False after a detach, until the next buffer attachment.
     mapped: bool,
     resize_pending: bool,
@@ -239,6 +244,15 @@ impl Held {
 
     fn can_reattach(&self, buffer: &Arc<Buffer>) -> bool {
         !self.buffers.contains_key(&(Arc::as_ptr(buffer) as usize))
+    }
+
+    fn awaits_place(&self, frame: &Current) -> bool {
+        self.mapped
+            && self
+                .awaits_place_until
+                .is_some_and(|until| Instant::now() < until)
+            && self.place.is_some()
+            && Some(crop(frame.size, frame.scale, None).1.into()) != self.place
     }
 
     fn unmap(&mut self) {
@@ -457,7 +471,6 @@ impl PageSurface {
         if !self.page.completion.display(frame.serial) {
             return Presented::Pending;
         }
-        held.attach(buffer.clone(), frame.serial, &self.page.completion);
         held.newest = frame.serial;
         let current = Current {
             serial: frame.serial,
@@ -466,6 +479,11 @@ impl PageSurface {
             size: [frame.width, frame.height],
             scale: frame.scale,
         };
+        if held.awaits_place(&current) {
+            held.current = Some(current);
+            return Presented::Shown;
+        }
+        held.attach(buffer.clone(), frame.serial, &self.page.completion);
         self.show(&current, held.place);
         held.current = Some(current);
         self.surface.commit();
@@ -475,6 +493,16 @@ impl PageSurface {
             return Presented::Failed;
         }
         Presented::Shown
+    }
+
+    /// Holds back frames of another size than the page's place until `resize`, which shows the
+    /// newest together with the window's new layout.
+    pub(super) fn await_place(&self) {
+        self.page
+            .held
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .awaits_place_until = Some(Instant::now() + PLACE_WAIT);
     }
 
     /// Shows nothing, so the compositor lets go of the buffer on show: the frames go to Rune now.
@@ -517,6 +545,7 @@ impl PageSurface {
             .lock()
             .unwrap_or_else(PoisonError::into_inner);
         held.place = Some(place);
+        held.awaits_place_until = None;
         self.resize_held(&mut held);
     }
 

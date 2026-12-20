@@ -138,6 +138,52 @@ fn fullscreen_resizes_even_when_the_compositor_keeps_the_window_size() {
     )));
 }
 
+#[cfg(target_os = "linux")]
+#[test]
+fn old_layout_stays_until_the_page_has_laid_out_for_fullscreen() {
+    let (mut runtime, fake) = super::page_undo::window();
+    runtime.poll = Some(crate::app::poll);
+    let id = runtime.state.browser.active_tab().unwrap().id();
+    runtime.frame(0.016);
+    runtime.frame(0.1);
+    let resizes = || {
+        fake.commands
+            .try_iter()
+            .filter_map(|command| match command {
+                Command::View(_, ViewCommand::Resize { width, height, .. }) => {
+                    Some((width, height))
+                }
+                _ => None,
+            })
+            .collect::<Vec<_>>()
+    };
+    let windowed = runtime.state.browser.active_tab().unwrap().engine.viewport;
+    let (width, height, _) = windowed.unwrap();
+    resizes();
+    for (full, size) in [(true, (1280, 800)), (false, (width, height))] {
+        fake.updates
+            .send(Update::Tab(id, TabUpdate::FullscreenAsked(full)))
+            .unwrap();
+        for _ in 0..10 {
+            runtime.frame(0.016);
+        }
+        assert_eq!(resizes(), [size], "entering={full}");
+        assert_eq!(
+            runtime.state.browser.fullscreen_tab().is_some(),
+            !full,
+            "the old layout stays"
+        );
+        fake.updates
+            .send(Update::Tab(id, TabUpdate::WebFullscreen(full)))
+            .unwrap();
+        for _ in 0..10 {
+            runtime.frame(0.016);
+        }
+        assert_eq!(resizes(), [], "the page already has its size");
+        assert_eq!(runtime.state.browser.fullscreen_tab().is_some(), full);
+    }
+}
+
 /// Whether the next plain `f` goes to page `id`, as YouTube's fullscreen key needs.
 fn page_takes_f(
     runtime: &mut elaris_ui::Runtime<crate::app::AppState>,

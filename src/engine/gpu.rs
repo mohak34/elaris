@@ -644,6 +644,15 @@ impl GpuSurface {
         super::wake_all_windows();
     }
 
+    /// The next frame is for another place in the window, so it shows once the page is there.
+    #[cfg(target_os = "linux")]
+    #[cfg_attr(not(feature = "ladybird-bridge"), allow(dead_code))]
+    pub(super) fn await_place(&self) {
+        if let Some(Some(page)) = self.linux().page.get() {
+            page.await_place();
+        }
+    }
+
     #[cfg(target_os = "linux")]
     fn page(linux: &Arc<Linux>) -> Option<Arc<super::wayland::PageSurface>> {
         linux

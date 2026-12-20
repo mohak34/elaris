@@ -14,7 +14,7 @@ impl Browser {
     }
 
     pub(crate) fn exit_web_fullscreen(&self) -> bool {
-        if let Some(tab) = self.fullscreen_tab() {
+        if let Some(tab) = self.active_tab().filter(|tab| tab.wants_fullscreen()) {
             self.send(tab.id(), ViewCommand::ExitWebFullscreen);
             return true;
         }
@@ -55,7 +55,8 @@ impl Browser {
     }
 
     #[cfg(target_os = "linux")]
-    pub(crate) fn window_resized(&mut self) {
+    pub(crate) fn window_resized(&mut self, size: [f32; 2]) {
+        self.window.size = size;
         self.window.fullscreen_resize_deadline = None;
     }
 

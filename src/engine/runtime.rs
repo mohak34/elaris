@@ -60,6 +60,10 @@ struct View {
     bitmap_requested: bool,
     /// The Compositor shows the frames in a layer of its own (`ViewCommand::HostLayer`).
     hosted: bool,
+    /// The fullscreen state the page is laying out for. The last frame stays until it is done.
+    laying_out: Option<bool>,
+    /// The fullscreen state of the laid out page, until its first frame shows.
+    laid_out: Option<bool>,
 }
 
 pub(super) struct Runtime {
@@ -890,6 +894,8 @@ impl Runtime {
                 #[cfg(target_os = "linux")]
                 bitmap_requested: false,
                 hosted: false,
+                laying_out: None,
+                laid_out: None,
             },
         );
         Ok(())
@@ -1142,7 +1148,28 @@ impl Runtime {
                     updates.push(Update::PopupClosed(tab));
                     continue;
                 }
+                // Only Linux says when the page has laid out.
+                Event::WebFullscreen(active) if cfg!(target_os = "linux") => {
+                    if let Some(view) = self.views.get_mut(&tab) {
+                        view.laying_out = Some(active);
+                        view.laid_out = None;
+                    }
+                    TabUpdate::FullscreenAsked(active)
+                }
                 Event::WebFullscreen(active) => TabUpdate::WebFullscreen(active),
+                Event::FullscreenLaidOut => {
+                    if let Some(view) = self.views.get_mut(&tab) {
+                        view.laid_out = view.laying_out.take();
+                        #[cfg(target_os = "linux")]
+                        if let Some(gpu) = &view.surface.gpu {
+                            gpu.await_place();
+                        }
+                        if let Err(error) = show_frame(view, false) {
+                            updates.push(Update::Tab(tab, TabUpdate::Error(error)));
+                        }
+                    }
+                    continue;
+                }
                 Event::PlayingAudio(playing) => TabUpdate::PlayingAudio(playing),
                 Event::Crashed(crash) => TabUpdate::Crashed(crash),
                 Event::Translation(translation) => TabUpdate::Translation(translation),
@@ -1290,6 +1317,15 @@ impl Runtime {
             self.hidden_frames_dirty |= new_hidden_frame && view.surface.pixels.size() != (0, 0);
             surface_size_changed |=
                 previous_size.is_some_and(|size| size != view.surface.pixels.size());
+        }
+        // With the page's first frame in its new layout, so the window switches to both at once.
+        #[cfg(any(target_os = "macos", target_os = "linux"))]
+        for (&tab, view) in &mut self.views {
+            if !view.gpu_waiting
+                && let Some(active) = view.laid_out.take()
+            {
+                updates.push(Update::Tab(tab, TabUpdate::WebFullscreen(active)));
+            }
         }
         if surface_size_changed {
             self.report_surfaces();

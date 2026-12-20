@@ -177,16 +177,24 @@ pub(crate) fn poll(state: &mut AppState, clock: f64, tx: &mut Tx) -> bool {
             tx.return_focus(new_page_key, false);
         }
     }
-    if let Some(fullscreen) = state.fullscreen.update_page(page_fullscreen) {
+    let wants_fullscreen = state
+        .browser
+        .active_tab()
+        .is_some_and(crate::tab::Tab::wants_fullscreen);
+    let window_change = state.fullscreen.update_page(wants_fullscreen);
+    if let Some(fullscreen) = window_change {
         tx.set_full_screen(fullscreen);
-        if cfg!(target_os = "linux") {
-            // A compositor may decline the request or keep the same window size.
-            let timeout = std::time::Duration::from_millis(50);
-            state
-                .browser
-                .defer_fullscreen_resize(clock + timeout.as_secs_f64());
-            tx.wake_after(timeout);
-        }
+    }
+    if cfg!(target_os = "linux")
+        && (window_change.is_some() || previous_fullscreen != page_fullscreen)
+    {
+        // The page area has its old size until the window lays out anew. A compositor may decline
+        // the request or keep the same window size.
+        let timeout = std::time::Duration::from_millis(50);
+        state
+            .browser
+            .defer_fullscreen_resize(clock + timeout.as_secs_f64());
+        tx.wake_after(timeout);
     }
     // Rectangular Wayland subsurfaces show through rounded pages under translucent chrome.
     let rounded_pages = !page_fullscreen && state.page_radius() > 0.0;
@@ -268,6 +276,10 @@ pub(crate) fn poll(state: &mut AppState, clock: f64, tx: &mut Tx) -> bool {
     let preview_changed = folder_panel_changed | crate::ui::poll_tab_preview(state, clock, tx)
         || crate::ui::displayed_tab_preview(state)
             .is_some_and(|id| polled.thumbnails_ready.contains(&id));
+    if cfg!(target_os = "linux") && previous_fullscreen != page_fullscreen {
+        // The page already has its new layout, so the sidebar must not slide after it.
+        tx.instant();
+    }
     let swipe_interrupted = std::mem::take(&mut state.spaces_ui.settle_pending);
     let changed = deactivated_drag
         || swipe_interrupted

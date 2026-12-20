@@ -21,7 +21,10 @@ enum Phase {
 
 impl AppState {
     pub(crate) fn on_window_geometry(&mut self, geometry: WindowGeometry, tx: &mut Tx) -> bool {
-        let page_fullscreen = self.browser.fullscreen_tab().is_some();
+        let page_fullscreen = self
+            .browser
+            .active_tab()
+            .is_some_and(crate::tab::Tab::wants_fullscreen);
         if let Some(fullscreen) = self
             .fullscreen
             .observe_window(geometry.full_screen, page_fullscreen)

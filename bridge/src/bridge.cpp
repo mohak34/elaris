@@ -498,6 +498,25 @@ class ElarisWebView final : public WebView::HeadlessWebView {
         std::erase_if(m_held_stores, done);
     }
 
+    // A shrinking page keeps its two backing stores for seconds. The host holds on to a frame in one of them, so the
+    // page could not paint its new layout. The exact size makes the Compositor allocate new ones. It does not while it
+    // renders a frame, so ask again until a frame has the size.
+    void fit_backing_stores() {
+        WebView::Application::the().update_compositor_viewport(page().compositor_context_id(),
+                                                               viewport_size().to_type<int>(), m_device_pixel_ratio);
+    }
+
+    // For a few frames after a resize the Compositor still gives frames the old size.
+    bool shows_frame_of_its_size() {
+        auto frame = backing_stores().displayed_frame();
+        return frame.has_value() && frame->size == viewport_size().to_type<int>();
+    }
+
+    // The host reads the displayed frame from its backing store from now on.
+    void did_take_frame(i32 bitmap_id) {
+        m_store_serials[bitmap_id] = m_serial;
+    }
+
     uint64_t frame_serial_of_store(i32 bitmap_id) const {
         auto it = m_store_serials.find(bitmap_id);
         return it == m_store_serials.end() ? 0 : it->second;
@@ -634,8 +653,8 @@ class ElarisWebView final : public WebView::HeadlessWebView {
 
 #if defined(AK_OS_LINUX)
     void release_backing_store(i32 bitmap_id) override {
-        // A replaced backing store is free once the host read the frame it held. A frame the host never drew is
-        // covered by the next one it read.
+        // A replaced backing store is free once the host read the frame it took from it. A frame the host took and
+        // never drew is covered by the next one it read.
         auto frame_serial = frame_serial_of_store(bitmap_id);
         m_store_serials.erase(bitmap_id);
         if (m_gpu_frames && bitmap_id >= 0 && frame_serial > m_read_serial)
@@ -662,7 +681,7 @@ class ElarisWebView final : public WebView::HeadlessWebView {
         m_damage = m_damage.is_empty() ? damage_rect : m_damage.united(damage_rect);
         ++m_serial;
 #if defined(AK_OS_LINUX)
-        m_store_serials[bitmap_id] = m_serial;
+        m_store_serials.erase(bitmap_id);
 #else
         (void)bitmap_id;
 #endif
@@ -685,7 +704,7 @@ class ElarisWebView final : public WebView::HeadlessWebView {
     };
     bool m_gpu_frames{};
     uint64_t m_read_serial{};
-    // The newest frame each backing store showed, and the stores waiting for the host to read theirs.
+    // The frame the host took from each backing store, and the stores waiting for the host to read theirs.
     std::map<i32, uint64_t> m_store_serials;
     std::vector<HeldStore> m_held_stores;
 #endif
@@ -788,6 +807,12 @@ struct ElarisLadybirdView {
     bool menu_image_copyable{};
     double page_zoom{1.0};
     bool web_fullscreen{};
+    // Runs while a page that entered or left fullscreen is still laying out for it; see await_fullscreen_layout.
+    RefPtr<Core::Timer> fullscreen_wait{};
+    RefPtr<Core::Timer> fullscreen_probe{};
+    // The page entered or left fullscreen and has not been given its new size yet. None may come, so this is how long
+    // to wait for it.
+    Optional<MonotonicTime> fullscreen_size_deadline{};
     // A file drag from another app has started in this view and has not yet dropped or left.
     bool file_drag_started{};
     std::deque<PendingPermission> permissions{};
@@ -1115,11 +1140,71 @@ extern "C" int32_t elaris_ladybird_translate(ElarisLadybirdView* handle, char co
     return succeed();
 }
 
+#if defined(AK_OS_LINUX)
+static constexpr auto FULLSCREEN_LAYOUT_LIMIT = AK::Duration::from_milliseconds(1000);
+static constexpr auto FULLSCREEN_SIZE_LIMIT = AK::Duration::from_milliseconds(250);
+static constexpr auto FULLSCREEN_PROBE_INTERVAL = AK::Duration::from_milliseconds(32);
+static constexpr auto FULLSCREEN_QUICK_REPLY = AK::Duration::from_milliseconds(16);
+
+static void report_fullscreen_laid_out(ElarisLadybirdView& handle) {
+    auto wait = AK::move(handle.fullscreen_wait);
+    wait->stop();
+    emit(&handle, ELARIS_LADYBIRD_FULLSCREEN_LAID_OUT);
+}
+
+// Asks the page's main thread for a reply it can only give between tasks. Two quick ones in a row, frames apart,
+// mean the layout between them is done. The page then still has to show a frame of its new size.
+static void probe_fullscreen_layout(ElarisLadybirdView* handle, NonnullRefPtr<Core::Timer> wait, bool was_quick) {
+    auto weak_view = handle->view->make_weak_ptr();
+    auto asked = MonotonicTime::now();
+    handle->view->selected_text()->when_resolved([=](ByteString const&) {
+        if (!weak_view || handle->fullscreen_wait != wait)
+            return;
+        auto now = MonotonicTime::now();
+        auto quick = now - asked < FULLSCREEN_QUICK_REPLY;
+        if (!handle->view->shows_frame_of_its_size()) {
+            handle->view->fit_backing_stores();
+        } else if (quick && was_quick && now >= handle->fullscreen_size_deadline.value_or(now)) {
+            report_fullscreen_laid_out(*handle);
+            return;
+        }
+        Core::EventLoop::current().deferred_invoke([=] {
+            if (!weak_view || handle->fullscreen_wait != wait)
+                return;
+            handle->fullscreen_probe = Core::Timer::create_single_shot(FULLSCREEN_PROBE_INTERVAL, [=] {
+                if (weak_view && handle->fullscreen_wait == wait)
+                    probe_fullscreen_layout(handle, wait, quick);
+            });
+            handle->fullscreen_probe->start();
+        });
+    });
+}
+
+// A heavy page can take half a second to lay out anew. The host shows the frame it has until then.
+static void await_fullscreen_layout(ElarisLadybirdView& handle) {
+    if (auto wait = AK::move(handle.fullscreen_wait))
+        wait->stop();
+    auto wait = Core::Timer::create_single_shot(FULLSCREEN_LAYOUT_LIMIT,
+                                                [weak_view = handle.view->make_weak_ptr(), handle = &handle] {
+                                                    if (weak_view)
+                                                        report_fullscreen_laid_out(*handle);
+                                                });
+    handle.fullscreen_wait = wait;
+    wait->start();
+    probe_fullscreen_layout(&handle, wait, false);
+}
+#endif
+
 static void set_web_fullscreen(ElarisLadybirdView& handle, bool fullscreen) {
     if (std::exchange(handle.web_fullscreen, fullscreen) == fullscreen)
         return;
-    handle.view->set_is_fullscreen(fullscreen ? Web::ViewportIsFullscreen::Yes : Web::ViewportIsFullscreen::No);
+    // The host hears first, so it can hold on to the frame in the old layout.
     emit(&handle, ELARIS_LADYBIRD_WEB_FULLSCREEN, {}, fullscreen);
+    handle.view->set_is_fullscreen(fullscreen ? Web::ViewportIsFullscreen::Yes : Web::ViewportIsFullscreen::No);
+#if defined(AK_OS_LINUX)
+    handle.fullscreen_size_deadline = MonotonicTime::now() + FULLSCREEN_SIZE_LIMIT;
+    await_fullscreen_layout(handle);
+#endif
 }
 
 extern "C" int32_t elaris_ladybird_exit_web_fullscreen(ElarisLadybirdView* handle) {
@@ -4389,6 +4474,14 @@ extern "C" int32_t elaris_ladybird_resize(ElarisLadybirdView* handle, int32_t wi
 #else
     handle->view->set_viewport({width, height}, device_pixel_ratio);
 #endif
+#if defined(AK_OS_LINUX)
+    if (handle->fullscreen_size_deadline.has_value()) {
+        handle->fullscreen_size_deadline.clear();
+        handle->view->fit_backing_stores();
+        if (handle->fullscreen_wait)
+            await_fullscreen_layout(*handle);
+    }
+#endif
     return succeed();
 }
 
@@ -4628,6 +4721,7 @@ extern "C" int32_t elaris_ladybird_gpu_frame(ElarisLadybirdView* handle, ElarisL
     out_frame->height = std::min(frame->size.height(), dmabuf->size.height());
     out_frame->device_pixel_ratio = frame->device_pixel_ratio;
     out_frame->serial = handle->view->serial();
+    handle->view->did_take_frame(*frame->bitmap_id);
     return succeed();
 #else
     return fail("GPU frames are not available on this platform");
