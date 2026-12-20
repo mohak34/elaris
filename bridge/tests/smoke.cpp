@@ -671,9 +671,11 @@ static bool fullscreen_from_cancelled_key(ElarisLadybird* bridge, EventsByView& 
     constexpr uint64_t id = 30;
     auto& tab = events[id];
     ElarisLadybirdView* view = nullptr;
-    auto page = "data:text/html,<title>Fullscreen</title><script>onkeydown = event => { event.preventDefault();"
-                " document.fullscreenElement ? document.exitFullscreen()"
-                " : document.documentElement.requestFullscreen(); }</script>";
+    auto page =
+        "data:text/html,<title>Fullscreen</title><style>html{background:blue}html:fullscreen{background:red}</style>"
+        "<script>onkeydown = event => { event.preventDefault();"
+        " document.fullscreenElement ? document.exitFullscreen()"
+        " : document.documentElement.requestFullscreen(); }</script>";
     bool passed =
         check(elaris_ladybird_create_view(bridge, id, &view), "create fullscreen view") &&
         check(elaris_ladybird_resize(view, 400, 300, 1), "resize fullscreen view") &&
@@ -688,7 +690,16 @@ static bool fullscreen_from_cancelled_key(ElarisLadybird* bridge, EventsByView& 
         passed = passed && check(elaris_ladybird_key_event(view, &key), "fullscreen key up") &&
                  pump_until(bridge, [&] { return tab.web_fullscreen == fullscreen; });
 #if defined(__linux__)
-        passed = passed && pump_until(bridge, [&] { return tab.fullscreen_layouts == changes; });
+        // Re-enter at the same size. The frame must still show the new fullscreen style.
+        auto width = changes == 1 ? 600 : 400;
+        ElarisLadybirdFrame frame{};
+        std::vector<uint8_t> pixels(width * 300 * 4);
+        passed = passed && check(elaris_ladybird_resize(view, width, 300, 1), "answer fullscreen request") &&
+                 pump_until(bridge, [&] { return tab.fullscreen_layouts == changes; }) &&
+                 check(elaris_ladybird_frame(view, &frame), "fullscreen frame") && frame.width == width &&
+                 frame.height == 300 &&
+                 check(elaris_ladybird_copy_frame(view, pixels.data(), pixels.size()), "fullscreen pixels") &&
+                 pixels[fullscreen ? 0 : 2] == 255 && pixels[fullscreen ? 2 : 0] == 0;
         ++changes;
 #endif
         if (!passed) {

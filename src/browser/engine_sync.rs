@@ -98,6 +98,10 @@ impl Browser {
                         self.send(id, ViewCommand::ExitWebFullscreen);
                         continue;
                     }
+                    // A rapid re-entry supersedes the wait for the windowed layout.
+                    if matches!(update, crate::engine::TabUpdate::FullscreenAsked(true)) {
+                        self.window.fullscreen_resize_deadline = None;
+                    }
                     if let Some(peek) = self.peek.as_mut().filter(|peek| peek.page.id() == id) {
                         if !matches!(&update,
                             crate::engine::TabUpdate::Navigation(url)
@@ -552,7 +556,7 @@ impl Browser {
                 let (width, height, scale) = wanted;
                 if width > 0
                     && height > 0
-                    && applied.viewport != Some(wanted)
+                    && (applied.viewport != Some(wanted) || applied.fullscreen_resize_pending)
                     && (window.fullscreen_resize_deadline.is_none()
                         || applied.viewport.is_none()
                         || leaving.is_some())
@@ -571,6 +575,7 @@ impl Browser {
                         height,
                         scale,
                     });
+                    applied.fullscreen_resize_pending = false;
                     applied.viewport = Some(wanted);
                 }
             }

@@ -1640,8 +1640,11 @@ fn apply_to_view(view: &mut View, command: ViewCommand) -> Result<(), String> {
                 // Re-present the current frame immediately; a static page may not paint again
                 // soon enough to make the renderer switch visible.
                 view.gate.replay_current_frame();
-                let _ = show_frame(view, false)?;
-                Ok(())
+                // Also while the page lays out for fullscreen, when frames otherwise wait.
+                let laying_out = view.laying_out.take();
+                let shown = show_frame(view, false);
+                view.laying_out = laying_out;
+                shown.map(drop)
             }
             #[cfg(not(any(target_os = "macos", target_os = "linux")))]
             {

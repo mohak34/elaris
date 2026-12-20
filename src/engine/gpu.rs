@@ -633,7 +633,7 @@ impl GpuSurface {
         if handle.is_none()
             && let Some(Some(page)) = self.linux().page.get()
         {
-            page.detach();
+            page.release();
         }
         self.linux()
             .hosted

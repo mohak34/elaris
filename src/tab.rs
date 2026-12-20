@@ -204,6 +204,8 @@ pub(crate) struct Applied {
     pub(crate) deferred_load: bool,
     /// The device-pixel size and scale the view was last given.
     pub(crate) viewport: Option<(i32, i32, f64)>,
+    /// A fullscreen request needs a resize reply even when the viewport stays the same.
+    pub(crate) fullscreen_resize_pending: bool,
     /// The viewport from before the page went fullscreen.
     pub(crate) windowed: Option<(i32, i32, f64)>,
     pub(crate) focused: bool,
@@ -601,6 +603,7 @@ impl Tab {
     pub(crate) fn leave_fullscreen(&mut self) {
         self.web_fullscreen = false;
         self.fullscreen_change = None;
+        self.engine.fullscreen_resize_pending = false;
     }
 
     pub(crate) fn update(&mut self, update: TabUpdate) -> bool {
@@ -615,10 +618,12 @@ impl Tab {
                 if active && !self.web_fullscreen && self.fullscreen_change.is_none() {
                     self.engine.windowed = self.engine.viewport;
                 }
+                self.engine.fullscreen_resize_pending = true;
                 self.fullscreen_change = Some(active);
                 return false;
             }
             TabUpdate::WebFullscreen(active) => {
+                self.engine.fullscreen_resize_pending = false;
                 self.fullscreen_change = None;
                 return std::mem::replace(&mut self.web_fullscreen, active) != active;
             }

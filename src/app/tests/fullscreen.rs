@@ -287,3 +287,69 @@ fn split_page_takes_keys_when_fullscreen_lands_as_focus_clears() {
     assert!(runtime.state.browser.fullscreen_tab().is_some());
     assert!(page_takes_f(&mut runtime, &fake, id));
 }
+
+#[cfg(target_os = "linux")]
+#[test]
+fn fullscreen_answers_once_when_the_target_size_is_known() {
+    for (already_full, target) in [
+        (true, (1280, 800)),
+        (false, (1280, 800)),
+        (false, (1920, 1080)),
+    ] {
+        let (mut runtime, fake) = super::page_undo::window();
+        runtime.poll = Some(crate::app::poll);
+        runtime.frame(0.1);
+        runtime.state.browser.set_viewport([1280., 800.]);
+        let id = runtime.state.browser.active_tab().unwrap().id();
+        let resizes = || {
+            fake.commands
+                .try_iter()
+                .filter_map(|command| match command {
+                    Command::View(tab, ViewCommand::Resize { width, height, .. }) if tab == id => {
+                        Some((width, height))
+                    }
+                    _ => None,
+                })
+                .collect::<Vec<_>>()
+        };
+        resizes();
+        assert_eq!(
+            runtime.state.browser.active_tab().unwrap().engine.viewport,
+            Some((1280, 800, 1.0))
+        );
+        if already_full {
+            runtime.state.fullscreen.observe_window(true, false);
+        }
+        fake.updates
+            .send(Update::Tab(id, TabUpdate::FullscreenAsked(true)))
+            .unwrap();
+        runtime.frame(0.001);
+        if !already_full {
+            assert!(resizes().is_empty());
+            runtime
+                .state
+                .browser
+                .confirm_fullscreen_size((target.0 as u32, target.1 as u32), 1.0);
+            if target != (1280, 800) {
+                assert!(resizes().is_empty());
+                runtime.set_viewport((1920., 1080.), 1.);
+                runtime.frame(0.001);
+                runtime.frame(0.001);
+            }
+        }
+        assert_eq!(resizes(), [target]);
+        fake.updates
+            .send(Update::Tab(id, TabUpdate::WebFullscreen(true)))
+            .unwrap();
+        runtime.frame(0.001);
+        runtime.frame(0.001);
+        assert!(resizes().is_empty());
+        fake.updates
+            .send(Update::Tab(id, TabUpdate::FullscreenAsked(false)))
+            .unwrap();
+        runtime.frame(0.001);
+        assert_eq!(resizes(), [(1280, 800)]);
+        runtime.frame(0.1);
+        assert!(resizes().is_empty());
+    }
+}

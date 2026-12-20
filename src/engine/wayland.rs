@@ -505,21 +505,14 @@ impl PageSurface {
             .awaits_place_until = Some(Instant::now() + PLACE_WAIT);
     }
 
-    /// Shows nothing, so the compositor lets go of the buffer on show: the frames go to Rune now.
-    pub(super) fn detach(&self) {
-        let mut held = self
-            .page
+    /// Forgets the frame on show, as the frames go to Rune now. The frame stays on screen until
+    /// the window draws the page itself and unmaps this surface, so nothing shows between them.
+    pub(super) fn release(&self) {
+        self.page
             .held
             .lock()
-            .unwrap_or_else(PoisonError::into_inner);
-        held.current = None;
-        held.unmap();
-        self.surface.attach(None, 0, 0);
-        self.surface.commit();
-        drop(held);
-        if let Some(presenter) = PRESENTER.get().and_then(Option::as_ref) {
-            let _ = presenter.conn.flush();
-        }
+            .unwrap_or_else(PoisonError::into_inner)
+            .current = None;
     }
 
     /// Attaches `current` and cuts it to `place`, for the caller to commit.

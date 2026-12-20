@@ -196,8 +196,11 @@ pub(crate) fn poll(state: &mut AppState, clock: f64, tx: &mut Tx) -> bool {
             .defer_fullscreen_resize(clock + timeout.as_secs_f64());
         tx.wake_after(timeout);
     }
+    #[cfg(target_os = "linux")]
+    state.browser.answer_fullscreen_resize();
     // Rectangular Wayland subsurfaces show through rounded pages under translucent chrome.
-    let rounded_pages = !page_fullscreen && state.page_radius() > 0.0;
+    // A page leaving fullscreen goes back to the window's own drawing while it still looks the same.
+    let rounded_pages = !(page_fullscreen && wants_fullscreen) && state.page_radius() > 0.0;
     let translucent_chrome = crate::ui::theme::window_alpha(&state.look()) < 1.0;
     state.browser.set_hosted_pages_allowed(
         cfg!(target_os = "macos")
