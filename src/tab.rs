@@ -227,8 +227,8 @@ pub(crate) struct Applied {
     pub(crate) viewport: Option<(i32, i32, f64)>,
     /// A fullscreen request needs a resize reply even when the viewport stays the same.
     pub(crate) fullscreen_resize_pending: bool,
-    /// The viewport from before the page went fullscreen.
-    pub(crate) windowed: Option<(i32, i32, f64)>,
+    /// The logical page size before fullscreen, restored at the current display scale.
+    pub(crate) windowed: Option<[f32; 2]>,
     pub(crate) focused: bool,
     /// Views start visible.
     pub(crate) hidden: bool,
@@ -638,7 +638,9 @@ impl Tab {
             }
             TabUpdate::FullscreenAsked(active) => {
                 if active && !self.web_fullscreen && self.fullscreen_change.is_none() {
-                    self.engine.windowed = self.engine.viewport;
+                    self.engine.windowed = self.engine.viewport.map(|(width, height, scale)| {
+                        [width, height].map(|pixels| (f64::from(pixels) / scale) as f32)
+                    });
                 }
                 self.engine.fullscreen_resize_pending = true;
                 self.fullscreen_change = Some(active);

@@ -550,7 +550,9 @@ impl Browser {
                 let leaving = applied
                     .windowed
                     .filter(|_| tab.fullscreen_change == Some(false));
-                let size = if entering {
+                let size = if let Some(size) = leaving {
+                    size
+                } else if entering {
                     window.size
                 } else if is_peek {
                     popup_size.unwrap_or_else(|| peek::geometry(window.viewport).page_size())
@@ -564,8 +566,7 @@ impl Browser {
                 };
                 let [width, height] = size.map(|points| input::device(points, scale));
                 let scale = f64::from(scale);
-                let wanted = leaving.unwrap_or((width, height, scale));
-                let (width, height, scale) = wanted;
+                let wanted = (width, height, scale);
                 if width > 0
                     && height > 0
                     && (applied.viewport != Some(wanted) || applied.fullscreen_resize_pending)

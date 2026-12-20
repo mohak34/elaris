@@ -160,7 +160,13 @@ fn old_layout_stays_until_the_page_has_laid_out_for_fullscreen() {
     let windowed = runtime.state.browser.active_tab().unwrap().engine.viewport;
     let (width, height, _) = windowed.unwrap();
     resizes();
-    for (full, size) in [(true, (1280, 800)), (false, (width, height))] {
+    for (full, size) in [(true, (1280, 800)), (false, (width * 2, height * 2))] {
+        if !full {
+            runtime.set_viewport((1280., 800.), 2.);
+            runtime.frame(0.1);
+            runtime.frame(0.1);
+            resizes();
+        }
         fake.updates
             .send(Update::Tab(id, TabUpdate::FullscreenAsked(full)))
             .unwrap();
