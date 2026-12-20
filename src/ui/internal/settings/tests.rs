@@ -599,7 +599,7 @@ fn profile_editor_round_trip() {
         assert_eq!(edited.name, "Studio");
         assert_eq!(edited.icon.as_deref(), Some("camera"));
         click(&mut ui, &actions);
-        click(&mut ui, &format!("{actions}-menu-item2"));
+        click(&mut ui, &format!("{actions}-menu-item3"));
         assert_eq!(host.list().unwrap().len(), 2);
         click(&mut ui, "profile-delete");
         assert_eq!(host.list().unwrap().len(), 1);
