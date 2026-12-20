@@ -810,9 +810,8 @@ struct ElarisLadybirdView {
     // Runs while a page that entered or left fullscreen is still laying out for it; see await_fullscreen_layout.
     RefPtr<Core::Timer> fullscreen_wait{};
     RefPtr<Core::Timer> fullscreen_probe{};
-    // The page entered or left fullscreen and has not been given its new size yet. None may come, so this is how long
-    // to wait for it.
-    Optional<MonotonicTime> fullscreen_size_deadline{};
+    // Runs from when the page asks to enter or leave fullscreen until it is given the size for it, or none came.
+    RefPtr<Core::Timer> fullscreen_size_wait{};
     // A file drag from another app has started in this view and has not yet dropped or left.
     bool file_drag_started{};
     std::deque<PendingPermission> permissions{};
@@ -1141,9 +1140,14 @@ extern "C" int32_t elaris_ladybird_translate(ElarisLadybirdView* handle, char co
 }
 
 #if defined(AK_OS_LINUX)
-static constexpr auto FULLSCREEN_LAYOUT_LIMIT = AK::Duration::from_milliseconds(1000);
-static constexpr auto FULLSCREEN_SIZE_LIMIT = AK::Duration::from_milliseconds(250);
+static constexpr auto FULLSCREEN_LAYOUT_LIMIT = AK::Duration::from_milliseconds(2000);
+static constexpr auto FULLSCREEN_SIZE_LIMIT = AK::Duration::from_milliseconds(80);
 static constexpr auto FULLSCREEN_PROBE_INTERVAL = AK::Duration::from_milliseconds(32);
+// The Compositor may finish one more frame of the old layout after the page has laid out. A still page may give no more
+// frames, so the wait for them is limited.
+static constexpr u64 FULLSCREEN_SHOWN_FRAMES = 2;
+static constexpr auto FULLSCREEN_SHOW_LIMIT = AK::Duration::from_milliseconds(150);
+static constexpr auto FULLSCREEN_SHOW_INTERVAL = AK::Duration::from_milliseconds(4);
 static constexpr auto FULLSCREEN_QUICK_REPLY = AK::Duration::from_milliseconds(16);
 
 static void report_fullscreen_laid_out(ElarisLadybirdView& handle) {
@@ -1152,28 +1156,60 @@ static void report_fullscreen_laid_out(ElarisLadybirdView& handle) {
     emit(&handle, ELARIS_LADYBIRD_FULLSCREEN_LAID_OUT);
 }
 
-// Asks the page's main thread for a reply it can only give between tasks. Two quick ones in a row, frames apart,
-// mean the layout between them is done. The page then still has to show a frame of its new size.
-static void probe_fullscreen_layout(ElarisLadybirdView* handle, NonnullRefPtr<Core::Timer> wait, bool was_quick) {
+static void await_fullscreen_frames(ElarisLadybirdView* handle, NonnullRefPtr<Core::Timer> wait) {
+    handle->fullscreen_probe = Core::Timer::create_repeating(
+        FULLSCREEN_SHOW_INTERVAL,
+        [=, weak_view = handle->view->make_weak_ptr(), serial = handle->view->serial() + FULLSCREEN_SHOWN_FRAMES,
+         limit = MonotonicTime::now() + FULLSCREEN_SHOW_LIMIT] {
+            if (!weak_view)
+                return;
+            if (handle->fullscreen_wait != wait) {
+                handle->fullscreen_probe->stop();
+                return;
+            }
+            if ((handle->view->serial() < serial && MonotonicTime::now() < limit) ||
+                !handle->view->shows_frame_of_its_size())
+                return;
+            handle->fullscreen_probe->stop();
+            report_fullscreen_laid_out(*handle);
+        });
+    handle->fullscreen_probe->start();
+}
+
+enum class LastReply {
+    None,
+    Quick,
+    Slow,
+};
+
+// Asks the page's main thread for a reply it can only give between tasks. The first one means the page has its new
+// size. After that a slow one means the page has just laid out, and two quick ones, frames apart, that it did so in
+// between. Later tasks of a heavy page are not waited for. The page then still has to show a frame of its new size.
+static void probe_fullscreen_layout(ElarisLadybirdView* handle, NonnullRefPtr<Core::Timer> wait, LastReply last) {
     auto weak_view = handle->view->make_weak_ptr();
     auto asked = MonotonicTime::now();
     handle->view->selected_text()->when_resolved([=](ByteString const&) {
         if (!weak_view || handle->fullscreen_wait != wait)
             return;
         auto now = MonotonicTime::now();
-        auto quick = now - asked < FULLSCREEN_QUICK_REPLY;
+        auto reply = now - asked < FULLSCREEN_QUICK_REPLY ? LastReply::Quick : LastReply::Slow;
         if (!handle->view->shows_frame_of_its_size()) {
             handle->view->fit_backing_stores();
-        } else if (quick && was_quick && now >= handle->fullscreen_size_deadline.value_or(now)) {
+        } else if (reply == LastReply::Quick && last == LastReply::Quick) {
             report_fullscreen_laid_out(*handle);
             return;
         }
+        auto laid_out = last != LastReply::None && reply == LastReply::Slow;
         Core::EventLoop::current().deferred_invoke([=] {
             if (!weak_view || handle->fullscreen_wait != wait)
                 return;
+            if (laid_out) {
+                await_fullscreen_frames(handle, wait);
+                return;
+            }
             handle->fullscreen_probe = Core::Timer::create_single_shot(FULLSCREEN_PROBE_INTERVAL, [=] {
                 if (weak_view && handle->fullscreen_wait == wait)
-                    probe_fullscreen_layout(handle, wait, quick);
+                    probe_fullscreen_layout(handle, wait, reply);
             });
             handle->fullscreen_probe->start();
         });
@@ -1191,19 +1227,40 @@ static void await_fullscreen_layout(ElarisLadybirdView& handle) {
                                                 });
     handle.fullscreen_wait = wait;
     wait->start();
-    probe_fullscreen_layout(&handle, wait, false);
+    probe_fullscreen_layout(&handle, wait, LastReply::None);
+}
+
+// The page waits for this before it changes anything, so with its new size it lays out once and not twice.
+static void apply_web_fullscreen(ElarisLadybirdView& handle) {
+    auto size_wait = AK::move(handle.fullscreen_size_wait);
+    if (!size_wait)
+        return;
+    size_wait->stop();
+    handle.view->set_is_fullscreen(handle.web_fullscreen ? Web::ViewportIsFullscreen::Yes
+                                                         : Web::ViewportIsFullscreen::No);
+    handle.view->fit_backing_stores();
+    await_fullscreen_layout(handle);
 }
 #endif
 
 static void set_web_fullscreen(ElarisLadybirdView& handle, bool fullscreen) {
-    if (std::exchange(handle.web_fullscreen, fullscreen) == fullscreen)
+    if (handle.web_fullscreen == fullscreen)
         return;
+#if defined(AK_OS_LINUX)
+    apply_web_fullscreen(handle);
+#endif
+    handle.web_fullscreen = fullscreen;
     // The host hears first, so it can hold on to the frame in the old layout.
     emit(&handle, ELARIS_LADYBIRD_WEB_FULLSCREEN, {}, fullscreen);
-    handle.view->set_is_fullscreen(fullscreen ? Web::ViewportIsFullscreen::Yes : Web::ViewportIsFullscreen::No);
 #if defined(AK_OS_LINUX)
-    handle.fullscreen_size_deadline = MonotonicTime::now() + FULLSCREEN_SIZE_LIMIT;
-    await_fullscreen_layout(handle);
+    handle.fullscreen_size_wait = Core::Timer::create_single_shot(
+        FULLSCREEN_SIZE_LIMIT, [weak_view = handle.view->make_weak_ptr(), handle = &handle] {
+            if (weak_view)
+                apply_web_fullscreen(*handle);
+        });
+    handle.fullscreen_size_wait->start();
+#else
+    handle.view->set_is_fullscreen(fullscreen ? Web::ViewportIsFullscreen::Yes : Web::ViewportIsFullscreen::No);
 #endif
 }
 
@@ -4475,12 +4532,7 @@ extern "C" int32_t elaris_ladybird_resize(ElarisLadybirdView* handle, int32_t wi
     handle->view->set_viewport({width, height}, device_pixel_ratio);
 #endif
 #if defined(AK_OS_LINUX)
-    if (handle->fullscreen_size_deadline.has_value()) {
-        handle->fullscreen_size_deadline.clear();
-        handle->view->fit_backing_stores();
-        if (handle->fullscreen_wait)
-            await_fullscreen_layout(*handle);
-    }
+    apply_web_fullscreen(*handle);
 #endif
     return succeed();
 }
