@@ -229,6 +229,15 @@ impl Backend for Runtime {
     fn wait(&mut self) -> Result<(), String> {
         self.trim_hidden_frames();
         let timeout = (!self.events.borrow().is_empty()).then_some(Duration::ZERO);
+        #[cfg(target_os = "linux")]
+        let timeout = {
+            let now = Instant::now();
+            self.views
+                .values()
+                .filter_map(|view| view.surface.gpu.as_ref()?.place_timeout(now))
+                .chain(timeout)
+                .min()
+        };
         self.ladybird.wait(timeout)
     }
 

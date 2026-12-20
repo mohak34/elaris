@@ -653,6 +653,11 @@ impl GpuSurface {
         }
     }
 
+    #[cfg(all(target_os = "linux", feature = "ladybird-bridge"))]
+    pub(super) fn place_timeout(&self, now: std::time::Instant) -> Option<std::time::Duration> {
+        self.linux().page.get()?.as_ref()?.place_timeout(now)
+    }
+
     #[cfg(target_os = "linux")]
     fn page(linux: &Arc<Linux>) -> Option<Arc<super::wayland::PageSurface>> {
         linux

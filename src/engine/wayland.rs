@@ -205,12 +205,13 @@ struct Held {
     buffers: HashMap<usize, Attachment>,
     /// The newest frame attached.
     newest: u64,
-    /// The buffer attached last, while the surface shows it.
+    /// The latest frame, either attached or waiting for placement.
     current: Option<Current>,
     /// The size of the page's place, in the window's logical pixels, once Rune has placed it.
     place: Option<(i32, i32)>,
     /// Until then, a frame of another size than the place waits for the window to move the page.
     awaits_place_until: Option<Instant>,
+    place_pending: bool,
     /// False after a detach, until the next buffer attachment.
     mapped: bool,
     resize_pending: bool,
@@ -239,6 +240,7 @@ impl Held {
             completion.wayland_submitted(serial);
         }
         self.mapped = true;
+        self.place_pending = false;
         self.resize_pending = false;
     }
 
@@ -257,6 +259,7 @@ impl Held {
 
     fn unmap(&mut self) {
         self.mapped = false;
+        self.place_pending = false;
         self.resize_pending = false;
     }
 }
@@ -480,6 +483,7 @@ impl PageSurface {
             scale: frame.scale,
         };
         if held.awaits_place(&current) {
+            held.place_pending = true;
             held.current = Some(current);
             return Presented::Shown;
         }
@@ -505,14 +509,36 @@ impl PageSurface {
             .awaits_place_until = Some(Instant::now() + PLACE_WAIT);
     }
 
+    /// Bound the engine wait even when a still page sends no more frames.
+    #[cfg(any(test, feature = "ladybird-bridge"))]
+    pub(super) fn place_timeout(&self, now: Instant) -> Option<Duration> {
+        let mut held = self
+            .page
+            .held
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        if !held.place_pending {
+            return None;
+        }
+        let deadline = held.awaits_place_until?;
+        if deadline > now {
+            return Some(deadline - now);
+        }
+        held.awaits_place_until = None;
+        self.resize_held(&mut held);
+        None
+    }
+
     /// Forgets the frame on show, as the frames go to Rune now. The frame stays on screen until
     /// the window draws the page itself and unmaps this surface, so nothing shows between them.
     pub(super) fn release(&self) {
-        self.page
+        let mut held = self
+            .page
             .held
             .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .current = None;
+            .unwrap_or_else(PoisonError::into_inner);
+        held.place_pending = false;
+        held.current = None;
     }
 
     /// Attaches `current` and cuts it to `place`, for the caller to commit.
@@ -849,6 +875,38 @@ mod tests {
                 bytes.drain(..(header >> 16) as usize);
             }
             attachments
+        }
+    }
+
+    #[test]
+    fn fullscreen_frame_replays_once_on_placement_or_timeout() {
+        for placed in [false, true] {
+            let mut replay = Replay::new();
+            replay.surface.await_place();
+            let deadline = {
+                let mut held = replay.held();
+                held.place = Some((640, 480));
+                assert!(held.awaits_place(held.current.as_ref().unwrap()));
+                held.place_pending = true;
+                held.awaits_place_until.unwrap()
+            };
+            assert!(replay.surface.place_timeout(Instant::now()).is_some());
+            assert!(replay.attachments().is_empty());
+            if placed {
+                replay.surface.resize((800, 600));
+                assert_eq!(replay.attachments(), [replay.buffer_id]);
+            }
+            assert_eq!(replay.surface.place_timeout(deadline), None);
+            assert_eq!(
+                replay.attachments(),
+                if placed {
+                    vec![]
+                } else {
+                    vec![replay.buffer_id]
+                }
+            );
+            assert_eq!(replay.surface.place_timeout(deadline), None);
+            assert!(replay.attachments().is_empty());
         }
     }
 
