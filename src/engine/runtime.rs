@@ -24,7 +24,8 @@ mod presentation;
 mod session_settings;
 use downloads::{NativeDownload, configure_download_directory};
 use presentation::{
-    RETAINED_HIDDEN_FRAMES, ThumbnailCapture, Timing, evict_frame, eviction_enabled, show_frame,
+    RETAINED_HIDDEN_FRAMES, ThumbnailCapture, Timing, evict_frame, eviction_enabled, holds_frame,
+    restore_frame, show_frame, skips_hidden_frames,
 };
 #[cfg(test)]
 mod tests;
@@ -671,10 +672,8 @@ impl Runtime {
                             self.hidden_frames_dirty = true;
                         }
                     }
-                    // Even an idle page has a displayed Ladybird frame. Restore it without
-                    // waiting for a new paint.
-                    if view.visible && view.showing_fallback {
-                        let _ = perf::time(Stage::RestoreFrame, || show_frame(view, false));
+                    if view.visible {
+                        let _ = perf::time(Stage::RestoreFrame, || restore_frame(view));
                     }
                 }
                 (tab, result)
@@ -969,7 +968,7 @@ impl Runtime {
             let Some(view) = self.views.get_mut(id) else {
                 continue;
             };
-            if view.showing_fallback || view.surface.pixels.size() == (0, 0) {
+            if view.showing_fallback || !holds_frame(view) {
                 continue;
             }
             retained += 1;
@@ -1315,7 +1314,7 @@ impl Runtime {
             let new_hidden_frame = self.hidden_order.is_some()
                 && !view.visible
                 && !view.showing_fallback
-                && view.surface.pixels.size() == (0, 0);
+                && !holds_frame(view);
             let previous_size = perf::enabled().then(|| view.surface.pixels.size());
             match show_frame(view, sample) {
                 Ok(Some(sample)) => {
@@ -1333,7 +1332,9 @@ impl Runtime {
                 Ok(None) => {}
                 Err(error) => updates.push(Update::Tab(tab, TabUpdate::Error(error))),
             }
-            self.hidden_frames_dirty |= new_hidden_frame && view.surface.pixels.size() != (0, 0);
+            self.hidden_frames_dirty |= new_hidden_frame && holds_frame(view);
+            // A kept GPU frame pins its store once Ladybird paints past it.
+            self.hidden_frames_dirty |= skips_hidden_frames(view);
             surface_size_changed |=
                 previous_size.is_some_and(|size| size != view.surface.pixels.size());
         }

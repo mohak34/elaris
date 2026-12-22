@@ -63,19 +63,25 @@ impl ThumbnailCapture {
 }
 
 pub(super) fn evict_frame(view: &mut View) -> bool {
-    // A GPU frame costs no CPU memory to keep, and has no pixels to shrink.
-    #[cfg(any(target_os = "macos", target_os = "linux"))]
-    if view
-        .surface
-        .gpu
-        .as_ref()
-        .is_some_and(|gpu| !gpu.shows_bitmap())
-    {
-        return false;
-    }
     let Ok(Some(frame)) = view.view.frame() else {
         return false;
     };
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
+    if let Some(gpu) = view.surface.gpu.as_ref().filter(|gpu| !gpu.shows_bitmap()) {
+        // The bridge frees a macOS view's spare surfaces itself.
+        #[cfg(target_os = "macos")]
+        let evicted = {
+            let _ = gpu;
+            false
+        };
+        #[cfg(target_os = "linux")]
+        let evicted = gpu.evict(frame.serial);
+        if evicted {
+            view.showing_fallback = true;
+            view.gate.forget_frame();
+        }
+        return evicted;
+    }
     // Reuse the displayed bitmap only when it is still Ladybird's latest frame.
     let cached = if view.gate.check(frame.serial, frame.scale) == Verdict::Duplicate {
         view.surface.pixels.with_rgba(frame_fallback)
@@ -114,9 +120,75 @@ fn frame_fallback(width: u32, height: u32, rgba: &[u8]) -> (u32, u32, Vec<u8>) {
     (w as u32, h as u32, fallback)
 }
 
+/// Whether the view shows its frames from GPU memory.
+pub(super) fn shows_gpu_frames(view: &View) -> bool {
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
+    return view
+        .surface
+        .gpu
+        .as_ref()
+        .is_some_and(|gpu| !gpu.shows_bitmap());
+    #[cfg(not(any(target_os = "macos", target_os = "linux")))]
+    {
+        let _ = view;
+        false
+    }
+}
+
+/// Whether the view has shown a frame that eviction could let go of.
+pub(super) fn holds_frame(view: &View) -> bool {
+    if shows_gpu_frames(view) {
+        view.surface.frames() > 0
+    } else {
+        view.surface.pixels.size() != (0, 0)
+    }
+}
+
+/// Whether a new frame of a view can wait until the view is visible. A hidden GPU view still
+/// shows its first frame, and replays one for a renderer handoff.
+fn waits_until_visible(visible: bool, evicted: bool, gpu: bool, has_frame: bool) -> bool {
+    !visible && (evicted || gpu && has_frame)
+}
+
+/// Whether a hidden view keeps a GPU frame and skips the ones after it.
+pub(super) fn skips_hidden_frames(view: &View) -> bool {
+    !view.visible && !view.showing_fallback && shows_gpu_frames(view) && view.gate.has_frame()
+}
+
+/// Shows the newest frame of a view that became visible. Even an idle page has a displayed
+/// Ladybird frame, so this does not wait for a new paint.
+pub(super) fn restore_frame(view: &mut View) -> Result<(), String> {
+    if !shows_gpu_frames(view) {
+        return if view.showing_fallback {
+            show_frame(view, false).map(drop)
+        } else {
+            Ok(())
+        };
+    }
+    if !view.showing_fallback {
+        // The surface kept its last frame; this catches up with those skipped while hidden.
+        return show_frame(view, false).map(drop);
+    }
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
+    {
+        view.gpu_waiting = false;
+    }
+    view.gate.replay_current_frame();
+    // Nothing is on show, so not even a page laying out for fullscreen waits.
+    let laying_out = view.laying_out.take();
+    let shown = show_frame(view, false);
+    view.laying_out = laying_out;
+    shown.map(drop)
+}
+
 /// Shows the view's newest frame in its surface if the gate lets it through.
 pub(super) fn show_frame(view: &mut View, sample: bool) -> Result<Option<Sample>, String> {
-    if view.showing_fallback && !view.visible {
+    if waits_until_visible(
+        view.visible,
+        view.showing_fallback,
+        shows_gpu_frames(view),
+        view.gate.has_frame(),
+    ) {
         return Ok(None);
     }
     if view.laying_out.is_some() {
@@ -383,6 +455,20 @@ pub(super) fn eviction_enabled(setting: Option<&OsStr>) -> bool {
 mod tests {
     use super::eviction_enabled;
     use std::ffi::OsStr;
+
+    #[test]
+    fn hidden_gpu_views_skip_all_but_their_first_frame_and_handoffs() {
+        use super::waits_until_visible;
+        assert!(waits_until_visible(false, false, true, true));
+        assert!(waits_until_visible(false, true, true, false));
+        assert!(!waits_until_visible(false, false, true, false));
+        for (evicted, gpu, has_frame) in [(false, true, true), (true, true, false)] {
+            assert!(!waits_until_visible(true, evicted, gpu, has_frame));
+        }
+        // Hidden CPU views refresh until they are evicted.
+        assert!(!waits_until_visible(false, false, false, true));
+        assert!(waits_until_visible(false, true, false, false));
+    }
 
     #[test]
     fn a_frame_only_answers_its_own_views_pending_samples() {

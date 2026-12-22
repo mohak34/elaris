@@ -601,6 +601,20 @@ impl PageSurface {
         self.surface.commit();
     }
 
+    /// Lets go of a hidden page's spare buffers, and unless `keep_shown`, of the one shown last:
+    /// detached, the compositor releases it.
+    #[cfg(any(test, feature = "ladybird-bridge"))]
+    pub(super) fn evict(&self, keep_shown: bool) {
+        if !keep_shown {
+            self.release();
+            self.unmap();
+            if let Some(presenter) = PRESENTER.get().and_then(Option::as_ref) {
+                let _ = presenter.conn.flush();
+            }
+        }
+        self.forget_unheld(&mut self.buffers.lock().unwrap_or_else(PoisonError::into_inner));
+    }
+
     /// Lets go of the buffers the compositor no longer holds, but the last one shown.
     fn forget_unheld(&self, buffers: &mut HashMap<BufferKey, Arc<Buffer>>) {
         let held = self
@@ -991,6 +1005,45 @@ mod tests {
         assert_eq!(replay.wakes(), 1);
         replay.surface.page.released(&replay.buffer);
         assert_eq!(replay.wakes(), 1);
+    }
+
+    #[test]
+    fn eviction_keeps_only_the_buffer_that_shows_again() {
+        let mut replay = Replay::new();
+        let spare = Arc::new(Buffer {
+            key: (2, 2, 4, [800, 600], 0, 3200, 0, 0),
+            made: Mutex::new(Made::Pending),
+            page: Arc::downgrade(&replay.surface.page),
+        });
+        {
+            let mut buffers = replay.surface.buffers.lock().unwrap();
+            buffers.insert(replay.buffer.key, replay.buffer.clone());
+            buffers.insert(spare.key, spare);
+        }
+        replay.surface.unmap();
+        replay.surface.page.released(&replay.buffer);
+        replay.attachments();
+
+        replay.surface.evict(true);
+        let keys = |replay: &Replay| -> Vec<BufferKey> {
+            let buffers = replay.surface.buffers.lock().unwrap();
+            buffers.keys().copied().collect()
+        };
+        assert_eq!(keys(&replay), [replay.buffer.key]);
+        assert!(replay.attachments().is_empty());
+        replay.surface.resize((800, 600));
+        assert_eq!(replay.attachments(), [replay.buffer_id]);
+
+        // Evicted outright, the page detaches; its store goes back once the compositor is done.
+        replay.surface.evict(false);
+        assert_eq!(replay.attachments(), [0]);
+        assert!(replay.held().current.is_none());
+        assert_eq!(keys(&replay), [replay.buffer.key]);
+        replay.surface.page.released(&replay.buffer);
+        replay.surface.evict(false);
+        assert!(keys(&replay).is_empty());
+        assert!(replay.completion().display(8));
+        assert_eq!(replay.completion().completed(), 7);
     }
 
     #[test]
