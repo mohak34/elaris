@@ -179,10 +179,12 @@ impl RuntimeCore {
 
         self.prepare_dissolve();
 
+        if self.tree.has_above || self.tree.has_press_scale_of {
+            self.tree.prepare_key_index(self.commit.commit_gen(), 0);
+        }
         let paint_state_hash = self.prepare_cache_layers(&sel_ranges, &mark_ranges);
 
         self.place_growth_rows();
-        if self.tree.has_above { self.tree.prepare_key_index(self.commit.commit_gen(), 0); }
 
         let flying = !self.motion.flying.is_empty();
         let tree_order = self.paint.needs_tree_order(&self.tree, &self.scene, flying);
