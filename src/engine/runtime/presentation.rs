@@ -242,12 +242,13 @@ fn show_gpu_frame(view: &mut View, sample: bool) -> Result<Option<Sample>, Strin
         gpu.set_hosted(true);
     }
     use super::super::gpu::Shown;
-    match perf::time(Stage::Set, || gpu.show(frame))? {
-        Shown::Rune => {}
+    let redraws_window = match perf::time(Stage::Set, || gpu.show(frame))? {
+        Shown::Rune => true,
         #[cfg(target_os = "linux")]
-        Shown::RuneWaiting => {}
+        Shown::RuneWaiting => true,
+        // The page's subsurface commits itself, so only the first frame needs the window.
         #[cfg(target_os = "linux")]
-        Shown::Subsurface => {}
+        Shown::Subsurface => view.surface.frames() == 0,
         #[cfg(target_os = "linux")]
         Shown::Waiting => {
             view.gpu_waiting = true;
@@ -259,10 +260,12 @@ fn show_gpu_frame(view: &mut View, sample: bool) -> Result<Option<Sample>, Strin
             view.bitmap_requested = true;
             return Ok(None);
         }
-    }
+    };
     #[cfg(target_os = "linux")]
     gpu.set_bitmap(false);
-    view.surface.count_frame();
+    if redraws_window {
+        view.surface.count_frame();
+    }
     view.timing.shown(width, height, skipped);
     view.gate.shown(serial);
     view.showing_fallback = false;
