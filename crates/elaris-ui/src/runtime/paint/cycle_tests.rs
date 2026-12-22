@@ -844,3 +844,25 @@ fn paint_cycle_tick_refuses_while_store_track_running() {
     rt.motion.set_loop_wake((0.0, 0.0));
     assert!(!rt.core_mut().paint_cycle_tick(), "paint_cycle_tick refuses while a store track is running");
 }
+
+#[test]
+fn rest_releases_spare_slots_and_a_resting_loop_still_steps() {
+    fn view(spinners: &usize, _: &mut Cx<usize>) -> El {
+        col().w_full().h_full().children((0..*spinners).map(|i| {
+            icon(&ARC, 1.0).key(format!("spinner-{i}")).color(Color::WHITE).looping(elaris_ui_motion::LoopSpec::rotation(1.0))
+        }))
+    }
+    let mut rt = Runtime::new(100, view, (160.0, 120.0), Env::new(true, 1.0));
+    rt.wall_start = Some(crate::time::now());
+    rt.frame(0.0);
+    rt.update(|spinners, tx| {
+        *spinners = 1;
+        tx.instant();
+    });
+    for _ in 0..3 { rt.frame(1.0 / 60.0); }
+    let slots = |rt: &Runtime<usize>| (rt.paint.keep.cycles.rotations.len(), rt.paint.keep.cycles.rotations.capacity());
+    assert!(slots(&rt).0 == 1 && slots(&rt).1 >= 100, "{:?}", slots(&rt));
+    rt.rest();
+    assert!(slots(&rt).0 == 1 && slots(&rt).1 <= 16, "{:?}", slots(&rt));
+    assert_eq!(rt.core_mut().loop_step(1.0 / 60.0).map(|patched| patched.len()), Ok(1));
+}

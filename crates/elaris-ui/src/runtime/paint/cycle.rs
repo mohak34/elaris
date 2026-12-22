@@ -82,6 +82,17 @@ pub(in crate::runtime) struct IconSlot {
 }
 
 impl CyclePaint {
+    /// Releases spare capacity. The slots stay: a resting window's loops still step through them.
+    pub(super) fn rest(&mut self) {
+        use crate::runtime::rest::{shrink_clear, shrink_vec};
+        shrink_vec(&mut self.slots, 16);
+        shrink_vec(&mut self.rotations, 16);
+        shrink_vec(&mut self.slides, 16);
+        shrink_vec(&mut self.icons, 16);
+        shrink_vec(&mut self.anchors, 16);
+        shrink_clear(&mut self.next_anchors, 16);
+    }
+
     pub(in crate::runtime) fn begin(&mut self, generation: u64) {
         self.paint += 1;
         self.generation = generation;
