@@ -302,6 +302,7 @@ impl SurfaceRenderer {
         for p in &mut self.draws {
             p.binds.clear();
         }
+        self.importer.rest();
         #[cfg(target_os = "macos")]
         self.importer.flush_macos();
     }
