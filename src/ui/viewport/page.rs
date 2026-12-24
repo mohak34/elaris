@@ -105,9 +105,8 @@ pub(super) fn page(
             internal = true;
             page = page.child(crate::ui::internal::view(
                 state,
-                tab.id(),
                 cx,
-                route,
+                (tab.id(), route),
                 theme,
                 overlays,
                 reduced_motion,

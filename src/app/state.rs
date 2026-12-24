@@ -121,6 +121,8 @@ pub(crate) struct PressRipple {
     pub(crate) until: f64,
 }
 
+type BookmarkHintCache = ((ProfileId, u64), Rc<[omnibox::BookmarkHint]>);
+
 /// State for one Rune window. Its Browser owns its tabs; process services are shared separately.
 pub(crate) struct AppState {
     pub(crate) window_id: u64,
@@ -130,8 +132,7 @@ pub(crate) struct AppState {
     /// A profile switch asked this window to close once its replacement was ready.
     pub(super) replaced_by_window: bool,
     pub(crate) omnibox: omnibox::State,
-    pub(super) bookmark_hint_cache:
-        RefCell<Option<((ProfileId, u64), Rc<[omnibox::BookmarkHint]>)>>,
+    pub(super) bookmark_hint_cache: RefCell<Option<BookmarkHintCache>>,
     /// The last omnibox suggestions, with every input they were computed from, so a frame that
     /// changed none of them reuses the result instead of recomputing it.
     pub(crate) suggestion_cache: RefCell<Option<(SuggestionCacheKey, Rc<[omnibox::Suggestion]>)>>,

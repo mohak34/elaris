@@ -163,9 +163,8 @@ pub(crate) use self::settings::{category_for as settings_category, route_for as 
 
 pub(crate) fn view(
     state: &AppState,
-    tab: crate::tab::TabId,
     rune: &mut Cx<AppState>,
-    route: &InternalRoute,
+    (tab, route): (crate::tab::TabId, &InternalRoute),
     theme: &Theme,
     overlays: &mut Vec<El>,
     reduced_motion: bool,
