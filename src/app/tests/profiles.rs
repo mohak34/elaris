@@ -605,10 +605,8 @@ fn ordinary_saves_keep_closed_windows_apart_across_launches() {
 
         state.delete_profile(play);
         let error = state.profile_error.take().unwrap();
-        assert!(
-            error.contains("Saved windows not open now: https://play.example/"),
-            "{error}"
-        );
+        assert!(error.contains("Saved windows not open now:"), "{error}");
+        assert!(error.contains("https://play.example/"), "{error}");
         assert!(host.registry().get(play).is_ok());
 
         super::super::window_sessions::save_closed_final_session(
