@@ -21,13 +21,28 @@ use super::{AUTOPLAY_KEY, DEFAULT_CONFIG, editable_document};
 
 pub(super) static NEXT_TEMP_FILE: AtomicU64 = AtomicU64::new(1);
 
+/// Why a change was not saved.
+#[derive(Debug)]
+pub enum WriteError {
+    /// The file could not be read or replaced. The same change may be saved later.
+    File(String),
+    /// The change is invalid or has no place in the file.
+    Refused(String),
+}
+
+impl From<String> for WriteError {
+    fn from(error: String) -> Self {
+        Self::Refused(error)
+    }
+}
+
 /// Saves or removes one site's permission override while preserving other config values.
 pub fn write_permission(
     path: &Path,
     origin: &str,
     kind: PermissionKind,
     state: PermissionState,
-) -> Result<(), String> {
+) -> Result<(), WriteError> {
     let value = (state != PermissionState::Ask).then(|| state.key());
     write_site_setting(path, origin, kind.key(), value)
 }
@@ -37,13 +52,13 @@ pub fn write_autoplay(
     path: &Path,
     origin: &str,
     policy: Option<AutoplayPolicy>,
-) -> Result<(), String> {
+) -> Result<(), WriteError> {
     write_site_setting(path, origin, AUTOPLAY_KEY, policy.map(AutoplayPolicy::key))
 }
 
 /// Restores preferences to their defaults, keeping the user's permissions, custom search
 /// providers and custom content filters, which are data rather than preferences.
-pub fn reset_settings(path: &Path) -> Result<(), String> {
+pub fn reset_settings(path: &Path) -> Result<(), WriteError> {
     let mut document = editable_document(DEFAULT_CONFIG)?;
     if let Some(previous) = read_document(path)? {
         if let Some(permissions) = previous.get("permissions") {
@@ -71,18 +86,22 @@ pub fn reset_settings(path: &Path) -> Result<(), String> {
     save(path, &document)
 }
 
-fn read_document(path: &Path) -> Result<Option<DocumentMut>, String> {
+fn read_document(path: &Path) -> Result<Option<DocumentMut>, WriteError> {
     match fs::read_to_string(path) {
-        Ok(contents) => editable_document(&contents).map(Some),
+        Ok(contents) => editable_document(&contents)
+            .map(Some)
+            .map_err(WriteError::File),
         Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
-        Err(error) => Err(format!("cannot read configuration: {error}")),
+        Err(error) => Err(WriteError::File(format!(
+            "cannot read configuration: {error}"
+        ))),
     }
 }
 
-fn read_or_default_document(path: &Path) -> Result<DocumentMut, String> {
+fn read_or_default_document(path: &Path) -> Result<DocumentMut, WriteError> {
     match read_document(path)? {
         Some(document) => Ok(document),
-        None => editable_document(DEFAULT_CONFIG),
+        None => Ok(editable_document(DEFAULT_CONFIG)?),
     }
 }
 
@@ -91,7 +110,7 @@ fn write_site_setting(
     origin: &str,
     key: &str,
     value: Option<&str>,
-) -> Result<(), String> {
+) -> Result<(), WriteError> {
     let origin = PermissionStore::origin(origin)
         .ok_or_else(|| "website permissions require an HTTP or HTTPS origin".to_owned())?;
     let mut document = read_or_default_document(path)?;
@@ -121,21 +140,18 @@ fn write_site_setting(
     if sites.is_empty() {
         document.as_table_mut().remove("permissions");
     }
-    write_atomic(path, document.to_string().as_bytes()).map_err(|error| {
-        format!(
-            "cannot save configuration {}: {error}",
-            crate::paths::display_path(path)
-        )
-    })
+    save(path, &document)
 }
 
 /// Updates one known setting while preserving unrelated keys, comments and formatting.
-pub fn write_change(path: &Path, change: &SettingsChange) -> Result<(), String> {
+pub fn write_change(path: &Path, change: &SettingsChange) -> Result<(), WriteError> {
     let mut document = read_or_default_document(path)?;
     if let SettingsChange::SiteForceDark(host, choice) = change {
         let candidate = format!("https://{host}");
         if PermissionStore::host(&candidate).as_deref() != Some(host.as_str()) {
-            return Err("invalid site force-dark host".to_owned());
+            return Err(WriteError::Refused(
+                "invalid site force-dark host".to_owned(),
+            ));
         }
         if let Some(key) = choice.key() {
             return put(path, document, "site_force_dark", host, Value::from(key));
@@ -150,14 +166,13 @@ pub fn write_change(path: &Path, change: &SettingsChange) -> Result<(), String> 
         if table.is_empty() {
             document.as_table_mut().remove("site_force_dark");
         }
-        return write_atomic(path, document.to_string().as_bytes())
-            .map_err(|error| format!("cannot save site force-dark setting: {error}"));
+        return save(path, &document);
     }
     if let SettingsChange::SiteZoom(origin, zoom) = change {
         if PermissionStore::origin(origin).as_deref() != Some(origin.as_str())
             || zoom.is_some_and(|zoom| !(30..=500).contains(&zoom))
         {
-            return Err("invalid site zoom entry".to_owned());
+            return Err(WriteError::Refused("invalid site zoom entry".to_owned()));
         }
         if let Some(zoom) = zoom {
             return put(
@@ -175,8 +190,7 @@ pub fn write_change(path: &Path, change: &SettingsChange) -> Result<(), String> 
             .as_table_mut()
             .ok_or_else(|| "[site_zoom] must be a TOML table".to_owned())?;
         table.remove(origin);
-        return write_atomic(path, document.to_string().as_bytes())
-            .map_err(|error| format!("cannot save site zoom: {error}"));
+        return save(path, &document);
     }
     if let SettingsChange::SearchEngines(engines) = change {
         return write_search_engines(path, document, engines);
@@ -285,7 +299,9 @@ pub fn write_change(path: &Path, change: &SettingsChange) -> Result<(), String> 
     }
     if let SettingsChange::ContentBlockingCustomFilters(filters) = change {
         if filters.len() > MAX_CUSTOM_CONTENT_BLOCKER_FILTERS_BYTES {
-            return Err("custom content filters must not exceed 4 MiB".to_owned());
+            return Err(WriteError::Refused(
+                "custom content filters must not exceed 4 MiB".to_owned(),
+            ));
         }
         return put(
             path,
@@ -498,7 +514,7 @@ fn write_search_engines(
     path: &Path,
     mut document: DocumentMut,
     engines: &[CustomSearchEngine],
-) -> Result<(), String> {
+) -> Result<(), WriteError> {
     let search = document
         .as_table_mut()
         .entry("search")
@@ -531,7 +547,7 @@ fn write_search_keyword(
     mut document: DocumentMut,
     engine: &str,
     keyword: Option<&str>,
-) -> Result<(), String> {
+) -> Result<(), WriteError> {
     let search = document
         .as_table_mut()
         .entry("search")
@@ -564,7 +580,7 @@ fn write_keybindings(
     path: &Path,
     mut document: DocumentMut,
     bindings: &KeyBindings,
-) -> Result<(), String> {
+) -> Result<(), WriteError> {
     if bindings.is_empty() {
         document.as_table_mut().remove("keybindings");
     } else {
@@ -596,12 +612,12 @@ fn emptied_table<'a>(
     Ok(table)
 }
 
-fn save(path: &Path, document: &DocumentMut) -> Result<(), String> {
+fn save(path: &Path, document: &DocumentMut) -> Result<(), WriteError> {
     write_atomic(path, document.to_string().as_bytes()).map_err(|error| {
-        format!(
+        WriteError::File(format!(
             "cannot save configuration {}: {error}",
             crate::paths::display_path(path)
-        )
+        ))
     })
 }
 
@@ -612,7 +628,7 @@ fn put(
     section: &str,
     key: &str,
     new_value: Value,
-) -> Result<(), String> {
+) -> Result<(), WriteError> {
     set(&mut document, section, key, new_value)?;
     save(path, &document)
 }

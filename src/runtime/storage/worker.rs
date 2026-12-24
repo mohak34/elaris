@@ -8,14 +8,12 @@ use std::sync::{Arc, Mutex, Once};
 use std::thread::JoinHandle;
 
 use elaris_core::bookmarks::Bookmarks;
-use elaris_core::config;
 use elaris_core::history::{Cursor, History};
 use elaris_core::paths::{Paths, display_path};
-use elaris_core::permissions::{PermissionKind, PermissionState};
-use elaris_core::settings::SettingsChange;
 
 use super::bookmarks::{BookmarkFile, SaveError};
 use super::browsing_data;
+use super::config_saves::{ConfigChange, ConfigSaves};
 use super::history::{HistoryEvent, HistoryMutation};
 use super::history_cache::{
     SharedHistory, notify, publish_history, refresh_history, update_search_cache,
@@ -47,9 +45,7 @@ pub(super) enum Command {
     /// Clears visits since a time in microseconds since the Unix epoch, or everything.
     ClearHistory(Option<i64>, Sender<Result<(), String>>),
     SaveSessions(Snapshot, Option<Sender<Result<(), String>>>),
-    SaveSetting(SettingsChange),
-    SavePermission(String, PermissionKind, PermissionState),
-    SaveAutoplay(String, Option<elaris_core::permissions::AutoplayPolicy>),
+    SaveConfig(ConfigChange),
     /// The download history as `download_history::encode` wrote it.
     SaveDownloads(String),
     /// Removes the saved downloads started since a time. Without one it empties the history, even
@@ -61,7 +57,10 @@ pub(super) enum Command {
     SavePassport(String),
     RecordLaunch(&'static str, Box<dyn FnOnce() + Send>),
     MeasureBrowsingData,
+    /// Loads the configuration, and answers with how many changes had been queued by then.
     ReloadConfig(u64),
+    /// Restores the default settings, then answers like `ReloadConfig`.
+    ResetConfig(u64),
     ClearOnQuit(bool, bool, Sender<Result<(), String>>),
     /// Reports whether every ordinary session snapshot is saved.
     Flush(Sender<Result<(), String>>),
@@ -207,6 +206,14 @@ pub(super) fn run_worker(
         refresh_history(history, &shared);
     }
     let mut session_saves = SessionSaves::new(session_file, session_writable, Arc::clone(&metrics));
+    let mut config_saves = ConfigSaves::new(config_file);
+    let publish_config = |event| {
+        config_events
+            .lock()
+            .expect("configuration event lock poisoned")
+            .push(event);
+        notify(&shared);
+    };
     let mut pending_command = None;
     loop {
         // Checked before every command, so a busy queue cannot hold up a due retry. The failure
@@ -363,13 +370,8 @@ pub(super) fn run_worker(
             Command::SaveSessions(snapshot, Some(finished)) => {
                 let _ = finished.send(session_saves.commit(&snapshot));
             }
-            Command::SaveSetting(change) => {
-                let result = config::write_change(&config_file, &change);
-                config_events
-                    .lock()
-                    .expect("configuration event lock poisoned")
-                    .push(ConfigEvent::Saved(result));
-                notify(&shared);
+            Command::SaveConfig(change) => {
+                publish_config(ConfigEvent::Saved(config_saves.save(change)));
             }
             Command::SaveBookmarks(encoded, finished) => {
                 let result = bookmark_file.save(encoded, finished.is_some());
@@ -471,29 +473,13 @@ pub(super) fn run_worker(
                     );
                 }
             }
-            Command::SaveAutoplay(origin, policy) => {
-                let result = config::write_autoplay(&config_file, &origin, policy);
-                config_events
-                    .lock()
-                    .expect("configuration event lock poisoned")
-                    .push(ConfigEvent::Saved(result));
-                notify(&shared);
-            }
-            Command::SavePermission(origin, kind, state) => {
-                let result = config::write_permission(&config_file, &origin, kind, state);
-                config_events
-                    .lock()
-                    .expect("configuration event lock poisoned")
-                    .push(ConfigEvent::Saved(result));
-                notify(&shared);
-            }
             Command::ReloadConfig(writes) => {
-                let result = config::load_or_create(&config_file).map(Box::new);
-                config_events
-                    .lock()
-                    .expect("configuration event lock poisoned")
-                    .push(ConfigEvent::Reloaded(result, writes));
-                notify(&shared);
+                let result = config_saves.load().map(Box::new);
+                publish_config(ConfigEvent::Reloaded(result, writes));
+            }
+            Command::ResetConfig(writes) => {
+                let result = config_saves.reset().map(Box::new);
+                publish_config(ConfigEvent::Reloaded(result, writes));
             }
             Command::ClearOnQuit(clear_history, clear_downloads, finished) => {
                 let history_cleared = !clear_history
@@ -525,6 +511,9 @@ pub(super) fn run_worker(
         }
     }
     if let Err(error) = session_saves.retry() {
+        elaris_core::log::error!("storage", "{error}");
+    }
+    if let Err(error) = config_saves.save_unsaved() {
         elaris_core::log::error!("storage", "{error}");
     }
 }

@@ -182,7 +182,9 @@ Elaris stores:
   internal Elaris pages are excluded. A malformed file is reported and never replaced by defaults.
   Reloading from the settings page reads the file again without restarting the browser.
   A setting or site decision changed after the reload was asked for is kept: the file is read
-  again once that change is saved.
+  again once that change is saved. A change that could not be saved also stays in use. It is
+  written before the next change, reload or reset, and when the profile closes, and until then a
+  reload reports the error instead of applying the older file.
 
 The storage worker owns the database connection. It serves recent and frequent snapshots and
 search results to the UI from memory; searches are sent to SQLite off the UI thread. The local

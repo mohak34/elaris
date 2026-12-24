@@ -1339,9 +1339,51 @@ pub enum SettingsChange {
     ContentBlockingCustomFilters(String),
 }
 
+impl SettingsChange {
+    /// Whether saving this change leaves nothing of `older` in the file.
+    pub fn replaces(&self, older: &Self) -> bool {
+        match (self, older) {
+            (Self::SiteZoom(new, _), Self::SiteZoom(old, _))
+            | (Self::SiteForceDark(new, _), Self::SiteForceDark(old, _))
+            | (Self::SearchKeyword(new, _), Self::SearchKeyword(old, _)) => new == old,
+            (Self::ContentBlockingList(new, _), Self::ContentBlockingList(old, _)) => new == old,
+            (
+                Self::AutomaticUpdate { checks: new, .. },
+                Self::AutomaticUpdate { checks: old, .. },
+            ) => new == old,
+            // A custom provider's keyword is saved in its own table.
+            (Self::SearchEngines(_), Self::SearchKeyword(engine, _)) => {
+                SearchEngine::from_config_key(engine, &[]).is_none()
+            }
+            _ => std::mem::discriminant(self) == std::mem::discriminant(older),
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_change_replaces_only_older_ones_to_the_same_value() {
+        let zoom = |site: &str, zoom| SettingsChange::SiteZoom(site.to_owned(), zoom);
+        assert!(zoom("https://a.test", None).replaces(&zoom("https://a.test", Some(150))));
+        assert!(!zoom("https://a.test", None).replaces(&zoom("https://b.test", Some(150))));
+        assert!(SettingsChange::PageZoom(90).replaces(&SettingsChange::PageZoom(120)));
+        assert!(!SettingsChange::PageZoom(90).replaces(&SettingsChange::ForceDark(true)));
+
+        let update = |checks| SettingsChange::AutomaticUpdate {
+            checks,
+            enabled: true,
+        };
+        assert!(update(true).replaces(&update(true)));
+        assert!(!update(true).replaces(&update(false)));
+
+        let engines = SettingsChange::SearchEngines(Vec::new());
+        let keyword = |engine: &str| SettingsChange::SearchKeyword(engine.to_owned(), None);
+        assert!(engines.replaces(&keyword("kagi")));
+        assert!(!engines.replaces(&keyword("google")));
+    }
 
     #[test]
     fn keywords_are_unique_and_ignore_case() {

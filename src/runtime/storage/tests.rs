@@ -1313,6 +1313,76 @@ fn wait_for_reload(storage: &Storage) -> Box<elaris_core::config::ConfigLoad> {
     }
 }
 
+/// Changes the file could not take are saved in order with the next one, and a newer one to the
+/// same value wins. One that can never be saved is reported and holds nothing back.
+#[test]
+fn failed_configuration_changes_are_saved_before_the_file_is_loaded_again() {
+    use elaris_core::settings::SettingsChange;
+
+    let temp = TempDir::new();
+    let paths = Paths::for_profile_root(&temp.0);
+    paths.create_directories().expect("create profile");
+    let config = paths.config_file.clone();
+    let storage = Storage::open(paths).expect("open profile storage");
+    let events = || {
+        storage.flush_on_close().unwrap();
+        storage.take_config_events()
+    };
+    let failed = |events: &[ConfigEvent]| {
+        events.iter().all(|event| {
+            matches!(
+                event,
+                ConfigEvent::Saved(Err(_)) | ConfigEvent::Reloaded(Err(_), _)
+            )
+        })
+    };
+
+    let original = fs::read(&config).unwrap();
+    fs::remove_file(&config).unwrap();
+    fs::create_dir(&config).unwrap();
+    for change in [
+        SettingsChange::PageZoom(150),
+        SettingsChange::ForceDark(true),
+        SettingsChange::PageZoom(90),
+    ] {
+        storage.save_setting(change).unwrap();
+    }
+    storage.reload_configuration().unwrap();
+    storage.reset_configuration().unwrap();
+    let refused = events();
+    assert_eq!(refused.len(), 5);
+    assert!(failed(&refused), "nothing is loaded over unsaved changes");
+
+    fs::remove_dir(&config).unwrap();
+    fs::write(&config, original).unwrap();
+    // An unrelated change saves the earlier ones first.
+    storage
+        .save_setting(SettingsChange::ReduceMotion(true))
+        .unwrap();
+    assert!(matches!(events()[..], [ConfigEvent::Saved(Ok(()))]));
+    storage.reload_configuration().unwrap();
+    let loaded = wait_for_reload(&storage);
+    assert_eq!(loaded.settings.page_zoom, 90);
+    assert!(loaded.settings.force_dark && loaded.settings.reduce_motion);
+
+    let gone = SettingsChange::SearchKeyword("gone".to_owned(), Some("g".to_owned()));
+    storage.save_setting(gone).unwrap();
+    storage.save_setting(SettingsChange::PageZoom(110)).unwrap();
+    assert!(matches!(
+        events()[..],
+        [ConfigEvent::Saved(Err(_)), ConfigEvent::Saved(Ok(()))]
+    ));
+    storage.reload_configuration().unwrap();
+    let loaded = wait_for_reload(&storage);
+    assert_eq!(loaded.settings.page_zoom, 110);
+    assert_eq!(loaded.issues.len(), 1, "the refused change is still reported");
+
+    storage.reset_configuration().unwrap();
+    let loaded = wait_for_reload(&storage);
+    assert_eq!(loaded.settings.page_zoom, 100);
+    assert!(loaded.issues.is_empty());
+}
+
 #[test]
 fn a_configuration_reload_belongs_to_one_profile_and_survives_another_closing() {
     let temp = TempDir::new();

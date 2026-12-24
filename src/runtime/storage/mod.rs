@@ -4,6 +4,7 @@
 
 mod bookmarks;
 mod browsing_data;
+mod config_saves;
 mod history;
 mod history_cache;
 mod queue;

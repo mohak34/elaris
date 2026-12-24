@@ -1449,6 +1449,54 @@ fn a_configuration_reload_never_undoes_a_decision_made_since_it_was_asked_for() 
     assert_eq!(camera(&mut state), allow);
 }
 
+/// A reset the file could not take still beats the older decision there: a reload waits until the
+/// reset is saved.
+#[test]
+fn a_configuration_reload_never_undoes_a_decision_that_failed_to_save() {
+    let root = tempfile::tempdir().unwrap();
+    let paths = elaris_core::paths::Paths::for_profile_root(root.path());
+    paths.create_directories().unwrap();
+    let config = paths.config_file.clone();
+    let storage = std::sync::Arc::new(crate::storage::Storage::open(paths).unwrap());
+    let shared = ProfileShared::detached();
+    let (mut state, _tab, _fake) = asking_for_the_camera(&shared, false);
+    state.storage = Some(std::sync::Arc::clone(&storage));
+    let mut tx = Tx::default();
+    let mut poll = |state: &mut AppState| {
+        storage.flush_on_close().unwrap();
+        crate::app::lifecycle::update_configuration(state, &Default::default(), &mut tx);
+    };
+
+    state.save_permission_choice(ORIGIN.into(), PermissionKind::Camera, PermissionState::Allow);
+    poll(&mut state);
+    let allowed = std::fs::read_to_string(&config).unwrap();
+    state.reload_configuration();
+    storage.flush_on_close().unwrap();
+
+    // Nothing can replace a directory with a file.
+    std::fs::remove_file(&config).unwrap();
+    std::fs::create_dir(&config).unwrap();
+    state.reset_origin_permissions(ORIGIN.into());
+    poll(&mut state);
+    assert_eq!(camera(&mut state), PermissionState::Ask);
+    assert!(state.configuration_issue.is_some());
+    // The stale reload was asked for again, and so is one by hand.
+    poll(&mut state);
+    state.reload_configuration();
+    poll(&mut state);
+    assert_eq!(camera(&mut state), PermissionState::Ask);
+    assert!(state.configuration_issue.is_some());
+
+    std::fs::remove_dir(&config).unwrap();
+    std::fs::write(&config, allowed).unwrap();
+    state.reload_configuration();
+    poll(&mut state);
+    assert_eq!(camera(&mut state), PermissionState::Ask);
+    assert_eq!(state.configuration_issue, None);
+    let saved = std::fs::read_to_string(&config).unwrap();
+    assert!(!saved.contains("camera = \"allow\""), "{saved}");
+}
+
 /// An answer to a prompt that another window's decision, or a block by default, has settled
 /// changes nothing, and nor does one to a prompt the page no longer shows.
 #[test]

@@ -1052,13 +1052,12 @@ impl super::AppState {
     pub(crate) fn reset_settings(&mut self) {
         self.settings_reset_confirm = false;
         let result = self
-            .config_file
-            .as_deref()
-            .ok_or_else(|| "Configuration file path is unavailable".to_owned())
-            .and_then(elaris_core::config::reset_settings);
-        match result {
-            Ok(()) => self.reload_configuration(),
-            Err(error) => self.configuration_issue = Some(error),
+            .storage
+            .as_ref()
+            .ok_or_else(|| "Configuration storage is unavailable".to_owned())
+            .and_then(|storage| storage.reset_configuration());
+        if let Err(error) = result {
+            self.configuration_issue = Some(error);
         }
     }
 

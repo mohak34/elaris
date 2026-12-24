@@ -11,6 +11,8 @@ use crate::omnibox;
 use crate::ui::viewport::focus_key;
 use elaris_session::internal::InternalPage;
 pub(crate) use poll::poll;
+#[cfg(test)]
+pub(super) use poll::update_configuration;
 
 /// Connect worker notifications once Rune can schedule a poll.
 pub(crate) fn start_workers(state: &mut AppState, waker: elaris_ui::Waker) {

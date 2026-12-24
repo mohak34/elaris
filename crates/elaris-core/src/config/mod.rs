@@ -9,7 +9,7 @@ mod write;
 mod tests;
 
 pub use load::{ConfigLoad, load_or_create, parse};
-pub use write::{reset_settings, write_autoplay, write_change, write_permission};
+pub use write::{WriteError, reset_settings, write_autoplay, write_change, write_permission};
 
 macro_rules! default_config {
     ($desktop_default:literal) => {

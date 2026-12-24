@@ -650,7 +650,7 @@ fn update_tab_drag(state: &mut AppState, clock: f64, tx: &mut Tx) -> bool {
     changed
 }
 
-fn update_configuration(
+pub(in crate::app) fn update_configuration(
     state: &mut AppState,
     polled: &crate::browser::Polled,
     tx: &mut Tx,

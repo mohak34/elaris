@@ -15,6 +15,7 @@ use elaris_core::permissions::{PermissionKind, PermissionState};
 use elaris_core::settings::SettingsChange;
 
 use super::bookmarks::SaveError;
+use super::config_saves::ConfigChange;
 use super::history::HistoryHandle;
 use super::history_cache::{Notify, SharedHistory};
 use super::queue::QueueMetrics;
@@ -451,7 +452,7 @@ impl Storage {
     }
 
     pub(crate) fn save_setting(&self, change: SettingsChange) -> Result<(), String> {
-        self.save_configuration(Command::SaveSetting(change))
+        self.save_configuration(ConfigChange::Setting(change))
     }
 
     pub(crate) fn save_permission(
@@ -460,7 +461,7 @@ impl Storage {
         kind: PermissionKind,
         state: PermissionState,
     ) -> Result<(), String> {
-        self.save_configuration(Command::SavePermission(origin, kind, state))
+        self.save_configuration(ConfigChange::Permission(origin, kind, state))
     }
 
     pub(crate) fn save_autoplay(
@@ -468,15 +469,15 @@ impl Storage {
         origin: String,
         policy: Option<elaris_core::permissions::AutoplayPolicy>,
     ) -> Result<(), String> {
-        self.save_configuration(Command::SaveAutoplay(origin, policy))
+        self.save_configuration(ConfigChange::Autoplay(origin, policy))
     }
 
     /// Queues a change to the configuration. Counted after it is queued, so a reload queued
     /// before it always sees the count move.
-    fn save_configuration(&self, change: Command) -> Result<(), String> {
+    fn save_configuration(&self, change: ConfigChange) -> Result<(), String> {
         let queued = self
             .metrics
-            .enqueue(&self.commands, change)
+            .enqueue(&self.commands, Command::SaveConfig(change))
             .map_err(|_| "configuration storage worker has stopped".to_owned());
         self.config_writes.fetch_add(1, Ordering::Release);
         queued
@@ -492,6 +493,15 @@ impl Storage {
         let writes = self.config_writes.load(Ordering::Acquire);
         self.metrics
             .enqueue(&self.commands, Command::ReloadConfig(writes))
+            .map_err(|_| "configuration storage worker has stopped".to_owned())
+    }
+
+    /// Restores the default settings, keeping site permissions, custom search providers and custom
+    /// filters, then reloads the file. A reload asked for earlier may have missed it.
+    pub(crate) fn reset_configuration(&self) -> Result<(), String> {
+        let writes = self.config_writes.fetch_add(1, Ordering::AcqRel) + 1;
+        self.metrics
+            .enqueue(&self.commands, Command::ResetConfig(writes))
             .map_err(|_| "configuration storage worker has stopped".to_owned())
     }
 
