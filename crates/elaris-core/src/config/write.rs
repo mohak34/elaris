@@ -91,21 +91,24 @@ impl ConfigChange {
 }
 
 /// Saves `changes` in order, writing the file at most once and keeping its comments, formatting and
-/// unrelated keys. Returns how each change went, or [`WriteError::File`] when none was saved.
+/// unrelated keys. A missing file is created with the defaults once it takes a change. Returns how
+/// each change went, or [`WriteError::File`] when none was saved.
 pub fn write_changes(
     path: &Path,
     changes: &[ConfigChange],
 ) -> Result<Vec<Result<(), WriteError>>, WriteError> {
-    let mut document = match read_document(path)? {
+    let existing = read_document(path)?;
+    let missing = existing.is_none();
+    let mut document = match existing {
         Some(document) => document,
         None => editable_document(DEFAULT_CONFIG)?,
     };
     let before = document.to_string();
-    let written = changes
+    let written: Vec<_> = changes
         .iter()
         .map(|change| change.apply(&mut document))
         .collect();
-    if document.to_string() != before {
+    if document.to_string() != before || (missing && written.iter().any(Result::is_ok)) {
         save(path, &document)?;
     }
     Ok(written)

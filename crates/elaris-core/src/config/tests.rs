@@ -1200,6 +1200,20 @@ fn a_change_whose_table_is_malformed_waits_instead_of_being_refused() {
 }
 
 #[test]
+fn only_a_change_it_takes_creates_a_missing_file() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("config.toml");
+    let refused = write_change(&path, &SettingsChange::SearchKeyword("gone".into(), None));
+    assert!(matches!(refused, Err(WriteError::Refused(_))));
+    assert!(!path.exists());
+
+    let default = Settings::default().address_bar;
+    write_change(&path, &SettingsChange::AddressBar(default)).unwrap();
+    let created = parse(&fs::read_to_string(&path).unwrap()).unwrap();
+    assert_eq!(created.settings, Settings::default());
+}
+
+#[test]
 fn changes_saved_together_hold_no_other_back_and_count_over_the_file_until_then() {
     let directory = tempfile::tempdir().unwrap();
     let path = directory.path().join("config.toml");
