@@ -4,6 +4,7 @@ use super::*;
 use crate::profiles::ProfileShared;
 use crate::tab::TabSection;
 use elaris_core::bookmarks::BookmarkId;
+use elaris_core::settings::TabLayout;
 use elaris_session::internal::{InternalPage, InternalRoute};
 use elaris_ui::Tx;
 use std::sync::Arc;
@@ -822,6 +823,53 @@ fn docs_profiles(state: &AppState) -> Vec<elaris_core::context::ProfileId> {
         .filter(|tab| tab.url == "https://docs.example/")
         .map(crate::tab::Tab::profile)
         .collect()
+}
+
+#[test]
+fn a_bookmark_never_shows_the_icon_of_a_page_of_another_profile() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut state, foreign, _work) = with_a_work_tab(&dir);
+    state
+        .browser
+        .restore_favicon(foreign, 1, 1, vec![9, 9, 9, 9]);
+    let id = state
+        .bookmarks()
+        .add_link(BookmarkId::BAR, "", "https://work.example/", 0)
+        .unwrap();
+    let bookmark = state.bookmarks().get(id).unwrap().clone();
+    assert!(state.bookmark_tab_icon(&bookmark).is_none());
+
+    let own = state.browser.open_tab("https://work.example/").unwrap();
+    state.browser.restore_favicon(own, 1, 1, vec![1, 2, 3, 255]);
+    let shown = state
+        .bookmark_tab_icon(&bookmark)
+        .and_then(|pixels| pixels.with_rgba(|_, _, bytes| bytes.to_vec()));
+    assert_eq!(shown, Some(vec![1, 2, 3, 255]));
+}
+
+#[test]
+fn the_bookmarks_bar_follows_the_profile_of_the_space() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut state, _tab, work) = with_a_work_tab(&dir);
+    let home_space = state.browser.active_space();
+    let work_space = state
+        .browser
+        .create_space("Work", None, None, work.id())
+        .unwrap();
+    add_a_folder(&state);
+    state.set_tab_layout(TabLayout::Horizontal);
+    state.toggle_bookmarks_bar();
+    assert!(state.settings.bookmarks_bar);
+
+    state.browser.focus_space(work_space);
+    state.follow_space_profile();
+    assert!(!state.settings.bookmarks_bar);
+    assert!(state.bookmarks().bar().is_empty());
+
+    state.browser.focus_space(home_space);
+    state.follow_space_profile();
+    assert!(state.settings.bookmarks_bar);
+    assert_eq!(state.bookmarks().bar().len(), 1);
 }
 
 #[test]

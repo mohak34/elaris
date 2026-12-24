@@ -622,6 +622,18 @@ impl AppState {
         Some(pixels)
     }
 
+    /// The icon of an open tab at a bookmark's address, for one with no icon saved. Only tabs of
+    /// the profile whose list [`Self::bookmarks`] is count.
+    pub(crate) fn bookmark_tab_icon(&self, bookmark: &Bookmark) -> Option<&elaris_ui::Pixels> {
+        let owner = self.bookmark_owner();
+        self.browser
+            .tabs()
+            .iter()
+            .filter(|tab| self.browser.private || tab.profile() == owner)
+            .find(|tab| Some(tab.url.as_str()) == bookmark.url())
+            .and_then(|tab| tab.favicon.as_ref())
+    }
+
     /// The star and Cmd+D: bookmarks the active page, or edits its bookmark.
     #[cfg(test)]
     pub(crate) fn bookmark_active_tab(&mut self) {
