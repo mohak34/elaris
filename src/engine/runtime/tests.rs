@@ -2250,9 +2250,17 @@ mod two_profiles {
         assert!(deliver(runtime, fake).is_empty());
         assert_eq!(decided(runtime, "notifications"), None);
 
-        // A private window of the profile blocks what the profile blocks, keeps none of its
-        // decisions, and changes nothing for the engine's own session.
+        // A private window of the profile blocks what the profile blocks, takes none of its grants
+        // and nothing of what the engine's own session decided for the site.
         p.send(Command::SetPermissionDefault(PermissionKind::Camera, true));
+        let default_blocks = |state| {
+            ordinary.send(Command::SetPermission(
+                site.into(),
+                PermissionKind::Camera,
+                state,
+            ));
+        };
+        default_blocks(PermissionState::Block);
         let private = p.in_mode(true);
         let hidden = TabId::next();
         private.open(hidden, Surface::default(), true, 60.0.into());
@@ -2261,6 +2269,19 @@ mod two_profiles {
         p.send(Command::SetPermissionDefault(PermissionKind::Camera, false));
         assert!(deliver(runtime, fake).is_empty());
         assert_eq!(view(runtime, hidden).unwrap(), (false, None));
+        for (state, decision) in [
+            (PermissionState::Block, Some(false)),
+            (PermissionState::Allow, None),
+        ] {
+            p.send(Command::SetPermission(
+                site.into(),
+                PermissionKind::Camera,
+                state,
+            ));
+            assert!(deliver(runtime, fake).is_empty());
+            assert_eq!(view(runtime, hidden).unwrap(), (false, decision));
+        }
+        default_blocks(PermissionState::Ask);
         private.send(Command::Close(hidden));
         assert!(deliver(runtime, fake).is_empty());
 

@@ -1785,34 +1785,49 @@ static Optional<std::pair<Web::Permissions::PermissionName, URL::Origin>> permis
     return std::pair{*name, url->origin()};
 }
 
-// Makes a JSON list of site, key and choice rows everything `manager` has decided. One-time grants stay, since they
-// are never part of a saved list. False when the list is malformed, which changes nothing.
-static bool replace_site_decisions(WebView::PermissionManager& manager, char const* json) {
+struct SiteChoice {
+    Web::Permissions::PermissionName name;
+    URL::Origin origin;
+    WebView::PermissionDecision decision;
+};
+
+// The decisions in a JSON list of site, key and choice rows, without those that cannot be kept. Nothing when the list
+// is malformed.
+static Optional<std::vector<SiteChoice>> parse_site_choices(char const* json) {
     auto data = JsonValue::from_string(AK::StringView{json, strlen(json)});
     if (data.is_error() || !data.value().is_array())
-        return false;
+        return {};
     auto const& rows = data.value().as_array().values();
     for (auto const& row : rows) {
         if (!row.is_array() || row.as_array().size() != 3)
-            return false;
+            return {};
         auto const& values = row.as_array();
         if (!values.at(0).is_string() || !values.at(1).is_string() || !values.at(2).get_i32().has_value())
-            return false;
+            return {};
     }
-    std::vector<std::pair<Web::Permissions::PermissionName, URL::Origin>> listed;
+    std::vector<SiteChoice> choices;
     for (auto const& row : rows) {
         auto const& values = row.as_array();
         auto target = permission_site(values.at(0).as_string(), values.at(1).as_string());
         auto choice = permission_choice(values.at(2).get_i32().value());
-        if (!target.has_value() || !choice.has_value())
-            continue;
-        manager.set_decision(target->first, target->second, choice);
-        listed.push_back(target.release_value());
+        if (target.has_value() && choice.has_value())
+            choices.push_back({target->first, target->second, *choice});
     }
+    return choices;
+}
+
+// Makes a JSON list of site, key and choice rows everything `manager` has decided. One-time grants stay, since they
+// are never part of a saved list. False when the list is malformed, which changes nothing.
+static bool replace_site_decisions(WebView::PermissionManager& manager, char const* json) {
+    auto listed = parse_site_choices(json);
+    if (!listed.has_value())
+        return false;
+    for (auto const& row : *listed)
+        manager.set_decision(row.name, row.origin, row.decision);
     for (auto name : Web::Permissions::PERMISSION_NAMES) {
         for (auto const& site : manager.site_decisions(name)) {
-            auto kept = std::any_of(listed.begin(), listed.end(), [&](auto const& row) {
-                return row.first == name && row.second.is_same_origin(site.origin);
+            auto kept = std::any_of(listed->begin(), listed->end(), [&](auto const& row) {
+                return row.name == name && row.origin.is_same_origin(site.origin);
             });
             if (!kept && site.decision != WebView::PermissionDecision::AllowOnce)
                 manager.set_decision(name, site.origin, {});
@@ -1848,12 +1863,9 @@ extern "C" int32_t elaris_ladybird_private_site_permission(ElarisLadybirdView* h
         return succeed();
 
     auto& manager = *handle->view->session().permission_manager;
-    // An ordinary block binds private views. Do not store an Allow that could take effect only after it is lifted.
-    if (choice >= 0) {
-        auto const& ordinary = *WebView::Application::default_session().permission_manager;
-        if (choice != 1 || ordinary.decision(*name, origin) != WebView::PermissionDecision::Block)
-            manager.set_decision(*name, origin, permission_choice(choice));
-    }
+    // Its profile's block binds a private view. Do not store an Allow that could take effect only after it is lifted.
+    if (choice >= 0 && (choice != 1 || !manager.ordinary_session_blocks(*name, origin)))
+        manager.set_decision(*name, origin, permission_choice(choice));
     auto decision = manager.decision(*name, origin);
     if (decision == WebView::PermissionDecision::Block)
         *result = 2;
@@ -4059,10 +4071,26 @@ extern "C" int32_t elaris_ladybird_set_session_site_permission(ElarisLadybird* b
 }
 
 // Makes a JSON list of site, key and choice rows everything the session has decided. A session reopens with what it
-// last wrote to its own file, which can still hold a decision its profile has reset since.
+// last wrote to its own file, which can still hold a decision its profile has reset since. The live private session,
+// when `id` is 0, only honors the blocks in the list, in place of the default profile's.
 extern "C" int32_t elaris_ladybird_set_session_site_permissions(ElarisLadybird* bridge, uint64_t id, char const* json) {
-    if (!bridge || !on_owner_thread(bridge) || !json || !bridge->sessions.contains(id))
+    if (!bridge || !on_owner_thread(bridge) || !json || (id && !bridge->sessions.contains(id)))
         return fail("invalid site permissions");
+    if (!id) {
+        auto session = bridge->private_generation.strong_ref();
+        if (!session)
+            return fail("no private session is open");
+        auto choices = parse_site_choices(json);
+        if (!choices.has_value())
+            return fail("invalid site permission list");
+        Vector<WebView::InheritedBlock> blocks;
+        for (auto const& row : *choices) {
+            if (row.decision == WebView::PermissionDecision::Block)
+                blocks.append({row.name, row.origin});
+        }
+        session->permission_manager->set_inherited_blocks(AK::move(blocks));
+        return succeed();
+    }
     if (!replace_site_decisions(*bridge->sessions.at(id)->permission_manager, json))
         return fail("invalid site permission list");
     return succeed();

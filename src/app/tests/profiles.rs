@@ -1745,8 +1745,7 @@ fn a_private_window_gives_the_engine_its_profiles_folder_and_blocked_permissions
                 Command::InSession(scope, SessionCommand::PermissionDefault(kind, true)) => {
                     Some((scope.key.profile(), kind))
                 }
-                Command::InSession(_, SessionCommand::Permissions(_))
-                | Command::SetPermissionDefault(..) => {
+                Command::SetPermissionDefault(..) => {
                     panic!("only the profile's own defaults are given")
                 }
                 _ => None,
@@ -1755,6 +1754,17 @@ fn a_private_window_gives_the_engine_its_profiles_folder_and_blocked_permissions
     };
     state.send_all_preferences(&engine);
     assert_eq!(blocked(), [(work, PermissionKind::Camera)]);
+    // So do the sites the profile blocks, in its list and one at a time.
+    state
+        .permission_store
+        .set(ORIGIN, PermissionKind::Microphone, PermissionState::Block);
+    state.send_all_preferences(&engine);
+    assert!(fake.commands.try_iter().any(|command| matches!(
+        command,
+        Command::InSession(scope, SessionCommand::Permissions(store))
+            if scope.key.profile() == work
+                && store.state(ORIGIN, PermissionKind::Microphone) == PermissionState::Block
+    )));
     state.send_all_preferences(&engine);
     assert_eq!(folders(), [(work, Some(folder))]);
     state.browser.connect(engine);
@@ -1762,6 +1772,14 @@ fn a_private_window_gives_the_engine_its_profiles_folder_and_blocked_permissions
     // A change made while private pages are open reaches them as well.
     state.browser.set_download_directory(None);
     assert_eq!(folders(), [(work, None)]);
+    state.reset_origin_permissions(ORIGIN.into());
+    assert!(fake.commands.try_iter().any(|command| matches!(
+        command,
+        Command::InSession(
+            scope,
+            SessionCommand::Permission(_, PermissionKind::Microphone, PermissionState::Ask),
+        ) if scope.key.profile() == work
+    )));
     crate::app::unregister_window(state.window_id);
 }
 

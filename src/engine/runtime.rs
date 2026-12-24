@@ -812,7 +812,7 @@ impl Runtime {
         if let ContextKey::Private(profile) = key {
             self.own_private_session(profile);
             self.apply_private_download_directory(profile)?;
-            self.apply_private_permission_defaults(profile)?;
+            self.apply_private_permissions(profile)?;
         }
         self.insert_view(tab, view, surface, preview_revision)
     }

@@ -181,8 +181,8 @@ impl AppState {
         let engine = engine.in_mode(self.browser.private);
         if self.browser.private {
             send_preferences(&engine, &self.settings, &self.permission_store);
-            // Private pages save to their profile's folder and block what it blocks by default,
-            // neither of which an ordinary window may have given the engine.
+            // Private pages save to their profile's folder and block what it blocks, neither of
+            // which an ordinary window may have given the engine.
             let ordinary = engine.in_mode(false);
             ordinary.send(Command::SetDownloadDirectory(
                 self.engine_download_directory(),
@@ -191,6 +191,7 @@ impl AppState {
                 let blocked = self.permission_store.default_blocked(kind);
                 ordinary.send(Command::SetPermissionDefault(kind, blocked));
             }
+            ordinary.send(Command::SetPermissions(self.permission_store.clone()));
             return;
         }
         let set_up = |engine: &Engine, settings: &Settings, permissions: &PermissionStore| {

@@ -1109,11 +1109,7 @@ impl super::AppState {
             .collect::<std::collections::BTreeSet<_>>();
         for (origin, kind) in changed_sites {
             self.browser
-                .send_engine(crate::engine::Command::SetPermission(
-                    origin.to_owned(),
-                    kind,
-                    next.state(origin, kind),
-                ));
+                .set_site_permission(origin.to_owned(), kind, next.state(origin, kind));
         }
         for kind in PermissionKind::ALL {
             let blocked = next.default_blocked(kind);
@@ -1254,11 +1250,7 @@ impl super::AppState {
         }
         for kind in PermissionKind::ALL {
             self.browser
-                .send_engine(crate::engine::Command::SetPermission(
-                    origin.clone(),
-                    kind,
-                    PermissionState::Ask,
-                ));
+                .set_site_permission(origin.clone(), kind, PermissionState::Ask);
             if let Some(storage) = &self.storage
                 && let Err(error) =
                     storage.save_permission(origin.clone(), kind, PermissionState::Ask)

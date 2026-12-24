@@ -472,7 +472,8 @@ int32_t elaris_ladybird_close_session(ElarisLadybird*, uint64_t id);
 /* What a session does with prompts, by JSON: the permissions it blocks, a site's decision, force dark, autoplay and
  * content blocking. A session blocks every prompt until its profile's policy arrives. The permissions of session 0 are
  * those of the live private session, which follows the application's until they are set. The list of site permissions
- * holds [site, key, choice] rows and replaces every decision the session kept, except one-time grants. */
+ * holds [site, key, choice] rows and replaces every decision the session kept, except one-time grants. For session 0
+ * its blocks replace those of the default profile that the live private session honors, and its grants are ignored. */
 int32_t elaris_ladybird_set_session_permission_defaults(ElarisLadybird*, uint64_t id, char const* json);
 int32_t elaris_ladybird_set_session_site_permission(ElarisLadybird*, uint64_t id, char const* site, char const* key,
                                                     int32_t choice);

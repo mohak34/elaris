@@ -413,6 +413,20 @@ impl Ladybird {
         rows: &[(&str, &str, i32)],
     ) -> Result<(), String> {
         let session = self.native_of(key)?.0.get();
+        self.set_native_site_permissions(session, rows)
+    }
+
+    /// Has the open private session honor the blocks in `rows` until it is reset, in place of
+    /// those of the engine's own session. Grants in `rows` are ignored.
+    pub fn set_private_permissions(&mut self, rows: &[(&str, &str, i32)]) -> Result<(), String> {
+        self.set_native_site_permissions(0, rows)
+    }
+
+    fn set_native_site_permissions(
+        &mut self,
+        session: u64,
+        rows: &[(&str, &str, i32)],
+    ) -> Result<(), String> {
         let json = serde_json::to_string(rows).map_err(|error| error.to_string())?;
         let json = CString::new(json).map_err(|error| error.to_string())?;
         // SAFETY: Owner thread, live bridge and a borrowed string.

@@ -173,6 +173,21 @@ impl Browser {
         }
     }
 
+    /// Gives this window's profile its decision for a site. A private window's pages follow the
+    /// profile's blocks too.
+    pub(crate) fn set_site_permission(
+        &self,
+        origin: String,
+        kind: PermissionKind,
+        state: PermissionState,
+    ) {
+        if let Some(engine) = &self.engine {
+            engine
+                .in_mode(false)
+                .send(Command::SetPermission(origin, kind, state));
+        }
+    }
+
     /// Tells `profile`'s session the decision the profile keeps for a site whose prompt it reported.
     pub(crate) fn confirm_site_permission(
         &self,

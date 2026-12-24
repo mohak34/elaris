@@ -775,6 +775,18 @@ static bool test_private_session(ElarisLadybird* bridge, HttpFixture const& fixt
         std::cerr << "Private site permission stored a grant while the ordinary block was active\n";
         return false;
     }
+    // A private session given a profile's list honors only its blocks, not its grants or the ordinary session's blocks.
+    auto profile_list = [&](std::string const& json) {
+        return check(elaris_ladybird_set_session_site_permissions(bridge, 0, json.c_str()), "private site blocks");
+    };
+    auto const profile_choices = "[[\"" + site + "\",\"microphone\",2],[\"" + site + "\",\"camera\",1]]";
+    if (!permission(first, "microphone", 0, 0) || !ordinary_permission(2) || !profile_list(profile_choices) ||
+        !permission(first, "microphone", 1, 2) || !permission(second, "camera", -1, 0) || !profile_list("[]") ||
+        !permission(second, "microphone", -1, 0) || !ordinary_permission(0) ||
+        !permission(first, "microphone", 1, 1)) {
+        std::cerr << "Private site permissions did not follow the given profile's blocks\n";
+        return false;
+    }
     if (elaris_ladybird_test_reset_private_session(bridge) == 0) {
         std::cerr << "Private session reset succeeded while views remained open\n";
         return false;

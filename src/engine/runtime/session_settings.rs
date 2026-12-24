@@ -60,16 +60,12 @@ impl Runtime {
                 } else {
                     settings.blocked.remove(kind.key());
                 }
-                let mut result = if open {
+                let result = if open {
                     self.apply_permission_defaults(key)
                 } else {
                     Ok(())
                 };
-                if self.private_views_open(key.profile()) {
-                    let private = self.apply_private_permission_defaults(key.profile());
-                    result = result.and(private);
-                }
-                return result.err().map(Update::Failed);
+                return self.permissions_changed(key, result);
             }
             SessionCommand::Permission(origin, kind, state) => {
                 settings.permissions_chosen = true;
@@ -80,13 +76,13 @@ impl Runtime {
                     Some(choice) => settings.sites.insert(site, choice),
                     None => settings.sites.remove(&site),
                 };
-                if open {
-                    return self
-                        .ladybird
+                let result = if open {
+                    self.ladybird
                         .set_context_permission(key, &origin, kind.key(), choice)
-                        .err()
-                        .map(Update::Failed);
-                }
+                } else {
+                    Ok(())
+                };
+                return self.permissions_changed(key, result);
             }
             SessionCommand::Permissions(store) => {
                 settings.permissions_chosen = true;
@@ -99,9 +95,12 @@ impl Runtime {
                         .entry((origin.to_owned(), kind.key()))
                         .or_insert(state.choice() == Some(true));
                 }
-                if open {
-                    return self.apply_site_permissions(key).err().map(Update::Failed);
-                }
+                let result = if open {
+                    self.apply_site_permissions(key)
+                } else {
+                    Ok(())
+                };
+                return self.permissions_changed(key, result);
             }
             SessionCommand::ForceDark(enabled, sites) => {
                 settings.force_dark = Some((enabled, sites));
@@ -232,24 +231,42 @@ impl Runtime {
         self.ladybird.set_context_permission_defaults(key, &blocked)
     }
 
-    /// Has the open private session block what `profile`, which it serves, blocks by default, and
-    /// everything until that is known. The profile's decisions for sites stay out of it. The
-    /// default profile's follows the engine's own defaults.
-    pub(super) fn apply_private_permission_defaults(
+    /// Passes a change of `key`'s permissions, applied to its own session with `result`, on to the
+    /// private session if that serves the same profile.
+    fn permissions_changed(
         &mut self,
-        profile: ProfileId,
-    ) -> Result<(), String> {
+        key: ContextKey,
+        mut result: Result<(), String>,
+    ) -> Option<Update> {
+        if self.private_views_open(key.profile()) {
+            result = result.and(self.apply_private_permissions(key.profile()));
+        }
+        result.err().map(Update::Failed)
+    }
+
+    /// Has the open private session block what `profile`, which it serves, blocks by default and
+    /// for a site, and every prompt until that is known. The profile's grants stay out of it. The
+    /// default profile's follows the engine's own session.
+    pub(super) fn apply_private_permissions(&mut self, profile: ProfileId) -> Result<(), String> {
         if profile == ProfileId::DEFAULT {
             return Ok(());
         }
         let ordinary = ContextKey::Persistent(profile, ContainerId::DEFAULT);
-        let blocked: Vec<&str> = match self.session_settings.get(&ordinary) {
+        let settings = self.session_settings.get(&ordinary);
+        let blocked: Vec<&str> = match settings {
             Some(settings) if settings.permissions_chosen => {
                 settings.blocked.iter().copied().collect()
             }
             _ => PermissionKind::ALL.map(PermissionKind::key).to_vec(),
         };
-        self.ladybird.set_private_permission_defaults(&blocked)
+        let blocked_sites: Vec<_> = settings
+            .into_iter()
+            .flat_map(|settings| &settings.sites)
+            .filter(|(_, allowed)| !**allowed)
+            .map(|((origin, kind), _)| (origin.as_str(), *kind, 2))
+            .collect();
+        self.ladybird.set_private_permission_defaults(&blocked)?;
+        self.ladybird.set_private_permissions(&blocked_sites)
     }
 
     /// Gives an open session its profile's decisions, in place of all it kept itself once the
