@@ -1230,9 +1230,9 @@ impl super::AppState {
         kind: PermissionKind,
         permission: PermissionState,
     ) {
-        self.permission_store = self
-            .shared
-            .decide_permissions(&origin, &[kind], |store| store.set(&origin, kind, permission));
+        self.permission_store = self.shared.decide_permissions(&origin, &[kind], |store| {
+            store.set(&origin, kind, permission)
+        });
         if let Some(storage) = &self.storage
             && let Err(error) = storage.save_permission(origin, kind, permission)
         {

@@ -422,14 +422,16 @@ impl DownloadList {
     /// gives it its start time, as the list has the later state.
     pub fn prepend_history(&mut self, mut history: Vec<Download>) {
         let mut listed = false;
-        history.retain(|record| match self.items.iter_mut().find(|item| item.id == record.id) {
-            Some(item) => {
-                item.started_at = record.started_at;
-                listed = true;
-                false
-            }
-            None => !record.private,
-        });
+        history.retain(
+            |record| match self.items.iter_mut().find(|item| item.id == record.id) {
+                Some(item) => {
+                    item.started_at = record.started_at;
+                    listed = true;
+                    false
+                }
+                None => !record.private,
+            },
+        );
         if listed {
             self.changed(false);
         }
