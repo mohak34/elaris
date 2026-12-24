@@ -1139,8 +1139,8 @@ mod two_profiles {
         assert!(deliver(runtime, fake).is_empty());
     }
 
-    /// Serves cacheable pages on loopback and records each request, so a test can tell which
-    /// session went back to the network.
+    /// Serves pages on loopback until dropped and records each request. The pages are cacheable
+    /// unless said otherwise, so a test can tell which session went back to the network.
     struct CacheServer {
         address: std::net::SocketAddr,
         hits: Arc<std::sync::Mutex<Vec<String>>>,
@@ -1154,6 +1154,26 @@ mod two_profiles {
         }
 
         fn start_on(address: std::net::SocketAddr) -> Self {
+            Self::serve(address, |path| {
+                let body = format!("<title>{path}</title>cached");
+                format!(
+                    "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nCache-Control: max-age=3600\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                    body.len()
+                )
+            })
+        }
+
+        /// Answers every request with a small file to save.
+        fn attachments() -> Self {
+            Self::serve(std::net::SocketAddr::from(([127, 0, 0, 1], 0)), |_| {
+                "HTTP/1.1 200 OK\r\nContent-Type: application/octet-stream\r\n\
+                 Content-Disposition: attachment\r\nContent-Length: 5\r\n\
+                 Connection: close\r\n\r\nsaved"
+                    .to_owned()
+            })
+        }
+
+        fn serve(address: std::net::SocketAddr, respond: fn(&str) -> String) -> Self {
             use std::io::{Read, Write};
             use std::sync::atomic::Ordering;
             let listener = std::net::TcpListener::bind(address).unwrap();
@@ -1182,13 +1202,9 @@ mod two_profiles {
                     }
                     let request = String::from_utf8_lossy(&request);
                     let path = request.split_whitespace().nth(1).unwrap_or("").to_owned();
-                    let body = format!("<title>{path}</title>cached");
+                    let response = respond(&path);
                     seen.lock().unwrap().push(path);
-                    let _ = write!(
-                        stream,
-                        "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nCache-Control: max-age=3600\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
-                        body.len()
-                    );
+                    let _ = stream.write_all(response.as_bytes());
                 }
             });
             Self {
@@ -1780,23 +1796,8 @@ mod two_profiles {
         base: &std::path::Path,
     ) {
         use crate::engine::SessionCommand;
-        use std::io::{Read, Write};
 
-        let listener = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap();
-        let address = listener.local_addr().unwrap();
-        std::thread::spawn(move || {
-            for mut stream in listener.incoming().flatten() {
-                std::thread::spawn(move || {
-                    let _ = stream.read(&mut [0; 4096]);
-                    let _ = stream.write_all(
-                        b"HTTP/1.1 200 OK\r\nContent-Type: application/octet-stream\r\n\
-                          Content-Disposition: attachment\r\nContent-Length: 5\r\n\
-                          Connection: close\r\n\r\nsaved",
-                    );
-                });
-            }
-        });
-
+        let server = CacheServer::attachments();
         let profiles = ["Pages X", "Pages Y"].map(|name| registry.create(name).unwrap());
         let handles = profiles.map(|profile| {
             engine
@@ -1830,7 +1831,7 @@ mod two_profiles {
 
         let save = |runtime: &mut Runtime, tab: TabId, folder: &std::path::Path, name: &str| {
             let view = &mut runtime.views.get_mut(&tab).unwrap().view;
-            view.load(&format!("http://{address}/{name}")).unwrap();
+            view.load(&server.url(name)).unwrap();
             let file = folder.join(name);
             pump_until(runtime, &format!("{}", file.display()), || {
                 std::fs::read(&file).is_ok_and(|saved| saved == b"saved")
