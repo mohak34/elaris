@@ -585,3 +585,51 @@ fn clicking_a_pane_of_a_split_in_the_strip_activates_that_pane() {
     click(&mut window, &horizontal_tabs::key(second));
     assert_eq!(active(&window), second);
 }
+
+#[test]
+fn making_a_space_opens_the_creator_in_a_dialog() {
+    let mut state = AppState::new(Some("elaris://newtab"));
+    state.set_tab_layout(TabLayout::Horizontal);
+    state.sidebar.collapsed = true;
+    let mut window = runtime(state, 960.0);
+    window.on_key = Some(crate::shortcuts::on_key);
+    let new_space = || elaris_ui::KeyEvent {
+        key: elaris_ui::Key::Command('n'),
+        mods: Mods {
+            cmd: true,
+            alt: true,
+            ..Default::default()
+        },
+    };
+    let plain = |key| elaris_ui::KeyEvent {
+        key,
+        mods: Mods::default(),
+    };
+
+    window.key(new_space());
+    settle(&mut window);
+    let [x, y, w, h] = rect(&window, "space-creator");
+    for key in ["space-name", "space-save", "space-cancel"] {
+        let [left, top, width, height] = rect(&window, key);
+        assert!(left >= x && left + width <= x + w, "{key} fits across");
+        assert!(top >= y && top + height <= y + h, "{key} fits down");
+    }
+    assert!(
+        window.state.sidebar.collapsed,
+        "the vertical layout's sidebar is left as it was"
+    );
+    window.key(plain(elaris_ui::Key::Escape));
+    settle(&mut window);
+    assert!(!window.state.making_space());
+    assert!(window.presented("space-creator").is_none());
+
+    window.key(new_space());
+    settle(&mut window);
+    window.key(plain(elaris_ui::Key::Text("Reading".into())));
+    window.key(plain(elaris_ui::Key::Enter));
+    settle(&mut window);
+    assert!(!window.state.making_space());
+    let browser = &window.state.browser;
+    let made = browser.spaces().get(browser.active_space()).unwrap();
+    assert_eq!(made.name, "Reading");
+}

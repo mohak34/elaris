@@ -17,9 +17,15 @@ pub(in crate::ui) fn view(state: &AppState, theme: &Theme, overlays: &mut Vec<El
     let Some(editor) = &state.spaces_ui.editor else {
         return;
     };
+    if state.making_space() {
+        // The sidebar holds the page that makes a space; with horizontal tabs there is none.
+        if state.horizontal_tabs() {
+            overlays.extend(super::creator::dialog(state, theme));
+        }
+        return;
+    }
     let reduced = state.reduced_motion();
     let spaces = state.browser.spaces();
-    // New spaces use the dedicated sidebar page.
     let Some(space) = editor.target.and_then(|id| spaces.get(id)) else {
         return;
     };
@@ -206,18 +212,7 @@ pub(in crate::ui) fn view(state: &AppState, theme: &Theme, overlays: &mut Vec<El
                     .key("space-save"),
             )
     };
-    let panel = widgets::block_pointer(col())
-        .key(KEY)
-        .w_full()
-        .max_w(theme::PAGE_DIALOG_WIDTH)
-        .shrink()
-        .min_h(0.0)
-        .radius(elaris_ui::tok::radius::LG)
-        .continuous_corners()
-        .border(1.0, theme.overlay_border)
-        .fill(theme.overlay_panel)
-        .token_motion(kit.motion.overlay)
-        .transition(theme::overlay_reveal(reduced))
+    let panel = panel(state, theme, KEY)
         .child(
             heading
                 .px(theme::DIALOG_INSET)
@@ -231,30 +226,50 @@ pub(in crate::ui) fn view(state: &AppState, theme: &Theme, overlays: &mut Vec<El
                 .pt(space::S3)
                 .pb(theme::DIALOG_INSET),
         );
-    overlays.push(
-        col()
-            .key("space-editor-layer")
-            .role("dialog")
-            .label("Edit space")
-            .absolute(0.0, 0.0)
-            .w_full()
-            .h_full()
-            .center()
-            .padding(space::S3)
-            .modal(false, AppState::dismiss_space_editor)
-            .child(
-                el().key("space-editor-dismiss")
-                    .absolute(0.0, 0.0)
-                    .w_full()
-                    .h_full()
-                    .fill(kit.c.scrim)
-                    .token_motion(kit.motion.overlay)
-                    .a11y_hidden()
-                    .on_press(AppState::close_space_editor),
-            )
-            .child(kit.elevate(panel, &kit.elevation.overlay))
-            .children(menus),
-    );
+    overlays.push(layer(theme, "Edit space", panel, menus));
+}
+
+/// The empty panel of a space dialog.
+pub(super) fn panel(state: &AppState, theme: &Theme, key: &'static str) -> El {
+    widgets::block_pointer(col())
+        .key(key)
+        .w_full()
+        .max_w(theme::PAGE_DIALOG_WIDTH)
+        .shrink()
+        .min_h(0.0)
+        .radius(elaris_ui::tok::radius::LG)
+        .continuous_corners()
+        .border(1.0, theme.overlay_border)
+        .fill(theme.overlay_panel)
+        .token_motion(theme.kit(theme.overlay_panel).motion.overlay)
+        .transition(theme::overlay_reveal(state.reduced_motion()))
+}
+
+/// The modal layer centring `panel` over the window, with the `menus` its fields opened.
+pub(super) fn layer(theme: &Theme, label: &'static str, panel: El, menus: Vec<El>) -> El {
+    let kit = theme.kit(theme.overlay_panel);
+    col()
+        .key("space-editor-layer")
+        .role("dialog")
+        .label(label)
+        .absolute(0.0, 0.0)
+        .w_full()
+        .h_full()
+        .center()
+        .padding(space::S3)
+        .modal(false, AppState::dismiss_space_editor)
+        .child(
+            el().key("space-editor-dismiss")
+                .absolute(0.0, 0.0)
+                .w_full()
+                .h_full()
+                .fill(kit.c.scrim)
+                .token_motion(kit.motion.overlay)
+                .a11y_hidden()
+                .on_press(AppState::close_space_editor),
+        )
+        .child(kit.elevate(panel, &kit.elevation.overlay))
+        .children(menus)
 }
 
 /// A button that moves a space one place earlier or later in the dock, dim at either end.
