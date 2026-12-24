@@ -707,6 +707,70 @@ fn session_with_pin(home: &str, away: &str, regular: &[&str]) -> Session {
     Session::new_with_sections(tabs, 0, Vec::new(), vec![0])
 }
 
+fn session_urls(windows: &[Session]) -> Vec<&str> {
+    windows
+        .iter()
+        .flat_map(|window| window.tabs.iter().map(|tab| tab.url.as_str()))
+        .collect()
+}
+
+#[test]
+fn recovery_leaves_out_history_cleared_before_or_after_the_offer() {
+    for offered_first in [false, true] {
+        let root = tempfile::tempdir().unwrap();
+        let paths = elaris_core::paths::Paths::for_profile_root(root.path());
+        let (work, work_file) = legacy_work_session(&paths);
+        legacy_session(&paths, "Play", "https://play.example/");
+        let mut legacy = session_with_pin(
+            "https://pin.example/",
+            "https://away.example/",
+            &["https://old.example/"],
+        );
+        legacy.set_identity(elaris_session::SessionIdentity {
+            profile: work.raw(),
+            ..elaris_session::SessionIdentity::DEFAULT
+        });
+        std::fs::write(&work_file, serde_json::to_vec(&legacy).unwrap()).unwrap();
+        let clear = |state: &AppState| {
+            // A clear that cannot be recorded fails.
+            let marker = paths
+                .application_dir
+                .join(format!("session-cleared-{}", work.raw()));
+            std::fs::create_dir(&marker).unwrap();
+            assert!(state.clear_saved_history(work).is_err());
+            std::fs::remove_dir(&marker).unwrap();
+            state.clear_saved_history(work).unwrap();
+        };
+
+        let host = crate::profiles::host(paths.clone()).unwrap();
+        let state = AppState::new(None);
+        if !offered_first {
+            clear(&state);
+        }
+        drop((state, host));
+        std::fs::remove_file(&paths.session_file).unwrap();
+
+        let host = crate::profiles::host(paths.clone()).unwrap();
+        let mut state = AppState::new(None);
+        let offered = std::mem::take(&mut state.recoverable_windows);
+        if offered_first {
+            assert!(session_urls(&offered).contains(&"https://old.example/"));
+            let other = AppState::build_inner(None, false, work);
+            clear(&other);
+        } else {
+            assert_eq!(
+                session_urls(&offered),
+                ["https://pin.example/", "https://play.example/"]
+            );
+        }
+        let recovered = state.recover_windows(offered);
+        let mut urls: Vec<_> = recovered.iter().flat_map(tab_urls).collect();
+        urls.sort_unstable();
+        assert_eq!(urls, ["https://pin.example/", "https://play.example/"]);
+        drop((recovered, state, host));
+    }
+}
+
 #[test]
 fn restored_pins_follow_the_setting_of_their_own_profile() {
     use elaris_core::context::ProfileId;

@@ -130,6 +130,12 @@ impl super::AppState {
         staged.clear_history(profile.raw());
         // Taken before the write, so a page reached during it still counts as new.
         let cutoff = std::time::Instant::now();
+        // Recorded first: once the clear succeeds, losing the merged file must not bring the
+        // pages back from the older ones.
+        storage.ensure_session_writable()?;
+        storage
+            .record_history_cleared(profile.raw())
+            .map_err(|error| format!("cannot record the history clear: {error}"))?;
         storage.commit_merged_session(&staged)?;
         shared
             .history_cleared

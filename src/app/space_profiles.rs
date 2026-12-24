@@ -781,6 +781,21 @@ fn owned_by(
         .collect()
 }
 
+/// Takes the browsing of every profile whose history was cleared out of `windows` read from an
+/// older session file, keeping favourites and pinned tabs on their pinned pages. A window left
+/// with nothing to reopen goes.
+pub(super) fn drop_cleared_history(storage: &Storage, windows: &mut Vec<elaris_session::Session>) {
+    windows.retain_mut(|window| {
+        let mut cleared = window.profiles();
+        cleared.retain(|profile| storage.history_cleared(*profile));
+        if cleared.is_empty() {
+            return true;
+        }
+        window.clear_history(|_, owner| cleared.contains(&owner));
+        window.has_restorable_tabs()
+    });
+}
+
 /// Folds each other profile's own session file, from before every window's session lived in the
 /// default profile's, into the first window as spaces of that profile, and into extra windows
 /// past the space limit. Windows those files do not reopen at launch join `skipped` unmerged. The

@@ -605,8 +605,12 @@ impl AppState {
     }
 
     /// A window for each of `sessions` with all its tabs, whatever the startup setting, saved
-    /// with the open windows.
-    pub(super) fn recover_windows(&self, sessions: Vec<Session>) -> Vec<Self> {
+    /// with the open windows. History cleared since the offer was made stays out.
+    pub(super) fn recover_windows(&self, mut sessions: Vec<Session>) -> Vec<Self> {
+        let Some(storage) = self.session_storage() else {
+            return Vec::new();
+        };
+        super::space_profiles::drop_cleared_history(&storage, &mut sessions);
         sessions
             .into_iter()
             .filter_map(|session| self.window_from_session(session, Self::restore_session))
@@ -699,7 +703,10 @@ fn launch_sessions(
         // Commit before an external link can replace the launch window. Retry incomplete
         // migrations on the next launch without overwriting the original sessions.
         SessionMigration::Pending => {
-            if !super::space_profiles::fold_profile_sessions(&mut windows, &mut skipped) {
+            let complete = super::space_profiles::fold_profile_sessions(&mut windows, &mut skipped);
+            super::space_profiles::drop_cleared_history(storage, &mut windows);
+            super::space_profiles::drop_cleared_history(storage, &mut skipped);
+            if !complete {
                 storage.hold_session_file();
                 false
             } else if let Err(error) = commit(&windows, &skipped) {
@@ -721,6 +728,7 @@ fn launch_sessions(
             recovery_incomplete =
                 !super::space_profiles::fold_profile_sessions(&mut recoverable, &mut closed);
             recoverable.append(&mut closed);
+            super::space_profiles::drop_cleared_history(storage, &mut recoverable);
             false
         }
     };

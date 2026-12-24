@@ -34,6 +34,7 @@ pub(crate) struct Storage {
     session_migration: SessionMigration,
     /// Exists once a session file holding every profile's windows has been saved.
     session_migration_marker: std::path::PathBuf,
+    application_dir: std::path::PathBuf,
     /// Cleared when the saved sessions cannot be used, so the file is never replaced by saves
     /// that did not come from it.
     session_writable: AtomicBool,
@@ -179,6 +180,7 @@ impl Storage {
             session: Mutex::new(session),
             session_migration,
             session_migration_marker,
+            application_dir: paths.application_dir,
             session_writable: AtomicBool::new(session_writable),
             startup_data,
             startup_data_applied: AtomicBool::new(false),
@@ -332,6 +334,27 @@ impl Storage {
             b"complete\n",
             "session migration",
         )
+    }
+
+    fn history_cleared_marker(&self, profile: u64) -> std::path::PathBuf {
+        self.application_dir
+            .join(format!("session-cleared-{profile}"))
+    }
+
+    /// Records that `profile`'s history was cleared, so windows saved before profiles shared one
+    /// session file never bring its regular tabs back. Never undone: those files stay on disk.
+    pub(crate) fn record_history_cleared(&self, profile: u64) -> io::Result<()> {
+        session::write_private_atomic(
+            &self.history_cleared_marker(profile),
+            b"cleared\n",
+            "session cleared",
+        )
+    }
+
+    /// Whether `profile`'s history was ever cleared. A marker that cannot be checked counts as
+    /// present.
+    pub(crate) fn history_cleared(&self, profile: u64) -> bool {
+        !matches!(self.history_cleared_marker(profile).try_exists(), Ok(false))
     }
 
     pub(crate) fn history(&self) -> &HistoryHandle {
