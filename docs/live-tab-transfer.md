@@ -22,8 +22,12 @@ ordinary windows, the registry retains the previous complete layout until the
 destination claims the tab. At commit, the coordinator replaces both window
 records and sends a single snapshot to the existing atomic session writer.
 Transfers within private windows stay in memory. The source acknowledges that
-snapshot in its next poll before routine saving resumes. A crash before the
+snapshot in its next poll before routine saving resumes, and then saves anything
+that changed in the source after the snapshot. A crash before the
 snapshot is written can restore the previous layout.
+
+Until the tab lands, no profile can be deleted, and a participant cannot delete a
+Space or change its profile, since the tab may have to return to it.
 
 The coordinator currently processes one handoff at a time. A final-tab
 transfer removes the source record in the same atomic snapshot as the

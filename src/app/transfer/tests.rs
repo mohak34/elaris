@@ -1507,3 +1507,97 @@ fn a_failed_write_undoes_a_move_from_a_window_that_keeps_tabs() {
     drop(registry);
     drop(destination);
 }
+
+#[test]
+fn a_page_opened_after_the_tab_left_is_saved_once_the_move_lands() {
+    let root = tempfile::tempdir().unwrap();
+    let paths = crate::storage::Paths::for_profile_root(root.path());
+    let _host = crate::profiles::host(paths).unwrap();
+    let mut source = AppState::new(Some("https://keep.example/"));
+    let tab = source.browser.open_tab("https://moved.example/").unwrap();
+    let mut destination = AppState::new(Some("https://two.example/"));
+    destination.workers_started = true;
+    request(&source, &destination, &[tab], 0);
+    let tx = &mut Tx::default();
+    assert!(destination.advance_tab_transfer(tx));
+    assert!(source.advance_tab_transfer(tx));
+
+    source.browser.open_tab("https://later.example/").unwrap();
+    assert!(destination.advance_tab_transfer(tx));
+    assert!(source.advance_tab_transfer(tx));
+    assert!(!in_progress());
+    source.persist_session_if_changed();
+    let sessions = source.session_shared();
+    let sessions = sessions.sessions();
+    let saved = sessions.get(source.window_id).unwrap();
+    assert_eq!(*saved, source.session_snapshot());
+    let urls: Vec<_> = saved.tabs.iter().map(|tab| tab.url.as_str()).collect();
+    assert_eq!(urls, ["https://keep.example/", "https://later.example/"]);
+}
+
+#[test]
+fn a_profile_is_not_deleted_while_a_tab_moves() {
+    let (host, _root, work, mut source, mut destination, tab) = work_tab_between_default_windows();
+    let unused = host.create("Unused").unwrap();
+    source.persist_session();
+    request(&source, &destination, &[tab], 0);
+    let tx = &mut Tx::default();
+    assert!(destination.advance_tab_transfer(tx));
+    assert!(source.advance_tab_transfer(tx));
+
+    for state in [&mut source, &mut destination] {
+        for profile in [unused, work] {
+            state.delete_profile(profile);
+            assert_eq!(state.profile_error.take().as_deref(), Some(WAIT));
+            assert!(host.registry().get(profile).is_ok());
+        }
+    }
+    let sessions = source.session_shared();
+    let saved = sessions.sessions().get(source.window_id).cloned().unwrap();
+    assert!(saved.uses_profile(work.raw()), "the moving tab stays saved");
+
+    assert!(source.cancel_tab_transfer());
+    source.delete_profile(unused);
+    assert_eq!(source.profile_error, None);
+    assert!(host.registry().get(unused).is_err());
+}
+
+#[test]
+fn a_space_keeps_its_profile_while_its_favourite_moves() {
+    let (_host, _root, work, mut source, mut destination, _) = work_tab_between_default_windows();
+    let home = source.browser.active_space();
+    let space = source
+        .browser
+        .create_space("Office", None, None, work)
+        .unwrap();
+    source.browser.focus_space(space);
+    let tab = source.browser.open_tab("https://pin.example/").unwrap();
+    source
+        .browser
+        .move_tab_to(tab, TabSection::Favourite, 0)
+        .unwrap();
+    request(&source, &destination, &[tab], 0);
+    let tx = &mut Tx::default();
+    assert!(destination.advance_tab_transfer(tx));
+    assert!(source.advance_tab_transfer(tx));
+
+    source.open_space_editor(Some(space), tx);
+    source.pick_space_profile(ProfileId::DEFAULT);
+    source.save_space_editor(tx);
+    let editor = source.spaces_ui.editor.as_ref().unwrap();
+    assert_eq!(editor.error.as_deref(), Some(WAIT));
+    source.delete_space_confirmed(tx);
+    let editor = source.spaces_ui.editor.as_ref().unwrap();
+    assert_eq!(editor.error.as_deref(), Some(WAIT));
+    assert_eq!(source.browser.space_profile(space), work);
+
+    assert!(source.cancel_tab_transfer());
+    assert_eq!(
+        source.browser.tab(tab).unwrap().section(),
+        TabSection::Favourite
+    );
+    source.delete_space_confirmed(tx);
+    let editor = source.spaces_ui.editor.as_ref().unwrap();
+    assert!(editor.error.as_ref().unwrap().contains("No other space"));
+    assert!(source.browser.spaces().contains(home) && source.browser.spaces().contains(space));
+}

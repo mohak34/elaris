@@ -42,7 +42,8 @@ enum Phase {
     Prepared,
     InTransit(Box<InTransit>),
     Cancelled(Box<InTransit>),
-    Committed(Box<Session>),
+    /// The source's session as saved, and the session revision it holds.
+    Committed(Box<Session>, u64),
 }
 
 impl Transfer {
@@ -60,6 +61,9 @@ pub(super) fn involves(id: u64) -> bool {
             .is_some_and(|transfer| transfer.involves(id))
     })
 }
+
+/// Says why an edit waits for a moving tab, which no window's session holds until it lands.
+pub(super) const WAIT: &str = "A tab is moving between windows. Try again when it lands.";
 
 pub(super) fn in_progress() -> bool {
     TRANSFER.with_borrow(Option::is_some)
@@ -190,7 +194,7 @@ impl AppState {
                 *pending = Some(transfer);
                 return false;
             }
-            if matches!(transfer.phase, Phase::Committed(_)) {
+            if matches!(transfer.phase, Phase::Committed(..)) {
                 *pending = Some(transfer);
                 return false;
             }
@@ -215,7 +219,7 @@ impl AppState {
         self.cancel_tab_transfer();
         TRANSFER.with_borrow_mut(|pending| {
             if pending.as_ref().is_some_and(|transfer| {
-                transfer.source == self.window_id && matches!(transfer.phase, Phase::Committed(_))
+                transfer.source == self.window_id && matches!(transfer.phase, Phase::Committed(..))
             }) {
                 pending.take();
                 self.merged_away =
@@ -313,7 +317,10 @@ impl AppState {
                                 crate::ui::viewport::focus_key(&self.browser),
                                 false,
                             );
-                            Phase::Committed(Box::new(moved.source_session))
+                            Phase::Committed(
+                                Box::new(moved.source_session),
+                                moved.source_revision,
+                            )
                         }
                         Err(error) => {
                             super::cross_window_drag::finish(self, &transfer.tabs, false, tx);
@@ -323,9 +330,9 @@ impl AppState {
                         }
                     }
                 }
-                Phase::Committed(session) if id == transfer.source => {
+                Phase::Committed(session, revision) if id == transfer.source => {
                     self.last_saved_session = Some(*session);
-                    self.saved_session_revision = self.browser.session_revision();
+                    self.saved_session_revision = revision;
                     retire = true;
                     self.tab_drag.cancel();
                     // A window keeps its spaces open when the user set them up, and its live
@@ -347,8 +354,7 @@ impl AppState {
                     return true;
                 }
                 Phase::InTransit(mut moved) if id == transfer.source => {
-                    moved.source_session = self.session_snapshot();
-                    moved.source_taken = std::time::Instant::now();
+                    moved.refresh_source(self);
                     transfer.phase = Phase::InTransit(moved);
                     *pending = Some(transfer);
                     return false;

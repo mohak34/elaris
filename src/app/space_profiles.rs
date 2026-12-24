@@ -576,15 +576,19 @@ impl AppState {
 
     /// Deletes `profile` with `delete` unless a space, tab or favourite of any window uses it,
     /// then drops it from every saved window. The check, the deletion and the save hold the
-    /// session lock, including dependencies skipped at startup.
+    /// session lock, including dependencies skipped at startup. Refused while a tab moves
+    /// between windows.
     pub(super) fn delete_unused_profile(
         &self,
         profile: ProfileId,
         delete: impl FnOnce() -> Result<(), String>,
     ) -> Result<(), String> {
+        if super::transfer::in_progress() {
+            return Err(super::transfer::WAIT.into());
+        }
         let shared = self.session_shared();
         let mut windows = shared.sessions();
-        if !self.browser.private {
+        if !self.session_persistence_blocked() {
             windows.store(self.window_id, self.session_snapshot());
         }
         let storage = self.session_storage();
@@ -592,6 +596,15 @@ impl AppState {
             storage.ensure_session_writable()?;
         }
         let mut users = ProfileUsers::of(windows.open(), profile);
+        // A window that saves no session still opens tabs with the profiles of its spaces.
+        if !self.browser.private {
+            let spaces = self.browser.spaces().all().iter();
+            users.spaces.extend(
+                spaces
+                    .filter(|space| space.profile == profile.raw())
+                    .map(|space| space.name.clone()),
+            );
+        }
         // A page left out of the save after a history clear still holds the profile.
         for tab in self.browser.tabs() {
             if tab.profile() == profile {

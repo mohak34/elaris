@@ -429,9 +429,7 @@ impl AppState {
             editor.theme.clone(),
         );
         // Refuse before opening the profile, so a refused change leaves no profile open.
-        if let Some(error) =
-            target.and_then(|id| stranded_message(&self.browser, id, Some(profile)))
-        {
+        if let Some(error) = target.and_then(|id| self.space_edit_refusal(id, Some(profile))) {
             if let Some(editor) = self.spaces_ui.editor.as_mut() {
                 editor.error = Some(error);
             }
@@ -489,7 +487,7 @@ impl AppState {
         else {
             return;
         };
-        if let Some(error) = stranded_message(&self.browser, target, None) {
+        if let Some(error) = self.space_edit_refusal(target, None) {
             if let Some(editor) = self.spaces_ui.editor.as_mut() {
                 editor.confirm_delete = false;
                 editor.error = Some(error);
@@ -503,6 +501,15 @@ impl AppState {
             tx.motion(theme::SPACE_SETTLE);
             tx.focus(crate::ui::viewport::focus_key(&self.browser), false);
         }
+    }
+
+    /// Why `space` cannot be deleted or moved to `profile` now. A tab moving between windows may
+    /// come back to its space, and no list shows it until then.
+    fn space_edit_refusal(&self, space: SpaceId, profile: Option<ProfileId>) -> Option<String> {
+        if self.tab_transfer_blocks_session() {
+            return Some(super::transfer::WAIT.into());
+        }
+        stranded_message(&self.browser, space, profile)
     }
 
     /// Moves a space `step` places in the dock, which does nothing at either end.

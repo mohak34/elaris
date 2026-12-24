@@ -12,8 +12,10 @@ use elaris_session::{PinnedPage, Session};
 pub(super) struct InTransit {
     browser: Browser,
     pub(super) source_session: Session,
+    /// The source's session revision `source_session` holds. Later changes still need saving.
+    pub(super) source_revision: u64,
     /// When `source_session` was taken: a history clear after it outdates its pages.
-    pub(super) source_taken: std::time::Instant,
+    source_taken: std::time::Instant,
     /// Where each moved tab sat in the source, by index within its section.
     origins: Vec<Origin>,
     active: Option<TabId>,
@@ -134,6 +136,7 @@ impl InTransit {
         let mut moved = Self {
             browser: source.browser.transfer_buffer(),
             source_session: source.session_snapshot(),
+            source_revision: source.browser.session_revision(),
             source_taken: std::time::Instant::now(),
             origins,
             active,
@@ -170,9 +173,15 @@ impl InTransit {
                 return None;
             }
         }
-        moved.source_session = source.session_snapshot();
-        moved.source_taken = std::time::Instant::now();
+        moved.refresh_source(source);
         Some(moved)
+    }
+
+    /// Takes the source's session again, with what it did while the tabs were away.
+    pub(super) fn refresh_source(&mut self, source: &AppState) {
+        self.source_session = source.session_snapshot();
+        self.source_revision = source.browser.session_revision();
+        self.source_taken = std::time::Instant::now();
     }
 
     pub(super) fn commit(
