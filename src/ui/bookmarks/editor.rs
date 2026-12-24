@@ -52,7 +52,9 @@ pub(in crate::ui) fn star(state: &AppState, theme: &Theme, overlays: &mut Vec<El
                 bookmark_page(state, tx);
             }
         });
-    let body = state.address_bookmark_editor_open().then(|| editor(state, theme, overlays));
+    let body = state
+        .address_bookmark_editor_open()
+        .then(|| editor(state, theme, overlays));
     Some(editor_popover("bookmark-editor", trigger, Align::End, body).build(state, theme, overlays))
 }
 
