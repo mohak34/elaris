@@ -234,8 +234,11 @@ impl AppState {
         }
         // Counted by address, apart for tabs that are pinned: an ordinary tab on the same page
         // doesn't stand in for a pin. A pin counts as where it was pinned, not where it is now.
+        // The space's tabs of other profiles don't stand in for pages of the one importing.
+        let profile = self.browser.active_profile();
         let mut existing: HashMap<(bool, String), usize> = HashMap::new();
-        for tab in self.browser.space_tabs() {
+        let own = self.browser.space_tabs();
+        for tab in own.filter(|tab| tab.profile() == profile) {
             let home = tab.pinned_page().map_or(&tab.url, |page| &page.url);
             let key = (tab.section() != TabSection::Regular, home.clone());
             *existing.entry(key).or_default() += 1;
