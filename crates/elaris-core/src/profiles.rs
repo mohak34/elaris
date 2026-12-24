@@ -186,6 +186,7 @@ impl ProfileRegistry {
     /// Opens the registry beside the default profile. Only initialize a missing registry
     /// when there are no profile directories. A damaged registry is never replaced.
     pub fn open(default_paths: Paths) -> io::Result<Self> {
+        crate::paths::create_private_dir(&default_paths.application_dir)?;
         let directory = default_paths.application_dir.join("profiles");
         create_private_directory(&directory)?;
         let registry = Self {
