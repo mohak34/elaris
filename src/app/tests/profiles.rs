@@ -1701,6 +1701,7 @@ fn a_profile_may_retire_with_its_downloads_cleared_before_its_launch_data_is_app
 #[test]
 fn a_download_clear_reaches_only_its_own_profiles_list_and_file() {
     use crate::storage::DownloadClear;
+    use elaris_core::context::ProfileId;
     use elaris_core::downloads::{Download, DownloadId};
 
     let root = tempfile::tempdir().unwrap();

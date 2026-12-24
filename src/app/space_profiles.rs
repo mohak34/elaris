@@ -354,9 +354,7 @@ impl AppState {
         ) else {
             return;
         };
-        shared.persist_download_history(storage, || {
-            self.browser.ordinary_downloads_of(profile)
-        });
+        shared.persist_download_history(storage, || self.browser.ordinary_downloads_of(profile));
     }
 
     /// The settings `profile` browses with, read without opening the profile for this window.
