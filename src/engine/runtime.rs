@@ -813,6 +813,7 @@ impl Runtime {
         if let ContextKey::Private(profile) = key {
             self.own_private_session(profile);
             self.apply_private_download_directory(profile)?;
+            self.apply_private_permission_defaults(profile)?;
         }
         self.insert_view(tab, view, surface, preview_revision)
     }
@@ -1106,12 +1107,9 @@ impl Runtime {
                     // A choice from a view that is gone cannot be attributed, so it is dropped
                     // rather than offered to every window.
                     if let Some(view) = self.views.get(&TabId::from_raw(id)) {
-                        updates.push(Update::PermissionSaved(
-                            origin,
-                            kind,
-                            state,
-                            view.view.context().key(),
-                        ));
+                        let owner = view.view.context().key();
+                        self.keep_site_permission(owner, origin.clone(), kind, allowed);
+                        updates.push(Update::PermissionSaved(origin, kind, state, owner));
                     }
                 }
                 continue;

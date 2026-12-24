@@ -1315,15 +1315,26 @@ static bool persistent_probe(ElarisLadybird* bridge, Events& events, std::string
                   events.prompts[301] == fresh && events.titles[301] != "allowed" &&
                   check(elaris_ladybird_reply_to_permission(one.get(), fresh, 0), "dismiss fresh") &&
                   pump_until(bridge, [&] { return events.titles[301] == "error:1"; }, 8s);
+        // A profile's whole list replaces what its session decided, and only its session's.
+        events.titles.erase(301);
+        bool replaced = check(elaris_ladybird_set_session_site_permissions(bridge, a, json.c_str()), "A list") &&
+                        check(elaris_ladybird_load(one.get(), url.c_str()), "A listed") &&
+                        pump_until(bridge, [&] { return events.titles[301] == "allowed"; }, 8s);
+        events.titles.erase(301);
+        events.prompts.erase(301);
+        replaced = replaced && check(elaris_ladybird_set_session_site_permissions(bridge, a, "[]"), "A empty") &&
+                   check(elaris_ladybird_load(one.get(), url.c_str()), "A unlisted") &&
+                   pump_until(bridge, [&] { return events.prompts[301]; }, 8s) && events.titles[301] != "allowed";
         (void)elaris_ladybird_set_permission(bridge, origin.c_str(), "geolocation", 0);
-        if (!granted || !isolated || !delayed)
+        if (!granted || !isolated || !delayed || !replaced)
             std::cerr << "permission ownership failed closed=" << closed << " granted=" << granted
-                      << " isolated=" << isolated << " delayed=" << delayed << " prompts=" << events.prompts[301] << "/"
-                      << events.prompts[302] << " titles=" << events.titles[301] << "/" << events.titles[302] << '\n';
+                      << " isolated=" << isolated << " delayed=" << delayed << " replaced=" << replaced
+                      << " prompts=" << events.prompts[301] << "/" << events.prompts[302]
+                      << " titles=" << events.titles[301] << "/" << events.titles[302] << '\n';
         one.reset();
         two.reset();
         ordinary.reset();
-        return granted && isolated && delayed && close_session(a) && close_session(b);
+        return granted && isolated && delayed && replaced && close_session(a) && close_session(b);
     }
     if (phase == "replace" || phase == "replace-control") {
         namespace fs = std::filesystem;

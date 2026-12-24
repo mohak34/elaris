@@ -1775,14 +1775,58 @@ static Optional<WebView::PermissionDecision> permission_choice(int32_t choice) {
     return {};
 }
 
+// The permission and origin that `key` and `site` name, when a decision can be kept for them.
+static Optional<std::pair<Web::Permissions::PermissionName, URL::Origin>> permission_site(AK::StringView site,
+                                                                                          AK::StringView key) {
+    auto name = permission_name(key);
+    auto url = URL::Parser::basic_parse(site);
+    if (!name.has_value() || !url.has_value() || (url->scheme() != "http"sv && url->scheme() != "https"sv))
+        return {};
+    return std::pair{*name, url->origin()};
+}
+
+// Makes a JSON list of site, key and choice rows everything `manager` has decided. One-time grants stay, since they
+// are never part of a saved list. False when the list is malformed, which changes nothing.
+static bool replace_site_decisions(WebView::PermissionManager& manager, char const* json) {
+    auto data = JsonValue::from_string(AK::StringView{json, strlen(json)});
+    if (data.is_error() || !data.value().is_array())
+        return false;
+    auto const& rows = data.value().as_array().values();
+    for (auto const& row : rows) {
+        if (!row.is_array() || row.as_array().size() != 3)
+            return false;
+        auto const& values = row.as_array();
+        if (!values.at(0).is_string() || !values.at(1).is_string() || !values.at(2).get_i32().has_value())
+            return false;
+    }
+    std::vector<std::pair<Web::Permissions::PermissionName, URL::Origin>> listed;
+    for (auto const& row : rows) {
+        auto const& values = row.as_array();
+        auto target = permission_site(values.at(0).as_string(), values.at(1).as_string());
+        auto choice = permission_choice(values.at(2).get_i32().value());
+        if (!target.has_value() || !choice.has_value())
+            continue;
+        manager.set_decision(target->first, target->second, choice);
+        listed.push_back(target.release_value());
+    }
+    for (auto name : Web::Permissions::PERMISSION_NAMES) {
+        for (auto const& site : manager.site_decisions(name)) {
+            auto kept = std::any_of(listed.begin(), listed.end(), [&](auto const& row) {
+                return row.first == name && row.second.is_same_origin(site.origin);
+            });
+            if (!kept && site.decision != WebView::PermissionDecision::AllowOnce)
+                manager.set_decision(name, site.origin, {});
+        }
+    }
+    return true;
+}
+
 extern "C" int32_t elaris_ladybird_set_permission(ElarisLadybird* bridge, char const* site, char const* key,
                                                   int32_t choice) {
     if (!bridge || !on_owner_thread(bridge) || !site || !key || choice < 0 || choice > 2)
         return fail("invalid site permission");
-    auto name = permission_name(AK::StringView{key, strlen(key)});
-    auto url = URL::Parser::basic_parse(AK::StringView{site, strlen(site)});
-    if (name.has_value() && url.has_value() && (url->scheme() == "http"sv || url->scheme() == "https"sv))
-        WebView::Application::default_session().permission_manager->set_decision(*name, url->origin(),
+    if (auto target = permission_site({site, strlen(site)}, {key, strlen(key)}); target.has_value())
+        WebView::Application::default_session().permission_manager->set_decision(target->first, target->second,
                                                                                  permission_choice(choice));
     return succeed();
 }
@@ -1823,27 +1867,8 @@ extern "C" int32_t elaris_ladybird_set_permissions(ElarisLadybird* bridge, char 
         return fail("invalid site permissions");
     if (bridge->permissions_initialized)
         return succeed();
-    auto data = JsonValue::from_string(AK::StringView{json, strlen(json)});
-    if (data.is_error() || !data.value().is_array())
+    if (!replace_site_decisions(*WebView::Application::default_session().permission_manager, json))
         return fail("invalid site permission list");
-    for (auto const& row : data.value().as_array().values()) {
-        if (!row.is_array() || row.as_array().size() != 3)
-            return fail("invalid site permission row");
-        auto const& values = row.as_array();
-        if (!values.at(0).is_string() || !values.at(1).is_string() || !values.at(2).get_i32().has_value())
-            return fail("invalid site permission row");
-    }
-    auto& manager = *WebView::Application::default_session().permission_manager;
-    for (auto name : Web::Permissions::PERMISSION_NAMES) {
-        for (auto const& site : manager.site_decisions(name))
-            manager.set_decision(name, site.origin, {});
-    }
-    for (auto const& row : data.value().as_array().values()) {
-        auto const& values = row.as_array();
-        auto site = values.at(0).as_string().to_byte_string();
-        auto key = values.at(1).as_string().to_byte_string();
-        elaris_ladybird_set_permission(bridge, site.characters(), key.characters(), values.at(2).get_i32().value());
-    }
     bridge->permissions_initialized = true;
     return succeed();
 }
@@ -4027,10 +4052,19 @@ extern "C" int32_t elaris_ladybird_set_session_site_permission(ElarisLadybird* b
     if (!bridge || !on_owner_thread(bridge) || !site || !key || choice < 0 || choice > 2 ||
         !bridge->sessions.contains(id))
         return fail("invalid site permission");
-    auto name = permission_name(AK::StringView{key, strlen(key)});
-    auto url = URL::Parser::basic_parse(AK::StringView{site, strlen(site)});
-    if (name.has_value() && url.has_value() && (url->scheme() == "http"sv || url->scheme() == "https"sv))
-        bridge->sessions.at(id)->permission_manager->set_decision(*name, url->origin(), permission_choice(choice));
+    if (auto target = permission_site({site, strlen(site)}, {key, strlen(key)}); target.has_value())
+        bridge->sessions.at(id)->permission_manager->set_decision(target->first, target->second,
+                                                                  permission_choice(choice));
+    return succeed();
+}
+
+// Makes a JSON list of site, key and choice rows everything the session has decided. A session reopens with what it
+// last wrote to its own file, which can still hold a decision its profile has reset since.
+extern "C" int32_t elaris_ladybird_set_session_site_permissions(ElarisLadybird* bridge, uint64_t id, char const* json) {
+    if (!bridge || !on_owner_thread(bridge) || !json || !bridge->sessions.contains(id))
+        return fail("invalid site permissions");
+    if (!replace_site_decisions(*bridge->sessions.at(id)->permission_manager, json))
+        return fail("invalid site permission list");
     return succeed();
 }
 

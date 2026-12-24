@@ -6,8 +6,8 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use elaris_core::context::ContextKey;
-use elaris_core::permissions::AutoplayPolicy;
+use elaris_core::context::{ContainerId, ContextKey, ProfileId};
+use elaris_core::permissions::{AutoplayPolicy, PermissionKind};
 
 use super::Runtime;
 use crate::engine::{SessionCommand, Update};
@@ -20,6 +20,9 @@ pub(super) struct SessionSettings {
     permissions_chosen: bool,
     /// Decisions by site and permission.
     sites: BTreeMap<(String, &'static str), bool>,
+    /// Whether the profile has handed over its whole list, so a decision only the session's own
+    /// file still holds is one the profile no longer has.
+    sites_complete: bool,
     /// Force dark and its host overrides, before they follow the colour scheme.
     force_dark: Option<(bool, Vec<(String, bool)>)>,
     autoplay: Option<(AutoplayPolicy, Vec<(String, AutoplayPolicy)>)>,
@@ -50,12 +53,16 @@ impl Runtime {
                 } else {
                     settings.blocked.remove(kind.key());
                 }
-                if open {
-                    return self
-                        .apply_permission_defaults(key)
-                        .err()
-                        .map(Update::Failed);
+                let result = if open {
+                    self.apply_permission_defaults(key)
+                } else {
+                    Ok(())
+                };
+                if self.private_views_open(key.profile()) {
+                    let private = self.apply_private_permission_defaults(key.profile());
+                    result = result.and(private);
                 }
+                return result.err().map(Update::Failed);
             }
             SessionCommand::Permission(origin, kind, state) => {
                 settings.permissions_chosen = true;
@@ -74,24 +81,16 @@ impl Runtime {
             }
             SessionCommand::Permissions(store) => {
                 settings.permissions_chosen = true;
-                let reset: Vec<_> = std::mem::take(&mut settings.sites).into_keys().collect();
-                for (origin, kind, state) in store.entries() {
-                    settings.sites.insert(
-                        (origin.to_string(), kind.key()),
-                        state.choice() == Some(true),
-                    );
-                }
+                settings.sites_complete = true;
+                settings.sites = store
+                    .entries()
+                    .map(|(origin, kind, state)| {
+                        let site = (origin.to_owned(), kind.key());
+                        (site, state.choice() == Some(true))
+                    })
+                    .collect();
                 if open {
-                    // Whatever the old list decided and the new one does not is forgotten.
-                    let mut failed = None;
-                    for (origin, kind) in reset {
-                        let result = self
-                            .ladybird
-                            .set_context_permission(key, &origin, kind, None);
-                        failed = failed.or(result.err());
-                    }
-                    let result = self.apply_site_permissions(key);
-                    return failed.or(result.err()).map(Update::Failed);
+                    return self.apply_site_permissions(key).err().map(Update::Failed);
                 }
             }
             SessionCommand::ForceDark(enabled, sites) => {
@@ -123,6 +122,20 @@ impl Runtime {
             }
         }
         None
+    }
+
+    /// Records a decision a page's prompt just had `key`'s session keep, so the session still has
+    /// it when it next opens. The engine's own session and private ones keep theirs themselves.
+    pub(super) fn keep_site_permission(
+        &mut self,
+        key: ContextKey,
+        origin: String,
+        kind: PermissionKind,
+        allowed: bool,
+    ) {
+        if let Some(settings) = self.session_settings.get_mut(&key) {
+            settings.sites.insert((origin, kind.key()), allowed);
+        }
     }
 
     /// Gives a session that has just opened everything its profile chose for it.
@@ -180,21 +193,45 @@ impl Runtime {
         self.ladybird.set_context_permission_defaults(key, &blocked)
     }
 
+    /// Has the open private session block what `profile`, which it serves, blocks by default, and
+    /// everything until that is known. The profile's decisions for sites stay out of it. The
+    /// default profile's follows the engine's own defaults.
+    pub(super) fn apply_private_permission_defaults(
+        &mut self,
+        profile: ProfileId,
+    ) -> Result<(), String> {
+        if profile == ProfileId::DEFAULT {
+            return Ok(());
+        }
+        let ordinary = ContextKey::Persistent(profile, ContainerId::DEFAULT);
+        let blocked: Vec<&str> = match self.session_settings.get(&ordinary) {
+            Some(settings) if settings.permissions_chosen => {
+                settings.blocked.iter().copied().collect()
+            }
+            _ => PermissionKind::ALL.map(PermissionKind::key).to_vec(),
+        };
+        self.ladybird.set_private_permission_defaults(&blocked)
+    }
+
+    /// Gives an open session its profile's decisions, in place of all it kept itself once the
+    /// profile's whole list is known.
     fn apply_site_permissions(&mut self, key: ContextKey) -> Result<(), String> {
-        let sites: Vec<(String, &str, bool)> = self
-            .session_settings
-            .get(&key)
-            .map(|settings| {
-                settings
-                    .sites
-                    .iter()
-                    .map(|((origin, kind), choice)| (origin.clone(), *kind, *choice))
-                    .collect()
-            })
-            .unwrap_or_default();
-        for (origin, kind, choice) in sites {
+        let Some(settings) = self.session_settings.get(&key) else {
+            return Ok(());
+        };
+        if settings.sites_complete {
+            let rows: Vec<_> = settings
+                .sites
+                .iter()
+                .map(|((origin, kind), allowed)| {
+                    (origin.as_str(), *kind, if *allowed { 1 } else { 2 })
+                })
+                .collect();
+            return self.ladybird.set_context_permissions(key, &rows);
+        }
+        for ((origin, kind), allowed) in &settings.sites {
             self.ladybird
-                .set_context_permission(key, &origin, kind, Some(choice))?;
+                .set_context_permission(key, origin, kind, Some(*allowed))?;
         }
         Ok(())
     }

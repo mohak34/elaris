@@ -57,6 +57,11 @@ unsafe extern "C" {
         key: *const std::ffi::c_char,
         choice: i32,
     ) -> i32;
+    fn elaris_ladybird_set_session_site_permissions(
+        bridge: *mut RawBridge,
+        session: u64,
+        json: *const std::ffi::c_char,
+    ) -> i32;
     fn elaris_ladybird_session_start_download(
         bridge: *mut RawBridge,
         session: u64,
@@ -351,6 +356,20 @@ impl Ladybird {
         blocked: &[&str],
     ) -> Result<(), String> {
         let session = self.native_of(key)?.0.get();
+        self.set_native_permission_defaults(session, blocked)
+    }
+
+    /// The same for the open private session, until it is reset. It otherwise blocks what the
+    /// engine's own session does.
+    pub fn set_private_permission_defaults(&mut self, blocked: &[&str]) -> Result<(), String> {
+        self.set_native_permission_defaults(0, blocked)
+    }
+
+    fn set_native_permission_defaults(
+        &mut self,
+        session: u64,
+        blocked: &[&str],
+    ) -> Result<(), String> {
         let json = serde_json::to_string(blocked).map_err(|error| error.to_string())?;
         let json = CString::new(json).map_err(|error| error.to_string())?;
         // SAFETY: Owner thread, live bridge and a borrowed string.
@@ -382,6 +401,26 @@ impl Ladybird {
                 origin.as_ptr(),
                 permission.as_ptr(),
                 permission_choice(choice),
+            )
+        })
+    }
+
+    /// Makes `rows` of origin, permission and choice every decision `key`'s session has, one-time
+    /// grants aside, whatever its own file kept.
+    pub fn set_context_permissions(
+        &mut self,
+        key: ContextKey,
+        rows: &[(&str, &str, i32)],
+    ) -> Result<(), String> {
+        let session = self.native_of(key)?.0.get();
+        let json = serde_json::to_string(rows).map_err(|error| error.to_string())?;
+        let json = CString::new(json).map_err(|error| error.to_string())?;
+        // SAFETY: Owner thread, live bridge and a borrowed string.
+        status_result(unsafe {
+            elaris_ladybird_set_session_site_permissions(
+                self.owner.raw.as_ptr(),
+                session,
+                json.as_ptr(),
             )
         })
     }

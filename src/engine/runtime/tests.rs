@@ -2196,6 +2196,58 @@ mod two_profiles {
             ((false, Some(false)), (false, None), (true, 1))
         );
 
+        // The profile's list replaces what the session's own file kept: a decision reset while the
+        // session was closed is gone when it opens, one a page's prompt saved stays, and so does
+        // everything in the list.
+        let mut store = elaris_core::permissions::PermissionStore::default();
+        store.set(site, PermissionKind::Camera, PermissionState::Allow);
+        store.set(site, PermissionKind::Microphone, PermissionState::Allow);
+        p.send(Command::SetPermissions(store));
+        assert!(deliver(runtime, fake).is_empty());
+        assert_eq!(view(runtime, again).unwrap(), (false, Some(true)));
+        runtime.events.borrow_mut().push((
+            again.raw(),
+            Event::PermissionSaved {
+                origin: site.into(),
+                key: "notifications".into(),
+                allowed: true,
+            },
+        ));
+        runtime.collect_updates();
+        p.send(Command::Close(again));
+        assert!(deliver(runtime, fake).is_empty());
+        runtime.handle_events();
+        assert!(!is_open(runtime, key));
+        p.send(Command::SetPermission(
+            site.into(),
+            PermissionKind::Microphone,
+            PermissionState::Ask,
+        ));
+        let again = TabId::next();
+        open_tab(&p, again);
+        assert!(deliver(runtime, fake).is_empty());
+        let decided = |runtime: &Runtime, kind: &str| {
+            let view = &runtime.views[&again].view;
+            view.session_permission(site, kind).unwrap().1
+        };
+        assert_eq!(decided(runtime, "camera"), Some(true));
+        assert_eq!(decided(runtime, "microphone"), None);
+        assert_eq!(decided(runtime, "notifications"), Some(true));
+
+        // A private window of the profile blocks what the profile blocks, keeps none of its
+        // decisions, and changes nothing for the engine's own session.
+        p.send(Command::SetPermissionDefault(PermissionKind::Camera, true));
+        let private = p.in_mode(true);
+        let hidden = TabId::next();
+        private.open(hidden, Surface::default(), true, 60.0.into());
+        assert!(deliver(runtime, fake).is_empty());
+        assert_eq!(view(runtime, hidden).unwrap(), (true, None));
+        p.send(Command::SetPermissionDefault(PermissionKind::Camera, false));
+        assert!(deliver(runtime, fake).is_empty());
+        assert_eq!(view(runtime, hidden).unwrap(), (false, None));
+        private.send(Command::Close(hidden));
+        assert!(deliver(runtime, fake).is_empty());
+
         // A profile's autoplay and content blocking commands become its own session's, never the
         // engine's: each reaches the runtime as a session command for that profile's context.
         let before = ready(runtime, tabs[1]);

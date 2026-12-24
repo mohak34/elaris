@@ -156,15 +156,17 @@ impl Runtime {
         if self.sessions.contains_key(&key) {
             self.apply_download_directory(key)?;
         }
-        let private = ContextKey::Private(key.profile());
-        if self
-            .views
-            .values()
-            .any(|view| view.view.context().key() == private)
-        {
+        if self.private_views_open(key.profile()) {
             self.apply_private_download_directory(key.profile())?;
         }
         Ok(())
+    }
+
+    pub(super) fn private_views_open(&self, profile: ProfileId) -> bool {
+        let private = ContextKey::Private(profile);
+        self.views
+            .values()
+            .any(|view| view.view.context().key() == private)
     }
 
     pub(super) fn apply_download_directory(&mut self, key: ContextKey) -> Result<(), String> {

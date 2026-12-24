@@ -8,6 +8,7 @@ use elaris_core::downloads::DownloadList;
 use elaris_core::downloads::{
     self, Download, DownloadId, Request as DownloadRequest, Status as DownloadStatus,
 };
+use elaris_core::permissions::PermissionKind;
 
 impl Browser {
     pub(super) fn download_list(&self) -> std::sync::MutexGuard<'_, DownloadList> {
@@ -159,6 +160,16 @@ impl Browser {
             engine
                 .in_mode(false)
                 .send(Command::SetDownloadDirectory(directory));
+        }
+    }
+
+    /// Blocks or allows prompts for `kind` on sites with no decision, in this window's profile. A
+    /// private window's pages follow that profile too.
+    pub(crate) fn set_permission_default(&self, kind: PermissionKind, blocked: bool) {
+        if let Some(engine) = &self.engine {
+            engine
+                .in_mode(false)
+                .send(Command::SetPermissionDefault(kind, blocked));
         }
     }
 

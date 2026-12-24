@@ -1655,7 +1655,7 @@ fn a_download_folder_error_shows_only_while_its_profile_is_on_screen() {
 
 #[cfg(feature = "ladybird-bridge")]
 #[test]
-fn a_private_window_gives_the_engine_its_profiles_download_folder() {
+fn a_private_window_gives_the_engine_its_profiles_folder_and_blocked_permissions() {
     use crate::engine::{Command, SessionCommand};
     use elaris_core::settings::{DownloadDirectory, Settings};
     let root = tempfile::tempdir().unwrap();
@@ -1689,6 +1689,24 @@ fn a_private_window_gives_the_engine_its_profiles_download_folder() {
             .collect()
     };
 
+    state.permission_store.block_by_default(PermissionKind::Camera);
+    let blocked = || -> Vec<_> {
+        fake.commands
+            .try_iter()
+            .filter_map(|command| match command {
+                Command::InSession(scope, SessionCommand::PermissionDefault(kind, true)) => {
+                    Some((scope.key.profile(), kind))
+                }
+                Command::InSession(_, SessionCommand::Permissions(_))
+                | Command::SetPermissionDefault(..) => {
+                    panic!("only the profile's own defaults are given")
+                }
+                _ => None,
+            })
+            .collect()
+    };
+    state.send_all_preferences(&engine);
+    assert_eq!(blocked(), [(work, PermissionKind::Camera)]);
     state.send_all_preferences(&engine);
     assert_eq!(folders(), [(work, Some(folder))]);
     state.browser.connect(engine);

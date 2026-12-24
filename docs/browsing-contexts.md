@@ -211,7 +211,11 @@ Verified (probe builds on macOS; the Linux bridge job runs the same tests):
   `Open` whose context is not its sender's, and the runtime reports an error rather than using
   another session or a view the tab already has in one (`engine::runtime::tests::two_profiles`).
 - A session opened for another profile blocks every permission prompt until that profile's
-  defaults arrive; each session keeps its own set (`download_smoke`, permissions phase).
+  defaults arrive; each session keeps its own set (`download_smoke`, permissions phase). A private
+  window blocks what its profile blocks by default and takes none of the profile's decisions.
+- A profile's own list of site decisions replaces what its session's file kept each time the session
+  opens, so a decision reset while the session was closed stays reset. A choice made in a page's
+  prompt is reported for every session that is not private, and joins that list.
 - Autoplay, content blocking and browsing data clearing are session commands for any other
   profile. Autoplay and the blocking switch live on its `BrowsingSession` (`session-policies`
   patches). Clearing runs against that session only, with its views open: its cookies, storage,

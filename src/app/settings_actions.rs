@@ -1118,8 +1118,7 @@ impl super::AppState {
         for kind in PermissionKind::ALL {
             let blocked = next.default_blocked(kind);
             if blocked != current.default_blocked(kind) {
-                self.browser
-                    .send_engine(crate::engine::Command::SetPermissionDefault(kind, blocked));
+                self.browser.set_permission_default(kind, blocked);
             }
         }
     }
