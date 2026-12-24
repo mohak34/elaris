@@ -76,17 +76,30 @@ impl super::AppState {
         kept.then_some(session)
     }
 
+    /// The profiles of `session` whose own setting opens favourites and pinned tabs on their
+    /// pinned page.
+    fn restore_home_profiles(&self, session: &Session) -> Vec<elaris_core::context::ProfileId> {
+        if !session.has_pins() {
+            return Vec::new();
+        }
+        session
+            .profiles()
+            .into_iter()
+            .filter_map(|raw| self.browser.profile_by_raw(raw))
+            .filter(|profile| self.profile_settings(*profile).pinned_restore_home)
+            .collect()
+    }
+
     fn restore_session_inner(&mut self, session: &Session) {
         let Some(session) = self.restorable(session) else {
             return;
         };
         let session = &session;
         self.restore_spaces(session);
-        let restored = self.browser.restore_session_tabs(
-            session,
-            Restore::All,
-            self.settings.pinned_restore_home,
-        );
+        let restore_home = self.restore_home_profiles(session);
+        let restored = self
+            .browser
+            .restore_session_tabs(session, Restore::All, &restore_home);
         #[cfg(feature = "ladybird-bridge")]
         {
             self.restored_session_tabs = restored.iter().any(Option::is_some);
@@ -154,11 +167,10 @@ impl super::AppState {
         };
         let session = &session;
         self.restore_spaces(session);
-        let restored = self.browser.restore_session_tabs(
-            session,
-            Restore::Persistent,
-            self.settings.pinned_restore_home,
-        );
+        let restore_home = self.restore_home_profiles(session);
+        let restored =
+            self.browser
+                .restore_session_tabs(session, Restore::Persistent, &restore_home);
         self.browser.clear_active_tab();
         // A blank window shows no tab, so even the split that was on screen waits parked.
         self.restore_parked_splits(

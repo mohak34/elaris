@@ -630,6 +630,74 @@ fn skipped_windows_still_name_the_tab_blocking_profile_deletion() {
     }
 }
 
+/// A window with one pinned tab that went from `home` to `away`, then the `regular` tabs.
+fn session_with_pin(home: &str, away: &str, regular: &[&str]) -> Session {
+    let mut pin = saved_tab(away);
+    pin.pinned_page = Some(elaris_session::PinnedPage {
+        url: home.into(),
+        title: String::new(),
+        favicon: None,
+        landing: None,
+    });
+    let tabs = std::iter::once(pin)
+        .chain(regular.iter().map(|url| saved_tab(url)))
+        .map(std::sync::Arc::new)
+        .collect();
+    Session::new_with_sections(tabs, 0, Vec::new(), vec![0])
+}
+
+#[test]
+fn restored_pins_follow_the_setting_of_their_own_profile() {
+    use elaris_core::context::ProfileId;
+    let page = |name: &str, home: bool| {
+        let path = if home { "" } else { "away" };
+        format!("https://{name}.example/{path}")
+    };
+    for persistent in [false, true] {
+        for window_home in [false, true] {
+            let root = tempfile::tempdir().unwrap();
+            let paths = elaris_core::paths::Paths::for_profile_root(root.path());
+            let host = crate::profiles::host(paths).unwrap();
+            let work = host.create("Work").unwrap();
+            let services = [(ProfileId::DEFAULT, window_home), (work, !window_home)].map(
+                |(profile, pinned_restore_home)| {
+                    let services = host.services(profile).unwrap();
+                    services
+                        .shared()
+                        .publish_settings(&elaris_core::settings::Settings {
+                            pinned_restore_home,
+                            ..Default::default()
+                        });
+                    services
+                },
+            );
+            let pinned = |name| session_with_pin(&page(name, true), &page(name, false), &[]);
+            let mut session = pinned("personal");
+            assert!(session.absorb(&pinned("work"), work.raw(), "Work"));
+
+            let mut state = AppState::new(None);
+            if persistent {
+                state.restore_persistent_tabs(&session);
+            } else {
+                state.restore_session(&session);
+            }
+            for (name, profile, home) in [
+                ("personal", ProfileId::DEFAULT, window_home),
+                ("work", work, !window_home),
+            ] {
+                let tab = state
+                    .browser
+                    .tabs()
+                    .iter()
+                    .find(|tab| tab.profile() == profile && tab.pinned_page().is_some())
+                    .unwrap();
+                assert_eq!(tab.url, page(name, home), "persistent {persistent}");
+            }
+            drop((state, services, host));
+        }
+    }
+}
+
 #[test]
 fn clearing_work_history_excludes_old_pages_in_every_window_until_navigation() {
     let root = tempfile::tempdir().unwrap();

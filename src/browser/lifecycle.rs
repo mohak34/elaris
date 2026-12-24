@@ -106,12 +106,13 @@ impl Browser {
 
     /// Append in session order so duplicate Settings pages see earlier tabs. Rebuild
     /// sidebar order and membership once, after every successful page is in. Each tab keeps the
-    /// profile it was saved with, and is left out if this window cannot open that profile.
+    /// profile it was saved with, and is left out if this window cannot open that profile. Pins
+    /// of the `restore_home` profiles open on their pinned page.
     pub(crate) fn restore_session_tabs(
         &mut self,
         session: &Session,
         mode: Restore,
-        restore_home: bool,
+        restore_home: &[ProfileId],
     ) -> Vec<Option<TabId>> {
         let start = self.tabs.len();
         if matches!(mode, Restore::All) {
@@ -121,7 +122,8 @@ impl Browser {
         let restored = session.restore_tabs(mode, |index, saved, deferred, section| {
             let profile = self.profile_by_raw(session.profile_of(index))?;
             let owner = (spaces[index], profile);
-            let mut tab = self.saved_page(saved, deferred, section, owner, restore_home)?;
+            let home = restore_home.contains(&profile);
+            let mut tab = self.saved_page(saved, deferred, section, owner, home)?;
             tab.set_favourite_space(session.favourite_space_of(index));
             let id = tab.id();
             self.tabs.push(tab);
