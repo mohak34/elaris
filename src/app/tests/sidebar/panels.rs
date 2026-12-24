@@ -201,6 +201,7 @@ fn a_failed_screenshot_never_retries_the_page_as_a_download() {
     window.poll = Some(crate::app::poll);
     settle(&mut window);
     let tab = window.state.browser.active_tab().unwrap().id();
+    window.state.browser.take_screenshot(tab, false);
     fake.updates
         .send(crate::engine::Update::Screenshot(
             tab,
@@ -387,6 +388,7 @@ fn a_saved_screenshot_does_not_queue_downloads_behind_another_panel() {
             "{shortcut:?}: {:?}",
             focus(&window)
         );
+        window.state.browser.take_screenshot(tab, false);
         fake.updates
             .send(crate::engine::Update::Screenshot(
                 tab,
