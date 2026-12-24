@@ -59,7 +59,7 @@ function(elaris_add_ladybird_bridge)
         Libraries/LibWebView/BrowsingSession.h
         Libraries/LibWebView/FileDownloader.cpp
         Libraries/LibWebView/FileDownloader.h
-        THEN renderer-session persistent-session session-permissions session-downloader session-policies extension-registry application-restart)
+        THEN renderer-session persistent-session session-permissions session-downloader session-policies session-download-path extension-registry application-restart)
     elaris_patch_ladybird(accessibility-text-selection Services/WebContent/ConnectionFromClient.cpp)
     if(TARGET harfbuzz AND ELARIS_VCPKG_PREFIX)
         # The installed vcpkg config incorrectly publishes `//include/harfbuzz`.

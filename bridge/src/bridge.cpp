@@ -337,18 +337,6 @@ class ElarisApplication final : public WebView::Application {
     }
 
     ErrorOr<AK::LexicalPath> default_path_for_downloaded_file(AK::ByteString const& file) const override;
-    // Elaris chooses download paths itself, so Ladybird only asks here for a screenshot, which goes to the download
-    // directory.
-    NonnullRefPtr<Core::Promise<AK::ByteString>> ask_user_for_download_path(AK::ByteString const& file) const override {
-        if (!saving_screenshot)
-            return WebView::Application::ask_user_for_download_path(file);
-        auto path = default_path_for_downloaded_file(file);
-        if (path.is_error())
-            return Core::Promise<AK::ByteString>::rejected(path.release_error());
-        return Core::Promise<AK::ByteString>::resolved(path.value().string());
-    }
-    // Set while a screenshot is being saved.
-    bool saving_screenshot{false};
 #if defined(AK_OS_MACOS) || defined(AK_OS_LINUX)
     void resolve_external_url_handler(URL::URL const& url,
                                       WebView::ExternalURLHandlerCallback callback) const override {
@@ -1096,6 +1084,17 @@ ErrorOr<AK::LexicalPath> ElarisApplication::default_path_for_downloaded_file(AK:
     if (!s_download_directory_override.has_value())
         return WebView::Application::default_path_for_downloaded_file(file);
     return unique_download_path(*s_download_directory_override, Web::sanitize_suggested_download_filename(file));
+}
+
+// Where a session other than the engine's own saves what nobody chose a path for. An empty directory is the platform
+// Downloads directory, never the engine's override, which belongs to another profile.
+static void save_downloads_in(WebView::BrowsingSession& session, AK::ByteString directory) {
+    session.choose_download_path =
+        [directory = AK::move(directory)](AK::ByteString const& file) -> ErrorOr<AK::LexicalPath> {
+        if (directory.is_empty())
+            return WebView::Application::the().WebView::Application::default_path_for_downloaded_file(file);
+        return unique_download_path(directory, Web::sanitize_suggested_download_filename(file));
+    };
 }
 
 Core::EventLoop& ElarisApplication::create_platform_event_loop() {
@@ -3742,6 +3741,8 @@ static int32_t create_private_view(ElarisLadybird* bridge, uint64_t view_id, Ela
         return fail("private session belongs to another profile");
     session->private_extensions_enabled = default_profile;
     bridge->private_generation = session->make_weak_ptr();
+    if (!default_profile && !session->choose_download_path)
+        save_downloads_in(*session, {});
     return create_view(bridge, view_id, *session, out_view);
 }
 
@@ -3818,6 +3819,7 @@ static int32_t open_persistent_session(ElarisLadybird* bridge, AK::ByteString co
         auto roots = bridge->roots.find(key);
         return roots != bridge->roots.end() && roots->second->valid();
     };
+    save_downloads_in(*session, {});
     bridge->roots.emplace(*id, std::move(roots));
     bridge->sessions.emplace(*id, AK::move(session));
     // Never the engine's own force-dark setting, which belongs to another profile.
@@ -3883,12 +3885,34 @@ static bool http_url(char const* input, URL::URL& out) {
     return true;
 }
 
+static int32_t set_download_directory_of(WebView::BrowsingSession& session, char const* path) {
+    if (path && path[0] != '/')
+        return fail("download directory must be an absolute path");
+    save_downloads_in(session, path ? AK::LexicalPath{AK::ByteString{path}}.string() : AK::ByteString{});
+    return succeed();
+}
+
+extern "C" int32_t elaris_ladybird_set_session_download_directory(ElarisLadybird* bridge, uint64_t session_id,
+                                                                  char const* path) {
+    if (!bridge || !on_owner_thread(bridge) || !bridge->sessions.contains(session_id))
+        return fail("unknown download session");
+    return set_download_directory_of(*bridge->sessions.at(session_id), path);
+}
+
+extern "C" int32_t elaris_ladybird_set_private_download_directory(ElarisLadybird* bridge, char const* path) {
+    if (!bridge || !on_owner_thread(bridge))
+        return fail("download directory must be set on the initialization thread");
+    auto session = bridge->private_generation.strong_ref();
+    if (!session || session->private_extensions_enabled)
+        return fail("no private session has a download directory of its own");
+    return set_download_directory_of(*session, path);
+}
+
 // A transfer in this session's own network state and downloader, so its cookies and its record stay with the
-// session. The host names the directory; an empty one is the platform Downloads directory, never another profile's
-// override.
+// session.
 extern "C" int32_t elaris_ladybird_session_start_download(ElarisLadybird* bridge, uint64_t session_id,
                                                           char const* input_url, char const* suggested_filename,
-                                                          char const* directory, uint64_t* out_download_id) {
+                                                          uint64_t* out_download_id) {
     if (out_download_id)
         *out_download_id = 0;
     auto* session = active_download_session(bridge, session_id);
@@ -3898,10 +3922,7 @@ extern "C" int32_t elaris_ladybird_session_start_download(ElarisLadybird* bridge
     auto filename = suggested_filename && suggested_filename[0] ? AK::ByteString{suggested_filename} : url.basename();
     if (filename.is_empty())
         filename = AK::ByteString{"download"};
-    auto destination =
-        directory && directory[0]
-            ? unique_download_path(AK::ByteString{directory}, Web::sanitize_suggested_download_filename(filename))
-            : WebView::Application::the().WebView::Application::default_path_for_downloaded_file(filename);
+    auto destination = session->default_path_for_downloaded_file(filename);
     if (destination.is_error())
         return fail("could not select a destination for the download");
     *out_download_id = session->file_downloader().download_file(
@@ -4358,7 +4379,7 @@ extern "C" int32_t elaris_ladybird_test_start_private_download(ElarisLadybirdVie
     auto parsed = URL::Parser::basic_parse(AK::StringView(url, std::char_traits<char>::length(url)));
     if (!parsed.has_value())
         return fail("invalid test URL");
-    auto destination = s_application->default_path_for_downloaded_file(filename);
+    auto destination = view->view->session().default_path_for_downloaded_file(filename);
     if (destination.is_error())
         return fail("could not create private download destination");
     s_application->file_downloader().download_file(WebView::IsPrivate::Yes, *parsed, destination.release_value(),
@@ -4797,16 +4818,13 @@ extern "C" int32_t elaris_ladybird_take_screenshot(ElarisLadybirdView* handle, i
         return fail("screenshots must be taken on the initialization thread");
     auto type =
         full ? WebView::ViewImplementation::ScreenshotType::Full : WebView::ViewImplementation::ScreenshotType::Visible;
-    s_application->saving_screenshot = true;
     auto weak_view = handle->view->make_weak_ptr();
     handle->view->take_screenshot(type)
         ->when_resolved([weak_view, handle](LexicalPath const& path) {
-            s_application->saving_screenshot = false;
             if (weak_view)
                 emit(handle, ELARIS_LADYBIRD_SCREENSHOT, path.string().characters(), 1);
         })
         .when_rejected([weak_view, handle](Error const& error) {
-            s_application->saving_screenshot = false;
             if (weak_view)
                 emit(handle, ELARIS_LADYBIRD_SCREENSHOT, ByteString::formatted("{}", error).characters(), 0);
         });

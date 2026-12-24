@@ -6,7 +6,7 @@ use std::process::Command as ProcessCommand;
 use super::{Ladybird, Runtime};
 use crate::engine::{DownloadAction, SessionCommand, SessionScope, Update};
 use elaris::ladybird::Event;
-use elaris_core::context::{ContextKey, NativeSessionId, ProfileId};
+use elaris_core::context::{ContainerId, ContextKey, NativeSessionId, ProfileId};
 use elaris_core::downloads::{DownloadId, Request as DownloadRequest};
 
 /// A transfer by the session it runs in, then Ladybird's number for it. `None` is the engine's own.
@@ -32,7 +32,6 @@ impl Runtime {
                 key,
                 &request.url,
                 request.suggested_filename.as_deref(),
-                self.download_dirs.get(&key).map(PathBuf::as_path),
             ),
         }?;
         self.native_download_ids.insert((session, started), id);
@@ -132,22 +131,60 @@ impl Runtime {
             | SessionCommand::PermissionDefault(..)
             | SessionCommand::Permission(..)
             | SessionCommand::Permissions(_)) => self.change_session_setting(key, setting),
-            SessionCommand::Directory(path) => {
-                let result = match &path {
-                    None => Ok(()),
-                    Some(path) => validate_download_directory(path),
-                };
-                if result.is_ok() {
-                    match path {
-                        Some(path) => self.download_dirs.insert(key, path),
-                        None => self.download_dirs.remove(&key),
-                    };
-                }
-                result
-                    .err()
-                    .map(|error| Update::DownloadDirectoryFailed(error, key))
+            SessionCommand::Directory(path) => self
+                .change_download_directory(key, path)
+                .err()
+                .map(|error| Update::DownloadDirectoryFailed(error, key)),
+        }
+    }
+
+    /// Records where a profile saves downloads and tells its sessions that are open, private one
+    /// included. Those that are not open take it when they open.
+    fn change_download_directory(
+        &mut self,
+        key: ContextKey,
+        path: Option<PathBuf>,
+    ) -> Result<(), String> {
+        match path {
+            Some(path) => {
+                validate_download_directory(&path)?;
+                self.download_dirs.insert(key, path);
+            }
+            None => {
+                self.download_dirs.remove(&key);
             }
         }
+        if self.sessions.contains_key(&key) {
+            self.apply_download_directory(key)?;
+        }
+        let private = ContextKey::Private(key.profile());
+        if self
+            .views
+            .values()
+            .any(|view| view.view.context().key() == private)
+        {
+            self.apply_private_download_directory(key.profile())?;
+        }
+        Ok(())
+    }
+
+    pub(super) fn apply_download_directory(&mut self, key: ContextKey) -> Result<(), String> {
+        let directory = self.download_dirs.get(&key).map(PathBuf::as_path);
+        self.ladybird.set_context_download_directory(key, directory)
+    }
+
+    /// Points the open private session at the folder of `profile`, which it serves. The default
+    /// profile's follows the engine's own directory.
+    pub(super) fn apply_private_download_directory(
+        &mut self,
+        profile: ProfileId,
+    ) -> Result<(), String> {
+        if profile == ProfileId::DEFAULT {
+            return Ok(());
+        }
+        let ordinary = ContextKey::Persistent(profile, ContainerId::DEFAULT);
+        let directory = self.download_dirs.get(&ordinary).map(PathBuf::as_path);
+        self.ladybird.set_private_download_directory(directory)
     }
 
     /// A transfer of a session other than the engine's own, under the browser identifier it was

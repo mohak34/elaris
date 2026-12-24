@@ -131,6 +131,7 @@ impl Runtime {
         // session never inherits the engine's own settings.
         self.apply_session_autoplay(key)?;
         self.apply_session_content_blocking(key)?;
+        self.apply_download_directory(key)?;
         let Some(settings) = self.session_settings.get(&key) else {
             return Ok(());
         };

@@ -107,7 +107,9 @@ fn verify_download_lease(engine: &mut Ladybird, a: NativeSessionId, profile: &Pa
     let mut one = engine.session_view(a, 904).unwrap();
     let destination = profile.canonicalize().unwrap().join("Downloads");
     std::fs::create_dir_all(&destination).unwrap();
-    engine.set_download_directory(&destination).unwrap();
+    engine
+        .set_native_download_directory(a, Some(&destination))
+        .unwrap();
     let fixture = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap();
     fixture.set_nonblocking(true).unwrap();
     one.load(&format!(

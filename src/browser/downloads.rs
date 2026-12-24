@@ -152,9 +152,13 @@ impl Browser {
         .ok_or(Error::Download(downloads::Error::EngineUnavailable))
     }
 
+    /// Where the window's profile saves downloads. Its private windows save there too, so either
+    /// kind of window may say.
     pub(crate) fn set_download_directory(&self, directory: Option<std::path::PathBuf>) {
         if let Some(engine) = &self.engine {
-            engine.send(Command::SetDownloadDirectory(directory));
+            engine
+                .in_mode(false)
+                .send(Command::SetDownloadDirectory(directory));
         }
     }
 

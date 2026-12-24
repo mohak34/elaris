@@ -1596,6 +1596,52 @@ fn a_restarted_engine_takes_every_profiles_settings_before_its_pages_open() {
 
 #[cfg(feature = "ladybird-bridge")]
 #[test]
+fn a_private_window_gives_the_engine_its_profiles_download_folder() {
+    use crate::engine::{Command, SessionCommand};
+    use elaris_core::settings::{DownloadDirectory, Settings};
+    let root = tempfile::tempdir().unwrap();
+    let host =
+        crate::profiles::host(elaris_core::paths::Paths::for_profile_root(root.path())).unwrap();
+    let work = host.create("Work").unwrap();
+    let folder = root.path().join("work-downloads");
+    let services = host.services(work).unwrap();
+    services.shared().settings(Settings {
+        download_directory: DownloadDirectory::Custom(folder.clone()),
+        ..Default::default()
+    });
+    let mut state = AppState::new_window_for_profile(work).unwrap();
+    state.discard_startup_tab();
+    state.make_private();
+    state.settings.download_directory = DownloadDirectory::Custom(folder.clone());
+    let (engine, fake) = crate::engine::Engine::fake();
+    let engine = engine
+        .owned_by(state.engine_owner())
+        .leased_by(Some(services.lease()));
+    let folders = || -> Vec<_> {
+        fake.commands
+            .try_iter()
+            .filter_map(|command| match command {
+                Command::InSession(scope, SessionCommand::Directory(path)) => {
+                    Some((scope.key.profile(), path))
+                }
+                Command::SetDownloadDirectory(_) => panic!("the default profile's folder changed"),
+                _ => None,
+            })
+            .collect()
+    };
+
+    state.send_all_preferences(&engine);
+    assert_eq!(folders(), [(work, Some(folder))]);
+    state.browser.connect(engine);
+    folders();
+    // A change made while private pages are open reaches them as well.
+    state.browser.set_download_directory(None);
+    assert_eq!(folders(), [(work, None)]);
+    crate::app::unregister_window(state.window_id);
+}
+
+#[cfg(feature = "ladybird-bridge")]
+#[test]
 fn a_window_replays_what_another_window_revoked_before_the_engine_restarted() {
     use crate::engine::{Command, Engine};
     let profile = ProfileShared::detached();

@@ -62,8 +62,16 @@ unsafe extern "C" {
         session: u64,
         url: *const std::ffi::c_char,
         filename: *const std::ffi::c_char,
-        directory: *const std::ffi::c_char,
         id: *mut u64,
+    ) -> i32;
+    fn elaris_ladybird_set_session_download_directory(
+        bridge: *mut RawBridge,
+        session: u64,
+        path: *const std::ffi::c_char,
+    ) -> i32;
+    fn elaris_ladybird_set_private_download_directory(
+        bridge: *mut RawBridge,
+        path: *const std::ffi::c_char,
     ) -> i32;
     fn elaris_ladybird_session_start_download_to(
         bridge: *mut RawBridge,
@@ -153,23 +161,62 @@ impl Ladybird {
             .ok_or_else(|| "context is not open".into())
     }
 
-    /// Starts a direct transfer in `key`'s own session, saved in `directory` or, with none, the
-    /// platform Downloads directory. The engine's download directory belongs to its own session.
+    /// Where `key`'s session saves what nobody chose a path for: pages' downloads, screenshots and
+    /// direct transfers. None is the platform Downloads directory.
+    pub fn set_context_download_directory(
+        &mut self,
+        key: ContextKey,
+        directory: Option<&Path>,
+    ) -> Result<(), String> {
+        self.set_native_download_directory(self.native_of(key)?, directory)
+    }
+
+    pub(super) fn set_native_download_directory(
+        &mut self,
+        session: NativeSessionId,
+        directory: Option<&Path>,
+    ) -> Result<(), String> {
+        let directory = directory.map(path_cstring).transpose()?;
+        let path = directory
+            .as_ref()
+            .map_or(std::ptr::null(), |path| path.as_ptr());
+        // SAFETY: Owner thread, live bridge and a borrowed path, or null for the default.
+        status_result(unsafe {
+            elaris_ladybird_set_session_download_directory(
+                self.owner.raw.as_ptr(),
+                session.0.get(),
+                path,
+            )
+        })
+    }
+
+    /// The same for the open private session of a profile other than the default, whose private
+    /// session saves where [`Self::set_download_directory`] says.
+    pub fn set_private_download_directory(
+        &mut self,
+        directory: Option<&Path>,
+    ) -> Result<(), String> {
+        let directory = directory.map(path_cstring).transpose()?;
+        let path = directory
+            .as_ref()
+            .map_or(std::ptr::null(), |path| path.as_ptr());
+        // SAFETY: Owner thread, live bridge and a borrowed path, or null for the default.
+        status_result(unsafe {
+            elaris_ladybird_set_private_download_directory(self.owner.raw.as_ptr(), path)
+        })
+    }
+
+    /// Starts a direct transfer in `key`'s own session, saved in that session's directory.
     pub fn start_context_download(
         &mut self,
         key: ContextKey,
         url: &str,
         suggested_filename: Option<&str>,
-        directory: Option<&Path>,
     ) -> Result<u64, String> {
         let session = self.native_of(key)?.0.get();
         let url = CString::new(url).map_err(|_| "URL contains an interior NUL byte".to_owned())?;
         let filename = CString::new(suggested_filename.unwrap_or_default())
             .map_err(|_| "suggested filename contains an interior NUL byte".to_owned())?;
-        let directory = match directory {
-            Some(directory) => path_cstring(directory)?,
-            None => CString::default(),
-        };
         let mut id = 0;
         // SAFETY: Owner thread, live bridge, borrowed strings and a writable ID.
         status_result(unsafe {
@@ -178,7 +225,6 @@ impl Ladybird {
                 session,
                 url.as_ptr(),
                 filename.as_ptr(),
-                directory.as_ptr(),
                 &mut id,
             )
         })?;

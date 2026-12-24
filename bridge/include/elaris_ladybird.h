@@ -436,7 +436,8 @@ int32_t elaris_ladybird_create(const char* resource_dir, const char* profile_dir
 int32_t elaris_ladybird_create_with_session(const char* resource_dir, const char* profile_dir,
                                             int32_t restore_session_cookies, ElarisLadybirdEventCallback callback,
                                             void* context, ElarisLadybird** out_bridge);
-/* An optional per-application destination override. NULL restores the operating system Downloads directory. */
+/* An optional destination override for the default profile's sessions. NULL restores the operating system Downloads
+ * directory. */
 int32_t elaris_ladybird_set_download_directory(ElarisLadybird* bridge, const char* path);
 /* Starts an HTTP(S) URL through Ladybird's request server and returns its Ladybird-side ID. */
 int32_t elaris_ladybird_start_download(ElarisLadybird* bridge, const char* url, const char* suggested_filename,
@@ -479,10 +480,14 @@ int32_t elaris_ladybird_set_session_content_blocking(ElarisLadybird*, uint64_t i
 /* Clears a session's data while its views stay open; other sessions are untouched. */
 int32_t elaris_ladybird_clear_session_data(ElarisLadybird*, uint64_t id, int64_t since_ms, int32_t flags,
                                            uint64_t request_id);
+/* Where a session saves downloads and screenshots nobody chose a path for. NULL is the operating system Downloads
+ * directory, which a session starts with. The application's override never applies to these. The private setter reaches
+ * the live private session of a profile other than the default, whose private session follows the application's. */
+int32_t elaris_ladybird_set_session_download_directory(ElarisLadybird*, uint64_t session_id, char const* path);
+int32_t elaris_ladybird_set_private_download_directory(ElarisLadybird*, char const* path);
 /* Transfers in a session's own network context. They never reach another session's history or directory. */
 int32_t elaris_ladybird_session_start_download(ElarisLadybird*, uint64_t session_id, char const* url,
-                                               char const* suggested_filename, char const* directory,
-                                               uint64_t* download_id);
+                                               char const* suggested_filename, uint64_t* download_id);
 int32_t elaris_ladybird_session_start_download_to(ElarisLadybird*, uint64_t session_id, char const* url,
                                                   char const* destination, uint64_t* download_id);
 int32_t elaris_ladybird_pause_session_download(ElarisLadybird*, uint64_t session_id, uint64_t download_id,

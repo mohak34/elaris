@@ -810,6 +810,7 @@ impl Runtime {
         let view = self.ladybird.create_view_in(tab.raw(), display, key)?;
         if let ContextKey::Private(profile) = key {
             self.own_private_session(profile);
+            self.apply_private_download_directory(profile)?;
         }
         self.insert_view(tab, view, surface, preview_revision)
     }

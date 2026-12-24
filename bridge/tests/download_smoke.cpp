@@ -693,6 +693,8 @@ static bool test_private_session(ElarisLadybird* bridge, HttpFixture const& fixt
         ElarisLadybirdView* raw = nullptr;
         auto factory = private_view ? elaris_ladybird_test_create_private_view : elaris_ladybird_create_view;
         check(factory(bridge, id, &raw), "create privacy test view");
+        if (private_view)
+            check(elaris_ladybird_set_private_download_directory(bridge, downloads_dir.c_str()), "private downloads");
         return View(raw, elaris_ladybird_destroy_view);
     };
     auto load = [&](View const& view, uint64_t id, char const* route, char const* expected) {
@@ -937,7 +939,8 @@ static bool test_private_transfers(ElarisLadybird* bridge, HttpFixture const& fi
             return check(elaris_ladybird_test_start_private_download(raw, fixture.url(route).c_str(), name),
                          "start private transfer");
         };
-        passed = check(elaris_ladybird_set_download_directory(bridge, other->c_str()), "move downloads off device");
+        passed =
+            check(elaris_ladybird_set_private_download_directory(bridge, other->c_str()), "move downloads off device");
 
         // Completion across filesystems leaves one finished file and no partial on either side.
         passed = passed && begin("/small", "device.bin") && settled("device.bin", ELARIS_LADYBIRD_DOWNLOAD_COMPLETED) &&
@@ -977,7 +980,7 @@ static bool test_private_transfers(ElarisLadybird* bridge, HttpFixture const& fi
             auto locked = *other / "locked";
             fs::create_directory(locked);
             fs::permissions(locked, fs::perms::owner_read | fs::perms::owner_exec);
-            passed = check(elaris_ladybird_set_download_directory(bridge, locked.c_str()), "refuse destination");
+            passed = check(elaris_ladybird_set_private_download_directory(bridge, locked.c_str()), "refuse destination");
             bool started = passed && elaris_ladybird_test_start_private_download(raw, fixture.url("/small").c_str(),
                                                                                  "refused.bin") == 0;
             passed = passed && (!started || settled("refused.bin", ELARIS_LADYBIRD_DOWNLOAD_FAILED)) &&
@@ -989,7 +992,6 @@ static bool test_private_transfers(ElarisLadybird* bridge, HttpFixture const& fi
                           << " error=" << elaris_ladybird_last_error() << '\n';
         }
     }
-    (void)elaris_ladybird_set_download_directory(bridge, downloads_dir.c_str());
     if (raw)
         elaris_ladybird_destroy_view(raw);
     bool reset = check(elaris_ladybird_test_reset_private_session(bridge), "reset after transfers");
@@ -1018,8 +1020,8 @@ static bool kill_child(ElarisLadybird* bridge, std::string const& origin, std::s
         return false;
     };
     ElarisLadybirdView* raw = nullptr;
-    if (!check(elaris_ladybird_set_download_directory(bridge, destination.c_str()), "destination") ||
-        !check(elaris_ladybird_test_create_private_view(bridge, 240, &raw), "private view") ||
+    if (!check(elaris_ladybird_test_create_private_view(bridge, 240, &raw), "private view") ||
+        !check(elaris_ladybird_set_private_download_directory(bridge, destination.c_str()), "destination") ||
         !check(elaris_ladybird_test_start_private_download(raw, (origin + "/slow").c_str(), "kill.bin"), "download"))
         return false;
     constexpr auto complete = 24U * 1024U * 1024U;
@@ -1207,6 +1209,15 @@ static bool persistent_probe(ElarisLadybird* bridge, Events& events, std::string
     if (!check(elaris_ladybird_test_open_session(bridge, 1, &a), "open A") ||
         !check(elaris_ladybird_test_open_session(bridge, 2, &b), "open B") || a == b ||
         elaris_ladybird_test_open_session(bridge, 1, &duplicate) == 0)
+        return false;
+    auto downloads_a = profile / "Downloads-a";
+    auto downloads_b = profile / "Downloads-b";
+    std::filesystem::create_directories(downloads_a);
+    std::filesystem::create_directories(downloads_b);
+    if (elaris_ladybird_set_session_download_directory(bridge, a, "relative") == 0 ||
+        elaris_ladybird_set_private_download_directory(bridge, downloads_a.c_str()) == 0 ||
+        !check(elaris_ladybird_set_session_download_directory(bridge, a, downloads_a.c_str()), "downloads of A") ||
+        !check(elaris_ladybird_set_session_download_directory(bridge, b, downloads_b.c_str()), "downloads of B"))
         return false;
 
     using View = std::unique_ptr<ElarisLadybirdView, decltype(&elaris_ladybird_destroy_view)>;
@@ -1683,7 +1694,7 @@ static bool persistent_probe(ElarisLadybird* bridge, Events& events, std::string
                 if (entry.path().extension() == ".download")
                     partial = entry.path();
             }
-            if (partial.empty())
+            if (partial.empty() || directory != downloads_a)
                 return false;
             auto old_time = std::filesystem::file_time_type::clock::now() - 48h;
             std::filesystem::last_write_time(partial, old_time);
@@ -1698,7 +1709,8 @@ static bool persistent_probe(ElarisLadybird* bridge, Events& events, std::string
             auto& transfer_a = events.session_downloads[a].begin()->second;
             auto& transfer_b = events.session_downloads[b].begin()->second;
             if (transfer_a.id != transfer_b.id || transfer_a.url != origin + "/slow-attachment" ||
-                transfer_b.url != origin + "/session-attachment" || transfer_a.destination == transfer_b.destination ||
+                transfer_b.url != origin + "/session-attachment" ||
+                std::filesystem::path(transfer_b.destination).parent_path() != downloads_b ||
                 elaris_ladybird_test_clear_session(bridge, a, ClearCategory::HttpCache) >= 0 ||
                 elaris_ladybird_cancel_session_download(bridge, 0, transfer_a.id) == 0 ||
                 !check(elaris_ladybird_cancel_session_download(bridge, a, transfer_a.id), "cancel A") ||

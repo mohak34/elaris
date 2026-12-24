@@ -523,6 +523,7 @@ mod two_profiles {
         session_processes(&mut runtime, &engine, &fake, &registry);
         session_restoration(&mut runtime, &engine, &fake);
         session_host_downloads(&mut runtime, &engine, &fake, &registry);
+        page_downloads(&mut runtime, &engine, &fake, &registry, &base);
         runtime.close();
     }
 
@@ -1767,6 +1768,93 @@ mod two_profiles {
         for profile in profiles {
             registry.delete(profile).ok();
         }
+    }
+
+    /// A download a page starts lands in its own profile's folder, from an ordinary view and a
+    /// private one, never in the engine's, which is the default profile's.
+    fn page_downloads(
+        runtime: &mut Runtime,
+        engine: &Engine,
+        fake: &crate::engine::FakeEngine,
+        registry: &ProfileRegistry,
+        base: &std::path::Path,
+    ) {
+        use crate::engine::SessionCommand;
+        use std::io::{Read, Write};
+
+        let listener = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let address = listener.local_addr().unwrap();
+        std::thread::spawn(move || {
+            for mut stream in listener.incoming().flatten() {
+                std::thread::spawn(move || {
+                    let _ = stream.read(&mut [0; 4096]);
+                    let _ = stream.write_all(
+                        b"HTTP/1.1 200 OK\r\nContent-Type: application/octet-stream\r\n\
+                          Content-Disposition: attachment\r\nContent-Length: 5\r\n\
+                          Connection: close\r\n\r\nsaved",
+                    );
+                });
+            }
+        });
+
+        let profiles = ["Pages X", "Pages Y"].map(|name| registry.create(name).unwrap());
+        let handles = profiles.map(|profile| {
+            engine
+                .owned_by(Owner {
+                    profile,
+                    container: ContainerId::DEFAULT,
+                    private: false,
+                })
+                .leased_by(Some(Arc::new(registry.acquire(profile).unwrap())))
+        });
+        let [engine_dir, x, y, moved] =
+            ["engine", "x", "y", "moved"].map(|name| base.join(format!("pages-{name}")));
+        let set_folder = |index: usize, folder: &std::path::Path| {
+            handles[index].send(Command::InSession(
+                handles[index].session_scope().unwrap(),
+                SessionCommand::Directory(Some(folder.to_owned())),
+            ));
+        };
+        engine
+            .owned_by(Owner::DEFAULT)
+            .send(Command::SetDownloadDirectory(Some(engine_dir.clone())));
+        // One folder is set before its session opens, the other after.
+        set_folder(0, &x);
+        let tabs = [TabId::next(), TabId::next(), TabId::next()];
+        let private = handles[0].in_mode(true);
+        open_tab(&handles[0], tabs[0]);
+        open_tab(&handles[1], tabs[1]);
+        private.open(tabs[2], Surface::default(), true, 60.0.into());
+        set_folder(1, &y);
+        assert!(deliver(runtime, fake).is_empty());
+
+        let save = |runtime: &mut Runtime, tab: TabId, folder: &std::path::Path, name: &str| {
+            let view = &mut runtime.views.get_mut(&tab).unwrap().view;
+            view.load(&format!("http://{address}/{name}")).unwrap();
+            let file = folder.join(name);
+            pump_until(runtime, &format!("{}", file.display()), || {
+                std::fs::read(&file).is_ok_and(|saved| saved == b"saved")
+            });
+        };
+        save(runtime, tabs[0], &x, "ordinary-x.bin");
+        save(runtime, tabs[1], &y, "ordinary-y.bin");
+        save(runtime, tabs[2], &x, "private-x.bin");
+
+        // A folder changed while its pages are open reaches both kinds of them, and only them.
+        set_folder(0, &moved);
+        assert!(deliver(runtime, fake).is_empty());
+        save(runtime, tabs[0], &moved, "later-x.bin");
+        save(runtime, tabs[2], &moved, "later-private-x.bin");
+        save(runtime, tabs[1], &y, "later-y.bin");
+        assert_eq!(std::fs::read_dir(&engine_dir).unwrap().count(), 0);
+
+        for (engine, tab) in [&handles[0], &handles[1], &private].into_iter().zip(tabs) {
+            engine.send(Command::Close(tab));
+        }
+        engine
+            .owned_by(Owner::DEFAULT)
+            .send(Command::SetDownloadDirectory(None));
+        assert!(deliver(runtime, fake).is_empty());
     }
 
     /// Sessions of independent profiles are saved by real windows, the application is started
