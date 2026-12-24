@@ -1088,7 +1088,21 @@ impl super::AppState {
         }
     }
 
-    pub(super) fn apply_config_load(&mut self, load: ConfigLoad, tx: &mut elaris_ui::Tx) {
+    /// Applies a reload asked for after `writes` changes were queued. One that a later change,
+    /// from any window or page of the profile, may have missed is read again instead.
+    pub(super) fn apply_config_load(
+        &mut self,
+        load: ConfigLoad,
+        writes: u64,
+        tx: &mut elaris_ui::Tx,
+    ) {
+        let storage = self.storage.clone();
+        let Some(previous) = self.shared.publish_permissions(&load.permissions, || {
+            storage.is_none_or(|storage| !storage.config_changed_since(writes))
+        }) else {
+            self.reload_configuration();
+            return;
+        };
         let previous_download_directory = self.engine_download_directory();
         let page_key = crate::ui::viewport::page_focus_key(&self.browser);
         #[cfg(target_os = "macos")]
@@ -1109,7 +1123,6 @@ impl super::AppState {
             .set_split_view_limit(self.settings.split_view_limit);
         self.keep_page_focus(page_key, tx);
         self.shared.publish_settings(&self.settings);
-        let previous = self.shared.publish_permissions(&load.permissions);
         self.permission_store = load.permissions;
         self.sync_engine_permissions(&previous);
         self.sync_engine_autoplay();

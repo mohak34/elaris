@@ -675,11 +675,11 @@ fn update_configuration(
                 state.configuration_issue = Some(error);
                 changed = true;
             }
-            storage::ConfigEvent::Reloaded(Ok(load)) => {
-                state.apply_config_load(*load, tx);
+            storage::ConfigEvent::Reloaded(Ok(load), writes) => {
+                state.apply_config_load(*load, writes, tx);
                 changed = true;
             }
-            storage::ConfigEvent::Reloaded(Err(error)) => {
+            storage::ConfigEvent::Reloaded(Err(error), _) => {
                 state.configuration_issue = Some(error);
                 changed = true;
             }

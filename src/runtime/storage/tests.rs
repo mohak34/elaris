@@ -643,7 +643,7 @@ fn configuration_reload_runs_on_storage_worker_and_returns_typed_values() {
             .expect("storage worker wakes the UI");
         if let Some(event) = storage.take_config_events().into_iter().next() {
             match event {
-                ConfigEvent::Reloaded(result) => {
+                ConfigEvent::Reloaded(result, _) => {
                     break result.expect("configuration reload succeeds");
                 }
                 ConfigEvent::Saved(_) => continue,
@@ -1301,7 +1301,7 @@ fn wait_for_reload(storage: &Storage) -> Box<elaris_core::config::ConfigLoad> {
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
     loop {
         for event in storage.take_config_events() {
-            if let ConfigEvent::Reloaded(result) = event {
+            if let ConfigEvent::Reloaded(result, _) = event {
                 return result.expect("configuration reload succeeds");
             }
         }

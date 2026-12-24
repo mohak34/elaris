@@ -1399,6 +1399,53 @@ fn a_prompt_answer_yields_to_a_reset_made_before_the_page_took_it() {
     assert_eq!(sent_answer(&fake).keep(), PermissionState::Allow);
 }
 
+/// A reload read before a newer decision, a reset to Ask included, is read again rather than
+/// applied over it.
+#[test]
+fn a_configuration_reload_never_undoes_a_decision_made_since_it_was_asked_for() {
+    let root = tempfile::tempdir().unwrap();
+    let paths = elaris_core::paths::Paths::for_profile_root(root.path());
+    paths.create_directories().unwrap();
+    let storage = std::sync::Arc::new(crate::storage::Storage::open(paths).unwrap());
+    let reloaded = || {
+        storage.flush_on_close().unwrap();
+        let mut events = storage.take_config_events().into_iter();
+        events.find_map(|event| match event {
+            crate::storage::ConfigEvent::Reloaded(load, writes) => Some((*load.unwrap(), writes)),
+            crate::storage::ConfigEvent::Saved(_) => None,
+        })
+    };
+    let shared = ProfileShared::detached();
+    let (mut state, tab, fake) = asking_for_the_camera(&shared, false);
+    state.storage = Some(std::sync::Arc::clone(&storage));
+    let mut tx = Tx::default();
+    let allow = PermissionState::Allow;
+
+    state.save_permission_choice(ORIGIN.into(), PermissionKind::Camera, allow);
+    state.reload_configuration();
+    let (load, writes) = reloaded().unwrap();
+    assert_eq!(load.permissions.state(ORIGIN, PermissionKind::Camera), allow);
+    state.reset_origin_permissions(ORIGIN.into());
+    state.apply_config_load(load, writes, &mut tx);
+    assert_eq!(camera(&mut state), PermissionState::Ask);
+    let (load, writes) = reloaded().expect("the stale reload is read again");
+    state.apply_config_load(load, writes, &mut tx);
+    assert_eq!(camera(&mut state), PermissionState::Ask);
+    assert!(reloaded().is_none(), "a current reload is read once");
+
+    // An answer the page took after the reload was asked for stands as well.
+    state.reload_configuration();
+    let (load, writes) = reloaded().unwrap();
+    fake.commands.try_iter().for_each(drop);
+    state.answer_permission(tab, 1, Some(true));
+    assert_eq!(sent_answer(&fake).keep(), allow);
+    state.apply_config_load(load, writes, &mut tx);
+    assert_eq!(camera(&mut state), allow);
+    let (load, writes) = reloaded().unwrap();
+    state.apply_config_load(load, writes, &mut tx);
+    assert_eq!(camera(&mut state), allow);
+}
+
 /// An answer to a prompt that another window's decision, or a block by default, has settled
 /// changes nothing, and nor does one to a prompt the page no longer shows.
 #[test]
@@ -1423,7 +1470,7 @@ fn a_prompt_answer_does_not_replace_a_decision_made_since_the_page_asked() {
     other
         .permission_store
         .block_by_default(PermissionKind::Camera);
-    other.shared.publish_permissions(&other.permission_store);
+    other.shared.publish_permissions(&other.permission_store, || true);
     asked.answer_permission(tab, 1, Some(true));
     assert_eq!(sent_answer(&fake).keep(), PermissionState::Ask);
     assert_eq!(camera(&mut asked), PermissionState::Ask);

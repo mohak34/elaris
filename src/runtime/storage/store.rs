@@ -3,7 +3,7 @@
 //! The `Storage` handle the app uses to read launch state and queue asynchronous saves.
 
 use std::io;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{Arc, Mutex};
 
@@ -52,6 +52,8 @@ pub(crate) struct Storage {
     metrics: Arc<QueueMetrics>,
     history: HistoryHandle,
     config_events: Arc<Mutex<Vec<ConfigEvent>>>,
+    /// How many changes to the configuration were queued.
+    config_writes: AtomicU64,
     browsing_data_size: Arc<Mutex<Option<u64>>>,
     quit_cleanup_marker: std::path::PathBuf,
     previous_quit_cleanup_incomplete: bool,
@@ -92,8 +94,9 @@ pub(crate) struct LoadedPassport {
 
 pub(crate) enum ConfigEvent {
     Saved(Result<(), String>),
-    /// Boxed because the loaded settings dwarf the other variant.
-    Reloaded(Result<Box<ConfigLoad>, String>),
+    /// Boxed because the loaded settings dwarf the other variant. The number is how many changes
+    /// were queued when the reload was asked for: see [`Storage::config_changed_since`].
+    Reloaded(Result<Box<ConfigLoad>, String>, u64),
 }
 
 impl Storage {
@@ -218,6 +221,7 @@ impl Storage {
                 shared,
             },
             config_events,
+            config_writes: AtomicU64::new(0),
             browsing_data_size,
             quit_cleanup_marker,
             previous_quit_cleanup_incomplete,
@@ -447,9 +451,7 @@ impl Storage {
     }
 
     pub(crate) fn save_setting(&self, change: SettingsChange) -> Result<(), String> {
-        self.metrics
-            .enqueue(&self.commands, Command::SaveSetting(change))
-            .map_err(|_| "configuration storage worker has stopped".to_owned())
+        self.save_configuration(Command::SaveSetting(change))
     }
 
     pub(crate) fn save_permission(
@@ -458,9 +460,7 @@ impl Storage {
         kind: PermissionKind,
         state: PermissionState,
     ) -> Result<(), String> {
-        self.metrics
-            .enqueue(&self.commands, Command::SavePermission(origin, kind, state))
-            .map_err(|_| "configuration storage worker has stopped".to_owned())
+        self.save_configuration(Command::SavePermission(origin, kind, state))
     }
 
     pub(crate) fn save_autoplay(
@@ -468,14 +468,30 @@ impl Storage {
         origin: String,
         policy: Option<elaris_core::permissions::AutoplayPolicy>,
     ) -> Result<(), String> {
-        self.metrics
-            .enqueue(&self.commands, Command::SaveAutoplay(origin, policy))
-            .map_err(|_| "configuration storage worker has stopped".to_owned())
+        self.save_configuration(Command::SaveAutoplay(origin, policy))
+    }
+
+    /// Queues a change to the configuration. Counted after it is queued, so a reload queued
+    /// before it always sees the count move.
+    fn save_configuration(&self, change: Command) -> Result<(), String> {
+        let queued = self
+            .metrics
+            .enqueue(&self.commands, change)
+            .map_err(|_| "configuration storage worker has stopped".to_owned());
+        self.config_writes.fetch_add(1, Ordering::Release);
+        queued
+    }
+
+    /// Whether the configuration changed since `writes` changes were queued, which a reload asked
+    /// for then may have missed.
+    pub(crate) fn config_changed_since(&self, writes: u64) -> bool {
+        self.config_writes.load(Ordering::Acquire) != writes
     }
 
     pub(crate) fn reload_configuration(&self) -> Result<(), String> {
+        let writes = self.config_writes.load(Ordering::Acquire);
         self.metrics
-            .enqueue(&self.commands, Command::ReloadConfig)
+            .enqueue(&self.commands, Command::ReloadConfig(writes))
             .map_err(|_| "configuration storage worker has stopped".to_owned())
     }
 

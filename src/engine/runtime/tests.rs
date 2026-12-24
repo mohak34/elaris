@@ -2367,7 +2367,7 @@ mod two_profiles {
         // An answer the page took is the profile's decision: its private session has the block at
         // once, and a list a window sent before the answer does not undo it.
         let shared = crate::profiles::ProfileShared::detached();
-        shared.publish_permissions(&store);
+        shared.publish_permissions(&store, || true);
         let answer = crate::profiles::PermissionAnswer::new(
             chosen,
             (site.into(), PermissionKind::Notifications),

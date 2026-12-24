@@ -61,7 +61,7 @@ fn profiles_hold_their_own_settings_permissions_and_downloads() {
     let origin = "https://example.test";
     let (mut blocked, _) = first.shared().permissions(Default::default());
     blocked.set(origin, PermissionKind::Camera, PermissionState::Block);
-    first.shared().publish_permissions(&blocked);
+    first.shared().publish_permissions(&blocked, || true);
     let (allowed_store, _) = second.shared().permissions(Default::default());
     assert_eq!(
         allowed_store.state(origin, PermissionKind::Camera),

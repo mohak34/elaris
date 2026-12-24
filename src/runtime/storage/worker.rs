@@ -61,7 +61,7 @@ pub(super) enum Command {
     SavePassport(String),
     RecordLaunch(&'static str, Box<dyn FnOnce() + Send>),
     MeasureBrowsingData,
-    ReloadConfig,
+    ReloadConfig(u64),
     ClearOnQuit(bool, bool, Sender<Result<(), String>>),
     /// Reports whether every ordinary session snapshot is saved.
     Flush(Sender<Result<(), String>>),
@@ -487,12 +487,12 @@ pub(super) fn run_worker(
                     .push(ConfigEvent::Saved(result));
                 notify(&shared);
             }
-            Command::ReloadConfig => {
+            Command::ReloadConfig(writes) => {
                 let result = config::load_or_create(&config_file).map(Box::new);
                 config_events
                     .lock()
                     .expect("configuration event lock poisoned")
-                    .push(ConfigEvent::Reloaded(result));
+                    .push(ConfigEvent::Reloaded(result, writes));
                 notify(&shared);
             }
             Command::ClearOnQuit(clear_history, clear_downloads, finished) => {

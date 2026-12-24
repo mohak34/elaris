@@ -216,8 +216,16 @@ impl ProfileShared {
     }
 
     /// Replaces every decision, as a reloaded configuration does, and returns those it replaced.
-    pub(crate) fn publish_permissions(&self, permissions: &PermissionStore) -> PermissionStore {
-        self.edit_permissions(|shared| std::mem::replace(&mut shared.store, permissions.clone()))
+    /// None, and nothing replaced, unless `current` holds. It is asked with the decisions locked,
+    /// so an answer the engine keeps meanwhile is either seen by it or made after this.
+    pub(crate) fn publish_permissions(
+        &self,
+        permissions: &PermissionStore,
+        current: impl FnOnce() -> bool,
+    ) -> Option<PermissionStore> {
+        self.edit_permissions(|shared| {
+            current().then(|| std::mem::replace(&mut shared.store, permissions.clone()))
+        })
     }
 
     /// Applies the user's own change of `kinds` for `origin` to the decisions as they are now, and

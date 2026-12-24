@@ -181,6 +181,8 @@ Elaris stores:
   TOML comments and keys, and replaces the file atomically. Website permission defaults are Ask;
   internal Elaris pages are excluded. A malformed file is reported and never replaced by defaults.
   Reloading from the settings page reads the file again without restarting the browser.
+  A setting or site decision changed after the reload was asked for is kept: the file is read
+  again once that change is saved.
 
 The storage worker owns the database connection. It serves recent and frequent snapshots and
 search results to the UI from memory; searches are sent to SQLite off the UI thread. The local
