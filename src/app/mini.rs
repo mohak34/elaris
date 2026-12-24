@@ -80,6 +80,11 @@ impl AppState {
     }
 }
 
+/// Whether the window has lost its last page for good. One moving out can still come back.
+pub(super) fn out_of_pages(state: &AppState) -> bool {
+    state.browser.tabs().is_empty() && !super::transfer::involves(state.window_id)
+}
+
 /// Opens the pending page once possible, and closes the window when its last page goes.
 pub(super) fn poll(state: &mut AppState, tx: &mut Tx) -> bool {
     if let Some(url) = state.launch_link.take() {
@@ -108,7 +113,7 @@ pub(super) fn poll(state: &mut AppState, tx: &mut Tx) -> bool {
             false
         }
         None => {
-            if state.browser.tabs().is_empty() {
+            if out_of_pages(state) {
                 tx.close_window();
             }
             false

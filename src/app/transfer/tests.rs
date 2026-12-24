@@ -1770,3 +1770,24 @@ fn a_move_from_or_to_a_mini_window_saves_only_the_ordinary_one() {
         }
     }
 }
+
+#[test]
+fn a_mini_window_stays_open_until_its_last_tabs_move_is_settled() {
+    let mut source = AppState::new(Some("https://popup.example/"));
+    source.make_mini();
+    let tab = source.browser.active_tab().unwrap().id();
+    let mut destination = AppState::new(Some("https://two.example/"));
+    destination.workers_started = true;
+    request(&source, &destination, &[tab], 0);
+    let tx = &mut Tx::default();
+    assert!(destination.advance_tab_transfer(tx));
+    assert!(source.advance_tab_transfer(tx));
+    assert!(source.browser.tabs().is_empty());
+    assert!(!crate::app::mini::out_of_pages(&source));
+
+    assert!(source.cancel_tab_transfer());
+    assert!(source.browser.tab(tab).is_some());
+    source.browser.close_tab(tab);
+    assert!(crate::app::mini::out_of_pages(&source));
+    crate::app::unregister_window(source.window_id);
+}
