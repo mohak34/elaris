@@ -26,6 +26,7 @@ use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::rc::Rc;
+use std::sync::mpsc::Receiver;
 
 /// A default browser change's result, if the job made one, and what the system said afterwards.
 pub(super) type DefaultBrowserAnswer = (Option<Result<(), String>>, Option<bool>);
@@ -144,6 +145,10 @@ pub(crate) struct AppState {
     pub(crate) clear_data_status: Option<String>,
     /// Whether the history store still needs to confirm a Clear Browsing Data request.
     pub(crate) clear_data_pending: bool,
+    /// Where the engine tells how its part of each Clear Browsing Data request went.
+    pub(super) clear_data_answers: Vec<Receiver<Result<(), String>>>,
+    /// Where the engine tells how the last request to clear a site page's cache went.
+    pub(crate) cache_clear_answer: Option<Receiver<Result<(), String>>>,
     /// The content-blocking dialog currently open in Settings.
     pub(crate) content_blocking_dialog: Option<super::ContentBlockingDialog>,
     /// Validation or import error shown in the content-blocking dialog.

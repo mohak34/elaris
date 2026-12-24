@@ -348,16 +348,13 @@ impl AppState {
                 self.as_page_owner(|state| state.set_site_autoplay(policy));
             }
             SiteControlEvent::ClearCache if current => {
-                self.as_page_owner(|state| {
-                    state.browser.clear_browsing_data(
-                        None,
-                        BrowsingData {
-                            cache: true,
-                            ..BrowsingData::default()
-                        },
-                    );
-                });
-                self.toasts.show(tx, "Cache cleared");
+                let cache = BrowsingData {
+                    cache: true,
+                    ..BrowsingData::default()
+                };
+                self.cache_clear_answer = self
+                    .as_page_owner(|state| state.browser.clear_browsing_data(None, cache))
+                    .flatten();
             }
             SiteControlEvent::Permission(..)
             | SiteControlEvent::ForceDark(_)

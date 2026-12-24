@@ -119,11 +119,10 @@ impl Runtime {
                 .download_action(Some(key), id, action)
                 .err()
                 .map(|error| Update::DownloadActionFailed(id, error, key)),
-            SessionCommand::ClearBrowsingData(since, data) => self
-                .bind(key, Some(scope.lease))
-                .and_then(|_| self.ladybird.clear_context_data(key, since, data, 0))
-                .err()
-                .map(Update::Failed),
+            SessionCommand::ClearBrowsingData(since, data, reply) => {
+                self.clear_data(Some(scope), since, data, reply);
+                None
+            }
             setting @ (SessionCommand::RestoreSessionCookies
             | SessionCommand::ForceDark(..)
             | SessionCommand::Autoplay(..)

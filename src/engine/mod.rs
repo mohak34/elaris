@@ -239,6 +239,43 @@ impl PartialEq for QuitCleanupReply {
     }
 }
 
+/// Tells whoever asked for a clear how it ended, once. Dropping it unanswered, as a restart does
+/// with the requests it discards, tells a failure.
+#[derive(Debug)]
+pub(crate) struct ClearReply(Option<Sender<Result<(), String>>>);
+
+impl ClearReply {
+    pub(crate) fn new() -> (Self, Receiver<Result<(), String>>) {
+        let (reply, answer) = std::sync::mpsc::channel();
+        (Self(Some(reply)), answer)
+    }
+
+    #[cfg(any(test, feature = "ladybird-bridge"))]
+    pub(crate) fn answer(mut self, result: Result<(), String>) {
+        self.tell(result);
+    }
+
+    fn tell(&mut self, result: Result<(), String>) {
+        if let Some(reply) = self.0.take() {
+            let _ = reply.send(result);
+            wake_all_windows();
+        }
+    }
+}
+
+impl Drop for ClearReply {
+    fn drop(&mut self) {
+        self.tell(Err("the web engine did not finish clearing".to_owned()));
+    }
+}
+
+/// Each reply answers one request, so it equals only itself.
+impl PartialEq for ClearReply {
+    fn eq(&self, other: &Self) -> bool {
+        std::ptr::eq(self, other)
+    }
+}
+
 static PROCESS_ENGINE: OnceLock<Result<(std::path::PathBuf, Engine), String>> = OnceLock::new();
 
 /// Identifies both an engine surface and the UI navigation requests sent to it.
@@ -504,8 +541,8 @@ impl Engine {
             Command::SetForceDark(on, sites) => SessionCommand::ForceDark(on, sites),
             Command::SetAutoplay(default, sites) => SessionCommand::Autoplay(default, sites),
             Command::SetContentBlocking(enabled, _) => SessionCommand::ContentBlocking(enabled),
-            Command::ClearBrowsingData(since, data) => {
-                SessionCommand::ClearBrowsingData(since, data)
+            Command::ClearBrowsingData(since, data, reply) => {
+                SessionCommand::ClearBrowsingData(since, data, reply)
             }
             Command::SetDownloadDirectory(path) => SessionCommand::Directory(path),
             Command::SetPermissionDefault(kind, blocked) => {

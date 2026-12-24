@@ -35,6 +35,10 @@ fn reload(tab: TabId) -> Command {
     Command::View(tab, ViewCommand::Reload)
 }
 
+fn clear() -> Command {
+    Command::ClearBrowsingData(None, Default::default(), ClearReply::new().0)
+}
+
 fn queued(fake: &FakeEngine) -> Vec<String> {
     fake.commands
         .try_iter()
@@ -217,7 +221,7 @@ fn only_the_engines_own_profile_changes_engine_wide_state() {
         engine.send(Command::SetContentBlocking(true, Vec::new()));
         engine.send(Command::SetDownloadDirectory(None));
         engine.send(Command::SetPermissionDefault(PermissionKind::Camera, true));
-        engine.send(Command::ClearBrowsingData(None, Default::default()));
+        engine.send(clear());
     }
     assert_eq!(queued(&fake).len(), 5);
 }
@@ -576,15 +580,13 @@ fn a_private_window_cannot_change_the_default_sessions_state() {
             Command::SetContentBlocking(true, Vec::new()),
             Command::SetDownloadDirectory(None),
             Command::SetPermissionDefault(PermissionKind::Camera, true),
-            Command::ClearBrowsingData(None, Default::default()),
+            clear(),
             Command::SetAutoplay(elaris_core::permissions::AutoplayPolicy::Block, Vec::new()),
         ]
     };
     for command in default_session() {
         private.send(command);
-        private
-            .application()
-            .send(Command::ClearBrowsingData(None, Default::default()));
+        private.application().send(clear());
     }
     assert!(queued(&fake).is_empty());
     // Negative control: the same commands from the ordinary window are admitted.

@@ -362,7 +362,7 @@ impl AppState {
                             }
                             if clearing {
                                 self.clear_data_pending = false;
-                                self.toasts.show(tx, "Browsing data cleared");
+                                self.finish_clear_data(tx);
                             } else {
                                 self.toasts.show(tx, "Browsing history cleared");
                             }

@@ -3,6 +3,7 @@
 //! Clearing browsing history and engine-held site data, cache and download records.
 
 use std::collections::BTreeSet;
+use std::sync::mpsc::{Receiver, TryRecvError};
 use std::sync::{Arc, Once};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
@@ -243,6 +244,7 @@ impl super::AppState {
         self.clear_data = None;
         self.clear_data_status = None;
         self.clear_data_pending = false;
+        self.clear_data_answers.clear();
     }
 
     pub(crate) fn update_clear_data(&mut self, update: impl FnOnce(&mut ClearDataDialog)) {
@@ -291,11 +293,58 @@ impl super::AppState {
         } else {
             false
         };
-        self.browser.clear_browsing_data(since, dialog.engine);
+        let answer = self.browser.clear_browsing_data(since, dialog.engine);
+        self.clear_data_answers.extend(answer);
         self.clear_data_status = failed.then(|| "Could not clear browsing history.".into());
-        if !dialog.history {
+        self.finish_clear_data(tx);
+    }
+
+    /// Says the data was cleared once the history store and the engine have both confirmed it.
+    pub(super) fn finish_clear_data(&mut self, tx: &mut Tx) {
+        if !self.clear_data_pending
+            && self.clear_data_answers.is_empty()
+            && self.clear_data_status.is_none()
+        {
             self.toasts.show(tx, "Browsing data cleared");
         }
+    }
+
+    /// Reads how the engine's clears went, reporting whether there is something new to show.
+    pub(super) fn poll_clear_data(&mut self, tx: &mut Tx) -> bool {
+        let mut answered = false;
+        if let Some(result) = self.cache_clear_answer.as_ref().and_then(clear_result) {
+            self.cache_clear_answer = None;
+            let message = match result {
+                Ok(()) => "Cache cleared",
+                Err(_) => "Could not clear the cache",
+            };
+            self.toasts.show(tx, message);
+            answered = true;
+        }
+        let mut failed = false;
+        let waiting = self.clear_data_answers.len();
+        self.clear_data_answers.retain(|answer| {
+            let result = clear_result(answer);
+            failed |= matches!(result, Some(Err(_)));
+            result.is_none()
+        });
+        if self.clear_data_answers.len() == waiting {
+            return answered;
+        }
+        if failed && self.clear_data_status.is_none() {
+            self.clear_data_status = Some("Could not clear all browsing data. Try again.".into());
+        }
+        self.finish_clear_data(tx);
+        true
+    }
+}
+
+/// How a clear went, or `None` while the engine is still at it.
+fn clear_result(answer: &Receiver<Result<(), String>>) -> Option<Result<(), String>> {
+    match answer.try_recv() {
+        Ok(result) => Some(result),
+        Err(TryRecvError::Empty) => None,
+        Err(TryRecvError::Disconnected) => Some(Err("the engine is gone".to_owned())),
     }
 }
 

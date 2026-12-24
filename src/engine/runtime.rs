@@ -31,7 +31,7 @@ use preview::{Previews, ThumbnailCapture};
 #[cfg(test)]
 mod tests;
 use super::{
-    Command, FindResult, PrivateForceDarkChange, Surface, TabUpdate, Thumbnail, Update,
+    ClearReply, Command, FindResult, PrivateForceDarkChange, Surface, TabUpdate, Thumbnail, Update,
     ViewCommand, ViewContext,
 };
 use crate::tab::TabId;
@@ -85,6 +85,8 @@ pub(super) struct Runtime {
     events: Rc<RefCell<Vec<(u64, Event)>>>,
     /// A cache clear that should reload its originating tab on completion.
     cache_reloads: HashMap<u64, TabId>,
+    /// Clears a window asked for and waits on, by request, with the session each is in.
+    data_clears: HashMap<u64, (ContextKey, ClearReply)>,
     next_cache_clear_request: u64,
     /// Ladybird identifiers are private to the engine; browser IDs stay stable across commands.
     /// A transfer is named by the session it runs in as well as Ladybird's number, because each
@@ -202,6 +204,7 @@ impl Backend for Runtime {
                 retiring: Default::default(),
                 events,
                 cache_reloads: HashMap::new(),
+                data_clears: HashMap::new(),
                 next_cache_clear_request: 1,
                 native_download_ids: HashMap::new(),
                 native_ids_by_download: HashMap::new(),
@@ -373,11 +376,10 @@ impl Backend for Runtime {
                     Err(error) => Some(Update::ContentBlockerRulesRejected(error, origin)),
                 }
             }
-            Command::ClearBrowsingData(since, data) => self
-                .ladybird
-                .clear_browsing_data(since, data, 0)
-                .err()
-                .map(Update::Failed),
+            Command::ClearBrowsingData(since, data, reply) => {
+                self.clear_data(None, since, data, reply);
+                None
+            }
             Command::ClearOnQuit(profiles, finished) => {
                 let _ = finished.0.send(self.clear_on_quit(profiles));
                 None
@@ -874,6 +876,7 @@ impl Runtime {
                 // Closing another session pumps native events. A completed transfer can
                 // still have its final update queued for the next collect_updates pass.
                 || self.native_download_ids.keys().any(|(owner, _)| *owner == Some(key))
+                || self.data_clears.values().any(|(owner, _)| *owner == key)
                 || self
                     .native_download_ids
                     .keys()
@@ -1055,6 +1058,14 @@ impl Runtime {
                 continue;
             }
             if let Event::BrowsingDataCleared { request, cleared } = event {
+                if let Some((_, reply)) = self.data_clears.remove(&request) {
+                    reply.answer(if cleared {
+                        Ok(())
+                    } else {
+                        Err("Ladybird could not clear the selected data".to_owned())
+                    });
+                    continue;
+                }
                 if let Some(tab) = self.cache_reloads.remove(&request) {
                     if cleared {
                         self.previews.remove(tab);
@@ -1383,14 +1394,45 @@ impl Runtime {
         updates
     }
 
-    /// A request id for a browsing-data clear no reload or quit cleanup is waiting on. Zero is
-    /// left to manual clears, so their answers never confirm another request.
+    /// A request id for a browsing-data clear that nothing else is waiting on.
     fn next_clear_request(&mut self) -> u64 {
         loop {
             let request = self.next_cache_clear_request;
             self.next_cache_clear_request = request.wrapping_add(1).max(1);
-            if !self.cache_reloads.contains_key(&request) {
+            if !self.cache_reloads.contains_key(&request)
+                && !self.data_clears.contains_key(&request)
+            {
                 return request;
+            }
+        }
+    }
+
+    /// Clears one session's data, the engine's own when `scope` is `None`, and answers `reply`
+    /// once Ladybird says how it went.
+    fn clear_data(
+        &mut self,
+        scope: Option<crate::engine::SessionScope>,
+        since: Option<i64>,
+        data: elaris::engine_api::BrowsingData,
+        reply: ClearReply,
+    ) {
+        let request = self.next_clear_request();
+        let key = scope
+            .as_ref()
+            .map_or(ContextKey::DEFAULT, |scope| scope.key);
+        let started = match scope {
+            None => self.ladybird.clear_browsing_data(since, data, request),
+            Some(scope) => self
+                .bind(key, Some(scope.lease))
+                .and_then(|key| self.ladybird.clear_context_data(key, since, data, request)),
+        };
+        match started {
+            Ok(()) => {
+                self.data_clears.insert(request, (key, reply));
+            }
+            Err(error) => {
+                elaris_core::log::warn!("engine", "could not clear browsing data: {error}");
+                reply.answer(Err(error));
             }
         }
     }

@@ -135,7 +135,10 @@ fn clearing_browsing_data_in_a_private_window_keeps_saved_data() {
         state.update_clear_data(|dialog| {
             dialog.range = ClearRange::AllTime;
             dialog.history = true;
-            dialog.engine.download_history = true;
+            dialog.engine = elaris::engine_api::BrowsingData {
+                download_history: true,
+                ..Default::default()
+            };
         });
         state.confirm_clear_data(&mut Tx::default());
         assert!(state.clear_data.is_none());
@@ -152,6 +155,42 @@ fn clearing_browsing_data_in_a_private_window_keeps_saved_data() {
     };
     assert_eq!(clear(true), (1, true, true));
     assert_eq!(clear(false), (0, false, false));
+}
+
+/// The engine's part of a clear is reported as it went: only its own answer makes it a success, and
+/// a request a restart discards is a failure.
+#[test]
+fn clearing_browsing_data_waits_for_the_engines_answer() {
+    use crate::engine::Command;
+
+    let (engine, fake) = crate::engine::Engine::fake();
+    let mut state = AppState::new(None);
+    state.browser.connect(engine);
+    let mut tx = Tx::default();
+    let mut clear = |state: &mut AppState| {
+        state.open_clear_data();
+        state.update_clear_data(|dialog| dialog.history = false);
+        state.confirm_clear_data(&mut tx);
+        assert!(!state.poll_clear_data(&mut tx), "nothing was cleared yet");
+        assert!(state.toasts.shown.is_empty());
+        fake.commands
+            .try_iter()
+            .find_map(|command| match command {
+                Command::ClearBrowsingData(_, _, reply) => Some(reply),
+                _ => None,
+            })
+            .unwrap()
+    };
+    drop(clear(&mut state));
+    assert!(state.poll_clear_data(&mut Tx::default()));
+    assert!(state.clear_data_status.is_some());
+    assert!(state.toasts.shown.is_empty());
+
+    let reply = clear(&mut state);
+    reply.answer(Ok(()));
+    assert!(state.poll_clear_data(&mut Tx::default()));
+    assert!(state.clear_data_status.is_none());
+    assert_eq!(state.toasts.shown[0].toast.message, "Browsing data cleared");
 }
 
 /// Later downloads leave a history file that could not be read as it was, until the user clears all

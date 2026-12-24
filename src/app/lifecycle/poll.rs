@@ -708,7 +708,8 @@ fn poll_history(
         tx,
         history_changed || !polled.committed.is_empty() || !polled.titles.is_empty(),
     );
-    (page_changed, history_changed)
+    let cleared = state.poll_clear_data(tx);
+    (page_changed || cleared, history_changed)
 }
 
 /// Copies the image Copy Image asked for once Rune has prepared it, which wakes the window.

@@ -5,7 +5,7 @@
 
 #[cfg(feature = "ladybird-bridge")]
 use super::QuitCleanupReply;
-use super::Surface;
+use super::{ClearReply, Surface};
 use crate::tab::TabId;
 use elaris::engine_api::{KeyEvent, MediaAction, MouseEvent};
 use elaris_core::downloads::{DownloadId, Request as DownloadRequest};
@@ -103,7 +103,7 @@ pub(crate) enum Command {
     /// The rules, and the context of the window that asked, which alone hears if they are rejected.
     SetCustomContentBlockerFilters(String, elaris_core::context::ContextKey),
     /// Clears engine data last used at or after the Unix millisecond time, or for all time.
-    ClearBrowsingData(Option<i64>, elaris::engine_api::BrowsingData),
+    ClearBrowsingData(Option<i64>, elaris::engine_api::BrowsingData, ClearReply),
     /// Clears the HTTP cache and reloads the tab without cached resources when it completes.
     ClearCacheAndReload(TabId),
     /// What each profile clears at quit: its native session, or the engine's own when `None`.
@@ -214,7 +214,7 @@ pub(crate) enum SessionCommand {
     /// are shared, so only this switch is the session's own.
     ContentBlocking(bool),
     /// Clears this session's data, and no other's. Opens the session if it is not open.
-    ClearBrowsingData(Option<i64>, elaris::engine_api::BrowsingData),
+    ClearBrowsingData(Option<i64>, elaris::engine_api::BrowsingData, ClearReply),
     /// Whether sites with no decision are blocked from this permission in this session.
     PermissionDefault(PermissionKind, bool),
     /// One site's decision for this session.

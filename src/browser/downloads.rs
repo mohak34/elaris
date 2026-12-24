@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 use super::{Browser, Error};
-use crate::engine::{Command, DownloadAction, SessionCommand};
+use crate::engine::{ClearReply, Command, DownloadAction, SessionCommand};
 use crate::tab::TabId;
 use elaris_core::context::ProfileId;
 use elaris_core::downloads::DownloadList;
@@ -351,11 +351,13 @@ impl Browser {
         });
     }
 
+    /// Clears what `data` selects. Returns where the engine tells how its part went, or `None` when
+    /// it has no part in it. With no engine, clearing what only it can reach fails.
     pub(crate) fn clear_browsing_data(
         &self,
         since: Option<std::time::SystemTime>,
         data: elaris::engine_api::BrowsingData,
-    ) {
+    ) -> Option<std::sync::mpsc::Receiver<Result<(), String>>> {
         if data.download_history {
             self.remove_finished_downloads(since);
         }
@@ -366,8 +368,14 @@ impl Browser {
                 .as_millis()
                 .min(i64::MAX as u128) as i64
         });
-        if let Some(engine) = &self.engine {
-            engine.send(Command::ClearBrowsingData(since_ms, data));
+        let engine_only = data.cache || data.site_data;
+        if !engine_only && (self.engine.is_none() || !data.download_history) {
+            return None;
         }
+        let (reply, answer) = ClearReply::new();
+        if let Some(engine) = &self.engine {
+            engine.send(Command::ClearBrowsingData(since_ms, data, reply));
+        }
+        Some(answer)
     }
 }
