@@ -166,6 +166,16 @@ impl Browser {
             .map(Tab::id)
     }
 
+    /// [`Self::internal_tab`], leaving out tabs of other profiles than the space's.
+    pub(crate) fn own_internal_tab(&self, page: InternalPage) -> Option<TabId> {
+        let profile = self.active_profile();
+        self.shown_tabs()
+            .iter()
+            .filter(|tab| tab.profile() == profile)
+            .find(|tab| tab.internal.as_ref().and_then(InternalRoute::page) == Some(page))
+            .map(Tab::id)
+    }
+
     pub(crate) fn tab_mut(&mut self, id: TabId) -> Option<&mut Tab> {
         self.tabs.iter_mut().find(|tab| tab.id() == id)
     }

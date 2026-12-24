@@ -2,7 +2,9 @@
 
 use super::*;
 use crate::storage::HistoryMutation;
+use elaris_core::history::ArchivedTab;
 use elaris_ui::Mods;
+use std::sync::Arc;
 
 #[test]
 fn archive_persists_searches_reopens_in_space_and_clears_with_history() {
@@ -426,4 +428,168 @@ fn history_mutation_preserves_tabs_and_query_on_success_or_failure() {
     let kept: Vec<_> = saved.tabs.iter().map(|tab| tab.url.as_str()).collect();
     assert_eq!(kept, ["https://favourite.example/"]);
     std::fs::remove_dir_all(data).unwrap();
+}
+
+/// A default profile window showing a history tab of Work, each profile with a visit of its own.
+fn with_a_work_history_tab(
+    dir: &tempfile::TempDir,
+) -> (AppState, TabId, Arc<crate::profiles::ProfileServices>) {
+    let (mut state, _, work) = super::bookmarks::with_a_work_tab(dir);
+    let home = Arc::clone(state._profile.as_ref().unwrap().storage());
+    for (storage, url) in [
+        (&home, "https://home-visit.example/"),
+        (work.storage(), "https://work-visit.example/"),
+    ] {
+        storage.history().record_visit(url, "Visited").unwrap();
+        storage.flush_on_close().unwrap();
+    }
+    state.storage = Some(home);
+    let space = state.browser.active_space();
+    let tab = state
+        .browser
+        .restore_tab_into(
+            "elaris://history",
+            "",
+            true,
+            TabSection::Regular,
+            space,
+            work.id(),
+        )
+        .unwrap();
+    state.activate(tab);
+    (state, tab, work)
+}
+
+/// Runs what the history page asked for, including the reload that follows a change.
+fn settle(state: &mut AppState) {
+    for _ in 0..3 {
+        state.poll_history_page(&mut Tx::default(), false);
+        for (_, storage) in state.history_storages() {
+            storage.flush_on_close().unwrap();
+        }
+    }
+    state.poll_history_page(&mut Tx::default(), false);
+}
+
+fn listed(state: &AppState) -> Vec<&str> {
+    state
+        .history_page
+        .page
+        .iter()
+        .flat_map(|page| &page.entries)
+        .map(|row| row.entry.url.as_str())
+        .collect()
+}
+
+#[test]
+fn a_history_tab_of_another_profile_shows_and_changes_only_that_profiles_visits() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut state, tab, work) = with_a_work_history_tab(&dir);
+    settle(&mut state);
+    assert_eq!(listed(&state), ["https://work-visit.example/"]);
+    assert!(!state.history_page_is_own());
+
+    // Opening history from here shows the space's own, not the tab that moved in.
+    open_history(&mut state, &mut Tx::default());
+    assert_ne!(state.active_history_tab(), Some(tab));
+    assert!(state.active_history_tab().is_some());
+    assert!(listed(&state).is_empty(), "nothing of Work's stays");
+    settle(&mut state);
+    assert_eq!(listed(&state), ["https://home-visit.example/"]);
+
+    state.activate(tab);
+    settle(&mut state);
+    state.mutate_history(HistoryMutation::Remove(vec![
+        "https://work-visit.example/".into(),
+        "https://home-visit.example/".into(),
+    ]));
+    settle(&mut state);
+    assert!(listed(&state).is_empty());
+    let left = |paths: &storage::Paths| {
+        elaris_core::history::History::open(&paths.history_file)
+            .unwrap()
+            .list_page("", None, false)
+            .unwrap()
+            .entries
+            .len()
+    };
+    assert_eq!(left(work.paths()), 0);
+    assert_eq!(left(state._profile.as_ref().unwrap().paths()), 1);
+}
+
+#[test]
+fn a_late_result_never_shows_in_another_profiles_history_tab() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut state, _, work) = with_a_work_history_tab(&dir);
+    // Work's page is loaded but not yet received when the space's own tab comes on screen.
+    state.poll_history_page(&mut Tx::default(), false);
+    work.storage().flush_on_close().unwrap();
+    open_history(&mut state, &mut Tx::default());
+    state.poll_history_page(&mut Tx::default(), false);
+    assert!(!listed(&state).contains(&"https://work-visit.example/"));
+    settle(&mut state);
+    assert_eq!(listed(&state), ["https://home-visit.example/"]);
+}
+
+#[test]
+fn a_history_tab_of_an_unopened_profile_shows_an_error_and_no_visits() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut state, _, work) = with_a_work_history_tab(&dir);
+    state.represented.remove(&work.id());
+    settle(&mut state);
+    assert!(state.history_page.load_error.is_some());
+    assert!(listed(&state).is_empty());
+    state.mutate_history(HistoryMutation::Remove(vec![
+        "https://home-visit.example/".into(),
+    ]));
+    assert!(state.history_page.action_error.is_some());
+}
+
+#[test]
+fn pages_open_in_the_profile_whose_history_lists_them() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut state, tab, work) = with_a_work_history_tab(&dir);
+    let mut tx = Tx::default();
+    let home = state.browser.active_space();
+    // The window's profile has a space with the name Work archived its tab from.
+    let same_name = state
+        .browser
+        .create_space(
+            "Reading",
+            None,
+            None,
+            elaris_core::context::ProfileId::DEFAULT,
+        )
+        .unwrap();
+    work.storage()
+        .history()
+        .archive(
+            vec![ArchivedTab {
+                url: "https://archived.example/".into(),
+                title: String::new(),
+                space: "Reading".into(),
+            }],
+            None,
+        )
+        .unwrap();
+    settle(&mut state);
+
+    state.open_history_entry("https://work-visit.example/", true, &mut tx);
+    let opened = state
+        .browser
+        .tabs()
+        .iter()
+        .find(|tab| tab.url == "https://work-visit.example/")
+        .unwrap();
+    assert_eq!(opened.profile(), work.id());
+    assert_eq!(state.active_history_tab(), Some(tab));
+
+    state.toggle_archive(&mut tx);
+    settle(&mut state);
+    assert_eq!(listed(&state), ["https://archived.example/"]);
+    state.open_history_entry("https://archived.example/", false, &mut tx);
+    assert_eq!(active_url(&state), "https://archived.example/");
+    assert_eq!(state.browser.active_tab().unwrap().profile(), work.id());
+    assert_eq!(state.browser.active_space(), home);
+    assert_ne!(home, same_name);
 }

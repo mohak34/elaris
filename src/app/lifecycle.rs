@@ -239,9 +239,17 @@ pub(crate) fn open_settings(state: &mut AppState, tx: &mut Tx) {
 pub(crate) fn open_history(state: &mut AppState, tx: &mut Tx) {
     state.dismiss_find();
     state.omnibox.close();
+    // A history tab moved here from another profile keeps showing that profile's history.
+    let profile = state.browser.active_profile();
     let tab = state
         .active_history_tab()
-        .or_else(|| state.browser.internal_tab(InternalPage::History))
+        .filter(|tab| {
+            state
+                .browser
+                .tab(*tab)
+                .is_some_and(|tab| tab.profile() == profile)
+        })
+        .or_else(|| state.browser.own_internal_tab(InternalPage::History))
         .unwrap_or_else(|| {
             state
                 .browser
@@ -249,6 +257,7 @@ pub(crate) fn open_history(state: &mut AppState, tx: &mut Tx) {
                 .expect("valid built-in History route")
         });
     state.activate_internal_tab(tab, tx);
+    state.bind_history_page();
     tx.focus(crate::ui::HISTORY_SEARCH, false);
 }
 

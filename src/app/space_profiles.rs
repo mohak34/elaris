@@ -224,6 +224,20 @@ impl AppState {
         }
     }
 
+    /// The storage of every profile this window browses with, its own first.
+    pub(super) fn history_storages(&self) -> impl Iterator<Item = (ProfileId, &Arc<Storage>)> {
+        let window = self.window_profile();
+        let others = self
+            .represented
+            .iter()
+            .filter(move |(profile, _)| **profile != window)
+            .map(|(profile, services)| (*profile, services.storage()));
+        self.storage
+            .iter()
+            .map(move |storage| (window, storage))
+            .chain(others)
+    }
+
     /// Saves `profile`'s download history once its list changed.
     pub(super) fn persist_download_history(&self, profile: ProfileId) {
         let (Some(storage), shared) = (
@@ -518,7 +532,8 @@ impl AppState {
         self.browser
             .share_downloads(self.window_profile(), self.shared.downloads());
         self.reset_clear_data();
-        self.history_page = Default::default();
+        self.history_page.bind(self.window_profile());
+        self.bind_history_page();
         self.history_revision = 0;
         self.browsing_data_size_bytes = None;
         self.suggestion_cache.take();

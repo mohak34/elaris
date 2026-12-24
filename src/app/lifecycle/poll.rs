@@ -667,14 +667,11 @@ fn poll_history(
     polled: &crate::browser::Polled,
     tx: &mut Tx,
 ) -> (bool, bool) {
-    let history_changed = if let Some(storage) = &state.storage {
-        let revision = storage.history().revision();
-        let changed = state.history_revision != revision;
-        state.history_revision = revision;
-        changed
-    } else {
-        false
-    };
+    // Pages of any profile here can be on screen, so a change to any of their histories counts.
+    let revision = state.history_storages().fold(0u64, |sum, (_, storage)| {
+        sum.wrapping_add(storage.history().revision())
+    });
+    let history_changed = std::mem::replace(&mut state.history_revision, revision) != revision;
     let page_changed = state.poll_history_page(
         tx,
         !polled.committed.is_empty()
