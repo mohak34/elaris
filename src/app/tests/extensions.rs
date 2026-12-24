@@ -911,6 +911,57 @@ fn pins_are_the_default_profiles_in_a_space_of_another() {
     crate::app::unregister_window(state.window_id);
 }
 
+/// Another window can take a pin away after this one drew it. The button still belongs to the
+/// extension it was drawn for, never to the one that took its place.
+#[test]
+fn a_pin_removed_in_another_window_never_runs_its_neighbour() {
+    use elaris::ladybird::ExtensionCommand;
+    use elaris_core::context::ProfileId;
+    use elaris_core::settings::{Settings, TabLayout};
+    let root = tempfile::tempdir().unwrap();
+    let (mut state, host, _work) = default_page_in_a_work_space(root.path());
+    let page = state.browser.active_tab().unwrap().id();
+    let (engine, fake) = crate::engine::Engine::fake();
+    state.browser.connect(engine);
+    state.browser.tab_mut(page).unwrap().extensions = Some(vec![button(7, "a"), button(8, "b")]);
+    state.set_tab_layout(TabLayout::Horizontal);
+    state.set_toolbar_pin("a", "Extension a", true);
+    state.set_toolbar_pin("b", "Extension b", true);
+    let mut window = elaris_ui::Runtime::new(
+        state,
+        crate::ui::view,
+        (1080.0, 720.0),
+        elaris_ui::Env::default(),
+    );
+    window.frame(0.0);
+    window.frame(1.0);
+    let press = |window: &mut elaris_ui::Runtime<AppState>, id: &str| {
+        let key = format!("toolbar-pinned-extension-{id}");
+        let [x, y, w, h] = window.presented(&key).unwrap().0;
+        window.pointer_move(x + w / 2.0, y + h / 2.0);
+        window.pointer_down(x + w / 2.0, y + h / 2.0);
+        window.pointer_up(x + w / 2.0, y + h / 2.0);
+        fake.commands
+            .try_iter()
+            .filter_map(|command| match command {
+                Command::View(_, crate::engine::ViewCommand::Extension(run)) => Some(run),
+                _ => None,
+            })
+            .collect::<Vec<_>>()
+    };
+
+    let home = host.services(ProfileId::DEFAULT).unwrap();
+    let (mut settings, _) = home.shared().settings(Settings::default());
+    assert!(settings.pinned_extensions.set_pinned("a", "", false));
+    home.shared().publish_settings(&settings);
+    assert!(press(&mut window, "a").is_empty());
+
+    window.frame(2.0);
+    window.frame(3.0);
+    assert_eq!(press(&mut window, "b"), [ExtensionCommand::Click(8)]);
+    crate::app::unregister_window(window.state.window_id);
+}
+
 /// Every render asks for app-wide settings, and the default profile's can hold megabytes of rules.
 #[test]
 fn app_settings_are_read_in_place_from_a_space_of_another_profile() {
@@ -1004,7 +1055,7 @@ fn inactive_pin_is_neutral_without_changing_the_live_icon() {
     let neutral = state.inactive_extension_icon("a").unwrap().rgba();
     assert_eq!(neutral, [neutral[0], neutral[0], neutral[0], 212]);
     state.browser.activate_tab(website);
-    let (_, live) = state.pinned_extension_target(0).unwrap();
+    let (_, live) = state.pinned_extension_target("a").unwrap();
     assert_eq!(live.icon.as_ref().unwrap().rgba(), rgba);
 }
 
@@ -1080,16 +1131,16 @@ fn a_pinned_button_is_found_by_extension_id_on_the_active_website_tab_only() {
     state.set_extension_pinned("a", true);
 
     // Two extensions share a name; the pin still reaches its own button.
-    let target = state.pinned_extension_target(0).expect("a's button");
+    let target = state.pinned_extension_target("a").expect("a's button");
     assert_eq!((target.0, target.1.serial), (website, 8));
 
     state.browser.tab_mut(website).unwrap().extensions = Some(vec![button(7, "b")]);
-    assert!(state.pinned_extension_target(0).is_none());
+    assert!(state.pinned_extension_target("a").is_none());
 
     // A background website tab's buttons are not pressed from an Elaris page.
     state.browser.tab_mut(website).unwrap().extensions = Some(vec![button(8, "a")]);
     state.browser.open_tab("elaris://extensions").unwrap();
     let settings_tab = state.browser.tabs().last().unwrap().id();
     state.browser.activate_tab(settings_tab);
-    assert!(state.pinned_extension_target(0).is_none());
+    assert!(state.pinned_extension_target("a").is_none());
 }

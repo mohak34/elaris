@@ -741,7 +741,7 @@ fn internal_page_keeps_the_dimmed_pin_after_the_website_closes() {
             .signature(),
         icon.signature()
     );
-    assert!(state.pinned_extension_target(0).is_none());
+    assert!(state.pinned_extension_target("example-1").is_none());
     state.settings.glass_enabled = false;
     let mut window = Runtime::new(
         state,

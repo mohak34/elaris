@@ -17,6 +17,7 @@ use crate::ui::components::controls::{self, CommandHint};
 use crate::ui::icons;
 use crate::ui::sidebar::{header, spaces};
 use crate::ui::theme::{self, Theme};
+use elaris_core::pinned_extensions::PinnedExtension;
 use elaris_core::settings::{Toolbar, ToolbarArea, ToolbarItem, ToolbarSlot};
 
 /// Customize Toolbar, while open in a window.
@@ -132,15 +133,17 @@ pub(in crate::ui) fn area(
     let items = state.toolbar().area(area);
     let reserved = reserved(state, area);
     let Some(customizing) = &state.toolbar_customize else {
-        let mut pins = visible_pins(state, false);
-        let parts: Vec<_> = shown(state, items, bar)
+        let pins = visible_pins(state, false);
+        let mut row_pins = pins.iter();
+        let parts: Vec<_> = shown(state, items, bar, pins.len())
             .into_iter()
             .map(|(index, item)| {
                 if item == ToolbarItem::Extensions && bar == Bar::Vertical {
-                    let index = pins.next().expect("visible toolbar pin");
-                    return (item, pinned_extension_button(state, theme, index));
+                    let pin = row_pins.next().expect("visible toolbar pin");
+                    return (item, pinned_extension_button(state, theme, pin));
                 }
-                (item, button(state, theme, item, area, bar, index, layer))
+                let slot = (area, index);
+                (item, button(state, theme, item, slot, bar, &pins, layer))
             })
             .collect();
         let size = RowSize::measure(parts.iter().map(|&(item, _)| item));
@@ -273,11 +276,13 @@ fn arrange(
     }
 }
 
-/// Buttons the current layout and settings leave visible, at their original indices.
+/// Buttons the current layout and settings leave visible, at their original indices. `pins` counts
+/// the [`visible_pins`] of the toolbar.
 fn visible_items<'a>(
     state: &'a AppState,
     items: &'a [ToolbarItem],
     bar: Bar,
+    pins: usize,
 ) -> impl Iterator<Item = (usize, ToolbarItem)> + 'a {
     items
         .iter()
@@ -290,21 +295,22 @@ fn visible_items<'a>(
                 !state.compact_toolbar()
             }
             ToolbarItem::Downloads => crate::ui::downloads::trigger_visible(state),
-            ToolbarItem::Extensions => {
-                bar == Bar::Horizontal || visible_pins(state, false).next().is_some()
-            }
+            ToolbarItem::Extensions => bar == Bar::Horizontal || pins > 0,
             _ => true,
         })
 }
 
 /// A horizontal toolbar also has no spacer at either end or beside another.
-fn shown(state: &AppState, items: &[ToolbarItem], bar: Bar) -> Vec<(usize, ToolbarItem)> {
-    let mut shown: Vec<_> = visible_items(state, items, bar)
+fn shown(
+    state: &AppState,
+    items: &[ToolbarItem],
+    bar: Bar,
+    pins: usize,
+) -> Vec<(usize, ToolbarItem)> {
+    let mut shown: Vec<_> = visible_items(state, items, bar, pins)
         .flat_map(|(index, item)| {
             let copies = match item {
-                ToolbarItem::Extensions if bar == Bar::Vertical => {
-                    visible_pins(state, false).count()
-                }
+                ToolbarItem::Extensions if bar == Bar::Vertical => pins,
                 _ => 1,
             };
             std::iter::repeat_n((index, item), copies)
@@ -383,11 +389,12 @@ pub(in crate::ui) fn area_width(state: &AppState, area: ToolbarArea) -> f32 {
     if state.toolbar_customize.is_some() {
         return items.len().max(1) as f32 * step;
     }
-    shown(state, items, Bar::Horizontal)
+    let pins = visible_pins(state, false).len();
+    shown(state, items, Bar::Horizontal, pins)
         .into_iter()
         .map(|(_, item)| match item {
             ToolbarItem::Spacer => SPACER + theme::NAV_GAP,
-            ToolbarItem::Extensions => step + horizontal_pin_width(state),
+            ToolbarItem::Extensions => step + horizontal_pin_width(state, pins),
             _ => step,
         })
         .sum()
@@ -416,6 +423,7 @@ fn reserved(state: &AppState, area: ToolbarArea) -> Option<f32> {
 
 /// The narrowest the sidebar can get with every button in its rows in view.
 pub(crate) fn sidebar_min_width(state: &AppState) -> f32 {
+    let pins = visible_pins(state, false).len();
     [ToolbarArea::Start, ToolbarArea::End]
         .into_iter()
         .filter_map(|area| {
@@ -425,7 +433,7 @@ pub(crate) fn sidebar_min_width(state: &AppState) -> f32 {
                 customize_width(items, Some(reserved))
             } else {
                 let size = RowSize::measure(
-                    visible_items(state, items, Bar::Vertical).map(|(_, item)| item),
+                    visible_items(state, items, Bar::Vertical, pins).map(|(_, item)| item),
                 );
                 size.width(size.spacer_width(Some(reserved), &[SPACER]))
             };
@@ -483,14 +491,14 @@ fn area_row(area: ToolbarArea, bar: Bar) -> El {
     }
 }
 
-/// `item` as `bar` draws it at `index` of `area`.
+/// `item` as `bar` draws it in its slot. `pins` are the toolbar's [`visible_pins`].
 fn button(
     state: &AppState,
     theme: &Theme,
     item: ToolbarItem,
-    area: ToolbarArea,
+    (area, index): ToolbarSlot,
     bar: Bar,
-    index: usize,
+    pins: &[PinnedExtension],
     layer: &mut Vec<El>,
 ) -> El {
     let plain =
@@ -529,17 +537,17 @@ fn button(
             .child(
                 row()
                     .key("horizontal-extension-pins")
-                    .w(horizontal_pin_width(state))
+                    .w(horizontal_pin_width(state, pins.len()))
                     .h(theme::ICON_BUTTON)
                     .scroll_x()
                     .clip_soft(0.0)
                     .children(
-                        visible_pins(state, false)
+                        pins.iter()
                             .map(|pin| pinned_extension_button(state, theme, pin)),
                     ),
             )
             .child(extensions::trigger(state, theme, layer))
-            .children((horizontal_pin_width(state) > 0.0).then(|| {
+            .children((!pins.is_empty()).then(|| {
                 el().pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
                     .radius(theme::ICON_BUTTON_RADIUS)
                     .border(1.0, theme.text_muted.alpha(0.55))
@@ -557,13 +565,13 @@ fn button(
     }
 }
 
-fn horizontal_pin_width(state: &AppState) -> f32 {
+fn horizontal_pin_width(state: &AppState, pins: usize) -> f32 {
     let width = state
         .sidebar
         .horizontal_strip_width
         .unwrap_or(theme::WINDOW_MIN_SIZE.0);
     let limit = (width / (theme::ICON_BUTTON * 8.0)).floor() as usize;
-    visible_pins(state, false).take(limit).count() as f32 * theme::ICON_BUTTON
+    pins.min(limit) as f32 * theme::ICON_BUTTON
 }
 
 fn toolbar_menu(state: &AppState, theme: &Theme, item: ToolbarItem, layer: &mut Vec<El>) -> El {
@@ -986,38 +994,39 @@ fn ghost(theme: &Theme, item: ToolbarItem, x: f32, y: f32) -> El {
     }
 }
 
-fn visible_pins(state: &AppState, address_bar: bool) -> impl Iterator<Item = usize> {
-    let pins = if state.extension_actions_allowed() {
-        state.pinned_extensions()
-    } else {
-        Default::default()
-    };
-    let shown: Vec<_> = pins
-        .iter()
-        .enumerate()
-        .filter(|(index, pin)| {
-            (pin.address_bar && !state.horizontal_tabs()) == address_bar
-                && (!state.browser.private || state.pinned_extension_target(*index).is_some())
-        })
-        .map(|(index, _)| index)
-        .collect();
-    shown.into_iter()
+/// The pins to draw in the address bar or in the toolbar, read once for everything that draws or
+/// measures them in a render.
+fn visible_pins(state: &AppState, address_bar: bool) -> Vec<PinnedExtension> {
+    if !state.extension_actions_allowed() {
+        return Vec::new();
+    }
+    let horizontal = state.horizontal_tabs();
+    let mut pins: Vec<_> = state.app_setting(|settings| {
+        settings
+            .pinned_extensions
+            .iter()
+            .filter(|pin| (pin.address_bar && !horizontal) == address_bar)
+            .cloned()
+            .collect()
+    });
+    if state.browser.private {
+        pins.retain(|pin| state.pinned_extension_target(&pin.id).is_some());
+    }
+    pins
 }
 
 pub(super) fn address_pins<'a>(
     state: &'a AppState,
     theme: &'a Theme,
 ) -> impl Iterator<Item = El> + 'a {
-    visible_pins(state, true).map(move |index| pinned_extension_button(state, theme, index))
+    visible_pins(state, true)
+        .into_iter()
+        .map(move |pin| pinned_extension_button(state, theme, &pin))
 }
 
-fn pinned_extension_button(state: &AppState, theme: &Theme, index: usize) -> El {
-    let pins = state.pinned_extensions();
-    let Some(pin) = pins.get(index) else {
-        return el();
-    };
+fn pinned_extension_button(state: &AppState, theme: &Theme, pin: &PinnedExtension) -> El {
     let live = state
-        .pinned_extension_target(index)
+        .pinned_extension_target(&pin.id)
         .map(|(_, button)| button);
     let key = format!("toolbar-pinned-extension-{}", pin.id);
     let inactive = state
@@ -1040,8 +1049,9 @@ fn pinned_extension_button(state: &AppState, theme: &Theme, index: usize) -> El 
     if inactive {
         return crate::ui::components::widgets::block_pointer(button.disabled(true)).opacity(0.65);
     }
+    let id = pin.id.clone();
     let button = crate::ui::components::hover_highlight::attach(button)
-        .on_press_tx(move |state: &mut AppState, tx| state.press_pinned_extension(index, tx));
+        .on_press_tx(move |state: &mut AppState, tx| state.press_pinned_extension(&id, tx));
     if live.is_some_and(|button| !button.enabled) {
         button.opacity(theme.disabled_opacity)
     } else {
@@ -1076,9 +1086,9 @@ mod shortcut_tests {
                             state,
                             &theme,
                             item,
-                            ToolbarArea::Start,
+                            (ToolbarArea::Start, index),
                             Bar::Vertical,
-                            index,
+                            &[],
                             &mut Vec::new(),
                         )
                     }),

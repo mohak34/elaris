@@ -152,17 +152,13 @@ impl AppState {
             })
     }
 
-    /// The live button of the `index`th pinned extension and the tab to press it on, matched by
-    /// the extension's ID. Only the active website tab has buttons to press.
+    /// The live button of the extension `id` and the tab to press it on. Only the active website
+    /// tab has buttons to press.
     pub(crate) fn pinned_extension_target(
         &self,
-        index: usize,
+        id: &str,
     ) -> Option<(TabId, std::sync::Arc<crate::tab::TabExtensionButton>)> {
         let tab = self.browser.active_tab().filter(|tab| !tab.is_internal())?;
-        let id = self.app_setting(|settings| {
-            let pin = settings.pinned_extensions.get(index)?;
-            Some(pin.id.clone())
-        })?;
         let button = tab
             .extensions
             .iter()
@@ -195,10 +191,12 @@ impl AppState {
         );
     }
 
-    /// Presses the toolbar button of the `index`th pinned extension: the extension's own button
-    /// on the page being shown, or the Extensions page when that page has none to press.
-    pub(crate) fn press_pinned_extension(&mut self, index: usize, tx: &mut Tx) {
-        if !self.extension_actions_allowed() {
+    /// Presses the toolbar button of the pinned extension `id`: the extension's own button on the
+    /// page being shown, or the Extensions page when that page has none to press. A button drawn
+    /// before another window took the pin away does nothing.
+    pub(crate) fn press_pinned_extension(&mut self, id: &str, tx: &mut Tx) {
+        self.sync_shared_settings();
+        if !self.extension_actions_allowed() || !self.is_extension_pinned(id) {
             return;
         }
         if self
@@ -208,7 +206,7 @@ impl AppState {
         {
             return;
         }
-        let live = self.pinned_extension_target(index);
+        let live = self.pinned_extension_target(id);
         match live {
             Some((_, button)) => self.run_toolbar_extension(&button.id, button.serial, true),
             None if self.extension_controls_allowed() => open_extensions(self, tx),
