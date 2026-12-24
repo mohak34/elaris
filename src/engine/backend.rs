@@ -3,15 +3,43 @@
 //! Owner-thread contract. Commands describe browser intent, updates report observed
 //! state. The renderer publishes directly into the target supplied with each view.
 
+use std::collections::HashSet;
 use std::path::PathBuf;
 use std::sync::mpsc::Receiver;
+use std::sync::{Arc, Mutex, PoisonError};
+
+use elaris_core::context::ContextKey;
 
 use super::{Command, Update, drain_for_runtime};
 
 pub(super) struct Startup {
     pub profile: PathBuf,
     pub download_directory: Option<PathBuf>,
+    /// For the engine's own session. Every other one goes by `cookie_sessions`.
     pub restore_session_cookies: bool,
+    pub cookie_sessions: CookieSessions,
+}
+
+/// The sessions that open with the cookies their profile saved: those a window restored tabs
+/// for, and those already open once this run. Shared by every backend of a run, so a session's
+/// cookies survive a restart, and one the run never opened does not bring back an earlier run's.
+#[derive(Clone, Default)]
+pub(super) struct CookieSessions(Arc<Mutex<HashSet<ContextKey>>>);
+
+impl CookieSessions {
+    pub fn insert(&self, key: ContextKey) {
+        self.0
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .insert(key);
+    }
+
+    pub fn contains(&self, key: ContextKey) -> bool {
+        self.0
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .contains(&key)
+    }
 }
 
 pub(super) trait Backend: Sized {
@@ -30,6 +58,7 @@ pub(super) trait Backend: Sized {
             profile,
             download_directory,
             restore_session_cookies: false,
+            cookie_sessions: CookieSessions::default(),
         })
     }
     fn waker(&mut self) -> Result<Self::Waker, String>;

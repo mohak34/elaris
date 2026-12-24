@@ -95,6 +95,7 @@ pub(super) struct Runtime {
     native_ids_by_download: HashMap<DownloadId, NativeDownload>,
     /// Where each session's downloads are saved, as its profile set it.
     download_dirs: HashMap<ContextKey, PathBuf>,
+    cookie_sessions: super::backend::CookieSessions,
     /// What each profile chose for its own session, applied whenever that session opens.
     session_settings: HashMap<ContextKey, session_settings::SessionSettings>,
     downloads: HashMap<DownloadId, Download>,
@@ -165,6 +166,7 @@ impl Backend for Runtime {
             profile,
             download_directory,
             restore_session_cookies,
+            cookie_sessions,
         } = startup;
         // Ladybird finds its resources beside its helper processes unless a path overrides them.
         let resources = std::env::var_os("ELARIS_LADYBIRD_RESOURCE_DIR").map(PathBuf::from);
@@ -202,6 +204,7 @@ impl Backend for Runtime {
                 native_download_ids: HashMap::new(),
                 native_ids_by_download: HashMap::new(),
                 download_dirs: HashMap::new(),
+                cookie_sessions: cookie_sessions.clone(),
                 session_settings: HashMap::new(),
                 downloads: HashMap::new(),
                 previews: Previews::default(),
@@ -849,10 +852,12 @@ impl Runtime {
         if open {
             return Ok(key);
         }
-        let settings = self.session_settings.entry(key).or_default();
-        self.ladybird
-            .open_context_with_session(key, &roots, settings.restore_session_cookies)?;
-        settings.restore_session_cookies = true;
+        self.ladybird.open_context_with_session(
+            key,
+            &roots,
+            self.cookie_sessions.contains(key),
+        )?;
+        self.cookie_sessions.insert(key);
         // A session never runs without what its profile chose for it. One that cannot be set up
         // is closed again rather than left to run on the engine's own defaults.
         self.sessions.insert(key, lease);

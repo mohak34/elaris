@@ -12,7 +12,7 @@ use elaris_session::internal::InternalRoute;
 
 impl Browser {
     /// Closes every view once the engine has restarted, and says whether it did. The next
-    /// [`Self::poll`] opens them again, so whoever calls this first can hand the new engine its
+    /// [`Self::poll_noticed`] opens them again, so whoever calls this can hand the new engine its
     /// settings before any page loads.
     pub(crate) fn notice_restart(&mut self) -> bool {
         let Some(restarts) = self.engine.as_ref().map(Engine::restarts) else {
@@ -29,9 +29,18 @@ impl Browser {
         true
     }
 
-    /// Forwards what changed to the engine and takes in what it reported. Rune calls it at the
-    /// start of every frame; it never blocks.
+    /// [`Self::notice_restart`] and [`Self::poll_noticed`] in one, for a browser with no settings
+    /// to hand a new engine.
+    #[cfg(test)]
     pub(crate) fn poll(&mut self) -> Polled {
+        self.notice_restart();
+        self.poll_noticed()
+    }
+
+    /// Forwards what changed to the engine and takes in what it reported. The app calls it at the
+    /// start of every frame, after [`Self::notice_restart`]; it never blocks. A restart since then
+    /// waits for the next frame, so no view opens again before that frame's settings.
+    pub(crate) fn poll_noticed(&mut self) -> Polled {
         if perf::enabled() {
             let now = Instant::now();
             if let Some(last) = self.last_poll.replace(now) {
@@ -40,8 +49,6 @@ impl Browser {
         }
         let mut polled = Polled::default();
         polled.committed.extend(self.promoted_visit.take());
-        // Before the sync, so the tabs on screen open their views again in this same poll.
-        self.notice_restart();
         if std::mem::take(&mut self.restart_unreported) {
             polled.engine_restarted = true;
             polled.changed = true;

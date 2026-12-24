@@ -151,12 +151,7 @@ pub(crate) fn poll(state: &mut AppState, clock: f64, tx: &mut Tx) -> bool {
     if restarted {
         state.set_up_restarted_engine();
     }
-    let mut polled = state.browser.poll();
-    // One that restarted between the two still gets them, only after its first pages.
-    #[cfg(feature = "ladybird-bridge")]
-    if polled.engine_restarted && !restarted {
-        state.set_up_restarted_engine();
-    }
+    let mut polled = state.browser.poll_noticed();
     // A prepared foreground link can activate its opener's space inside poll.
     state.follow_space_profile();
     if state.extensions_page.pending_new_tab.is_some()

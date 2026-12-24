@@ -70,7 +70,7 @@ normalizes the key, resolves bindings and conflicts, and returns a shortcut. Key
 menu actions converge in the app dispatcher. The editor, native menu and platform key event types
 stay outside the command crate.
 
-`Browser::poll` consumes typed engine updates. A committed navigation updates the tab before
+`Browser::poll_noticed` consumes typed engine updates. A committed navigation updates the tab before
 the app records a visit, so rejected internal routes and stale identities never become history.
 `ViewSetup` applies the window's privacy, display, zoom, accessibility and mute policy when
 opening or restoring tab views. Peek and hidden fetches keep their specialised setup. The

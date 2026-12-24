@@ -498,6 +498,16 @@ fn a_restart_is_noticed_before_any_page_opens_and_reported_once() {
     assert!(browser.poll().engine_restarted);
     assert!(opens(sent(&fake)));
     assert!(!browser.poll().engine_restarted);
+
+    // One that lands after the check waits for the next, so no page opens before the settings.
+    assert!(!browser.notice_restart());
+    browser.engine.as_ref().unwrap().fake_restart();
+    assert!(!browser.poll_noticed().engine_restarted);
+    assert!(!opens(sent(&fake)));
+    assert!(browser.notice_restart());
+    assert!(!opens(sent(&fake)));
+    assert!(browser.poll_noticed().engine_restarted);
+    assert!(opens(sent(&fake)));
 }
 
 #[test]
