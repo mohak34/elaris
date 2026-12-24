@@ -607,7 +607,10 @@ impl Runtime {
         // same tab ID can be assigned to a fresh view, while preserving browser-level events.
         self.events.borrow_mut().retain(|(view, event)| {
             *view != tab.raw()
-                || matches!(event, Event::Download(_) | Event::BrowsingDataCleared { .. })
+                || matches!(
+                    event,
+                    Event::Download(_) | Event::BrowsingDataCleared { .. }
+                )
         });
         if let Some(order) = &mut self.hidden_order {
             order.retain(|id| *id != tab);

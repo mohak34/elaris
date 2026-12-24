@@ -295,8 +295,7 @@ impl super::AppState {
             let mutation = since.map_or(HistoryMutation::Clear, |since| {
                 HistoryMutation::ClearSince(unix_micros(since))
             });
-            let queued = (since.is_some()
-                || self.clear_saved_history(profile).is_ok())
+            let queued = (since.is_some() || self.clear_saved_history(profile).is_ok())
                 && self.storage.as_ref().is_some_and(|storage| {
                     storage.history().mutate(self.window_id, mutation).is_ok()
                 });
