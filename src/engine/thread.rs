@@ -254,6 +254,10 @@ impl Transfers {
             Update::Download(id, ..) | Update::DownloadStartFailed(id, ..) => {
                 self.0.borrow_mut().remove(id);
             }
+            Update::PrivateDownloadsForgotten(profile) => {
+                let forgotten = ContextKey::Private(*profile);
+                self.0.borrow_mut().retain(|_, (key, _)| *key != forgotten);
+            }
             _ => {}
         }
     }
@@ -571,6 +575,39 @@ mod tests {
                 "restart 2".to_owned(),
             ]
         );
+    }
+
+    /// Nothing of a private session its profile has forgotten is kept, or told of again when the
+    /// engine fails. Every other context's transfers are.
+    #[test]
+    fn forgotten_private_transfers_are_not_failed_with_the_engine() {
+        use elaris_core::context::{ContainerId, ProfileId};
+
+        let work = crate::profiles::other_profile_id();
+        let keys = [
+            ContextKey::Private(work),
+            ContextKey::Private(ProfileId::DEFAULT),
+            ContextKey::Persistent(work, ContainerId::DEFAULT),
+        ];
+        let ids = keys.map(|_| DownloadId::next().unwrap());
+        let transfers = Transfers::default();
+        for (id, key) in ids.into_iter().zip(keys) {
+            transfers.reported(&Update::Download(id, transfer(Status::Downloading), key));
+        }
+        transfers.reported(&Update::PrivateDownloadsForgotten(work));
+        assert!(!transfers.0.borrow().contains_key(&ids[0]));
+
+        let told = RefCell::new(Vec::new());
+        transfers.fail(&|update| told.borrow_mut().push(update));
+        let failed: Vec<_> = told
+            .borrow()
+            .iter()
+            .map(|update| match update {
+                Update::Download(id, update, key) if update.status == Status::Failed => (*id, *key),
+                _ => panic!("only failed transfers are told of"),
+            })
+            .collect();
+        assert_eq!(failed, [(ids[1], keys[1]), (ids[2], keys[2])]);
     }
 
     #[test]
