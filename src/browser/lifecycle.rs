@@ -8,12 +8,58 @@ use super::Error;
 use crate::engine::{Command, ViewCommand};
 use crate::tab::{Tab, TabId, TabSection};
 use elaris_core::address::url_for_address;
-use elaris_session::internal::InternalRoute;
+use elaris_session::internal::{InternalPage, InternalRoute};
 use elaris_session::spaces::SpaceId;
+use elaris_session::{PinnedPage, Restore, Session, SessionTab};
 
 impl Browser {
+    pub(crate) fn awaiting_extension_bindings(&self) -> bool {
+        !self.private
+            && self.engine_error.is_none()
+            && self
+                .engine
+                .as_ref()
+                .is_none_or(|engine| !engine.extension_bindings_ready())
+    }
+
+    pub(crate) fn extension_new_tab(&self) -> Option<String> {
+        self.engine
+            .as_ref()
+            .filter(|_| !self.private && self.engine_error.is_none())?
+            .extension_new_tab()
+    }
+
+    pub(crate) fn finish_initial_new_tab(&mut self, id: TabId) -> bool {
+        let Some(url) = self.extension_new_tab() else {
+            return false;
+        };
+        let Some(tab) = self.active_tab().filter(|tab| {
+            tab.id() == id
+                && tab.internal.as_ref().is_some_and(InternalRoute::is_new_tab)
+                && tab.section() == TabSection::Regular
+                && !tab.can_go_back
+                && !tab.can_go_forward
+        }) else {
+            return false;
+        };
+        self.decline_pending_install(tab);
+        let mut page = Tab::new(id, url);
+        page.set_space(tab.space());
+        page.set_folder(tab.folder());
+        *self.tab_mut(id).unwrap() = page;
+        self.bump_tabs_revision();
+        self.mark_session_changed();
+        self.sync_engine();
+        true
+    }
+
     /// Opens a tab at the end of the list loading `address`, and makes it active if no tab is.
     pub(crate) fn open_tab(&mut self, address: &str) -> Result<TabId, Error> {
+        if address == InternalPage::NewTab.address()
+            && let Some(url) = self.extension_new_tab()
+        {
+            return Ok(self.insert_tab(url));
+        }
         if let Some(route) = InternalRoute::parse(address)
             && let Some(id) = self.settings_for_route(&route)
         {
@@ -24,7 +70,8 @@ impl Browser {
     }
 
     pub(super) fn insert_tab(&mut self, url: String) -> TabId {
-        self.insert_tab_with_state(url, String::new(), false, TabSection::Regular, None)
+        let tab = self.web_tab(url, String::new(), false, None);
+        self.insert_page(tab, TabSection::Regular)
     }
 
     /// Restores a tab without starting a background page until it becomes active.
@@ -45,24 +92,88 @@ impl Browser {
         deferred_load: bool,
         section: TabSection,
     ) -> Result<TabId, Error> {
+        let tab = self.prepare_page(address, title, deferred_load)?;
+        Ok(self.insert_page(tab, section))
+    }
+
+    /// Append in session order so duplicate Settings pages see earlier tabs. Rebuild
+    /// sidebar order and membership once, after every successful page has a space.
+    pub(crate) fn restore_session_tabs(
+        &mut self,
+        session: &Session,
+        mode: Restore,
+        restore_home: bool,
+    ) -> Vec<Option<TabId>> {
+        let start = self.tabs.len();
+        if matches!(mode, Restore::All) {
+            self.tabs.reserve(session.tabs.len());
+        }
+        let restored = session.restore_tabs(mode, |saved, deferred, section| {
+            let tab = self.saved_page(saved, deferred, section, restore_home)?;
+            let id = tab.id();
+            self.tabs.push(tab);
+            Some(id)
+        });
+        if let Some(first) = self.tabs.get(start).map(Tab::id) {
+            self.order_restored_tabs(session, &restored, start);
+            self.bump_tab_membership_revision();
+            self.mark_session_changed();
+            if self.selection.active().is_none() {
+                self.set_active(first);
+            }
+        }
+        restored
+    }
+
+    /// Restores a saved tab into `section`. Favourites and pinned tabs keep their pinned page,
+    /// and open on it instead when the settings ask.
+    fn saved_page(
+        &self,
+        tab: &SessionTab,
+        deferred: bool,
+        section: TabSection,
+        restore_home: bool,
+    ) -> Option<Tab> {
+        let pinned = (section != TabSection::Regular).then(|| {
+            tab.pinned_page.clone().unwrap_or_else(|| PinnedPage {
+                url: tab.url.clone(),
+                title: tab.title.clone(),
+                favicon: tab.favicon.clone(),
+                landing: None,
+            })
+        });
+        let (url, title, favicon) = match &pinned {
+            Some(page) if restore_home => (&page.url, &page.title, &page.favicon),
+            _ => (&tab.url, &tab.title, &tab.favicon),
+        };
+        let mut page = self.prepare_page(url, title, deferred).ok()?;
+        page.set_favicon(favicon.clone());
+        page.set_pinned_page(pinned);
+        page.set_section(section);
+        page.set_space(self.active_space);
+        page.set_custom_title(tab.custom_title.as_deref());
+        Some(page)
+    }
+
+    fn prepare_page(&self, address: &str, title: &str, deferred_load: bool) -> Result<Tab, Error> {
         if let Some(route) = InternalRoute::parse(address) {
             if self.settings_for_route(&route).is_some() {
                 return Err(Error::Address("Settings is already open"));
             }
-            return Ok(self.insert_page(Tab::new_internal(TabId::next(), route), section));
+            return Ok(Tab::new_internal(TabId::next(), route));
         }
         let url = url_for_address(address).map_err(Error::Address)?;
-        Ok(self.insert_tab_with_state(url, title.to_owned(), deferred_load, section, None))
+        Ok(self.web_tab(url, title.to_owned(), deferred_load, None))
     }
 
     pub(crate) fn insert_popup(&mut self, source: TabId, request: u64, activate: bool) {
-        let tab = self.insert_tab_with_state(
+        let page = self.web_tab(
             "about:blank".into(),
             String::new(),
             false,
-            TabSection::Regular,
             Some((source, request)),
         );
+        let tab = self.insert_page(page, TabSection::Regular);
         self.join_source_folder(tab, source);
         // A popup belongs where its opener does, which may not be the space on screen.
         if let Some(space) = self
@@ -77,14 +188,13 @@ impl Browser {
         }
     }
 
-    fn insert_tab_with_state(
-        &mut self,
+    fn web_tab(
+        &self,
         url: String,
         title: String,
         deferred_load: bool,
-        section: TabSection,
         popup: Option<(TabId, u64)>,
-    ) -> TabId {
+    ) -> Tab {
         let id = TabId::next();
         let mut tab = Tab::new(id, url);
         if let Some((source, _)) = popup {
@@ -97,7 +207,7 @@ impl Browser {
         if !deferred_load && let Some(engine) = &self.engine {
             self.view_setup().open(&engine.batch(), &mut tab, popup);
         }
-        self.insert_page(tab, section)
+        tab
     }
 
     fn insert_page(&mut self, tab: Tab, section: TabSection) -> TabId {
@@ -316,6 +426,7 @@ impl Browser {
     /// shared with the other live windows.
     pub(crate) fn close_window_views(&mut self) {
         self.suspend_window();
+        self.close_all_sidebars();
         self.dismiss_peek();
         for fetch in std::mem::take(&mut self.fetches) {
             fetch.close(self.engine.as_ref());

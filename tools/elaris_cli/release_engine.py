@@ -27,7 +27,7 @@ MANIFEST = "manifest.json"
 SCHEMA = 1
 # The pinned native build compiles a live Chromium preload list. Re-audit this
 # input map before enabling output caching for a newer upstream revision.
-AUDITED_PIN = "6ba5e96cb7fbc75ae4035f74a63fa1b402059fb9"
+AUDITED_PIN = "839165a3e293f736395ac4268ce3c5ea1f489e99"
 HSTS_URL = "https://raw.githubusercontent.com/chromium/chromium/main/net/http/transport_security_state_static.json"
 HSTS_FILE = ROOT / "build" / "release-engine-inputs" / "transport_security_state_static.json"
 KEY_PATTERN = re.compile(r"release-engine-v1-[0-9a-f]{64}")
@@ -47,9 +47,9 @@ NATIVE_TOOL_FILES = (
     "tools/elaris_cli/common.py", "tools/elaris_cli/cpp.py", "tools/elaris_cli/dependencies.py",
     "tools/elaris_cli/engine.py", "tools/elaris_cli/patches.py", "tools/elaris_cli/version.py",
     "elaris", "tools/cli.py", "tools/elaris_cli/project.py", "rust-toolchain.toml",
-    ".github/workflows/release-engine.yml", ".github/fetch-engine.sh",
+    ".github/workflows/release-engine.yml", ".github/fetch-engine.sh", "tools/pgo",
 )
-TOOLS = ("cc", "c++", "clang", "clang++", "clang-22", "clang++-22", "cmake", "ninja", "ccache", "rustc", "pkg-config", "ld", "ld.lld")
+TOOLS = ("cc", "c++", "clang", "clang++", "clang-22", "clang++-22", "cmake", "ninja", "ccache", "rustc", "pkg-config", "ld", "ld.lld", "ld.lld-22")
 SERVICE_BY_HELPER = {
     "ladybird-render": "WebContent",
     "ladybird-net": "RequestServer",

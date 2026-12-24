@@ -66,9 +66,7 @@ pub(crate) fn poll(state: &mut AppState, clock: f64, tx: &mut Tx) -> bool {
             .tab_drag
             .forget_empty_pinned(state.browser.shown_tabs());
     }
-    state
-        .tab_drag
-        .forget_closed(state.browser.shown_tabs(), state.browser.folders());
+    state.tab_drag.sync_membership(&state.browser);
     if state
         .renaming_tab
         .is_some_and(|tab| state.browser.tab(tab).is_none())
@@ -100,6 +98,7 @@ pub(crate) fn poll(state: &mut AppState, clock: f64, tx: &mut Tx) -> bool {
     let load_released = state.browser.release_load_progress();
     let settling = crate::ui::settle_sidebar(state, tx);
     let link_copy_settled = crate::ui::settle_copy_link(state, clock);
+    #[cfg(not(target_os = "linux"))]
     let font_changed = state.sync_font(tx);
     let peek_settled = crate::ui::settle_sidebar_peek(state, clock, tx);
     let site_action_settled = crate::ui::settle_site_action(state, clock);
@@ -144,6 +143,16 @@ pub(crate) fn poll(state: &mut AppState, clock: f64, tx: &mut Tx) -> bool {
     let previous_fullscreen = state.browser.fullscreen_tab().is_some();
     state.browser.expire_fullscreen_resize(clock);
     let mut polled = state.browser.poll();
+    if state.extensions_page.pending_new_tab.is_some()
+        && !state.browser.awaiting_extension_bindings()
+        && let Some(id) = state.extensions_page.pending_new_tab.take()
+        && state.omnibox.input.text.is_empty()
+        && state.browser.finish_initial_new_tab(id)
+    {
+        state.omnibox.close();
+        state.focus_after_navigation(tx);
+        polled.changed = true;
+    }
     polled.changed |= state.return_to_link_source();
     let content_blocking_changed = state.poll_content_blocker_results(&polled, tx);
     let mini_changed = super::super::mini::poll(state, tx);
@@ -180,9 +189,28 @@ pub(crate) fn poll(state: &mut AppState, clock: f64, tx: &mut Tx) -> bool {
             tx.wake_after(std::time::Duration::ZERO);
         }
     }
+    let downloads_changed = polled.downloads_changed || !polled.screenshots.is_empty();
     for (tab, path) in std::mem::take(&mut polled.screenshots) {
+        let saved = path.is_ok();
         state.browser.add_saved_file(tab, path);
-        state.downloads_open = true;
+        if state.omnibox.open
+            || state.shortcut_cheatsheet_open
+            || state.tab_switcher.is_some()
+            || state.browser.peek.is_some()
+        {
+            let message = if saved {
+                "Screenshot saved"
+            } else {
+                "Could not save screenshot"
+            };
+            state.toasts.show(tx, message);
+            tx.announce(message, elaris_ui::LiveRegion::Polite);
+        } else if !state.downloads_open {
+            crate::ui::toggle_downloads(state, tx);
+        }
+    }
+    if downloads_changed && state.downloads_open {
+        crate::ui::reconcile_downloads_panel(state, tx);
     }
     announce_downloads(state, &mut polled, tx);
     recover_from_crashes(state, &mut polled, tx);
@@ -223,14 +251,6 @@ pub(crate) fn poll(state: &mut AppState, clock: f64, tx: &mut Tx) -> bool {
     }
     #[cfg(target_os = "linux")]
     state.browser.answer_fullscreen_resize();
-    // Rectangular Wayland subsurfaces show through rounded pages under translucent chrome.
-    // A page leaving fullscreen goes back to the window's own drawing while it still looks the same.
-    let rounded_pages = !(page_fullscreen && wants_fullscreen) && state.page_radius() > 0.0;
-    let translucent_chrome = crate::ui::theme::window_alpha(&state.look()) < 1.0;
-    state.browser.set_hosted_pages_allowed(
-        cfg!(target_os = "macos")
-            || (!state.settings.rune_compositor && (!rounded_pages || !translucent_chrome)),
-    );
     crate::ui::form_picker::poll(state, &mut polled, tx);
     let peek_changed = update_peek(state, previous_peek, clock, tx);
     close_site_controls_after_navigation(state, &polled);
@@ -253,6 +273,29 @@ pub(crate) fn poll(state: &mut AppState, clock: f64, tx: &mut Tx) -> bool {
     let configuration_changed = update_configuration(state, &polled, tx);
     let browsing_data_changed = update_browsing_data_size(state, clock, tx);
     let shared_settings_changed = state.sync_shared_settings();
+    let look = state.active_look();
+    #[cfg(target_os = "linux")]
+    {
+        use elaris_ui::WindowBackdrop;
+
+        let backdrop = if look.glass_enabled && !page_fullscreen {
+            WindowBackdrop::Blur
+        } else {
+            WindowBackdrop::None
+        };
+        if state.requested_backdrop != Some(backdrop) {
+            tx.set_window_backdrop(backdrop);
+            state.requested_backdrop = Some(backdrop);
+        }
+    }
+    // A page leaving fullscreen goes back to the window's own drawing while it still looks the same.
+    let can_host = !crate::ui::theme::glass(&look) || (page_fullscreen && wants_fullscreen);
+    state.browser.set_hosted_pages_allowed(
+        cfg!(target_os = "macos") || (!state.settings.rune_compositor && can_host),
+    );
+    #[cfg(target_os = "linux")]
+    let font_changed =
+        crate::platform::linux::appearance::sync(&mut state.settings) | state.sync_font(tx);
     let profiles_changed = state.sync_profile_directory();
     let sidebar_widened = crate::ui::widen_sidebar(state, tx);
     let shared_permissions_changed = state.sync_shared_permissions();
@@ -272,6 +315,7 @@ pub(crate) fn poll(state: &mut AppState, clock: f64, tx: &mut Tx) -> bool {
     for update in accessibility.updates {
         tx.update_accessibility_subtree(update);
     }
+    polled.changed |= state.poll_omnibox_navigation(&polled, tx);
     record_history_updates(state, &polled);
     refresh_find_after_navigation(state, &polled);
     state.persist_session_if_changed();

@@ -96,7 +96,7 @@ zeroize = "1.8"
 # App release version, inherited by the browser's supporting crates. Elaris UI
 # crates keep independent versions in their own manifests and only bump when changed.
 [workspace.package]
-version = "0.1.1"
+version = "0.2.0"
 edition = "2024"
 license = "GPL-3.0-only"
 rust-version = "1.89"
@@ -169,6 +169,9 @@ version = "1"
 features = ["rt", "time", "net"]
 
 [dependencies.png]
+workspace = true
+
+[dependencies.zeroize]
 workspace = true
 
 # Installed font families for the interface font picker; Rune already builds it.

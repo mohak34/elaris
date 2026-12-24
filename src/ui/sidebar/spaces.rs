@@ -88,18 +88,16 @@ pub(crate) fn dock(state: &AppState, theme: &Theme) -> Option<El> {
     } else {
         theme::SPACE_SETTLE
     };
-    let mut dock = row()
-        .key(DOCK)
+    let mut radios = row()
+        .key("space-dock-radios")
         .role("radiogroup")
         .label("Spaces")
         .focus_group()
-        .directional_focus()
-        .h(theme::ICON_BUTTON)
-        .center_y();
+        .directional_focus();
     for (at, (entry, width)) in spaces.all().iter().zip(widths).enumerate() {
         let id = entry.id;
         let lit = ink(at, open, spaces.len(), ui.position);
-        dock = dock.child(
+        radios = radios.child(
             el().key(tab_key(id))
                 .role("radio")
                 .label(entry.name.clone())
@@ -148,8 +146,14 @@ pub(crate) fn dock(state: &AppState, theme: &Theme) -> Option<El> {
     )
     .disabled(!spaces.can_create())
     .on_press_tx(|state: &mut AppState, tx| state.open_space_editor(None, tx));
-    dock = dock.child(new_space);
-    Some(dock)
+    Some(
+        row()
+            .key(DOCK)
+            .h(theme::ICON_BUTTON)
+            .center_y()
+            .child(radios)
+            .child(new_space),
+    )
 }
 
 /// What a cell draws: the space's icon, or a dot when it has none or the dock is squeezed, in its
@@ -420,7 +424,7 @@ pub(crate) fn settle(state: &AppState) -> Spring {
 /// The tab lists of the spaces as one strip, a page wide each, which a swipe slides along and a
 /// switch settles onto the new space: the page being left stays beside it until it is out of
 /// sight, so the two move as one surface instead of one replacing the other.
-pub(super) fn pager(state: &AppState, theme: &Theme, content: El) -> El {
+pub(super) fn pager(state: &AppState, theme: &Theme, height: f32, content: El) -> El {
     if !state.has_spaces() {
         return content;
     }
@@ -463,7 +467,7 @@ pub(super) fn pager(state: &AppState, theme: &Theme, content: El) -> El {
         }
     }
     for id in beside {
-        strip = strip.child(page(id, super::tabs::ghost_page(state, theme, id)));
+        strip = strip.child(page(id, super::tabs::ghost_page(state, theme, id, height)));
     }
     strip
 }

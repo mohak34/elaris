@@ -179,8 +179,12 @@ impl RuntimeCore {
 
         self.prepare_dissolve();
 
-        if self.tree.has_above || self.tree.has_press_scale_of {
-            self.tree.prepare_key_index(self.commit.commit_gen(), 0);
+        #[cfg(target_os = "macos")]
+        let native_reads = self.native_views().len() * 6 + self.native_glass().len() * 2;
+        #[cfg(not(target_os = "macos"))]
+        let native_reads = 0;
+        if self.tree.has_above || self.tree.has_press_scale_of || native_reads != 0 {
+            self.tree.prepare_key_index(self.commit.commit_gen(), native_reads);
         }
         let paint_state_hash = self.prepare_cache_layers(&sel_ranges, &mark_ranges);
 

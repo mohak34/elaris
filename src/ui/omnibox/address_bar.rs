@@ -104,11 +104,7 @@ pub(in crate::ui) fn address_bar(
         };
         #[cfg(target_os = "macos")]
         if blurred {
-            let scheme = if theme.dark {
-                elaris_ui::ColorScheme::Dark
-            } else {
-                elaris_ui::ColorScheme::Light
-            };
+            let scheme = theme.glass_scheme();
             let radius = radius.round() as u32;
             let key = "toolbar-address-bar";
             return if floating {
@@ -124,9 +120,11 @@ pub(in crate::ui) fn address_bar(
         #[cfg(target_os = "macos")]
         if blurred {
             if !theme::glass(&state.look()) {
-                return cx.native_glass(
+                return theme.native_glass_panel(
+                    cx,
+                    true,
                     "toolbar-address-bar",
-                    radius.round() as u32,
+                    radius,
                     launcher(bar, state, theme, reduced, overlays),
                 );
             }
@@ -173,8 +171,8 @@ fn launcher(bar: El, state: &AppState, theme: &Theme, reduced: bool, overlays: &
     let tab = state.browser.active_tab();
     let address = tab.and_then(crate::tab::Tab::display_address);
     let label = address
-        .map(elaris_core::address::compact_address)
-        .unwrap_or("Search or type a URL");
+        .map(crate::omnibox::compact_address)
+        .unwrap_or("Search or type a URL".into());
     let zoom = sidebar::header::zoom_indicator(state, theme, overlays);
     let activity = tab
         .map(|tab| permission_prompt::address_indicators(tab, theme))
@@ -246,7 +244,7 @@ fn launcher(bar: El, state: &AppState, theme: &Theme, reduced: bool, overlays: &
             controls("toolbar-actions")
                 .children(translate::button(state, theme, overlays))
                 .children(zoom.map(|chip| chip.mx(theme::NAV_GAP)))
-                .children(actions)
+                .children(actions.map(El::ride_trailing))
                 .child(nav(ToolbarItem::Reload)),
         )
     } else {

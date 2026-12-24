@@ -2,14 +2,14 @@
 
 //! The browser's state: what it owns, and how it starts.
 
-use std::cell::Cell;
-use std::collections::BTreeMap;
+use std::cell::{Cell, OnceCell};
+use std::collections::{BTreeMap, HashMap};
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
 use super::{folders, input_routing, peek, spaces::SpaceMemory, split};
 use crate::engine::Engine;
-use crate::tab::{Tab, TabId};
+use crate::tab::{FolderId, Tab, TabId};
 use elaris_core::downloads::DownloadList;
 use elaris_session::spaces::{SpaceId, Spaces};
 
@@ -91,6 +91,8 @@ pub(crate) struct Browser {
     /// The page trees last handed to Rune, to forget those of closed tabs.
     pub(super) accessibility_trees: std::collections::HashSet<elaris_ui::accesskit::TreeId>,
     pub(crate) peek: Option<peek::PeekState>,
+    pub(crate) extension_sidebar: Option<super::extension_sidebar::ExtensionSidebar>,
+    pub(super) hidden_sidebars: Vec<super::extension_sidebar::ExtensionSidebar>,
     pub(super) peek_origin: Option<(TabId, [f32; 2])>,
     pub(super) promoted_visit: Option<(TabId, String, String)>,
     pub(crate) split: Option<split::Split>,
@@ -99,6 +101,7 @@ pub(crate) struct Browser {
     pub(crate) parked_splits: Vec<split::Split>,
     /// The window's tab folders in sidebar order, empty ones included.
     pub(super) folders: Vec<folders::Folder>,
+    pub(super) folder_slots: OnceCell<HashMap<FolderId, usize>>,
     /// The pinned and regular sections' root entries; see [`folders`].
     pub(super) folder_roots: [Vec<folders::Node>; 2],
     /// The window's spaces. Private windows keep only the default one.
@@ -176,11 +179,14 @@ impl Default for Browser {
             accessibility: false,
             accessibility_trees: Default::default(),
             peek: None,
+            extension_sidebar: None,
+            hidden_sidebars: Vec::new(),
             peek_origin: None,
             promoted_visit: None,
             split: None,
             parked_splits: Vec::new(),
             folders: Vec::new(),
+            folder_slots: OnceCell::new(),
             folder_roots: Default::default(),
             spaces: Spaces::default(),
             active_space: SpaceId::FIRST,

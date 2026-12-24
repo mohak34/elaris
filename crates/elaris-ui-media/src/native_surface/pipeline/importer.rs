@@ -568,8 +568,9 @@ impl SurfaceImporter {
             _ if frame.size.iter().any(|v| *v > max_dim) => {
                 return Err("video dimensions exceed this GPU device's texture limit".into());
             }
-            Source::Bytes(b) => {
-                let (textures, lease) = if batch {
+            Source::Bytes(b) | Source::Preview(b) => {
+                // A preview shows once, so it takes no pool slot.
+                let (textures, lease) = if batch && matches!(frame.source, Source::Bytes(_)) {
                     acquire_bytes(self.byte_pools.entry(surface).or_default(), device, b)
                 } else {
                     (byte_textures(device, b), None)

@@ -12,10 +12,10 @@ use super::gallery;
 #[cfg(not(elaris_ui = "macos"))]
 use super::site_permissions;
 use super::{
-    WINDOW_MIN_SIZE, components, customize, downloads, feedback, find, folder_close, folder_style,
-    form_picker, mini, omnibox, page_dialog, peek, permission_prompt, profiles, quit_dialog,
-    shortcuts_panel, sidebar, spaces, tab_name, tab_preview, tab_switcher, theme, toast, toolbar,
-    viewport,
+    WINDOW_MIN_SIZE, components, customize, downloads, extension_sidebar, feedback, find,
+    folder_close, folder_style, form_picker, mini, omnibox, page_dialog, peek, permission_prompt,
+    profiles, quit_dialog, shortcuts_panel, sidebar, spaces, tab_name, tab_preview, tab_switcher,
+    theme, toast, toolbar, viewport,
 };
 
 /// Paints the header over the sidebar and the page it comes before in the tree.
@@ -25,13 +25,12 @@ pub(crate) fn view(state: &AppState, cx: &mut Cx<AppState>) -> El {
     #[cfg(elaris_ui = "macos")]
     crate::platform::macos::menu::refresh(state);
     state.system_reduced_motion.set(cx.system_reduced_motion());
-    theme::follow_compositor_blur(cx.window_backdrop_supported(elaris_ui::WindowBackdrop::Blur));
     // `./elaris run --ui --gallery`: the component sheet in place of the browser, for UI work.
     #[cfg(debug_assertions)]
     if gallery::requested() {
         return gallery::view(state, cx);
     }
-    theme::follow_system_contrast(cx.system_increased_contrast());
+    theme::follow_system(cx);
     let look = state.look();
     let theme = theme::for_look(&look, cx.system_dark());
     if state.settings.reduce_motion {
@@ -101,9 +100,7 @@ pub(crate) fn view(state: &AppState, cx: &mut Cx<AppState>) -> El {
             state,
             cx,
             &theme,
-            window_size[1],
-            reduced_motion,
-            overlays.is_empty(),
+            overlays.is_empty() && onboarding.is_none(),
         )
     {
         window = window.child(panel);
@@ -171,10 +168,11 @@ fn layout(
         // First in the tree, so Tab and screen readers meet the browser controls before the tabs
         // and the page; `paint_order` keeps them drawn over both.
         window = window.children(header.map(|header| header.paint_order(HEADER_PAINT_ORDER)));
+        let panel = extension_sidebar::view(state, theme, window_size[0]);
         window = if state.sidebar_on_right() {
-            window.child(page).child(sidebar)
+            window.child(page).children(panel).child(sidebar)
         } else {
-            window.child(sidebar).child(page)
+            window.child(sidebar).child(page).children(panel)
         };
         if state.sidebar.collapsed {
             window = window.child(sidebar::peek(
@@ -191,7 +189,6 @@ fn layout(
             window = window.child(sidebar::resize::handle(state, window_width));
         }
     }
-    // Once per frame: the docked and the floating sidebar both draw the tab list while it closes.
     if !fullscreen {
         sidebar::tabs::drag_overlay(state, theme, overlays, reduced_motion);
     }
@@ -280,17 +277,15 @@ fn hosted_panel(
     state: &AppState,
     cx: &mut Cx<AppState>,
     theme: &theme::Theme,
-    height: f32,
-    reduced_motion: bool,
     frontmost: bool,
 ) -> Option<El> {
     if !state.inline_omnibox()
-        && let Some(panel) = omnibox::view(state, cx, theme, height, reduced_motion, frontmost)
+        && let Some(panel) = omnibox::view(state, cx, theme, frontmost)
     {
         return Some(panel);
     }
-    shortcuts_panel::view(state, theme, height, reduced_motion)
-        .or_else(|| downloads::view(state, cx, theme, height, reduced_motion, frontmost))
+    shortcuts_panel::view(state, cx, theme, frontmost)
+        .or_else(|| downloads::view(state, cx, theme, frontmost))
 }
 
 /// The window's background, glass included.
@@ -310,11 +305,13 @@ pub(super) fn surface(state: &AppState, theme: &theme::Theme, scale: f32, system
     let glass_enabled = theme::glass(&look);
     let backdrop = sidebar::spaces::backdrop(state, system_dark);
     // The window's own colour, shown through glass by the tint layers or drawn straight.
-    let base = if backdrop.is_empty() {
+    let mut base = if backdrop.is_empty() {
         theme.clone()
     } else {
         theme::for_look(&look, system_dark)
     };
+    base.window = base.window.alpha(1.0);
+    base.window_to = base.window_to.map(|to| to.alpha(1.0));
     // macOS glass replaces the fill, while compositor blur keeps it as a tint. The tint layers
     // already tint the glass, so only the fallback fill stays here.
     window = window.fill(if glass_enabled && !cfg!(elaris_ui = "macos") {
@@ -334,29 +331,32 @@ pub(super) fn surface(state: &AppState, theme: &theme::Theme, scale: f32, system
     // between translucent and opaque colours while the material is added or removed at once,
     // which would leave the desktop showing through for the length of the ease. The floor snaps
     // opaque the moment the material goes, and fades away behind the glass as it arrives.
-    let mut floor = base.clone();
-    floor.window = floor.window.alpha(1.0);
-    floor.window_to = floor.window_to.map(|to| to.alpha(1.0));
     window = window.child(
-        tint_layer("window-solid", &floor, !glass_enabled).opacity_motion(if glass_enabled {
+        tint_layer("window-solid", &base, !glass_enabled).opacity_motion(if glass_enabled {
             theme::SPACE_SETTLE.into()
         } else {
             elaris_ui::Anim::INSTANT
         }),
     );
-    window = window.child(
-        elaris_ui::el()
+    if cfg!(elaris_ui = "macos") {
+        let frost = elaris_ui::el()
             .key("window-frost")
             .absolute(0.0, 0.0)
             .w_full()
             .h_full()
-            .opacity(if glass_enabled && theme::frosts(&look) {
+            .opacity(if theme::frosts(&look) {
                 f32::from(look.tint_opacity) / 100.0
             } else {
                 0.0
-            })
-            .system_material(SystemMaterial::Popover),
-    );
+            });
+        window = window.child(if glass_enabled {
+            frost
+                .fill(base.window)
+                .system_material(SystemMaterial::Popover)
+        } else {
+            frost
+        });
+    }
     window = if backdrop.is_empty() {
         window.child(tint_layer("window-tint", theme, glass_enabled))
     } else {

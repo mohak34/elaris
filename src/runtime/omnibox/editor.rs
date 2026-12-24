@@ -26,6 +26,10 @@ pub(crate) enum Scope {
 }
 
 impl Scope {
+    pub(crate) fn searches_sites(self) -> bool {
+        matches!(self, Self::All | Self::Bookmarks)
+    }
+
     /// Tab swaps everything and bookmarks; other scopes go back to everything.
     pub(crate) fn toggled(self) -> Scope {
         match self {
@@ -55,6 +59,7 @@ pub(crate) struct State {
     pub(crate) input: TextEdit,
     pub(crate) selected: usize,
     pub(crate) selection_moved: bool,
+    pub(crate) local_offer: Option<(crate::tab::TabId, u64, u64)>,
     /// The keyword that led to [`Scope::Engine`], as it was typed.
     keyword: String,
     /// That keyword's engine, which stays the one searched if the keyword moves.

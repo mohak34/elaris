@@ -144,6 +144,8 @@ pub(crate) struct AppState {
     /// Clock guards for website permission prompts and fullscreen.
     pub(crate) page_guards: crate::ui::permission_prompt::Guards,
     pub(super) fullscreen: super::fullscreen::PageFullscreen,
+    #[cfg(target_os = "linux")]
+    pub(super) requested_backdrop: Option<elaris_ui::WindowBackdrop>,
     /// Whether the floating Find in Page bar is mounted.
     pub(crate) find_open: bool,
     pub(crate) tab_switcher: Option<crate::ui::tab_switcher::Switcher>,
@@ -242,7 +244,7 @@ pub(crate) struct AppState {
     pub(crate) divider_drag_start: Option<crate::browser::split::Split>,
     /// Where the card of a dragged pane sits in the window, moved without rebuilding the view.
     pub(crate) pane_drag_card: elaris_ui::Live<[f32; 2]>,
-    pub(crate) split_selection: usize,
+    pub(crate) split_selection: Option<TabId>,
     /// Tabs picked with Ctrl-click (Cmd-click on macOS), cleared by the next plain activation.
     pub(crate) tab_selection: Vec<TabId>,
     pub(crate) tab_drag: crate::ui::TabDragState,
@@ -331,6 +333,8 @@ pub(crate) struct AppState {
     #[cfg(feature = "ladybird-bridge")]
     pub(super) storage_error: Option<String>,
     pub(super) last_saved_session: Option<Session>,
+    #[cfg(feature = "ladybird-bridge")]
+    pub(super) restored_session_tabs: bool,
     pub(super) restored_windows: Vec<Session>,
     pub(super) history_revision: u64,
     pub(crate) history_page: HistoryPage,
