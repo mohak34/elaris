@@ -19,7 +19,7 @@ use crate::ui::sidebar::drag::PreviewItem;
 use crate::ui::sidebar::hover;
 use crate::ui::sidebar::tabs::{
     activate_pressed, close_pressed, dim_if_asleep, end_button, open_tab_menu, pinned_back,
-    spoken_label, tab_drag_handler, tab_icon, with_audio, with_owner_badge,
+    spoken_label, tab_drag_handler, tab_icon, with_audio, with_owner_badge, with_owner_mark,
 };
 use crate::ui::split_tabs::{self, SplitItem, Unit, units};
 use crate::ui::tab_name;
@@ -424,7 +424,7 @@ pub(super) fn tab_view(state: &AppState, tab: &Tab, theme: &Theme) -> El {
             .pl((theme::HORIZONTAL_COMPACT_TAB - theme::ICON) / 2.0)
             .pr(theme::ROW_PADDING / 2.0)
             .focus_ring(theme::FOCUS_WIDTH, 1.0, theme.focus)
-            .child(icon)
+            .child(with_owner_mark(state, tab, icon, theme::ICON, theme))
             .child(el().grow(1.0))
             .child(button)
     } else {
@@ -433,7 +433,7 @@ pub(super) fn tab_view(state: &AppState, tab: &Tab, theme: &Theme) -> El {
             .radius(theme::HORIZONTAL_TAB_RADIUS)
             .continuous_corners()
             .focus_ring(theme::FOCUS_WIDTH, 1.0, theme.focus)
-            .child(icon)
+            .child(with_owner_mark(state, tab, icon, theme::ICON, theme))
     };
     tile = dim_if_asleep(
         tile.radius(theme::HORIZONTAL_TAB_RADIUS)

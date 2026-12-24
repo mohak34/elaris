@@ -28,6 +28,8 @@ use crate::ui::theme::{self, Theme};
 
 /// The owner badge of a tab of another profile than its space's.
 const OWNER_BADGE: f32 = 18.0;
+/// The same badge on the corner of a tab's icon, when only the icon shows.
+const OWNER_MARK: f32 = 13.0;
 
 /// Shows the pressed tab, or toggles it in the selection under Ctrl (Cmd on macOS). Web pages
 /// switch instantly because their surface may not be ready; internal pages render in this frame.
@@ -518,4 +520,29 @@ pub(in crate::ui) fn with_owner_badge(
             .child(end),
         None => badge,
     })
+}
+
+/// A tab's `icon` of `size` with its owner's badge, when it has one to show, for a tab without
+/// room beside the icon. The badge keeps to the bottom left: the close and back badges take the
+/// right corners.
+pub(in crate::ui) fn with_owner_mark(
+    state: &AppState,
+    tab: &Tab,
+    icon: El,
+    size: f32,
+    theme: &Theme,
+) -> El {
+    let Some(profile) = foreign_owner(state, tab) else {
+        return icon;
+    };
+    let disc = profiles::disc(profile, false, theme, state.reduced_motion(), OWNER_MARK);
+    let mark = el()
+        .key(format!("tab-profile-{}", tab.id().raw()))
+        .pin(Some(-6.0), None, None, Some(-4.0))
+        .size(OWNER_MARK, OWNER_MARK)
+        .radius(OWNER_MARK / 2.0)
+        .fill(theme.window)
+        .inert()
+        .child(disc);
+    el().size(size, size).child(icon).child(mark)
 }

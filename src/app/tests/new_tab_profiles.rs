@@ -259,6 +259,70 @@ fn owner_badges_in(
     assert_eq!(label(own).as_deref(), Some("Own"));
 }
 
+/// A folded pane and a pinned tab shown as its icon keep the badge, clear of their buttons.
+#[test]
+fn a_tab_shown_as_its_icon_keeps_its_owner_badge() {
+    use crate::tab::{TabId, TabSection};
+    use elaris_core::settings::TabLayout;
+    let shown = |runtime: &mut Runtime<AppState>, key: String| {
+        runtime.frame(0.0);
+        runtime.frame(1.0);
+        runtime
+            .elements()
+            .into_iter()
+            .find(|element| !element.exiting && element.key.as_deref() == Some(key.as_str()))
+    };
+    let badge = |id: TabId| format!("tab-profile-{}", id.raw());
+    for layout in [TabLayout::Vertical, TabLayout::Horizontal] {
+        let (mut runtime, work) = window();
+        let state = &mut runtime.state;
+        state.set_tab_layout(layout);
+        state.set_horizontal_full_pinned_tabs(false);
+        state.settings.split_all_titles = false;
+        let space = state.browser.active_space();
+        let [own, foreign, alone] = [
+            ("https://own.example/", ProfileId::DEFAULT),
+            ("https://work.example/", work),
+            ("https://alone.example/", work),
+        ]
+        .map(|(url, profile)| {
+            state
+                .browser
+                .restore_tab_into(url, "Page", false, TabSection::Regular, space, profile)
+                .unwrap()
+        });
+        state.browser.activate_tab(own);
+        state.place_split_tab(foreign, 1);
+        state.browser.activate_tab(own);
+        state.browser.toggle_muted(foreign);
+
+        assert!(shown(&mut runtime, badge(own)).is_none(), "{layout:?}");
+        let mark = shown(&mut runtime, badge(foreign)).expect("a folded pane is badged");
+        for button in ["close", "audio"] {
+            let button = shown(&mut runtime, format!("{button}-{}", foreign.raw())).unwrap();
+            let ([x, _, w, _], [left, ..]) = (mark.rect, button.rect);
+            assert!(x + w <= left, "{layout:?}: {mark:?} {button:?}");
+        }
+        if layout == TabLayout::Vertical {
+            continue;
+        }
+
+        for id in [own, foreign, alone] {
+            let browser = &mut runtime.state.browser;
+            browser.move_tab_to(id, TabSection::Pinned, 0).unwrap();
+        }
+        for active in [own, foreign] {
+            runtime.state.browser.activate_tab(active);
+            assert!(shown(&mut runtime, badge(own)).is_none());
+            assert!(shown(&mut runtime, badge(foreign)).is_some());
+            assert!(shown(&mut runtime, badge(alone)).is_some());
+        }
+        let label = shown(&mut runtime, crate::ui::horizontal_tabs::key(alone))
+            .and_then(|element| element.label);
+        assert_eq!(label.as_deref(), Some("Page, Work profile"));
+    }
+}
+
 #[test]
 fn the_hidden_tabs_menu_names_the_profile_of_a_tab_of_another() {
     use crate::tab::TabSection;
