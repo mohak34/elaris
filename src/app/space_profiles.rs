@@ -174,17 +174,21 @@ impl AppState {
     }
 
     /// Gives the engine session of every profile this window browses with its settings, through
-    /// `engine`, the window's own handle. With `restore_cookies` each session also gets back the
-    /// session cookies its profile saved, which restored tabs need before any view opens.
+    /// `engine`, the window's own handle. The session of a profile whose saved pages this window
+    /// restored also gets back its session cookies, which those need before any view opens.
     #[cfg(feature = "ladybird-bridge")]
-    pub(super) fn send_all_preferences(&self, engine: &Engine, restore_cookies: bool) {
+    pub(super) fn send_all_preferences(&self, engine: &Engine) {
         let engine = engine.in_mode(self.browser.private);
         if self.browser.private {
             send_preferences(&engine, &self.settings, &self.permission_store);
             return;
         }
         let set_up = |engine: &Engine, settings: &Settings, permissions: &PermissionStore| {
-            if restore_cookies && let Some(scope) = engine.session_scope() {
+            if let Some(scope) = engine.session_scope()
+                && self
+                    .restored_session_profiles
+                    .contains(&scope.key.profile())
+            {
                 engine.send(Command::InSession(
                     scope,
                     crate::engine::SessionCommand::RestoreSessionCookies,
@@ -229,7 +233,7 @@ impl AppState {
         self.follow_space_profile();
         self.with_shared_preferences(|state| {
             if let Some(engine) = state.browser.engine() {
-                state.send_all_preferences(engine, state.restored_session_tabs);
+                state.send_all_preferences(engine);
             }
             state.sync_custom_filters();
             state.sync_engine_spare_renderer();

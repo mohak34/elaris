@@ -85,7 +85,7 @@ fn start_engine(state: &mut AppState) {
         std::sync::Arc::new(crate::engine::wake_all_windows),
         profile_dir,
         state.engine_download_directory(),
-        state.restored_session_tabs,
+        state.restores_default_cookies(),
     ) {
         Ok(engine) => {
             // The window's views belong to its profile and browsing mode, whichever others share
@@ -101,7 +101,7 @@ fn start_engine(state: &mut AppState) {
             // Each profile's engine session starts from its own saved settings, so hand it the
             // configured ones before any view opens.
             state.with_shared_preferences(|state| {
-                state.send_all_preferences(&engine, state.restored_session_tabs);
+                state.send_all_preferences(&engine);
                 state.browser.connect(engine);
                 // Custom filters hold for every profile, so they go once, from the default
                 // profile.

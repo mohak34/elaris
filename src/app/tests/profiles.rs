@@ -1639,6 +1639,74 @@ fn a_window_replays_what_another_window_revoked_before_the_engine_restarted() {
     crate::app::unregister_window(second.window_id);
 }
 
+#[cfg(feature = "ladybird-bridge")]
+#[test]
+fn only_profiles_with_restored_pages_get_their_session_cookies_back() {
+    use crate::engine::{Command, Engine, SessionCommand};
+    use crate::tab::TabSection;
+    use elaris_core::context::ProfileId;
+    let root = tempfile::tempdir().unwrap();
+    let host =
+        crate::profiles::host(elaris_core::paths::Paths::for_profile_root(root.path())).unwrap();
+    let work = host.create("Work").unwrap();
+    let play = host.create("Play").unwrap();
+    let saved_with = |owner: ProfileId, url: &str| {
+        let mut window = AppState::new(None);
+        window.represent_profile(owner.raw()).unwrap();
+        let space = window.browser.active_space();
+        window
+            .browser
+            .restore_tab_into(url, "", true, TabSection::Regular, space, owner)
+            .unwrap();
+        let saved = window.session_snapshot();
+        crate::app::unregister_window(window.window_id);
+        saved
+    };
+    let cases = [
+        (ProfileId::DEFAULT, "https://home.example/", true, vec![]),
+        (work, "https://work.example/", false, vec![work]),
+        (work, "elaris://downloads", false, vec![]),
+    ];
+    for (owner, url, default, others) in cases {
+        let mut state = AppState::new(None);
+        state.restore_session(&saved_with(owner, url));
+        // Spaces added later never opened their profile's session.
+        for profile in [work, play] {
+            state.represent_profile(profile.raw()).unwrap();
+            state
+                .browser
+                .create_space("Added", None, None, profile)
+                .unwrap();
+        }
+        assert_eq!(state.restores_default_cookies(), default, "{url}");
+        let (engine, fake) = Engine::fake();
+        state.browser.connect(engine);
+        fake.commands.try_iter().for_each(drop);
+        state.set_up_restarted_engine();
+        let asked: Vec<_> = fake
+            .commands
+            .try_iter()
+            .filter_map(|command| match command {
+                Command::InSession(scope, SessionCommand::RestoreSessionCookies) => {
+                    Some(scope.key.profile())
+                }
+                _ => None,
+            })
+            .collect();
+        assert_eq!(asked, others, "{url}");
+        crate::app::unregister_window(state.window_id);
+    }
+
+    // The engine starts with the first window, before the others reopen.
+    let mut first = AppState::new(None);
+    first.restored_windows = vec![saved_with(ProfileId::DEFAULT, "https://home.example/")];
+    first.settings.startup = elaris_core::settings::StartupMode::RestoreSession;
+    assert!(first.restores_default_cookies());
+    first.settings.startup = elaris_core::settings::StartupMode::BlankWindow;
+    assert!(!first.restores_default_cookies());
+    crate::app::unregister_window(first.window_id);
+}
+
 #[test]
 fn a_tab_left_out_of_the_save_after_a_clear_still_names_itself_on_deletion() {
     let root = tempfile::tempdir().unwrap();

@@ -102,7 +102,13 @@ impl super::AppState {
             .restore_session_tabs(session, Restore::All, &restore_home);
         #[cfg(feature = "ladybird-bridge")]
         {
-            self.restored_session_tabs = restored.iter().any(Option::is_some);
+            let web_tabs = restored
+                .iter()
+                .flatten()
+                .filter_map(|id| self.browser.tab(*id))
+                .filter(|tab| !tab.is_internal());
+            self.restored_session_profiles
+                .extend(web_tabs.map(crate::tab::Tab::profile));
         }
         let active = restored
             .get(session.active_tab)
@@ -125,6 +131,27 @@ impl super::AppState {
             self.browser.activate_tab(active);
             self.sync_downloads_filter();
         }
+    }
+
+    /// Whether the default profile gets back its saved session cookies as the engine starts: when
+    /// this window, or one still waiting to reopen beside it, restores pages of that profile. The
+    /// engine's own session opens once for all of them.
+    #[cfg(feature = "ladybird-bridge")]
+    pub(super) fn restores_default_cookies(&self) -> bool {
+        use elaris_core::context::ProfileId;
+        use elaris_session::internal::InternalRoute;
+        let restores = |session: &Session| {
+            session
+                .tabs
+                .iter()
+                .zip(session.tab_owners())
+                .any(|(tab, owner)| {
+                    owner == ProfileId::DEFAULT.raw() && InternalRoute::parse(&tab.url).is_none()
+                })
+        };
+        self.restored_session_profiles.contains(&ProfileId::DEFAULT)
+            || (self.settings.startup == elaris_core::settings::StartupMode::RestoreSession
+                && self.restored_windows.iter().any(restores))
     }
 
     /// Offers the older windows this launch found in place of its missing session file, and says

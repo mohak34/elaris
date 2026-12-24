@@ -361,8 +361,10 @@ pub(crate) struct AppState {
     #[cfg(feature = "ladybird-bridge")]
     pub(super) storage_error: Option<String>,
     pub(super) last_saved_session: Option<Session>,
+    /// The profiles whose saved web pages this window restored, which need the session cookies
+    /// they were left with.
     #[cfg(feature = "ladybird-bridge")]
-    pub(super) restored_session_tabs: bool,
+    pub(super) restored_session_profiles: std::collections::HashSet<ProfileId>,
     pub(super) restored_windows: Vec<Session>,
     /// Windows from before profiles shared one session file, which has since gone missing. They
     /// open only if the user asks.
