@@ -151,6 +151,8 @@ pub(crate) struct Browser {
     pub(super) engine_error: Option<String>,
     /// How many engine restarts this browser has reopened its tabs after.
     pub(super) engine_restarts: u64,
+    /// Whether the last of those restarts still has to be reported by a poll.
+    pub(super) restart_unreported: bool,
     pub(super) engine_failure_revision: u64,
     /// Downloads belong to the browser process, not to the tab that requested them.
     pub(super) downloads: Arc<Mutex<DownloadList>>,
@@ -221,9 +223,9 @@ impl Default for Browser {
             visited_spaces: Vec::new(),
             added_pane: None,
             split_view_limit: 2,
+            split_limits: HashMap::new(),
             separate_favourites: false,
             hosted_pages_allowed: cfg!(target_os = "macos"),
-            split_limits: HashMap::new(),
             zoom: HashMap::new(),
             display: 60.0.into(),
             zoom_changed: None,
@@ -234,6 +236,7 @@ impl Default for Browser {
             profiles: vec![(ProfileId::DEFAULT, None)],
             engine_error: None,
             engine_restarts: 0,
+            restart_unreported: false,
             engine_failure_revision: 0,
             downloads: Default::default(),
             profile_downloads: Default::default(),

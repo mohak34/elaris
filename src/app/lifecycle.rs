@@ -100,7 +100,7 @@ fn start_engine(state: &mut AppState) {
             }
             // Each profile's engine session starts from its own saved settings, so hand it the
             // configured ones before any view opens.
-            state.send_all_preferences(&engine);
+            state.send_all_preferences(&engine, state.restored_session_tabs);
             state.browser.connect(engine);
             // Custom filters hold for every profile, so they go once, from the default profile.
             state.sync_custom_filters();

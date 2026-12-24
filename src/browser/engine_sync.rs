@@ -11,6 +11,24 @@ use elaris_core::perf::{self, Stage};
 use elaris_session::internal::InternalRoute;
 
 impl Browser {
+    /// Closes every view once the engine has restarted, and says whether it did. The next
+    /// [`Self::poll`] opens them again, so whoever calls this first can hand the new engine its
+    /// settings before any page loads.
+    pub(crate) fn notice_restart(&mut self) -> bool {
+        let Some(restarts) = self.engine.as_ref().map(Engine::restarts) else {
+            return false;
+        };
+        if restarts == self.engine_restarts {
+            return false;
+        }
+        self.engine_restarts = restarts;
+        self.restart_unreported = true;
+        self.window.applied_dark.set(None);
+        self.window.applied_selection.set(None);
+        self.reopen_after_restart();
+        true
+    }
+
     /// Forwards what changed to the engine and takes in what it reported. Rune calls it at the
     /// start of every frame; it never blocks.
     pub(crate) fn poll(&mut self) -> Polled {
@@ -23,11 +41,8 @@ impl Browser {
         let mut polled = Polled::default();
         polled.committed.extend(self.promoted_visit.take());
         // Before the sync, so the tabs on screen open their views again in this same poll.
-        if let Some(restarts) = self.engine.as_ref().map(Engine::restarts)
-            && restarts != self.engine_restarts
-        {
-            self.engine_restarts = restarts;
-            self.reopen_after_restart();
+        self.notice_restart();
+        if std::mem::take(&mut self.restart_unreported) {
             polled.engine_restarted = true;
             polled.changed = true;
         }

@@ -615,12 +615,17 @@ impl super::AppState {
     }
 
     pub(super) fn engine_download_directory(&self) -> Option<PathBuf> {
-        self.download_directory_override.clone().or_else(|| {
-            match &self.settings.download_directory {
+        self.download_directory_with(&self.settings)
+    }
+
+    /// The folder the engine is given for a profile with `settings`, or None for its own default.
+    pub(super) fn download_directory_with(&self, settings: &Settings) -> Option<PathBuf> {
+        self.download_directory_override
+            .clone()
+            .or_else(|| match &settings.download_directory {
                 DownloadDirectory::Default => None,
                 DownloadDirectory::Custom(path) => Some(path.clone()),
-            }
-        })
+            })
     }
 
     pub(crate) fn set_startup(&mut self, startup: StartupMode) {

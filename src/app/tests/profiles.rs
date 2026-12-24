@@ -1481,6 +1481,66 @@ fn an_unfinished_quit_cleanup_is_noticed_from_a_space_of_another_profile() {
     crate::app::unregister_window(state.window_id);
 }
 
+#[cfg(feature = "ladybird-bridge")]
+#[test]
+fn a_restarted_engine_takes_every_profiles_settings_before_its_pages_open() {
+    use crate::engine::{Command, SessionCommand};
+    use elaris_core::settings::{DownloadDirectory, Settings};
+    let root = tempfile::tempdir().unwrap();
+    let host =
+        crate::profiles::host(elaris_core::paths::Paths::for_profile_root(root.path())).unwrap();
+    let work = host.create("Work").unwrap();
+    let folder = root.path().join("work-downloads");
+    let services = host.services(work).unwrap();
+    services.shared().settings(Settings {
+        download_directory: DownloadDirectory::Custom(folder.clone()),
+        ..Default::default()
+    });
+    let mut state = AppState::new(None);
+    let (engine, fake) = crate::engine::Engine::fake();
+    state.browser.connect(engine.clone());
+    let sends_folder = |commands: &[Command]| {
+        commands.iter().position(|command| {
+            matches!(
+                command,
+                Command::InSession(scope, SessionCommand::Directory(Some(path)))
+                    if scope.key.profile() == work && *path == folder
+            )
+        })
+    };
+    state.represent_profile(work.raw()).unwrap();
+    let registered: Vec<_> = fake.commands.try_iter().collect();
+    assert!(sends_folder(&registered).is_some());
+    // A space keeps Work in this window.
+    state
+        .browser
+        .create_space("Office", None, None, work)
+        .unwrap();
+
+    state.browser.note_scale(1.0);
+    state.browser.note_dark(false);
+    state.browser.set_viewport([100.0, 50.0]);
+    let tab = state.browser.open_tab("https://home.example/").unwrap();
+    state.activate(tab);
+    crate::app::poll(&mut state, 0.0, &mut Tx::default());
+    fake.commands.try_iter().for_each(drop);
+
+    engine.fake_restart();
+    crate::app::poll(&mut state, 0.0, &mut Tx::default());
+    let commands: Vec<_> = fake.commands.try_iter().collect();
+    let opened = commands
+        .iter()
+        .position(|command| matches!(command, Command::Open(..)))
+        .expect("the page on screen opens again");
+    let own = commands
+        .iter()
+        .position(|command| matches!(command, Command::SetPermissions(_)))
+        .expect("the window's profile gets its permissions back");
+    assert!(own < opened);
+    assert!(sends_folder(&commands).unwrap() < opened);
+    crate::app::unregister_window(state.window_id);
+}
+
 #[test]
 fn a_tab_left_out_of_the_save_after_a_clear_still_names_itself_on_deletion() {
     let root = tempfile::tempdir().unwrap();

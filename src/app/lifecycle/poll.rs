@@ -144,7 +144,19 @@ pub(crate) fn poll(state: &mut AppState, clock: f64, tx: &mut Tx) -> bool {
         .extend(state.browser.load_progress());
     let previous_fullscreen = state.browser.fullscreen_tab().is_some();
     state.browser.expire_fullscreen_resize(clock);
+    // A restarted engine starts from nothing, so it takes the settings before its pages open.
+    #[cfg_attr(not(feature = "ladybird-bridge"), allow(unused_variables))]
+    let restarted = state.browser.notice_restart();
+    #[cfg(feature = "ladybird-bridge")]
+    if restarted {
+        state.set_up_restarted_engine();
+    }
     let mut polled = state.browser.poll();
+    // One that restarted between the two still gets them, only after its first pages.
+    #[cfg(feature = "ladybird-bridge")]
+    if polled.engine_restarted && !restarted {
+        state.set_up_restarted_engine();
+    }
     // A prepared foreground link can activate its opener's space inside poll.
     state.follow_space_profile();
     if state.extensions_page.pending_new_tab.is_some()
@@ -460,24 +472,6 @@ fn recover_from_crashes(state: &mut AppState, polled: &mut crate::browser::Polle
     }
 }
 
-/// Confirms started downloads to a screen reader always, and with a toast when the downloads
-/// button is out of sight. Another profile's are named only while its page is on screen.
-fn announce_downloads(state: &mut AppState, polled: &mut crate::browser::Polled, tx: &mut Tx) {
-    let listed = state.browser.downloads_owner();
-    let on_screen = state.browser.active_tab().map(Tab::profile);
-    let started: Vec<_> = std::mem::take(&mut polled.started_downloads)
-        .into_iter()
-        .filter(|(owner, _)| *owner == listed || Some(*owner) == on_screen)
-        .map(|(_, filename)| filename)
-        .collect();
-    if let Some(message) = started_message(&started) {
-        tx.announce(message, elaris_ui::LiveRegion::Polite);
-    }
-    if !state.sidebar.collapsed {
-        return;
-    }
-    for filename in started {
-        state.toasts.show(
 /// Shows finished screenshots in the downloads panel. One the panel does not list, or cannot show
 /// over what is open, is confirmed with a toast.
 fn present_screenshots(state: &mut AppState, polled: &crate::browser::Polled, tx: &mut Tx) {
@@ -505,6 +499,24 @@ fn present_screenshots(state: &mut AppState, polled: &crate::browser::Polled, tx
     }
 }
 
+/// Confirms started downloads to a screen reader always, and with a toast when the downloads
+/// button is out of sight. Another profile's are named only while its page is on screen.
+fn announce_downloads(state: &mut AppState, polled: &mut crate::browser::Polled, tx: &mut Tx) {
+    let listed = state.browser.downloads_owner();
+    let on_screen = state.browser.active_tab().map(Tab::profile);
+    let started: Vec<_> = std::mem::take(&mut polled.started_downloads)
+        .into_iter()
+        .filter(|(owner, _)| *owner == listed || Some(*owner) == on_screen)
+        .map(|(_, filename)| filename)
+        .collect();
+    if let Some(message) = started_message(&started) {
+        tx.announce(message, elaris_ui::LiveRegion::Polite);
+    }
+    if !state.sidebar.collapsed {
+        return;
+    }
+    for filename in started {
+        state.toasts.show(
             tx,
             crate::toast::Toast::new("Downloading")
                 .icon(&crate::ui::icons::DOWNLOAD)
@@ -878,18 +890,6 @@ mod tests {
             spoken.iter().any(|name| name == "Downloading report.pdf"),
             "{spoken:?}"
         );
-    }
-
-    fn collect(node: &serde_json::Value, out: &mut Vec<String>) {
-        if node["role"] == "status"
-            && let Some(name) = node["name"].as_str()
-        {
-            out.push(name.to_owned());
-        }
-        for child in node["children"].as_array().into_iter().flatten() {
-            collect(child, out);
-        }
-    }
         assert!(
             !spoken.iter().any(|name| name.contains("payslip")),
             "{spoken:?}"
@@ -917,4 +917,16 @@ mod tests {
             });
             assert_eq!(runtime.state.downloads_open, opens);
         }
+    }
+
+    fn collect(node: &serde_json::Value, out: &mut Vec<String>) {
+        if node["role"] == "status"
+            && let Some(name) = node["name"].as_str()
+        {
+            out.push(name.to_owned());
+        }
+        for child in node["children"].as_array().into_iter().flatten() {
+            collect(child, out);
+        }
+    }
 }

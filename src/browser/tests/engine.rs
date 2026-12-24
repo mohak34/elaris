@@ -479,6 +479,28 @@ fn a_replacement_view_never_receives_the_old_views_key_release() {
 }
 
 #[test]
+fn a_restart_is_noticed_before_any_page_opens_and_reported_once() {
+    let (mut browser, fake) = ready();
+    browser.open_tab("example.com").unwrap();
+    browser.poll();
+    sent(&fake);
+    assert!(!browser.notice_restart());
+
+    browser.engine.as_ref().unwrap().fake_restart();
+    assert!(browser.notice_restart());
+    let opens = |commands: Vec<Command>| {
+        commands
+            .iter()
+            .any(|command| matches!(command, Command::Open(..)))
+    };
+    assert!(!opens(sent(&fake)));
+    assert!(!browser.notice_restart());
+    assert!(browser.poll().engine_restarted);
+    assert!(opens(sent(&fake)));
+    assert!(!browser.poll().engine_restarted);
+}
+
+#[test]
 fn a_restarted_engine_has_every_tab_open_its_view_again() {
     let (mut browser, fake) = ready();
     let first = browser.open_tab("example.com").unwrap();

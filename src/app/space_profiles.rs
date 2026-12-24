@@ -131,10 +131,17 @@ impl AppState {
         #[cfg_attr(not(feature = "ladybird-bridge"), allow(unused_variables))]
         if let Some(engine) = self.browser.add_profile(id, Some(services.lease())) {
             #[cfg(feature = "ladybird-bridge")]
-            send_preferences(&engine, &settings, &permissions);
+            {
+                send_preferences(&engine, &settings, &permissions);
+                engine.send(Command::SetDownloadDirectory(
+                    self.download_directory_with(&settings),
+                ));
+            }
         }
         self.browser
             .set_zoom_preferences(id, settings.page_zoom, &settings.site_zoom);
+        self.browser
+            .set_other_split_limit(id, settings.split_view_limit);
         self.browser
             .share_profile_downloads(id, services.shared().downloads());
         self.represented.insert(id, services);
@@ -143,8 +150,6 @@ impl AppState {
         }
         Some(id)
     }
-        self.browser
-            .set_other_split_limit(id, settings.split_view_limit);
 
     /// Lets go of the profiles this window no longer uses, so their sessions can close. A profile
     /// whose download history waits for its launch data stays until that write is queued, and a
@@ -169,37 +174,49 @@ impl AppState {
     }
 
     /// Gives the engine session of every profile this window browses with its settings, through
-    /// `engine`, the window's own handle.
+    /// `engine`, the window's own handle. With `restore_cookies` each session also gets back the
+    /// session cookies its profile saved, which restored tabs need before any view opens.
     #[cfg(feature = "ladybird-bridge")]
-    pub(super) fn send_all_preferences(&self, engine: &Engine) {
+    pub(super) fn send_all_preferences(&self, engine: &Engine, restore_cookies: bool) {
         let engine = engine.in_mode(self.browser.private);
         if self.browser.private {
             send_preferences(&engine, &self.settings, &self.permission_store);
             return;
         }
-        // Restored tabs need the session cookies their profile saved, before any view opens.
-        let restore_cookies = |engine: &Engine| {
-            if self.restored_session_tabs
-                && let Some(scope) = engine.session_scope()
-            {
+        let set_up = |engine: &Engine, settings: &Settings, permissions: &PermissionStore| {
+            if restore_cookies && let Some(scope) = engine.session_scope() {
                 engine.send(Command::InSession(
                     scope,
                     crate::engine::SessionCommand::RestoreSessionCookies,
                 ));
             }
+            send_preferences(engine, settings, permissions);
+            engine.send(Command::SetDownloadDirectory(
+                self.download_directory_with(settings),
+            ));
         };
         let window_profile = self.window_profile();
         for profile in self.browser.profiles() {
             if profile == window_profile {
-                restore_cookies(&engine);
-                send_preferences(&engine, &self.settings, &self.permission_store);
+                set_up(&engine, &self.settings, &self.permission_store);
             } else if let Some(services) = self.represented.get(&profile) {
                 let (settings, permissions) = preferences(services);
                 let handle = engine.for_profile(profile, Some(services.lease()));
-                restore_cookies(&handle);
-                send_preferences(&handle, &settings, &permissions);
+                set_up(&handle, &settings, &permissions);
             }
         }
+    }
+
+    /// Gives an engine that restarted everything [`Self::send_all_preferences`] and the start
+    /// gave the one before it. Its pages open again after this.
+    #[cfg(feature = "ladybird-bridge")]
+    pub(super) fn set_up_restarted_engine(&mut self) {
+        self.follow_space_profile();
+        if let Some(engine) = self.browser.engine() {
+            self.send_all_preferences(engine, true);
+        }
+        self.sync_custom_filters();
+        self.sync_engine_spare_renderer();
     }
 
     /// Has the storage of every profile this window browses with wake it once results are ready.
@@ -550,6 +567,11 @@ impl AppState {
         self.browser.cancel_fetches();
         let (settings, permissions) = preferences(&services);
         let shared = Arc::clone(services.shared());
+        self.browser.follow_split_limit(
+            self.window_profile(),
+            services.id(),
+            settings.split_view_limit,
+        );
         self.shared_settings_revision = shared.settings(Settings::default()).1;
         self.shared_permissions_revision = shared.permissions(PermissionStore::default()).1;
         self.storage = Some(Arc::clone(services.storage()));
@@ -577,11 +599,6 @@ impl AppState {
         self.history_page.bind(self.window_profile());
         self.bind_history_page();
         self.history_revision = 0;
-        self.browser.follow_split_limit(
-            self.window_profile(),
-            services.id(),
-            settings.split_view_limit,
-        );
         self.browsing_data_size_bytes = None;
         self.suggestion_cache.take();
         self.bookmark_hint_cache.take();
