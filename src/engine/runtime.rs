@@ -1013,6 +1013,7 @@ impl Runtime {
                 if let Err(error) = show_frame(view, false, &mut self.bitmap_spare) {
                     updates.push(Update::Tab(tab, TabUpdate::Error(error)));
                 }
+                self.hidden_frames_dirty |= !view.visible && view.holds_full_frame();
             }
         }
         updates
@@ -1212,6 +1213,7 @@ impl Runtime {
                         if let Err(error) = show_frame(view, false, &mut self.bitmap_spare) {
                             updates.push(Update::Tab(tab, TabUpdate::Error(error)));
                         }
+                        self.hidden_frames_dirty |= !view.visible && view.holds_full_frame();
                     }
                     continue;
                 }
