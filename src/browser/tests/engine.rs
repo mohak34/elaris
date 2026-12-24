@@ -303,6 +303,62 @@ fn a_deferred_tab_survives_engine_restart_until_it_is_selected() {
 }
 
 #[test]
+fn nothing_opens_or_loads_between_a_restart_and_its_notice() {
+    let (mut browser, fake) = ready();
+    let shown = browser.open_tab("shown.example").unwrap();
+    let deferred = browser
+        .restore_tab("deferred.example", "Deferred", true)
+        .unwrap();
+    browser.poll();
+    sent(&fake);
+    let page_commands = |commands: Vec<Command>| -> Vec<Command> {
+        commands
+            .into_iter()
+            .filter(|command| {
+                matches!(
+                    command,
+                    Command::Open(..)
+                        | Command::View(_, ViewCommand::Load(_) | ViewCommand::Restore(_))
+                )
+            })
+            .collect()
+    };
+
+    browser.engine.as_ref().unwrap().fake_restart();
+    browser.navigate(shown, "newer.example").unwrap();
+    browser.activate_tab(deferred);
+    let new = browser.open_tab("new.example").unwrap();
+    browser.poll_noticed();
+    assert_eq!(page_commands(sent(&fake)), []);
+    assert!(browser.notice_restart());
+    assert_eq!(page_commands(sent(&fake)), []);
+
+    // The new engine has its settings now, so each page loads where it was last sent.
+    let mut loaded = Vec::new();
+    for tab in [new, deferred, shown] {
+        browser.activate_tab(tab);
+        browser.poll_noticed();
+        let commands = page_commands(sent(&fake));
+        assert!(
+            matches!(&commands[0], Command::Open(id, ..) if *id == tab),
+            "{commands:?}"
+        );
+        loaded.extend(commands.into_iter().filter_map(|command| match command {
+            Command::View(id, ViewCommand::Load(url)) => Some((id, url)),
+            _ => None,
+        }));
+    }
+    assert_eq!(
+        loaded,
+        [
+            (new, "https://new.example".to_owned()),
+            (deferred, "https://deferred.example".to_owned()),
+            (shown, "https://newer.example".to_owned()),
+        ]
+    );
+}
+
+#[test]
 fn transferring_a_deferred_tab_opens_its_own_surface_in_the_destination() {
     let (engine, fake) = Engine::fake();
     let mut source = Browser::default();

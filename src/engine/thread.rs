@@ -4,14 +4,13 @@
 
 use std::collections::VecDeque;
 use std::panic::{AssertUnwindSafe, catch_unwind};
-use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::sync::{Arc, Mutex, Once};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
 use super::backend::{Backend, dispatch};
-use super::{Command, Engine, Notify, Update, Wake, drain};
+use super::{Command, Engine, Notify, SharedUpdates, Update, Wake, drain};
 
 use elaris_core::perf::{self, Stage};
 
@@ -91,12 +90,12 @@ pub(super) fn start<B: Backend>(
     let (commands, received) = channel();
     let (sender, updates) = channel();
     let wake = Wake::default();
-    let updates = Arc::new(super::SharedUpdates {
+    let updates = Arc::new(SharedUpdates {
         extension_icons: Mutex::default(),
         extension_bindings: Mutex::default(),
         receiver: Mutex::new(updates),
         pending: Mutex::new(VecDeque::new()),
-        restarts: AtomicU64::new(0),
+        restarts: Mutex::default(),
         failure: Mutex::default(),
     });
     let thread = {
@@ -105,14 +104,7 @@ pub(super) fn start<B: Backend>(
         std::thread::Builder::new()
             .name("elaris-engine".to_owned())
             .spawn(move || {
-                run::<B>(
-                    &received,
-                    &sender,
-                    &updates.restarts,
-                    &wake,
-                    &*notify,
-                    startup,
-                )
+                run::<B>(&received, &sender, &updates, &wake, &*notify, startup)
             })
             .map_err(|e| format!("cannot start the engine thread: {e}"))?
     };
@@ -132,6 +124,7 @@ pub(super) fn start<B: Backend>(
         lease: None,
         ownership: Default::default(),
         application: false,
+        generation: Arc::default(),
         updates,
         wake,
     })
@@ -139,12 +132,12 @@ pub(super) fn start<B: Backend>(
 
 /// The engine thread: starts the backend, runs its work as it comes, between commands, and closes
 /// every view gracefully however it stops. When the backend fails or the thread panics, it starts
-/// Ladybird again, up to [`MAX_RESTARTS`] times in a row, and counts each in `restarts` for the
+/// Ladybird again, up to [`MAX_RESTARTS`] times in a row, and counts each in `shared` for the
 /// windows to open their tabs again. Past that it reports the failure and stops.
 fn run<B: Backend>(
     commands: &Receiver<Command>,
     updates: &Sender<Update>,
-    restarts: &AtomicU64,
+    shared: &SharedUpdates,
     wake: &Wake,
     notify: &(dyn Fn() + Send + Sync),
     mut startup: super::backend::Startup,
@@ -177,27 +170,19 @@ fn run<B: Backend>(
                     ));
                 }
                 if !first {
-                    // Whatever was queued names views the old backend had. The windows open
-                    // theirs again once they see the count change.
-                    if !drain(commands, |_| {}) {
+                    if !begin_generation(commands, shared) {
                         runtime.close();
                         return;
                     }
-                    restarts.fetch_add(1, Ordering::AcqRel);
                     report(Update::ExtensionIcon(None));
                     report(Update::ExtensionBindings(Default::default()));
                 }
                 first = false;
                 startup.restore_session_cookies = true;
+                // Read here, as a lock taken among the arguments would be held while it serves.
+                let generation = *shared.restarts();
                 let outcome = catch_unwind(AssertUnwindSafe(|| {
-                    serve(
-                        &mut runtime,
-                        commands,
-                        restarts.load(Ordering::Acquire),
-                        &slot,
-                        wake,
-                        &report,
-                    )
+                    serve(&mut runtime, commands, generation, &slot, wake, &report)
                 }));
                 #[cfg(target_os = "macos")]
                 crate::platform::macos::dock_tag::queue_progress(Default::default());
@@ -225,6 +210,18 @@ fn run<B: Backend>(
         }
         elaris_core::log::info!("engine", "restarting the web engine in {RESTART_DELAY:?}");
     }
+}
+
+/// Drops whatever is queued, which names views the old backend had, and counts the restart, both
+/// before another command can be queued. The windows open their views again once they see the count
+/// change. Returns false if the browser shut the engine down meanwhile.
+fn begin_generation(commands: &Receiver<Command>, shared: &SharedUpdates) -> bool {
+    let mut restarts = shared.restarts();
+    let running = drain(commands, |_| {});
+    if running {
+        *restarts += 1;
+    }
+    running
 }
 
 /// Starts the backend, turning a panic while it starts into an error.
@@ -321,6 +318,47 @@ mod tests {
         request_shutdown(&commands, &wake);
         assert!(woke.load(Ordering::SeqCst));
         assert!(!thread.join().unwrap());
+    }
+
+    #[test]
+    fn no_view_command_from_before_a_restart_reaches_the_new_engine() {
+        use crate::engine::{Surface, ViewCommand};
+        use crate::tab::TabId;
+
+        let (engine, fake) = Engine::fake();
+        let window = engine.for_browser();
+        let tab = TabId::next();
+        window.open(tab, Surface::default(), false, 60.0.into());
+
+        let sending = Arc::new(AtomicBool::new(true));
+        let sender = {
+            let (window, sending) = (window.clone(), Arc::clone(&sending));
+            std::thread::spawn(move || {
+                while sending.load(Ordering::SeqCst) {
+                    window.send(Command::View(tab, ViewCommand::Reload));
+                    window.open(tab, Surface::default(), false, 60.0.into());
+                }
+            })
+        };
+        std::thread::sleep(Duration::from_millis(5));
+        assert!(begin_generation(&fake.commands, &engine.updates));
+        std::thread::sleep(Duration::from_millis(5));
+        sending.store(false, Ordering::SeqCst);
+        sender.join().unwrap();
+        assert!(fake.commands.try_recv().is_err());
+
+        // Settings still reach it, and views once the window has noticed.
+        window.send(Command::ColorScheme(true));
+        assert!(matches!(
+            fake.commands.try_recv(),
+            Ok(Command::ColorScheme(true))
+        ));
+        assert!(window.notice_restart());
+        assert!(!window.notice_restart());
+        window.open(tab, Surface::default(), false, 60.0.into());
+        assert!(matches!(fake.commands.try_recv(), Ok(Command::Open(..))));
+        // Another window's handle has not noticed.
+        assert!(!engine.try_send(Command::View(tab, ViewCommand::Reload)));
     }
 
     #[test]

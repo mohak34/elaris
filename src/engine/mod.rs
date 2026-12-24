@@ -286,6 +286,8 @@ pub(crate) struct Engine {
     /// Whether this handle speaks for the application's own interface, which may send commands
     /// that no window of a profile or private session may.
     application: bool,
+    /// The restart count this handle's browser has caught up with, shared by the browser's handles.
+    generation: Arc<AtomicU64>,
     updates: Arc<SharedUpdates>,
     wake: Wake,
 }
@@ -299,7 +301,7 @@ pub(crate) struct CommandBatch<'a> {
 impl CommandBatch<'_> {
     pub(crate) fn send(&self, command: Command) {
         let command = self.engine.scoped(command);
-        if self.engine.admit(&command) && self.engine.commands.send(command).is_ok() {
+        if self.engine.queue(command) {
             self.queued.set(true);
         }
     }
@@ -333,9 +335,18 @@ struct SharedUpdates {
     receiver: Mutex<Receiver<Update>>,
     pending: Mutex<VecDeque<Update>>,
     /// How many times the engine has been restarted after failing. Every window compares it with
-    /// the count it last saw, since an update would reach only one of them.
-    restarts: AtomicU64,
+    /// the count it last saw, since an update would reach only one of them. Held while a command is
+    /// queued and while a restart empties the queue, so none slips in between with an old count.
+    restarts: Mutex<u64>,
     failure: Mutex<(u64, String)>,
+}
+
+impl SharedUpdates {
+    fn restarts(&self) -> std::sync::MutexGuard<'_, u64> {
+        self.restarts
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
 }
 
 #[cfg_attr(not(feature = "ladybird-bridge"), allow(dead_code))]
@@ -394,7 +405,10 @@ impl Engine {
             )
             .map(|engine| (profile.clone(), engine))
         }) {
-            Ok((owner, engine)) if owner == &profile => Ok(engine.clone()),
+            Ok((owner, engine)) if owner == &profile => Ok(Self {
+                generation: Arc::new(AtomicU64::new(engine.restarts())),
+                ..engine.clone()
+            }),
             Ok(_) => Err("engine already bound to another profile directory".into()),
             Err(error) => Err(error.clone()),
         }
@@ -495,12 +509,42 @@ impl Engine {
 
     /// Queues `command` for the engine. False when the engine refuses it or has stopped.
     pub(crate) fn try_send(&self, command: Command) -> bool {
-        let command = self.scoped(command);
-        let sent = self.admit(&command) && self.commands.send(command).is_ok();
+        let sent = self.queue(self.scoped(command));
         if sent && let Some(wake) = self.wake.get() {
             wake();
         }
         sent
+    }
+
+    /// Queues a command this owner may send. One for a view or transfer is dropped while the engine
+    /// has restarted and the browser has not noticed, as the restart drops those already queued:
+    /// what it names is gone, and nothing may open before the new engine has its settings.
+    fn queue(&self, command: Command) -> bool {
+        let restarts = self.updates.restarts();
+        if *restarts != self.generation() && command.needs_noticed_engine() {
+            return false;
+        }
+        self.admit(&command) && self.commands.send(command).is_ok()
+    }
+
+    /// The restart count this handle's browser has caught up with.
+    pub(crate) fn generation(&self) -> u64 {
+        self.generation.load(Ordering::Relaxed)
+    }
+
+    /// Catches this browser's handles up with the engine, reporting whether it had restarted.
+    pub(crate) fn notice_restart(&self) -> bool {
+        let restarts = self.restarts();
+        self.generation.swap(restarts, Ordering::Relaxed) != restarts
+    }
+
+    /// This handle for another browser, which notices restarts for itself.
+    #[cfg(any(feature = "ladybird-bridge", test))]
+    pub(crate) fn for_browser(&self) -> Self {
+        Self {
+            generation: Arc::new(AtomicU64::new(self.generation())),
+            ..self.clone()
+        }
     }
 
     /// The session this owner's downloads run in, when it is not the engine's own.
@@ -778,7 +822,7 @@ impl Engine {
     /// How many times the engine has restarted after failing. A restart leaves every view closed,
     /// so a browser that sees this change opens its tabs again.
     pub(crate) fn restarts(&self) -> u64 {
-        self.updates.restarts.load(Ordering::Acquire)
+        *self.updates.restarts()
     }
 
     /// Asks the engine to close every view and stop, without waiting for it; the process waits
@@ -838,7 +882,7 @@ pub(crate) struct FakeEngine {
 impl Engine {
     /// Plays the engine thread restarting Ladybird.
     pub(crate) fn fake_restart(&self) {
-        self.updates.restarts.fetch_add(1, Ordering::AcqRel);
+        *self.updates.restarts() += 1;
     }
 
     pub(crate) fn fake() -> (Self, FakeEngine) {
@@ -850,12 +894,13 @@ impl Engine {
             lease: None,
             ownership: Arc::default(),
             application: false,
+            generation: Arc::default(),
             updates: Arc::new(SharedUpdates {
                 extension_icons: Mutex::default(),
                 extension_bindings: Mutex::default(),
                 receiver: Mutex::new(updates),
                 pending: Mutex::new(VecDeque::new()),
-                restarts: AtomicU64::new(0),
+                restarts: Mutex::default(),
                 failure: Mutex::default(),
             }),
             wake: Wake::default(),

@@ -216,6 +216,10 @@ Each visible tab receives its pane’s viewport size. Pointer and wheel input us
 coordinates, and keyboard input goes to the focused tab. Hidden tabs retain their page. A restored
 background tab’s initial load stays pending until its first appearance.
 
+After a failure the engine restarts with an empty command queue. Each window then sends its
+profiles’ settings before its tabs open again. Commands for views and downloads from a window that
+has not noticed the restart are dropped, so no page loads before those settings arrive.
+
 ## Navigation and history
 
 Ladybird's display-URL callback can report an in-progress address, so it is used only to update the

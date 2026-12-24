@@ -134,10 +134,9 @@ impl Browser {
     #[cfg(any(feature = "ladybird-bridge", test))]
     pub(crate) fn connect(&mut self, engine: Engine) {
         // Whether its views are private is the browser's own, whichever handle it was given.
-        let engine = engine.in_mode(self.private);
+        let engine = engine.in_mode(self.private).for_browser();
         self.engine_error = None;
         self.engine_failure_revision = 0;
-        self.engine_restarts = engine.restarts();
         self.engines = if self.private {
             std::collections::HashMap::from([(self.active_profile(), engine.clone())])
         } else {

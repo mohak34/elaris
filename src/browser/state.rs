@@ -149,9 +149,7 @@ pub(crate) struct Browser {
     pub(super) profiles: Vec<(ProfileId, Option<Arc<ProfileLease>>)>,
     /// Why there is no engine, which every tab shows.
     pub(super) engine_error: Option<String>,
-    /// How many engine restarts this browser has reopened its tabs after.
-    pub(super) engine_restarts: u64,
-    /// Whether the last of those restarts still has to be reported by a poll.
+    /// Whether the last engine restart noticed still has to be reported by a poll.
     pub(super) restart_unreported: bool,
     pub(super) engine_failure_revision: u64,
     /// Downloads belong to the browser process, not to the tab that requested them.
@@ -235,7 +233,6 @@ impl Default for Browser {
             engines: Default::default(),
             profiles: vec![(ProfileId::DEFAULT, None)],
             engine_error: None,
-            engine_restarts: 0,
             restart_unreported: false,
             engine_failure_revision: 0,
             downloads: Default::default(),

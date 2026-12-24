@@ -14,7 +14,7 @@ use std::sync::Mutex;
 
 use elaris_core::context::{ContainerId, ContextKey, ProfileId};
 
-use super::Command;
+use super::{Command, SessionCommand};
 use crate::tab::TabId;
 
 /// The profile, container and browsing mode a window's views belong to.
@@ -104,6 +104,18 @@ impl Command {
             Self::SetPermissions(_) => Scope::DefaultSession,
             Self::InSession(..) => Scope::Session,
             _ => Scope::View,
+        }
+    }
+
+    /// Whether the command names a view or transfer of the engine its sender last knew, or creates
+    /// one, which waits until the sender has given a restarted engine its settings.
+    pub(super) fn needs_noticed_engine(&self) -> bool {
+        match self {
+            Self::InSession(_, command) => matches!(
+                command,
+                SessionCommand::Start(..) | SessionCommand::Action(..)
+            ),
+            _ => matches!(self.scope(), Scope::View | Scope::Transfer),
         }
     }
 

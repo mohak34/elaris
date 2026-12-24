@@ -15,13 +15,9 @@ impl Browser {
     /// [`Self::poll_noticed`] opens them again, so whoever calls this can hand the new engine its
     /// settings before any page loads.
     pub(crate) fn notice_restart(&mut self) -> bool {
-        let Some(restarts) = self.engine.as_ref().map(Engine::restarts) else {
-            return false;
-        };
-        if restarts == self.engine_restarts {
+        if !self.engine.as_ref().is_some_and(Engine::notice_restart) {
             return false;
         }
-        self.engine_restarts = restarts;
         self.restart_unreported = true;
         self.window.applied_dark.set(None);
         self.window.applied_selection.set(None);
@@ -39,7 +35,8 @@ impl Browser {
 
     /// Forwards what changed to the engine and takes in what it reported. The app calls it at the
     /// start of every frame, after [`Self::notice_restart`]; it never blocks. A restart since then
-    /// waits for the next frame, so no view opens again before that frame's settings.
+    /// waits for the next frame, and until then the engine handle drops commands for views, so none
+    /// opens before that frame's settings.
     pub(crate) fn poll_noticed(&mut self) -> Polled {
         if perf::enabled() {
             let now = Instant::now();
@@ -460,7 +457,7 @@ impl Browser {
                     unreachable!("shared by the engine")
                 }
                 Update::Extensions(id, generation, visit, list) => {
-                    if generation == self.engine_restarts {
+                    if self.engine.as_ref().map(Engine::generation) == Some(generation) {
                         polled.extensions.push((id, visit, list));
                     }
                 }
@@ -532,7 +529,7 @@ impl Browser {
             .map(|engine| {
                 engine.application().send(Command::Extensions(
                     tab,
-                    self.engine_restarts,
+                    engine.generation(),
                     visit,
                     action,
                 ))
