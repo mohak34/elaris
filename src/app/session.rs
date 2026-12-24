@@ -3,7 +3,9 @@
 use crate::browser::folders::{Node, SavedFolder};
 use crate::browser::split::Split;
 use crate::tab::{Tab, TabId, TabSection};
+use crate::toast::Toast;
 use elaris_session::{Restore, Session, SessionFolder, SessionIdentity, SessionSplit, SessionTab};
+use elaris_ui::Tx;
 
 use std::sync::Arc;
 
@@ -110,6 +112,29 @@ impl super::AppState {
             self.browser.activate_tab(active);
             self.sync_downloads_filter();
         }
+    }
+
+    /// Offers the older windows this launch found in place of its missing session file.
+    pub(super) fn offer_session_recovery(&mut self, tx: &mut Tx) {
+        if self.recoverable_windows.is_empty() {
+            return;
+        }
+        let sessions = std::mem::take(&mut self.recoverable_windows);
+        self.toasts.show(
+            tx,
+            Toast::new("Your last session is missing")
+                .detail("Older saved windows can be reopened")
+                .persistent()
+                .action("Restore", move |state, tx| {
+                    let windows = state.recover_windows(sessions);
+                    if windows.is_empty() {
+                        state.toasts.show(tx, "Could not reopen the older windows");
+                    }
+                    for window in windows {
+                        crate::queue_browser_window(window, None);
+                    }
+                }),
+        );
     }
 
     pub(super) fn restore_persistent_tabs(&mut self, session: &Session) {

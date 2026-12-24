@@ -376,6 +376,138 @@ fn migrated_windows_share_the_default_store_across_launches_and_close() {
     assert_eq!(saved_urls(&paths), ["https://a.example/"]);
 }
 
+/// Data from before profiles shared one session file: a Work profile whose own file holds
+/// `https://a.example/`. Returns that profile and its session file.
+fn legacy_work_session(
+    paths: &elaris_core::paths::Paths,
+) -> (elaris_core::context::ProfileId, std::path::PathBuf) {
+    let host = crate::profiles::host(paths.clone()).unwrap();
+    let work = host.create("Work").unwrap();
+    let file = host.services(work).unwrap().paths().session_file.clone();
+    let legacy = session_of(elaris_session::SessionIdentity {
+        profile: work.raw(),
+        ..elaris_session::SessionIdentity::DEFAULT
+    });
+    std::fs::write(&file, serde_json::to_vec(&legacy).unwrap()).unwrap();
+    (work, file)
+}
+
+fn tab_urls(state: &AppState) -> Vec<&str> {
+    state
+        .browser
+        .tabs()
+        .iter()
+        .map(|tab| tab.url.as_str())
+        .collect()
+}
+
+#[test]
+fn a_missing_merged_session_offers_the_old_windows_instead_of_reopening_them() {
+    let root = tempfile::tempdir().unwrap();
+    let paths = elaris_core::paths::Paths::for_profile_root(root.path());
+    let (work, _) = legacy_work_session(&paths);
+
+    let host = crate::profiles::host(paths.clone()).unwrap();
+    let mut state = AppState::new(None);
+    assert_eq!(tab_urls(&state), ["https://a.example/"]);
+    assert_eq!(saved_urls(&paths), ["https://a.example/"]);
+    let old = state.browser.tabs()[0].id();
+    state.browser.open_tab("https://b.example/").unwrap();
+    state.browser.close_tab(old);
+    state.persist_session();
+    state.session_storage().unwrap().flush_on_close().unwrap();
+    assert_eq!(saved_urls(&paths), ["https://b.example/"]);
+    drop((state, host));
+
+    let host = crate::profiles::host(paths.clone()).unwrap();
+    let mut state = AppState::new(None);
+    assert_eq!(tab_urls(&state), ["https://b.example/"]);
+    assert!(state.take_restored_windows().is_empty());
+    assert!(state.recoverable_windows.is_empty());
+    drop((state, host));
+
+    std::fs::remove_file(&paths.session_file).unwrap();
+    // Recovery reopens every tab even when launches start blank.
+    std::fs::write(&paths.config_file, "[startup]\nmode = \"blank\"\n").unwrap();
+    let host = crate::profiles::host(paths.clone()).unwrap();
+    let mut state = AppState::new(None);
+    assert!(!tab_urls(&state).contains(&"https://a.example/"));
+    assert!(state.take_restored_windows().is_empty());
+    assert!(!paths.session_file.exists());
+
+    let sessions = state.recoverable_windows.clone();
+    state.offer_session_recovery(&mut Tx::default());
+    let offer = &state.toasts.shown.last().unwrap().toast;
+    assert!(offer.persistent);
+    assert_eq!(offer.action.as_ref().unwrap().label, "Restore");
+    assert!(state.recoverable_windows.is_empty());
+
+    let recovered = state.recover_windows(sessions);
+    assert_eq!(recovered.len(), 1);
+    assert_eq!(tab_urls(&recovered[0]), ["https://a.example/"]);
+    assert_eq!(recovered[0].browser.tabs()[0].profile(), work);
+    state.session_storage().unwrap().flush_on_close().unwrap();
+    assert_eq!(saved_urls(&paths), ["https://a.example/"]);
+    drop((recovered, state, host));
+}
+
+#[test]
+fn an_interrupted_session_migration_is_retried() {
+    let root = tempfile::tempdir().unwrap();
+    let paths = elaris_core::paths::Paths::for_profile_root(root.path());
+    let marker = paths.application_dir.join("session-migrated");
+    let (_, work_file) = legacy_work_session(&paths);
+    let legacy = std::fs::read(&work_file).unwrap();
+
+    // One profile's file cannot be read.
+    std::fs::write(&work_file, "{").unwrap();
+    let host = crate::profiles::host(paths.clone()).unwrap();
+    drop((AppState::new(None), host));
+    assert!(!marker.exists() && !paths.session_file.exists());
+    std::fs::write(&work_file, &legacy).unwrap();
+
+    // The merged file cannot be saved: a directory takes its place once storage is open.
+    let host = crate::profiles::host(paths.clone()).unwrap();
+    let services = host
+        .services(elaris_core::context::ProfileId::DEFAULT)
+        .unwrap();
+    std::fs::create_dir(&paths.session_file).unwrap();
+    drop((AppState::new(None), services, host));
+    assert!(!marker.exists());
+    std::fs::remove_dir(&paths.session_file).unwrap();
+
+    let host = crate::profiles::host(paths.clone()).unwrap();
+    let state = AppState::new(None);
+    assert_eq!(tab_urls(&state), ["https://a.example/"]);
+    assert!(marker.exists());
+    assert_eq!(std::fs::read(&work_file).unwrap(), legacy);
+    drop((state, host));
+}
+
+#[test]
+fn a_session_migration_stopped_before_its_marker_is_recorded_without_importing_again() {
+    let root = tempfile::tempdir().unwrap();
+    let paths = elaris_core::paths::Paths::for_profile_root(root.path());
+    let marker = paths.application_dir.join("session-migrated");
+    legacy_work_session(&paths);
+    let host = crate::profiles::host(paths.clone()).unwrap();
+    drop((AppState::new(None), host));
+    std::fs::remove_file(&marker).unwrap();
+
+    let host = crate::profiles::host(paths.clone()).unwrap();
+    let mut state = AppState::new(None);
+    assert_eq!(tab_urls(&state), ["https://a.example/"]);
+    assert!(state.take_restored_windows().is_empty());
+    assert!(marker.exists());
+    drop((state, host));
+
+    std::fs::remove_file(&paths.session_file).unwrap();
+    let _host = crate::profiles::host(paths.clone()).unwrap();
+    let state = AppState::new(None);
+    assert!(!tab_urls(&state).contains(&"https://a.example/"));
+    assert_eq!(state.recoverable_windows.len(), 1);
+}
+
 #[test]
 fn skipped_windows_still_name_the_tab_blocking_profile_deletion() {
     for restore in [false, true] {

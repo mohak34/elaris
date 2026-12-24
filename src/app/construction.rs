@@ -109,9 +109,14 @@ impl AppState {
         let config_load = storage
             .as_ref()
             .and_then(|storage| storage.take_config_load());
-        let sessions = profile.as_ref().map_or_else(Vec::new, |services| {
-            launch_sessions(services.storage(), restore, services.id())
-        });
+        let LaunchSessions {
+            windows: sessions,
+            recoverable: recoverable_windows,
+        } = profile
+            .as_ref()
+            .map_or_else(LaunchSessions::default, |services| {
+                launch_sessions(services.storage(), restore, services.id())
+            });
         let permission_store = config_load
             .as_ref()
             .and_then(|load| load.as_ref().ok())
@@ -325,6 +330,7 @@ impl AppState {
             #[cfg(feature = "ladybird-bridge")]
             restored_session_tabs: false,
             restored_windows,
+            recoverable_windows,
             history_revision: 0,
             history_page: HistoryPage::new(owner),
             archive: Default::default(),
@@ -590,13 +596,36 @@ impl AppState {
     /// An additional window restored from the application's session file. Its spaces open the
     /// profiles they name; a window whose session cannot be used opens nothing.
     pub(crate) fn new_window_from_session(&self, session: Session) -> Option<Self> {
+        self.window_from_session(session, |state, session| {
+            state.open_start_page(None, Some(session));
+        })
+    }
+
+    /// A window for each of `sessions` with all its tabs, whatever the startup setting, saved
+    /// with the open windows.
+    pub(super) fn recover_windows(&self, sessions: Vec<Session>) -> Vec<Self> {
+        sessions
+            .into_iter()
+            .filter_map(|session| self.window_from_session(session, Self::restore_session))
+            .map(|mut window| {
+                window.persist_session();
+                window
+            })
+            .collect()
+    }
+
+    fn window_from_session(
+        &self,
+        session: Session,
+        restore: impl FnOnce(&mut Self, &Session),
+    ) -> Option<Self> {
         let mut state = self.empty_related_window()?;
         let Some(session) = state.restorable(&session) else {
             super::unregister_window(state.window_id);
             return None;
         };
         state.omnibox.close();
-        state.open_start_page(None, Some(&session));
+        restore(&mut state, &session);
         state.last_saved_session = Some(session.clone());
         seed_window_session(&state.session_shared(), state.window_id, session);
         Some(state)
@@ -627,22 +656,58 @@ impl AppState {
     }
 }
 
-fn launch_sessions(storage: &storage::Storage, restore: bool, profile: ProfileId) -> Vec<Session> {
+/// The windows a launch reopens, and the older ones it can only offer to.
+#[derive(Default)]
+struct LaunchSessions {
+    windows: Vec<Session>,
+    recoverable: Vec<Session>,
+}
+
+fn launch_sessions(
+    storage: &storage::Storage,
+    restore: bool,
+    profile: ProfileId,
+) -> LaunchSessions {
+    use storage::SessionMigration;
     if !restore || profile != ProfileId::DEFAULT {
-        return Vec::new();
+        return LaunchSessions::default();
     }
-    let mut sessions = storage.take_sessions().unwrap_or_default();
-    if storage.needs_profile_merge() {
+    let mut windows = storage.take_sessions().unwrap_or_default();
+    let mut recoverable = Vec::new();
+    let merged = match storage.session_migration() {
         // Commit before an external link can replace the launch window. Retry incomplete
         // migrations on the next launch without overwriting the original sessions.
-        if !super::space_profiles::fold_profile_sessions(&mut sessions) {
-            storage.hold_session_file();
-        } else if let Err(error) = storage.commit_merged_session(sessions.clone()) {
-            storage.hold_session_file();
-            elaris_core::log::error!("storage", "cannot save the merged window sessions: {error}");
+        SessionMigration::Pending => {
+            if !super::space_profiles::fold_profile_sessions(&mut windows) {
+                storage.hold_session_file();
+                false
+            } else if let Err(error) = storage.commit_merged_session(windows.clone()) {
+                storage.hold_session_file();
+                elaris_core::log::error!(
+                    "storage",
+                    "cannot save the merged window sessions: {error}"
+                );
+                false
+            } else {
+                true
+            }
         }
+        SessionMigration::Unrecorded => true,
+        SessionMigration::Done => false,
+        SessionMigration::SnapshotLost => {
+            elaris_core::log::warn!("storage", "the saved window sessions are missing");
+            super::space_profiles::fold_profile_sessions(&mut recoverable);
+            false
+        }
+    };
+    // Unrecorded, the next launch finds the merged file and tries again.
+    if merged && let Err(error) = storage.record_session_migration() {
+        elaris_core::log::error!("storage", "cannot record the session migration: {error}");
     }
-    sessions
+    LaunchSessions {
+        windows,
+        recoverable,
+    }
 }
 
 #[cfg(not(test))]

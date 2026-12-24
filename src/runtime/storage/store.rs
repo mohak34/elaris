@@ -31,9 +31,9 @@ const STORAGE_FLUSH_TIMEOUT: std::time::Duration = std::time::Duration::from_sec
 pub(crate) struct Storage {
     skipped_windows: Mutex<Vec<Session>>,
     session: Mutex<Option<Vec<Session>>>,
-    /// The session file was read and predates the one that holds every profile's windows, so
-    /// those still live in each profile's own file. False when it could not be read.
-    needs_profile_merge: bool,
+    session_migration: SessionMigration,
+    /// Exists once a session file holding every profile's windows has been saved.
+    session_migration_marker: std::path::PathBuf,
     /// Cleared when the saved sessions cannot be used, so the file is never replaced by saves
     /// that did not come from it.
     session_writable: AtomicBool,
@@ -52,6 +52,19 @@ pub(crate) struct Storage {
     previous_quit_cleanup_incomplete: bool,
     browsing_data_requested_at: Mutex<Option<std::time::Instant>>,
     browsing_data_measurement_pending: Arc<AtomicBool>,
+}
+
+/// How far moving every profile's saved windows into the default profile's session file has got.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum SessionMigration {
+    /// The windows still live in each profile's own file.
+    Pending,
+    /// The merged file is saved, but its completion is not recorded.
+    Unrecorded,
+    /// Nothing to do. Also when the session file could not be read.
+    Done,
+    /// The migration completed, yet the merged file is gone.
+    SnapshotLost,
 }
 
 pub(crate) struct StartupData {
@@ -89,27 +102,36 @@ impl Storage {
         ));
         let quit_cleanup_marker = paths.application_dir.join("quit-cleanup-pending");
         let previous_quit_cleanup_incomplete = quit_cleanup_marker.exists();
-        let (session, skipped_windows, needs_profile_merge, session_writable) =
+        let session_migration_marker = paths.application_dir.join("session-migrated");
+        // A marker that cannot be checked counts as present, so old files are never replayed.
+        let migrated = !matches!(session_migration_marker.try_exists(), Ok(false));
+        let migration = |merged| match (migrated, merged) {
+            (true, _) => SessionMigration::Done,
+            (false, true) => SessionMigration::Unrecorded,
+            (false, false) => SessionMigration::Pending,
+        };
+        let (session, skipped_windows, session_migration, session_writable) =
             match crate::startup_perf::measure_once("session_deserialization", || {
                 session::load_sessions(&paths.session_file)
             }) {
                 Ok(Some(saved)) if !saved.restore_on_launch => {
-                    (None, saved.windows, !saved.merged, true)
+                    (None, saved.windows, migration(saved.merged), true)
                 }
                 Ok(Some(saved)) => (
                     (!saved.windows.is_empty()).then_some(saved.windows),
                     Vec::new(),
-                    !saved.merged,
+                    migration(saved.merged),
                     true,
                 ),
-                Ok(None) => (None, Vec::new(), true, true),
+                Ok(None) if migrated => (None, Vec::new(), SessionMigration::SnapshotLost, true),
+                Ok(None) => (None, Vec::new(), SessionMigration::Pending, true),
                 Err(error) => {
                     elaris_core::log::warn!(
                         "storage",
                         "leaving unreadable session untouched {}: {error}",
                         display_path(&paths.session_file)
                     );
-                    (None, Vec::new(), false, false)
+                    (None, Vec::new(), SessionMigration::Done, false)
                 }
             };
         let (commands, receiver) = mpsc::channel();
@@ -153,7 +175,8 @@ impl Storage {
         Ok(Self {
             skipped_windows: Mutex::new(skipped_windows),
             session: Mutex::new(session),
-            needs_profile_merge,
+            session_migration,
+            session_migration_marker,
             session_writable: AtomicBool::new(session_writable),
             startup_data,
             startup_data_applied: AtomicBool::new(false),
@@ -296,9 +319,17 @@ impl Storage {
         std::mem::take(&mut *self.skipped_windows.lock().expect("session lock poisoned"))
     }
 
-    #[cfg_attr(test, allow(dead_code))]
-    pub(crate) fn needs_profile_merge(&self) -> bool {
-        self.needs_profile_merge
+    pub(crate) fn session_migration(&self) -> SessionMigration {
+        self.session_migration
+    }
+
+    /// Records that the merged session file is saved. Call only once that write is durable.
+    pub(crate) fn record_session_migration(&self) -> io::Result<()> {
+        session::write_private_atomic(
+            &self.session_migration_marker,
+            b"complete\n",
+            "session migration",
+        )
     }
 
     pub(crate) fn history(&self) -> &HistoryHandle {

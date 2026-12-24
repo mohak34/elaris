@@ -783,9 +783,10 @@ fn owned_by(
 
 /// Folds each other profile's own session file, from before every window's session lived in the
 /// default profile's, into the first window as spaces of that profile, and into extra windows
-/// past the space limit. The files stay on disk and are not read again once the merged file is
-/// saved. Whether every profile's file was folded: when one could not be listed, opened or fit,
-/// the merged file must not be saved, so the next launch tries again.
+/// past the space limit. The files stay on disk, and once the merged file is saved they are read
+/// again only to offer them when that file goes missing. Whether every profile's file was folded:
+/// when one could not be listed, opened or fit, the merged file must not be saved, so the next
+/// launch tries again.
 #[cfg_attr(test, allow(dead_code))]
 pub(super) fn fold_profile_sessions(sessions: &mut Vec<elaris_session::Session>) -> bool {
     let Some(host) = crate::profiles::opened() else {

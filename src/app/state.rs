@@ -364,6 +364,9 @@ pub(crate) struct AppState {
     #[cfg(feature = "ladybird-bridge")]
     pub(super) restored_session_tabs: bool,
     pub(super) restored_windows: Vec<Session>,
+    /// Windows from before profiles shared one session file, which has since gone missing. They
+    /// open only if the user asks.
+    pub(super) recoverable_windows: Vec<Session>,
     pub(super) history_revision: u64,
     pub(crate) history_page: HistoryPage,
     pub(super) archive: super::archive::ArchiveState,
