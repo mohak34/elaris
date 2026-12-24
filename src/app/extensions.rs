@@ -54,9 +54,8 @@ impl AppState {
         let typed = self.omnibox.open && !self.omnibox.input.text.is_empty();
         let browser = &self.browser;
         let pending = &mut self.extensions_page.pending_new_tabs;
-        pending.retain(|&id| {
-            !(typed && active == Some(id)) && browser.is_fresh_default_new_tab(id)
-        });
+        pending
+            .retain(|&id| !(typed && active == Some(id)) && browser.is_fresh_default_new_tab(id));
         if browser.awaiting_extension_bindings(ProfileId::DEFAULT) {
             return false;
         }
