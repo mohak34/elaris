@@ -184,6 +184,18 @@ impl InTransit {
         index: usize,
         slot: Option<usize>,
     ) -> Result<(), String> {
+        // The destination may have changed spaces since it accepted the move, and a favourite
+        // shows only with spaces of its own profile.
+        let shown = destination.browser.active_profile();
+        if section == TabSection::Favourite
+            && tabs.iter().any(|tab| {
+                self.browser
+                    .tab(*tab)
+                    .is_some_and(|tab| tab.profile() != shown)
+            })
+        {
+            return Err("the destination now shows another profile".into());
+        }
         let active = destination.browser.active_tab().map(crate::tab::Tab::id);
         let split = destination.browser.split;
         let parked = destination.browser.parked_splits.clone();

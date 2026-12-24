@@ -233,6 +233,46 @@ fn a_favourite_stays_when_the_window_shows_another_profile() {
 }
 
 #[test]
+fn a_favourite_returns_when_the_destination_changes_profile_mid_move() {
+    for extracted in [false, true] {
+        let mut source = AppState::new(Some("https://keep.example/"));
+        let tab = source.browser.open_tab("https://one.example/").unwrap();
+        source
+            .browser
+            .move_tab_to(tab, TabSection::Favourite, 0)
+            .unwrap();
+        let before = moved_from(&source);
+        let mut destination = window_in_other_profile();
+        let other = destination.browser.active_space();
+        let home = destination.browser.spaces().first();
+        destination.browser.focus_space(home);
+        assert_eq!(destination.browser.active_profile(), ProfileId::DEFAULT);
+        let destination_tabs = destination.browser.tabs().len();
+        request(&source, &destination, &[tab], 0);
+        TRANSFER.with_borrow_mut(|pending| {
+            pending.as_mut().unwrap().section = TabSection::Favourite;
+        });
+
+        let tx = &mut Tx::default();
+        assert!(destination.advance_tab_transfer(tx));
+        if extracted {
+            assert!(source.advance_tab_transfer(tx));
+            destination.browser.focus_space(other);
+        } else {
+            destination.browser.focus_space(other);
+            assert!(source.advance_tab_transfer(tx));
+        }
+        assert!(source.browser.tab(tab).is_none(), "the move was under way");
+        assert!(destination.advance_tab_transfer(tx));
+        assert!(source.advance_tab_transfer(tx));
+        assert!(!in_progress());
+        assert_eq!(source.session_snapshot(), before, "{extracted}");
+        assert_eq!(destination.browser.tabs().len(), destination_tabs);
+        assert_eq!(destination.browser.active_space(), other);
+    }
+}
+
+#[test]
 fn a_live_page_moves_between_windows_showing_spaces_of_the_same_second_profile() {
     let mut source = window_in_other_profile();
     let tab = source.browser.open_tab("https://one.example/").unwrap();
