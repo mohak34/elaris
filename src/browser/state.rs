@@ -269,12 +269,17 @@ impl Browser {
     }
 
     /// An empty browser that holds tabs between windows, in a space of this window's profile on
-    /// screen, which every tab a drag carries browses with.
+    /// screen, which every tab a drag carries browses with. It never notices a restart, so tabs it
+    /// holds through one are known to have lost their views.
     pub(crate) fn transfer_buffer(&self) -> Self {
         Self {
             spaces: elaris_session::spaces::Spaces::starting_in(self.active_profile().raw()),
-            engine: self.engine.clone(),
-            engines: self.engines.clone(),
+            engine: self.engine.as_ref().map(crate::engine::Engine::for_browser),
+            engines: self
+                .engines
+                .iter()
+                .map(|(profile, engine)| (*profile, engine.for_browser()))
+                .collect(),
             profiles: self.profiles.clone(),
             private: self.private,
             display: self.display,

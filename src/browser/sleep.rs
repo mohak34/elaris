@@ -159,22 +159,7 @@ impl Browser {
         self.dismiss_peek();
         self.forget_all_keys();
         for tab in &mut self.tabs {
-            tab.extension_prompt = None;
-            tab.extension_review = None;
-            if tab.is_internal() {
-                continue;
-            }
-            if let Some(engine) = self.engines.get(&tab.profile()) {
-                engine.discard_tab_updates(tab.id());
-                if tab.engine.restore || tab.engine.sleep_requested {
-                    engine.send(Command::ForgetSleep(tab.id()));
-                }
-            }
-            tab.pending_view_reset = None;
-            tab.crash = None;
-            // The page asked whether it may leave is gone, so the close it was asked for is off.
-            tab.awaiting_close = false;
-            tab.close_view(false);
+            tab.lose_view(self.engines.get(&tab.profile()));
         }
     }
 }
@@ -198,6 +183,27 @@ fn request_sleep(engine: &Engine, tab: &mut Tab, memory_pressure: bool, force: b
 }
 
 impl Tab {
+    /// Forgets everything an engine that is gone had of this tab, whose window reaches the new one
+    /// through `engine`. The page loads its current address once shown.
+    pub(super) fn lose_view(&mut self, engine: Option<&Engine>) {
+        self.extension_prompt = None;
+        self.extension_review = None;
+        if self.is_internal() {
+            return;
+        }
+        if let Some(engine) = engine {
+            engine.discard_tab_updates(self.id());
+            if self.engine.restore || self.engine.sleep_requested {
+                engine.send(Command::ForgetSleep(self.id()));
+            }
+        }
+        self.pending_view_reset = None;
+        self.crash = None;
+        // The page asked whether it may leave is gone, so the close it was asked for is off.
+        self.awaiting_close = false;
+        self.close_view(false);
+    }
+
     /// Forgets the view the engine had for this tab, which is closed or gone, so the page loads
     /// again when the tab is next shown, from Ladybird's kept history if `restore`.
     pub(super) fn close_view(&mut self, restore: bool) {

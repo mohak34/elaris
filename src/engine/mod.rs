@@ -558,7 +558,6 @@ impl Engine {
     }
 
     /// This handle for another browser, which notices restarts for itself.
-    #[cfg(any(feature = "ladybird-bridge", test))]
     pub(crate) fn for_browser(&self) -> Self {
         Self {
             generation: Arc::new(AtomicU64::new(self.generation())),

@@ -361,14 +361,19 @@ impl Browser {
         self.decline_pending_install(&self.tabs[index]);
         let tab = self.remove_tab_at(index);
         id.release();
+        self.release_view(&tab);
+    }
+
+    /// Closes the view `tab` has in the engine, or drops the history kept for it asleep.
+    fn release_view(&self, tab: &Tab) {
         if !tab.is_internal()
             && let Some(engine) = self.engines.get(&tab.profile())
         {
             if !tab.asleep && tab.engine.opened {
-                engine.send(Command::Close(id));
+                engine.send(Command::Close(tab.id()));
             }
             if tab.asleep || tab.engine.sleep_requested {
-                engine.send(Command::ForgetSleep(id));
+                engine.send(Command::ForgetSleep(tab.id()));
             }
         }
     }
@@ -421,6 +426,14 @@ impl Browser {
                 engine.send(Command::View(id, ViewCommand::Focus(false)));
             }
             tab.engine.focused = false;
+        }
+        // Only one of the windows has noticed that the engine restarted. Either the tab's view went
+        // with the old engine, or the destination is about to open every view it holds again.
+        if let (Some(from), Some(to)) = (&self.engine, &destination.engine)
+            && from.generation() != to.generation()
+        {
+            self.release_view(&tab);
+            tab.lose_view(destination.engines.get(&tab.profile()));
         }
         if destination.display != self.display
             && !tab.is_internal()

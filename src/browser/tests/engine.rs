@@ -695,6 +695,91 @@ fn without_an_engine_tabs_keep_their_page_and_take_no_keys() {
     assert!(!browser.poll().changed);
 }
 
+/// Checks that `browser` shows `tab` in the restarted engine's only view of it, which loaded the
+/// tab's address.
+fn assert_opened_again(browser: &mut Browser, fake: &FakeEngine, tab: TabId, case: &str) {
+    browser.poll();
+    let (mut views, mut loaded) = (0, None);
+    for command in sent(fake) {
+        match command {
+            Command::Open(id, ..) if id == tab => {
+                assert_eq!(views, 0, "{case}: opened over a live view");
+                views += 1;
+            }
+            Command::Close(id) if id == tab => views -= 1,
+            Command::View(id, ViewCommand::Load(url)) if id == tab => loaded = Some(url),
+            _ => {}
+        }
+    }
+    assert_eq!(views, 1, "{case}");
+    assert_eq!(loaded.as_deref(), Some("https://moved.example"), "{case}");
+    let shown = browser.active_tab().unwrap();
+    assert_eq!(shown.id(), tab, "{case}");
+    assert!(shown.engine.opened && !shown.asleep, "{case}");
+}
+
+/// Two windows of one engine, and the tab the first shows.
+fn window_with_a_tab_to_move() -> (Browser, Browser, FakeEngine, TabId) {
+    let (mut source, fake) = ready();
+    let mut destination = Browser::default();
+    destination.connect(source.engine.clone().unwrap());
+    lay_out(&mut destination, [100.0, 50.0], 1.0, false);
+    source.open_tab("stays.example").unwrap();
+    let tab = source.open_tab("moved.example").unwrap();
+    source.poll();
+    destination.poll();
+    assert!(source.tab(tab).unwrap().engine.opened);
+    sent(&fake);
+    (source, destination, fake, tab)
+}
+
+#[test]
+fn a_tab_moved_between_windows_that_noticed_a_restart_apart_opens_once() {
+    for (case, source_noticed, destination_noticed) in [
+        ("neither noticed", false, false),
+        ("only the source noticed", true, false),
+        ("only the destination noticed", false, true),
+        ("both noticed", true, true),
+    ] {
+        let (mut source, mut destination, fake, tab) = window_with_a_tab_to_move();
+        source.engine.as_ref().unwrap().fake_restart();
+        if source_noticed {
+            source.poll();
+        }
+        if destination_noticed {
+            destination.poll();
+        }
+        source
+            .transfer_tab(&mut destination, tab, crate::tab::TabSection::Regular, 0)
+            .unwrap();
+        source.poll();
+        assert_opened_again(&mut destination, &fake, tab, case);
+    }
+}
+
+#[test]
+fn a_tab_between_windows_as_the_engine_restarts_opens_again_where_it_lands() {
+    for (case, returns) in [("moved on", false), ("put back", true)] {
+        let (mut source, mut destination, fake, tab) = window_with_a_tab_to_move();
+        let mut buffer = source.transfer_buffer();
+        source
+            .transfer_tab(&mut buffer, tab, crate::tab::TabSection::Regular, 0)
+            .unwrap();
+        source.engine.as_ref().unwrap().fake_restart();
+        source.poll();
+        destination.poll();
+        let target = if returns {
+            &mut source
+        } else {
+            &mut destination
+        };
+        buffer
+            .transfer_tab(target, tab, crate::tab::TabSection::Regular, 0)
+            .unwrap();
+        assert_opened_again(target, &fake, tab, case);
+    }
+}
+
 #[test]
 fn transferring_a_tab_retains_its_view_and_routes_pending_updates_to_its_new_owner() {
     let (engine, fake) = Engine::fake();
