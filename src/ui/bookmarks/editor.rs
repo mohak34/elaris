@@ -5,7 +5,7 @@ use elaris_ui::{Align, El, Side, col, el, icon, row, text, text_input};
 use elaris_ui_kit::{Button, ButtonVariant};
 
 use crate::app::{AppState, BookmarkEditorOrigin};
-use crate::ui::components::controls;
+use crate::ui::components::controls::{self, CommandHint};
 use crate::ui::components::hover_highlight;
 use crate::ui::components::menu::{Menu, MenuItem, Popover};
 use crate::ui::icons;
@@ -42,7 +42,7 @@ pub(in crate::ui) fn star(state: &AppState, theme: &Theme, overlays: &mut Vec<El
     } else {
         "Bookmark this page"
     })
-    .shortcut_hint("cmd+d");
+    .command_hint(crate::shortcuts::Shortcut::BookmarkPage);
     let trigger = hover_highlight::attach(frame)
         .child(icon(glyph, theme::ICON).color(theme.icon))
         .on_press_tx(move |state: &mut AppState, tx| {
@@ -267,24 +267,6 @@ fn folder_picker(
                 editor.folder_menu_open = !editor.folder_menu_open;
             }
         });
-    let excluded: Vec<BookmarkId> = bookmarks
-        .get(editing)
-        .filter(|bookmark| bookmark.is_folder())
-        .map(|_| {
-            bookmarks
-                .folders()
-                .into_iter()
-                .filter(|(_, folder)| {
-                    folder.id == editing
-                        || bookmarks
-                            .path(folder.id)
-                            .iter()
-                            .any(|ancestor| ancestor.id == editing)
-                })
-                .map(|(_, folder)| folder.id)
-                .collect()
-        })
-        .unwrap_or_default();
     let mut menu = Menu::new("bookmark-editor-folder")
         .trigger(field)
         .open(open)
@@ -294,10 +276,11 @@ fn folder_picker(
                 editor.folder_menu_open = false;
             }
         });
-    for (depth, folder) in bookmarks.folders() {
-        if excluded.contains(&folder.id) {
-            continue;
-        }
+    if !open {
+        drop(bookmarks);
+        return menu.build(state, theme, overlays);
+    }
+    for (depth, folder) in bookmarks.folders_excluding(Some(editing)) {
         let id = folder.id;
         let indent = "    ".repeat(depth);
         menu = menu.item(

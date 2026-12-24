@@ -12,10 +12,12 @@ use crate::address::{CustomSearchEngine, SearchEngine};
 use crate::appearance::{AccentColor, BackgroundColor, GlassStyle};
 use crate::keybindings::{Chord, KeyBindings};
 use crate::permissions::{AutoplayPolicy, PermissionKind, PermissionState, PermissionStore};
+use crate::pinned_extensions::{PinnedExtension, PinnedExtensions};
 use crate::settings::{
     AddressBarPosition, BrowsingDataKind, CompactToolbarStyle, ContentBlockList, DownloadDirectory,
-    MAX_CUSTOM_CONTENT_BLOCKER_FILTERS_BYTES, NewTabPosition, PageStyle, PinnedClose, Settings,
-    SidebarSide, SiteForceDark, StartupMode, Toolbar, ToolbarArea, ToolbarItem, WindowDecorations,
+    MAX_CUSTOM_CONTENT_BLOCKER_FILTERS_BYTES, NewTabPosition, PageStyle, PinnedClose,
+    ProfileSwitchMode, Settings, SidebarSide, SiteForceDark, StartupMode, Toolbar, ToolbarArea,
+    ToolbarItem, WindowDecorations,
 };
 use elaris_memory_saver::MemorySaver;
 
@@ -112,7 +114,7 @@ pub fn parse(contents: &str) -> Result<ConfigLoad, String> {
     if let Some(value) = string_value(&document, "appearance", "font", &mut issues) {
         let value = value.trim();
         if !value.is_empty() {
-            settings.font = value.to_owned();
+            settings.set_font(value);
         }
     }
     if let Some(value) = bool_value(&document, "appearance", "collapsed_toolbar", &mut issues) {
@@ -164,6 +166,31 @@ pub fn parse(contents: &str) -> Result<ConfigLoad, String> {
         &mut issues,
     ) {
         settings.pinned_other_sites_in_new_tab = value;
+    }
+    if let Some(hours) = integer_value(&document, "tabs", "archive_hours", &mut issues) {
+        match hours {
+            0 | 12 | 24 | 72 | 168 | 720 => settings.archive_hours = hours as u16,
+            _ => issues.push("tabs.archive_hours must be 0, 12, 24, 72, 168 or 720".into()),
+        }
+    }
+    if let Some(routes) = scalar_item(&document, "tabs", "link_routes", &mut issues) {
+        if let Some(routes) = routes.as_array() {
+            for entry in routes {
+                if let Some(rule) = entry.as_inline_table()
+                    && let Some(host) = rule.get("host").and_then(|v| v.as_str())
+                    && let Some(space) = rule.get("space").and_then(|v| v.as_str())
+                    && !host.is_empty()
+                {
+                    settings
+                        .link_routes
+                        .push((host.to_ascii_lowercase(), space.to_owned()));
+                } else {
+                    issues.push("Each link route needs a host and space".into());
+                }
+            }
+        } else {
+            issues.push("tabs.link_routes must be an array".into());
+        }
     }
     let mut start_listed = false;
     for area in [ToolbarArea::Start, ToolbarArea::End] {
@@ -275,12 +302,13 @@ pub fn parse(contents: &str) -> Result<ConfigLoad, String> {
         }
     }
     if let Some(value) = string_value(&document, "appearance", "accent", &mut issues) {
-        settings.accent_color = AccentColor::from_config_key(&value).unwrap_or_else(|| {
+        if let Some(accent) = AccentColor::from_config_key(&value) {
+            settings.set_accent_color(accent);
+        } else {
             issues.push(format!(
                 "Invalid value for [appearance].accent: {value:?}; expected blue, purple, pink, orange, green or gray"
             ));
-            defaults.accent_color
-        });
+        }
     }
     if let Some(value) = bool_value(&document, "appearance", "glass", &mut issues) {
         settings.glass_enabled = value;
@@ -396,6 +424,9 @@ pub fn parse(contents: &str) -> Result<ConfigLoad, String> {
     if let Some(value) = bool_value(&document, "performance", "reduce_motion", &mut issues) {
         settings.reduce_motion = value;
     }
+    if let Some(value) = bool_value(&document, "performance", "keep_spare_renderer", &mut issues) {
+        settings.keep_spare_renderer = value;
+    }
     if let Some(item) = scalar_item(&document, "privacy", "clear_on_quit", &mut issues) {
         if let Some(kinds) = item.as_array() {
             // An unrecognized category in a destructive preference disables it until corrected.
@@ -410,6 +441,33 @@ pub fn parse(contents: &str) -> Result<ConfigLoad, String> {
             }
         } else {
             issues.push("[privacy].clear_on_quit must be a list of categories".to_owned());
+        }
+    }
+    if let Some(item) = scalar_item(&document, "extensions", "pinned", &mut issues) {
+        match item.as_array() {
+            Some(pins) => {
+                let mut listed = Vec::new();
+                for pin in pins {
+                    let field = |key| {
+                        pin.as_inline_table()
+                            .and_then(|table| table.get(key))
+                            .and_then(|value| value.as_str())
+                            .filter(|value| !value.is_empty())
+                    };
+                    match (field("id"), field("name")) {
+                        (Some(id), Some(name)) => listed.push(PinnedExtension {
+                            id: id.to_owned(),
+                            name: name.to_owned(),
+                            address_bar: field("location") == Some("address-bar"),
+                        }),
+                        _ => issues.push(format!(
+                            "Invalid pin in [extensions].pinned: {pin}; expected {{ id = \"...\", name = \"...\" }}"
+                        )),
+                    }
+                }
+                settings.pinned_extensions = PinnedExtensions::new(listed);
+            }
+            None => issues.push("[extensions].pinned must be a list of extensions".to_owned()),
         }
     }
     // `keep_awake` is the older name for `never_hibernate`.
@@ -523,6 +581,21 @@ pub fn parse(contents: &str) -> Result<ConfigLoad, String> {
                 defaults.startup
             }
         };
+    }
+    if let Some(value) = bool_value(&document, "profiles", "close_previous_window", &mut issues) {
+        settings.close_previous_window = value;
+    }
+    if let Some(value) = string_value(&document, "profiles", "switch", &mut issues) {
+        if let Some(mode) = ProfileSwitchMode::ALL
+            .into_iter()
+            .find(|mode| mode.config_key() == value)
+        {
+            settings.profile_switch_mode = mode;
+        } else {
+            issues.push(format!(
+                "Invalid value for [profiles].switch: {value:?}; expected same-window or new-window"
+            ));
+        }
     }
 
     settings.keybindings = parse_keybindings(&document, &mut issues);

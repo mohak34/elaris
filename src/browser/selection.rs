@@ -59,15 +59,19 @@ impl Browser {
     }
 
     fn leave_fullscreen_tab(&mut self) {
-        if let Some(tab) = self.fullscreen_tab().map(Tab::id)
+        if let Some(tab) = self
+            .active_tab()
+            .filter(|tab| tab.web_fullscreen || tab.wants_fullscreen())
+            .map(Tab::id)
             && let Some(page) = self.tab_mut(tab)
         {
-            page.web_fullscreen = false;
+            page.leave_fullscreen();
             self.send(tab, ViewCommand::ExitWebFullscreen);
         }
     }
 
     pub(super) fn set_active(&mut self, id: TabId) {
+        self.focus_extension_sidebar(false);
         if self.selection.active() != Some(id) {
             self.leave_fullscreen_tab();
         }

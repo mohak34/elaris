@@ -81,6 +81,7 @@ impl RuntimeCore {
                 self.host.content_limits.1.map(|(w, h)| (w / self.host.zoom.k, h / self.host.zoom.k)),
             ),
             system_reduced_motion: self.host.system_reduced_motion,
+            system_screen_reader: self.host.system_screen_reader,
             pointer_locked: self.pointer_locked(),
             pointer_mode: self.pointer_mode(),
             // The window's controls are in its points; the view's are over the zoom.
@@ -129,6 +130,7 @@ impl RuntimeCore {
             next_id: &mut self.tree.next_id,
             scrolls: &mut self.scroll.scrolls,
             scroll_requests: &self.scroll.requests,
+            touch_scroll: self.pointer.touch_scroll_mut(),
             virtuals: &mut self.commit.virtuals,
             virtual_items: &mut self.commit.virtual_items,
             virtual_culled: &mut self.commit.virtual_culled,
@@ -279,6 +281,7 @@ impl Measurement<'_> {
     pub(in crate::runtime) fn memo_chrome_bits(&self) -> [u32; 6] {
         let mut bits = self.chrome_bits();
         bits[5] |= self.wm_state.bits() << 8;
+        bits[5] |= u32::from(self.system_screen_reader) << 31;
         bits
     }
 
@@ -354,6 +357,7 @@ impl Measurement<'_> {
             system_scroll_bars: this.system_scroll_bars,
             system_languages: this.system_languages.clone(),
             system_reduced_motion: this.system_reduced_motion,
+            system_screen_reader: this.system_screen_reader,
             pointer_locked: this.pointer_locked,
             pointer_mode: this.pointer_mode,
             reduced_motion: this.system_reduced_motion,

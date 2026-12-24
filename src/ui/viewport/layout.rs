@@ -15,23 +15,28 @@ use crate::tab::TabId;
 use crate::ui::theme::{self, Theme};
 use elaris_ui::{El, el};
 
+pub(in crate::ui) fn top_inset(state: &AppState) -> f32 {
+    if state.browser.fullscreen_tab().is_some() {
+        0.0
+    } else if !state.compact_toolbar() && header_above_page(state) {
+        theme::HEADER_HEIGHT
+    } else {
+        state.page_inset()
+    }
+}
+
 /// The container's padding holds the page in from the window's edges, the sidebar being the
 /// edge it sits against; the page's own element clips to rounded corners and takes input in the page's
 /// coordinates.
 pub(crate) fn view(
     state: &AppState,
+    cx: &mut elaris_ui::Cx<AppState>,
     theme: &Theme,
     overlays: &mut Vec<El>,
     reduced_motion: bool,
 ) -> El {
     let compact = state.compact_toolbar() && state.browser.fullscreen_tab().is_none();
-    let top_padding = if !compact && header_above_page(state) {
-        theme::HEADER_HEIGHT
-    } else {
-        state.page_inset()
-    };
     let fullscreen = state.browser.fullscreen_tab().is_some();
-    let top_padding = if fullscreen { 0.0 } else { top_padding };
     let right = state.sidebar_on_right();
     let inset = if fullscreen { 0.0 } else { state.page_inset() };
     let radius = if fullscreen { 0.0 } else { state.page_radius() };
@@ -44,7 +49,7 @@ pub(crate) fn view(
         .min_w(0.0)
         .min_h(0.0)
         // With the sidebar hidden, the page sits below the header and in from the left edge too.
-        .pt(top_padding)
+        .pt(top_inset(state))
         .pl(if state.sidebar.collapsed || right {
             inset
         } else {
@@ -118,7 +123,7 @@ pub(crate) fn view(
             .transition(elaris_ui::Transition::none());
         let surface = id
             .and_then(|id| state.browser.tab(id))
-            .filter(|tab| !tab.is_internal())
+            .filter(|tab| !tab.is_internal() && !tab.page_covered)
             .map(|tab| &tab.surface);
         let corners = toolbar::page_corners(state, radius, split.is_none());
         let (mut pane, continuous) =
@@ -172,7 +177,7 @@ pub(crate) fn view(
             panes[0],
             0,
             1.0,
-            page(state, theme, overlays, reduced_motion, 0),
+            page(state, cx, theme, overlays, reduced_motion, 0),
         );
         let layout = match preview_side {
             Some(0) => layout
@@ -204,11 +209,11 @@ pub(crate) fn view(
             .border(2.0, theme.focus)
     });
     // A tab dropped on a pane replaces the tab it shows.
-    let pane_child = |state: &AppState, overlays: &mut Vec<El>, side: usize| {
+    let mut pane_child = |state: &AppState, overlays: &mut Vec<El>, side: usize| {
         let Some(id) = panes[side] else {
             return picker::view(state, theme, side);
         };
-        let child = page(state, theme, overlays, reduced_motion, side);
+        let child = page(state, cx, theme, overlays, reduced_motion, side);
         if preview_side != Some(side) {
             return child;
         }
@@ -346,11 +351,8 @@ fn pane_content(
             pane.child(child)
         }
         Some(surface) => {
-            let frame = el()
-                .key("page-pixels-surface")
-                .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
-                .inert()
-                .pixels_fit(&surface.pixels, elaris_ui::SurfaceFit::Fill);
+            let frame =
+                super::page::pixel_layer().pixels_fit(&surface.pixels, elaris_ui::SurfaceFit::Fill);
             pane.fill(surface.background_or(theme.page))
                 .child(anchored_frame(frame))
                 .child(child)

@@ -54,6 +54,7 @@ impl Browser {
             if let Some(peek) = &self.peek {
                 tab_ids.push(peek.page.id());
             }
+            tab_ids.extend(self.sidebar_pages().map(Tab::id));
             tab_ids.extend(self.fetch_ids());
             tab_ids
         };
@@ -111,24 +112,42 @@ impl Browser {
                     polled.changed = true;
                 }
                 Update::Tab(id, update) => {
-                    if matches!(update, crate::engine::TabUpdate::WebFullscreen(true))
-                        && self.selection.active() != Some(id)
+                    if matches!(
+                        update,
+                        crate::engine::TabUpdate::FullscreenAsked(true)
+                            | crate::engine::TabUpdate::WebFullscreen(true)
+                    ) && self.selection.active() != Some(id)
                     {
                         self.send(id, ViewCommand::ExitWebFullscreen);
                         continue;
                     }
-                    if let Some(peek) = self.peek.as_mut().filter(|peek| peek.page.id() == id) {
+                    // A rapid re-entry supersedes the wait for the windowed layout.
+                    if matches!(update, crate::engine::TabUpdate::FullscreenAsked(true)) {
+                        self.window.fullscreen_resize_deadline = None;
+                    }
+                    if let Some(page) = self
+                        .peek
+                        .iter_mut()
+                        .map(|p| p.page.as_mut())
+                        .chain(
+                            self.extension_sidebar
+                                .iter_mut()
+                                .chain(&mut self.hidden_sidebars)
+                                .map(|p| p.page.as_mut()),
+                        )
+                        .find(|page| page.id() == id)
+                    {
                         if !matches!(&update,
                             crate::engine::TabUpdate::Navigation(url)
                             | crate::engine::TabUpdate::NavigationCommitted(url)
                             if InternalRoute::is_internal_address(url))
                         {
                             if let crate::engine::TabUpdate::LoadError(error) = update {
-                                peek.page.error = Some(error);
-                                peek.page.loading = false;
+                                page.error = Some(error);
+                                page.loading = false;
                                 polled.changed = true;
                             } else {
-                                polled.changed |= peek.page.update(update);
+                                polled.changed |= page.update(update);
                             }
                         }
                         continue;
@@ -244,7 +263,7 @@ impl Browser {
                     }
                 }
                 Update::Thumbnail(id, thumbnail) => {
-                    if let Some(tab) = self.tab_mut(id)
+                    if let Some(tab) = self.page_mut(id)
                         && !tab.is_internal()
                         && thumbnail.get(&tab.surface).is_some()
                     {
@@ -269,7 +288,19 @@ impl Browser {
                 Update::ExtensionPopup(source, request, name) => {
                     polled.changed |= self.open_extension_popup(source, request, name);
                 }
-                Update::ExtensionSize(id, size) => {
+                Update::ExtensionSidebarOpen(source, request, name) => {
+                    self.open_extension_sidebar(source, request, name);
+                    polled.changed = true;
+                }
+                Update::ExtensionSidebarVisibility(id, visible) => {
+                    self.set_sidebar_visible(id, visible);
+                    polled.changed = true;
+                }
+                Update::ExtensionSidebarClosed(id) => {
+                    self.sidebar_closed(id);
+                    polled.changed = true;
+                }
+                Update::ExtensionMeasure(id, size) | Update::ExtensionSize(id, size) => {
                     if let Some(popup) = self
                         .peek
                         .as_mut()
@@ -277,7 +308,8 @@ impl Browser {
                         .and_then(|p| p.extension.as_mut())
                     {
                         popup.preferred = size.map(|n| n as f32);
-                        popup.ready = true;
+                        popup.ready |= matches!(update, Update::ExtensionSize(..));
+                        self.sync_engine();
                         polled.changed = true;
                     }
                 }
@@ -288,9 +320,11 @@ impl Browser {
                     }
                 }
                 Update::Screenshot(id, result) => {
+                    let failed = result.is_err();
                     if let Some(owner) = self.finish_screenshot(id, result) {
                         polled.downloads_changed.push(owner);
                         polled.screenshot_saved = true;
+                        polled.screenshot_failed |= failed;
                         polled.changed = true;
                     }
                 }
@@ -326,6 +360,7 @@ impl Browser {
                         );
                         if let Some(tab) = self.tab_mut(tab) {
                             tab.engine.pending_load = None;
+                            tab.link_source = Some(source);
                         }
                         self.send(tab, ViewCommand::LoadPrepared { source, request });
                         self.join_source_folder(tab, source);
@@ -397,8 +432,13 @@ impl Browser {
                 Update::EndProcessFailed(id, error) => {
                     polled.processes_error = Some((id, error));
                 }
-                Update::Extensions(id, list) => {
-                    polled.extensions.push((id, list));
+                Update::ExtensionIcon(_) | Update::ExtensionBindings(_) => {
+                    unreachable!("shared by the engine")
+                }
+                Update::Extensions(id, generation, visit, list) => {
+                    if generation == self.engine_restarts {
+                        polled.extensions.push((id, visit, list));
+                    }
                 }
                 Update::ViewReset(..) => unreachable!("view reset barriers are handled above"),
             }
@@ -416,17 +456,19 @@ impl Browser {
         polled.fetched = self.finish_fetches();
         polled.changed |= !polled.fetched.is_empty();
         for id in self.visible_tabs().into_iter().flatten() {
-            if let Some(tab) = self.tab_mut(id) {
-                let frames = tab.surface.frames();
-                if frames > 0 && tab.engine.frames == 0 {
-                    crate::startup_perf::mark_once("first_usable_webview_frame");
-                }
-                polled.animating |= std::mem::replace(&mut tab.engine.frames, frames) != frames;
+            if let Some(tab) = self.tab_mut(id)
+                && polled.poll_surface(tab)
+            {
+                crate::startup_perf::mark_once("first_usable_webview_frame");
             }
         }
-        if let Some(peek) = &mut self.peek {
-            let frames = peek.page.surface.frames();
-            polled.animating |= std::mem::replace(&mut peek.page.engine.frames, frames) != frames;
+        for page in self.peek.iter_mut().map(|p| p.page.as_mut()).chain(
+            self.extension_sidebar
+                .iter_mut()
+                .filter(|p| p.visible)
+                .map(|p| p.page.as_mut()),
+        ) {
+            polled.poll_surface(page);
         }
         if self.take_download_change() {
             polled.changed = true;
@@ -455,24 +497,30 @@ impl Browser {
     }
 
     /// Asks the engine to do `action` to the installed extensions for the extensions page in
-    /// `tab`, and to list them after. Returns false without an engine, which has none.
+    /// `tab`, and to list them after. Returns false without a running engine.
     pub(crate) fn manage_extensions(
         &self,
         tab: TabId,
+        visit: u64,
         action: elaris::ladybird::ExtensionManagement,
     ) -> bool {
         self.extension_engine(tab)
-            .map(|engine| engine.application().send(Command::Extensions(tab, action)))
+            .map(|engine| {
+                engine.application().send(Command::Extensions(
+                    tab,
+                    self.engine_restarts,
+                    visit,
+                    action,
+                ))
+            })
             .is_some()
     }
 
+    /// The Default profile's handle, for its own extension controls in `tab`. None for a tab of
+    /// another profile, in a private window, or once the engine failed.
     pub(crate) fn extension_engine(&self, tab: TabId) -> Option<&Engine> {
-        if !self.extensions_allowed(tab) {
-            return None;
-        }
-        self.engines
-            .get(&ProfileId::DEFAULT)
-            .filter(|engine| engine.manages_extensions())
+        self.default_extension_engine()
+            .filter(|_| self.extensions_allowed(tab))
     }
 
     /// Native pages have no registered view, so check their owner before using app authority.
@@ -481,6 +529,17 @@ impl Browser {
             && self
                 .tab(id)
                 .is_some_and(|tab| tab.profile() == ProfileId::DEFAULT)
+    }
+
+    fn default_extension_engine(&self) -> Option<&Engine> {
+        self.engines
+            .get(&ProfileId::DEFAULT)
+            .filter(|engine| self.engine_error.is_none() && engine.manages_extensions())
+    }
+
+    pub(crate) fn extension_icons(&self) -> Option<crate::engine::ExtensionIcons> {
+        self.default_extension_engine()
+            .map(crate::engine::Engine::extension_icons)
     }
 
     /// Ends the engine process with Ladybird's child ID `id`, for the Task Manager in `tab`.
@@ -527,6 +586,16 @@ impl Browser {
         let selected = self.selection.active();
         let input_page = self.input_page();
         let peek_id = self.peek.as_ref().map(|peek| peek.page.id());
+        let panel = self
+            .shown_sidebar()
+            .filter(|_| self.fullscreen_tab().is_none())
+            .map(|p| {
+                (
+                    p.page.id(),
+                    p.bounds
+                        .map_or([p.width, window.viewport[1]], |[_, _, w, h]| [w, h]),
+                )
+            });
         let popup_size = self
             .extension_popup()
             .map(|popup| popup.size(window.viewport));
@@ -535,7 +604,13 @@ impl Browser {
         for tab in self
             .tabs
             .iter_mut()
-            .chain(self.peek.iter_mut().map(|peek| &mut peek.page))
+            .chain(self.peek.iter_mut().map(|peek| peek.page.as_mut()))
+            .chain(
+                self.extension_sidebar
+                    .iter_mut()
+                    .chain(&mut self.hidden_sidebars)
+                    .map(|p| p.page.as_mut()),
+            )
         {
             if tab.engine.focused
                 && input_page != Some(tab.id())
@@ -551,7 +626,13 @@ impl Browser {
         for tab in self
             .tabs
             .iter_mut()
-            .chain(self.peek.iter_mut().map(|peek| &mut peek.page))
+            .chain(self.peek.iter_mut().map(|peek| peek.page.as_mut()))
+            .chain(
+                self.extension_sidebar
+                    .iter_mut()
+                    .chain(&mut self.hidden_sidebars)
+                    .map(|p| p.page.as_mut()),
+            )
         {
             if tab.is_internal() {
                 continue;
@@ -566,7 +647,11 @@ impl Browser {
                 None => (selected == Some(id)).then_some(0),
             };
             let is_peek = peek_id == Some(id);
-            let on_screen = !window.suspended && (is_peek || side.is_some());
+            let panel_size = panel
+                .filter(|(owner, _)| *owner == id)
+                .map(|(_, size)| size);
+            let on_screen =
+                !window.suspended && (is_peek || side.is_some() || panel_size.is_some());
             if on_screen {
                 tab.last_seen = now;
                 tab.kept_awake.clear();
@@ -586,7 +671,7 @@ impl Browser {
             // to a tab, the page moves to one.
             let hosted = should_host_layer(
                 hosted_pages_allowed,
-                is_peek,
+                is_peek || panel_size.is_some(),
                 tab.surface.hosts_layer(),
                 window.suspended,
             );
@@ -596,7 +681,18 @@ impl Browser {
             }
             // Hidden tabs keep their last layout, unless they have yet to load their first page.
             if on_screen || (applied.pending_load.is_some() && !applied.deferred_load) {
-                let size = if is_peek {
+                // A page lays out for the size it is going to while the window still shows its last.
+                let entering = tab.fullscreen_change == Some(true);
+                let leaving = applied
+                    .windowed
+                    .filter(|_| tab.fullscreen_change == Some(false));
+                let size = if let Some(size) = leaving {
+                    size
+                } else if entering {
+                    window.size
+                } else if let Some(size) = panel_size {
+                    size
+                } else if is_peek {
                     popup_size.unwrap_or_else(|| peek::geometry(window.viewport).page_size())
                 } else {
                     side.zip(split).map_or(window.viewport, |(side, split)| {
@@ -609,7 +705,13 @@ impl Browser {
                 let [width, height] = size.map(|points| input::device(points, scale));
                 let scale = f64::from(scale);
                 let wanted = (width, height, scale);
-                if width > 0 && height > 0 && applied.viewport != Some(wanted) {
+                if width > 0
+                    && height > 0
+                    && (applied.viewport != Some(wanted) || applied.fullscreen_resize_pending)
+                    && (window.fullscreen_resize_deadline.is_none()
+                        || applied.viewport.is_none()
+                        || leaving.is_some())
+                {
                     #[cfg(all(feature = "ladybird-bridge", target_os = "macos"))]
                     if hosted && on_screen && applied.viewport.is_some() {
                         elaris::ladybird::schedule_resize(
@@ -624,6 +726,7 @@ impl Browser {
                         height,
                         scale,
                     });
+                    applied.fullscreen_resize_pending = false;
                     applied.viewport = Some(wanted);
                 }
             }
@@ -648,6 +751,25 @@ impl Browser {
                 send(ViewCommand::Focus(focused));
             }
         }
+    }
+}
+
+impl Polled {
+    fn poll_surface(&mut self, tab: &mut Tab) -> bool {
+        let frames = tab.surface.frames();
+        let previous = std::mem::replace(&mut tab.engine.frames, frames);
+        let first = previous == 0 && frames != 0;
+        self.animating |= previous != frames;
+        #[cfg(any(target_os = "macos", target_os = "linux"))]
+        if tab.surface.gpu.is_some() {
+            self.changed |= first;
+        }
+        #[cfg(target_os = "linux")]
+        if let Some(gpu) = &tab.surface.gpu {
+            let bitmap = gpu.shows_bitmap();
+            self.changed |= std::mem::replace(&mut tab.engine.bitmap, bitmap) != bitmap;
+        }
+        first
     }
 }
 

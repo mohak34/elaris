@@ -11,7 +11,7 @@ use super::sidebar::header;
 use super::theme::{self, Theme};
 use super::{icons, page_dialog, peek, permission_prompt, viewport};
 use crate::app::{AppState, open_in_browser};
-use elaris_core::address::compact_address;
+use crate::omnibox::compact_address;
 
 pub(super) fn view(
     state: &AppState,
@@ -22,7 +22,7 @@ pub(super) fn view(
     let mut overlays = Vec::new();
 
     let fullscreen = state.browser.fullscreen_tab().is_some();
-    let page = viewport::view(state, theme, &mut overlays, reduced_motion);
+    let page = viewport::view(state, cx, theme, &mut overlays, reduced_motion);
     let window_size = cx
         .layout_size("window")
         .unwrap_or([theme::MINI_WINDOW_MIN_SIZE.0, theme::MINI_WINDOW_MIN_SIZE.1]);
@@ -34,12 +34,7 @@ pub(super) fn view(
     }
     window = peek::with_layer(window, state, theme, reduced_motion);
     if state.browser.peek.is_none() {
-        overlays.extend(super::find::view(
-            state,
-            theme,
-            reduced_motion,
-            viewport::page_origin(state),
-        ));
+        super::window::page_overlays(state, theme, reduced_motion, window_size[0], &mut overlays);
     }
     viewport::menu::view(state, theme, &mut overlays, window_size[1]);
     header::history_menu(state, theme, &mut overlays, window_size[1]);
@@ -65,7 +60,8 @@ fn toolbar(state: &AppState, theme: &Theme, _cx: &mut Cx<AppState>) -> El {
     let site = state
         .browser
         .active_tab()
-        .map_or("", |tab| compact_address(&tab.url));
+        .map(|tab| compact_address(&tab.url))
+        .unwrap_or_default();
     let mut bar = row()
         .key("mini-header")
         .absolute(0.0, 0.0)

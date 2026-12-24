@@ -12,17 +12,22 @@ Start with [development setup](../SETUP.md):
 The bridge is Elaris's C ABI over the pinned `vendor/ladybird` checkout. Ladybird stays the top-level
 CMake project because its Rust rules use `CMAKE_SOURCE_DIR`; Elaris adds its bridge target after
 Ladybird's libraries are declared. Patches are applied in the build tree, not to the source checkout.
-Elaris leaves the spare WebContent process off to reduce idle memory. Set
-`ELARIS_PREWARM_WEB_CONTENT=1` to keep one ready for faster new tabs in development.
+Elaris leaves the spare WebContent process off to reduce idle memory. Enable **Keep a spare
+renderer** in the default profile or force it on with `ELARIS_PREWARM_WEB_CONTENT=1` in development.
 
-## Ladybird 2026.51.1
+## Ladybird 2026.52.0
 
 The default profile owns Ladybird's installed extensions. Ordinary Default tabs share the
-engine's default session and registry, regardless of their Space. Elaris checks the manager
-tab's owner before showing cached extensions or sending commands, since a native page has
-no Ladybird view to check. Private windows and additional persistent sessions (including other
-profiles) have no extension host. Ladybird has a single application-wide registry, so do not
-enable it in another session without giving that session its own registry and storage.
+engine's default session and registry, regardless of their Space. Only the default profile's
+ordinary tabs can manage it: Elaris checks the manager tab's owner before showing cached
+extensions or sending commands, since a native page has no Ladybird view to check.
+`elaris_ladybird_create_default_private_view` allows extensions with an explicit private-window
+grant. Other profiles, their private windows and `elaris_ladybird_create_private_view` stay
+isolated. Native messaging uses Ladybird's permission and host manifest checks. Elaris reserves
+browser shortcuts before dispatching extension commands and uses new-tab overrides only for
+ordinary tabs of the default profile.
+An extension sidebar has its own view alongside the active page. It stays open across tab
+switches and can be resized without adding a tab to the user's session.
 
 The build-tree `extension-registry` patch selects profile ownership in manual mode. The
 `extension-sessions` and `extension-resources` patches restrict the manager, content scripts,
@@ -30,19 +35,36 @@ tab and navigation events, network observation and package access to the owning 
 The `extension-resources` patch also stops a navigation from asking a source page that lost its process, such as a
 password manager's frame in a tab that just closed, whether it hosts an extension.
 The extensions page is native (`elaris://extensions`) and drives the registry through
-`elaris_ladybird_manage_extensions`; installs are only raised by that call.
+`elaris_ladybird_manage_extensions`; installs and reviews are only raised by that call.
+For legacy packages without approval, the registry decides whether to offer review. It checks
+the installed package again and requires explicit acceptance before it can run.
 The host presents Ladybird's install and permission text as plain text. Toolbar actions use
 load serials so a stale menu cannot remove a reloaded package. The engine-features test packs
-a local extension, installs it, restarts, checks isolation, opens its popup and removes it.
+a local extension, installs it, restores legacy metadata, declines then accepts review, restarts,
+checks isolation, opens its popup and removes it.
+The same test clicks a clipboard button in the popup and in an inline login picker, then checks
+that both form fields receive the selected fixture login through extension messaging.
+Elaris forwards plain text from a focused, user-activated extension document only when Ladybird
+attributes the write to that extension's origin. The host treats these copies as sensitive, asks
+clipboard managers not to retain them and clears them after one minute if unchanged. Background
+scripts cannot overwrite the system clipboard, and the bridge does not grant new clipboard reads.
 The `extension-frame-canvas` patch keeps the frames of an extension transparent over a page of another
 color scheme: without it Ladybird paints an opaque backdrop behind the overlays a password manager injects.
 Drop it once upstream stops giving those frames one.
-The `extension-sandboxed-resources` patch lets a sandboxed page that the Hub made from a file of an extension load
-the other files of that extension. Bitwarden's inline menu frames are sandboxed (opaque origin) and load their own
-scripts and styles, which Ladybird refused. Drop it once upstream lets such a page load its extension's files.
+Upstream now handles sandboxed extension resources and the accessibility selection IPC.
+The remaining accessibility patch supports selection in documents outside editable controls.
 
-This release handles closing and dismissing colour pickers upstream. The form-picker smoke test
-still covers cancelling, reopening and choosing a colour.
+Elaris tells the engine whether it is restoring tabs when opening each persistent session.
+On shutdown the bridge releases the disk-backed cookie jars before deferred session cleanup,
+so even a restart within the 30-second write interval sees the latest cookies.
+On a fresh start the cookie jar discards session cookies, not persistent cookies. The native
+`cargo test --locked --features ladybird-bridge --test ladybird_forms` fixture uses a loopback
+server to exercise HTTP authentication, datalist selection and both restart paths.
+
+The runtime keeps a profile's session until its last download completion has reached Rust.
+Retirement asks only that session's RequestServer children to quit gracefully. Closing the
+control connection alone can leave a child waiting for another client after a renderer crash.
+The bridge still waits for those children to exit before releasing or clearing the profile.
 
 ## Focused local C++ checks
 
@@ -63,6 +85,8 @@ The smoke executable checks invalid arguments and a failed profile initializatio
 The `elaris_ladybird_engine_features` test checks two engine behaviours Elaris relies on without its own code. The bundled site compatibility rules must load and hide Ladybird from `cnn.com` while leaving `example.com` alone, and `tests/sample.pdf` must open in the pdf.js viewer without a download. Run it with `ctest --test-dir build/cpp-ladybird --output-on-failure -R elaris_ladybird_engine_features`.
 
 The focused `elaris_ladybird_form_pickers` test loads a webpage and answers its picker requests through the bridge. It checks file contents, multiple files, color and date choices, grouped select options, disabled options, and cancellation. Run it with `ctest --test-dir build/cpp-ladybird --output-on-failure -R elaris_ladybird_form_pickers`. The pinned Ladybird revision accepts individual files and has no directory-upload request.
+
+`elaris_ladybird_fullscreen` presses a key on a page that cancels it and toggles fullscreen, as a video player's shortcut does. It checks that the key enters, leaves and enters fullscreen again without a click, and on Linux that the bridge reports when the page has laid out.
 
 ## Passkeys
 
@@ -102,6 +126,13 @@ feature-enabled Clippy, and FFI cleanup under Xvfb with Mesa software rendering.
 clang-tidy on Elaris-owned C++ and uploads available diagnostics on failure. It is not a native
 Linux desktop or GPU test.
 
+For the hybrid GPU regression in [issue 720](https://github.com/obliqueco/elaris/issues/720), use a
+Wayland session presenting on AMD with both AMD and NVIDIA Vulkan drivers visible. Start Elaris
+without GPU overrides, open a WebGL page, and check `ps -C ladybird-gpu -o args=` for `--gpu-device`.
+The device and driver UUIDs should match the AMD entry in `vulkaninfo --summary`, and the log should
+not report `no supported DRM format modifiers for shared image`. The bridge resolves Wayland's DRM
+node before probing Vulkan and passes that same identity to Ladybird's system probe and Compositor.
+
 [Normal CI](../.github/workflows/ci.yml) formats Elaris-owned C++, and runs Rust formatting, check,
 Clippy and tests without building Ladybird. The manual workflow separately caches vcpkg, ccache
 (up to 3 GiB), and build directories keyed to the image and dependency manifests. It
@@ -139,7 +170,9 @@ their upstream activation paths.
 
 The `session-policies`, `session-policies-view` and `session-policies-network` patches give a `BrowsingSession` its own autoplay settings and content blocking switch with site exceptions. A session that has chosen follows them in place of the application's settings: `Application::apply_content_blocking_policy`, `send_autoplay_settings`, the network loader and the shield state all read the page's session, and `Application::apply_session_policies` sends a change to the session's live pages. The filter rules stay one immutable buffer shared by every session, so only whether they apply is per session. `persistent-session` also lets `ClearBrowsingDataOptions` name one session, so `clear_browsing_data` clears that session's stores, request-server caches and downloads and never another's. Drop each patch with the code that reads the new fields.
 
-The [wheel-scroll-result patch](patches/wheel-scroll-result.patch) lets the host tell a wheel event that scrolled something sideways from one that did not. `LocalNavigable` counts the compositor's scroll offsets it adopts that moved a box along the x axis, and `EventLoop` finishes a wheel event the compositor scrolled with the new `EventResult::HandledScrolledHorizontally` when that count rose since the last wheel event. The bridge reports it as `WHEEL_RESULT` value 2 and Elaris keeps that gesture a scroll. Elastic overscroll moves no box, so it still allows a history swipe. Scrolling that another wheel event or a rendering update adopts in between can be counted for the neighbouring event.
+The [wheel-scroll-result patch](patches/wheel-scroll-result.patch) lets the host tell a wheel event that scrolled something sideways from one that did not. `LocalNavigable` counts the compositor's scroll offsets it adopts that moved a box along the x axis, and `EventLoop` finishes a wheel event the compositor scrolled with the new `EventResult::HandledScrolledHorizontally` when that count rose since the last wheel event. The bridge reports it as `WHEEL_RESULT` value 2 and Elaris keeps that gesture a scroll. The new value stays last in the enum: LibWeb's Rust code has its own `EventResult` and the two convert by value, so a value added earlier makes a key press the page cancelled read as dropped. Elastic overscroll moves no box, so it still allows a history swipe. Scrolling that another wheel event or a rendering update adopts in between can be counted for the neighbouring event.
+
+The [application-restart patch](patches/application-restart.patch) drops macOS helper-process messages that a destroyed `Application` left queued. The bridge keeps one event loop for the thread's lifetime, so such a message would otherwise run against freed memory once the host starts Ladybird again.
 
 The [passkey-ceremony-succeeded patch](patches/passkey-ceremony-succeeded.patch) tells the host that a WebAuthn ceremony it showed gave the site its credential. Ladybird's `on_dismiss_passkey_prompt` says nothing about how a ceremony ended, so the prompt could not tell success from a timeout or a page that took its request back. `WebContentPage`'s two completion callbacks now call the new `ViewImplementation::on_passkey_ceremony_succeeded` before they dismiss the prompt, only for a result that is not an `AuthenticatorError` and only while the ceremony still asks the view's user. It changes the same files as the Peek patch, so `elaris_patch_ladybird(peek ... THEN passkey-ceremony-succeeded)` applies it to Peek's staged copies. An authenticator that answers dismisses its prompt a moment before this, on the same turn of the event loop, so `PasskeyPrompter` holds an engine dismissal until the next turn and ends the step as `succeeded` when the success comes first. `./elaris patches check` dry-runs each patch on its own against the checkout, so it does not check this one on top of Peek's; the build applies them in order and stops if that fails.
 

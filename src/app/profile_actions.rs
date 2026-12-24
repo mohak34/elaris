@@ -6,11 +6,26 @@
 
 use elaris_core::context::ProfileId;
 use elaris_core::profiles::ProfileInfo;
+use elaris_core::settings::ProfileSwitchMode;
+use elaris_ui::Tx;
+use std::time::{Duration, Instant};
 
 use super::AppState;
 use crate::profiles;
 
 impl AppState {
+    pub(crate) fn profile_dialog(
+        &self,
+        action: impl FnOnce(&mut Self, elaris_ui::FileDialogResult, &mut Tx) + 'static,
+    ) -> impl FnOnce(&mut Self, elaris_ui::FileDialogResult, &mut Tx) + 'static {
+        let owner = self.window_profile();
+        move |state, result, tx| {
+            if state.window_profile() == owner {
+                action(state, result, tx);
+            }
+        }
+    }
+
     /// Every profile, the default first, as last read. Empty when profiles are not open.
     pub(crate) fn profile_list(&self) -> &[ProfileInfo] {
         &self.profile_directory
@@ -53,13 +68,25 @@ impl AppState {
         super::open_windows_of(id) > 0
     }
 
-    /// Shows the space of `id` this window used last, or opens Create a Space with `id` picked
-    /// when no space here browses with it. A private window brings a window of `id` forward.
-    pub(crate) fn switch_to_profile(&mut self, id: ProfileId, tx: &mut elaris_ui::Tx) {
+    /// Switches this window to `id`: shows the space of `id` it used last, or opens Create a
+    /// Space with `id` picked when no space here browses with it. No tab changes profile. When
+    /// Settings ask for it, and from a private or mini window, a separate window opens instead.
+    pub(crate) fn switch_to_profile(&mut self, id: ProfileId, tx: &mut Tx) {
         self.profile_error = None;
-        if !self.has_spaces() {
-            if !super::focus_window_of(id) {
-                self.open_profile_window(id);
+        let spaces = self.has_spaces();
+        if !spaces || self.settings.profile_switch_mode == ProfileSwitchMode::NewWindow {
+            if id == self.window_profile() || self.profile_switch.is_some() {
+                return;
+            }
+            match Self::new_window_for_profile(id) {
+                Ok(next) => {
+                    let (window, _) = crate::queue_browser_window(next, None);
+                    if spaces && self.settings.close_previous_window {
+                        self.profile_switch = Some((window, Instant::now()));
+                        tx.wake_after(Duration::from_millis(50));
+                    }
+                }
+                Err(error) => self.profile_error = Some(error),
             }
         } else if let Some(space) = self.browser.last_space_of(id) {
             self.switch_space(space, tx);
@@ -72,6 +99,35 @@ impl AppState {
         } else {
             self.profile_error = Some("This profile cannot be opened.".into());
         }
+    }
+
+    /// Opens a separate window of `id`, whose settings, history and website data are its own.
+    pub(crate) fn open_profile_window(&mut self, id: ProfileId) {
+        match Self::new_window_for_profile(id) {
+            Ok(window) => {
+                crate::queue_browser_window(window, None);
+                self.profile_error = None;
+            }
+            Err(error) => self.profile_error = Some(error),
+        }
+    }
+
+    /// Closes this window once the one a profile switch opened in its place is ready.
+    pub(super) fn poll_profile_switch(&mut self, tx: &mut Tx) -> bool {
+        let Some((window, started)) = self.profile_switch.take() else {
+            return false;
+        };
+        if window.is_ready() {
+            self.confirm_window_close(tx);
+            self.replaced_by_window = true;
+        } else if started.elapsed() < Duration::from_secs(10) {
+            self.profile_switch = Some((window, started));
+            tx.wake_after(Duration::from_millis(50));
+            return false;
+        } else {
+            self.profile_error = Some("The new window did not become ready.".into());
+        }
+        true
     }
 
     /// The profile of the space on screen, which the window's settings, history and data follow.
@@ -153,11 +209,5 @@ impl AppState {
         });
         self.profile_error = result.err();
         self.sync_profile_directory();
-    }
-
-    /// Opens a window of `id`, whose settings, history and website data are its own.
-    pub(crate) fn open_profile_window(&mut self, id: ProfileId) {
-        let result = crate::open_browser_window_for_profile(id);
-        self.profile_error = result.err();
     }
 }

@@ -3,6 +3,58 @@
 use super::*;
 
 #[test]
+fn selected_page_rows_keep_notes_metrics_and_actions_readable() {
+    for dark in [false, true] {
+        for accent in AccentColor::ALL {
+            let t = palette(dark, true, 100, accent);
+            let surface = paint(t.settings_surface, paint(t.internal_page, t.window));
+            let selected = paint(t.overlay_selected, surface);
+            for background in [selected, paint(t.hover, selected)] {
+                for (ink, minimum) in [
+                    (t.text, 4.5),
+                    (t.text_muted, 4.5),
+                    (t.icon, 3.0),
+                    (t.focus, 3.0),
+                ] {
+                    let ratio = contrast(ink, background);
+                    assert!(ratio >= minimum, "{dark}, {accent:?}: {ratio} < {minimum}");
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn private_labels_and_find_status_keep_text_contrast() {
+    for (id, spec) in elaris_core::theme::presets::all() {
+        for dark in [false, true] {
+            let t = solid(spec, dark);
+            for background in [Some(t.window), t.window_to].into_iter().flatten() {
+                let ratio = contrast(t.window_accent_ink(), background);
+                assert!(ratio >= 4.5, "{id}: {ratio}");
+            }
+        }
+    }
+    for page in [Color::BLACK, Color::WHITE] {
+        let surface = paint(find_surface().alpha(FIND_GLASS_ALPHA), page);
+        assert!(contrast(find_secondary_ink(), surface) >= 4.5);
+    }
+}
+
+#[test]
+fn sleeping_tabs_keep_both_lines_readable_in_the_panel_and_sidebar() {
+    for dark in [false, true] {
+        let t = palette(dark, true, 100, AccentColor::Blue);
+        for background in [t.window, t.overlay_panel, t.settings_surface] {
+            for ink in [t.text, t.text_muted] {
+                let ratio = contrast(ink.alpha(ink.a * ASLEEP_OPACITY), background);
+                assert!(ratio >= 4.5, "{dark}: {ratio}");
+            }
+        }
+    }
+}
+
+#[test]
 fn overlay_rows_start_promptly_and_skip_delays_with_reduced_motion() {
     assert_eq!(overlay_row_delay(0, false), 0.0);
     assert_eq!(overlay_row_delay(200, false), OVERLAY_ROW_MAX_DELAY);
@@ -119,6 +171,20 @@ fn floating_icon_buttons_remain_legible_over_web_content() {
         assert!(contrast(theme.control_border, theme.overlay_panel) >= 3.0);
         for state in [Color::TRANSPARENT, theme.hover, theme.press] {
             assert!(contrast(theme.icon, paint(state, theme.overlay_panel)) >= 4.5);
+        }
+    }
+}
+
+#[test]
+fn segmented_labels_stay_readable_on_the_track_and_selection() {
+    for dark in [false, true] {
+        let theme = palette(dark, true, 100, AccentColor::Blue);
+        for base in [theme.settings_surface, theme.overlay_panel] {
+            let kit = theme.kit(base);
+            let look = kit.metrics.segmented_look.unwrap();
+            assert!(contrast(kit.c.text_base, look.selection) >= 4.5);
+            assert!(contrast(kit.c.text_muted, look.track) >= 4.5);
+            assert!(look.selection.luminance() > look.track.luminance());
         }
     }
 }
@@ -389,6 +455,23 @@ fn wayland_tint_softens_the_backdrop_without_an_opaque_maximum() {
     assert_eq!(window_alpha(&settings.look(None)), 1.0);
 }
 
+#[cfg(elaris_ui = "macos")]
+#[test]
+fn window_glass_does_not_change_control_tints() {
+    let mut settings = Settings {
+        glass_enabled: true,
+        tint_opacity: 20,
+        ..Settings::default()
+    };
+    let on = for_settings(&settings, true);
+    settings.glass_enabled = false;
+    let off = for_settings(&settings, true);
+    assert!(on.window.a < off.window.a);
+    assert_eq!(off.window.a, 1.0);
+    assert_eq!(on.address_field, off.address_field);
+    assert_eq!(on.tab_active, off.tab_active);
+}
+
 #[test]
 fn glass_shows_through_the_tint_where_the_system_blurs() {
     let settings = Settings {
@@ -419,4 +502,20 @@ fn default_theme_follows_the_system_appearance() {
     for system_dark in [false, true] {
         assert_eq!(for_settings(&settings, system_dark).dark, system_dark);
     }
+}
+
+#[test]
+fn a_dark_page_selects_in_the_accent_the_window_shows() {
+    let accent = Accent::Named(AccentColor::Blue);
+    let (_, dark) = page_selection_colors(accent);
+    // The same sRGB colour the window draws the accent in, as `#rrggbb`.
+    let shown = &accent_of(accent).hex()[1..7];
+    assert_eq!(format!("{:06x}", dark & 0x00ff_ffff), shown);
+}
+
+#[test]
+fn a_dark_page_selects_in_the_exact_accent_of_a_theme_file() {
+    let accent = Accent::Custom(Rgba::rgb(0x3b, 0x82, 0xf6));
+    let (_, dark) = page_selection_colors(accent);
+    assert_eq!(dark & 0x00ff_ffff, 0x003b_82f6);
 }

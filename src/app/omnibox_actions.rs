@@ -4,15 +4,17 @@ use elaris_ui::Tx;
 
 use super::new_tab;
 use crate::browser::Browser;
-use crate::omnibox::{self, Action, Completion, Scope, Suggestion};
+use crate::omnibox::{self, Action, Completion, Navigation, Scope, Suggestion};
 use crate::tab::{Tab, TabId, TabSection};
 use crate::ui::viewport::focus_key;
 use elaris_core::address::{self, Destination, SearchEngine, SearchEngineRef};
 use elaris_core::permissions::PermissionStore;
 use elaris_core::settings::NewTabPosition;
-use elaris_memory_saver::site_of;
 use elaris_session::internal::InternalRoute;
 use std::rc::Rc;
+
+#[cfg(test)]
+mod search_tests;
 
 /// How many matching history entries the omnibox reads from a search.
 const HISTORY_SEARCH_LIMIT: usize = 100;
@@ -21,7 +23,7 @@ const HISTORY_SEARCH_LIMIT: usize = 100;
 /// revision counters and booleans, with only the query, the inline completion and the search
 /// engine label as small strings. The cache in [`AppState::suggestions`] compares these, so
 /// a frame that changed none of them reuses its result.
-#[derive(PartialEq, Eq)]
+#[derive(Default, PartialEq, Eq)]
 pub(crate) struct SuggestionCacheKey {
     query: String,
     scope: Scope,
@@ -36,20 +38,29 @@ pub(crate) struct SuggestionCacheKey {
 
 impl SuggestionCacheKey {
     fn of(state: &super::AppState) -> Self {
-        Self {
+        let mut key = Self {
             query: state.omnibox.query().to_owned(),
             scope: state.omnibox.scope,
-            completion: state.omnibox.site().cloned(),
-            history_revision: state
+            ..Self::default()
+        };
+        if matches!(key.scope, Scope::All | Scope::Engine) {
+            key.search_engine = state.omnibox_engine_name().to_owned();
+        }
+        if key.scope == Scope::All {
+            key.completion = state.omnibox.site().cloned();
+            key.sidebar_collapsed = state.sidebar.collapsed;
+        }
+        if key.scope.searches_sites() {
+            key.history_revision = state
                 .storage
                 .as_ref()
-                .map_or(0, |storage| storage.history().revision()),
-            bookmarks_revision: state.bookmarks_revision(),
-            tabs_revision: state.browser.tabs_revision(),
-            profile: state.browser.active_profile(),
-            sidebar_collapsed: state.sidebar.collapsed,
-            search_engine: state.omnibox_engine_name().to_owned(),
+                .filter(|_| !state.browser.private)
+                .map_or(0, |storage| storage.history().revision());
+            key.bookmarks_revision = state.bookmarks_revision();
+            key.tabs_revision = state.browser.tabs_revision();
+            key.profile = state.browser.active_profile();
         }
+        key
     }
 }
 
@@ -105,13 +116,11 @@ impl super::AppState {
     /// Loads what the omnibox holds in the active tab.
     pub(crate) fn submit_omnibox(&mut self) {
         let address = self.omnibox.input.text.clone();
-        let result = match address::destination_for_input(&address) {
-            Ok(Destination::Url(url)) => self.navigate_destination(&url),
-            Ok(Destination::Search(query)) => self.navigate_destination(
-                &self
-                    .settings
-                    .search_url_with(self.default_search_engine(), &query),
-            ),
+        let result = match omnibox::destination_for_input(&address) {
+            Ok(Destination::Url(url)) => self.navigate_destination(&url, None),
+            Ok(Destination::Search(query)) => {
+                self.submit_search(self.default_search_engine(), &query)
+            }
             Err(error) => Err(crate::browser::Error::Address(error)),
         };
         self.address_error = result.err().map(|error| error.to_string());
@@ -125,13 +134,14 @@ impl super::AppState {
         self.dismiss_find();
         self.dismiss_page_menu();
         self.downloads_open = false;
+        self.shortcut_cheatsheet_open = false;
         self.omnibox.mode = mode;
         let use_active_url = mode == omnibox::Mode::Current;
         let query = if use_active_url {
             self.browser
                 .active_tab()
                 .and_then(Tab::display_address)
-                .map(str::to_owned)
+                .map(|url| omnibox::editing_address(url).into_owned())
                 .unwrap_or_default()
         } else {
             String::new()
@@ -277,12 +287,8 @@ impl super::AppState {
             });
         let bookmarks = self.bookmark_hints();
         let tabs = self.profile_tabs();
-        match key.scope {
-            Scope::Bookmarks => {
-                return omnibox::bookmark_suggestions(query, &tabs, &bookmarks, &history);
-            }
-            Scope::Commands => return omnibox::command_suggestions(query),
-            Scope::All | Scope::Engine => {}
+        if key.scope == Scope::Bookmarks {
+            return omnibox::bookmark_suggestions(query, &tabs, &bookmarks, &history);
         }
         omnibox::suggestions(
             query,
@@ -307,21 +313,24 @@ impl super::AppState {
             path: &mut String,
             hints: &mut Vec<omnibox::BookmarkHint>,
         ) {
-            if let Some(url) = node.url() {
-                hints.push(omnibox::BookmarkHint {
-                    title: node.title.clone(),
-                    url: url.to_owned(),
-                    folders: path.clone(),
-                });
-                return;
-            }
             let length = path.len();
             if length > 0 {
                 path.push(' ');
             }
             path.push_str(node.label());
+            let mut folders = None;
             for child in node.children() {
-                walk(child, path, hints);
+                if let Some(url) = child.url() {
+                    let folders =
+                        folders.get_or_insert_with(|| omnibox::BookmarkPath::new(path.clone()));
+                    hints.push(omnibox::BookmarkHint::new(
+                        &child.title,
+                        url,
+                        folders.clone(),
+                    ));
+                } else {
+                    walk(child, path, hints);
+                }
             }
             path.truncate(length);
         }
@@ -337,7 +346,7 @@ impl super::AppState {
 
     pub(crate) fn request_history_search(&self) {
         if !self.browser.private
-            && self.omnibox.scope != Scope::Engine
+            && self.omnibox.scope.searches_sites()
             && let Some(storage) = &self.storage
             && let Err(error) = storage.history().request_search(self.omnibox.query())
         {
@@ -347,7 +356,7 @@ impl super::AppState {
 
     pub(crate) fn choose_suggestion(&mut self, suggestion: Suggestion, tx: &mut Tx) {
         let result = match suggestion.action {
-            Action::Navigate(url) => self.navigate_destination(&url),
+            Action::Navigate(url) => self.navigate_destination(&url, None),
             Action::Search(query) => {
                 // The engine is gone: give the text back rather than send it to another one.
                 let Some(engine) = self.omnibox_engine() else {
@@ -355,12 +364,11 @@ impl super::AppState {
                     tx.focus("omnibox-input", false);
                     return;
                 };
-                let url = self.settings.search_url_with(engine, &query);
-                self.navigate_destination(&url)
+                self.submit_search(engine, &query)
             }
-            Action::VisitRecent(url) => self.navigate_destination(&url),
+            Action::VisitRecent(url) => self.navigate_destination(&url, None),
             Action::SwitchTab(tab) => {
-                self.activate(tab);
+                self.choose_open_tab(tab);
                 Ok(())
             }
             Action::NewTab => {
@@ -398,12 +406,143 @@ impl super::AppState {
         self.address_error = result.err().map(|error| error.to_string());
         if self.address_error.is_none() {
             self.omnibox.close();
+            self.focus_after_navigation(tx);
+        }
+    }
+
+    pub(super) fn focus_after_navigation(&self, tx: &mut Tx) {
+        if self.browser.peek.is_some() {
+            tx.focus_when_shown(crate::ui::peek::PAGE, false);
+        } else if self.has_split_picker() {
+            tx.focus(crate::ui::viewport::PICKER, false);
+        } else {
             tx.focus(focus_key(&self.browser), false);
         }
     }
 
-    fn navigate_destination(&mut self, url: &str) -> Result<(), crate::browser::Error> {
+    fn submit_search(
+        &mut self,
+        engine: SearchEngine,
+        query: &str,
+    ) -> Result<(), crate::browser::Error> {
+        let url = self.settings.search_url_with(engine, query);
+        self.navigate_destination(&url, Some(query))
+    }
+
+    pub(super) fn poll_omnibox_navigation(
+        &mut self,
+        polled: &crate::browser::Polled,
+        tx: &mut Tx,
+    ) -> bool {
+        use std::sync::atomic::{AtomicU64, Ordering};
+        static NEXT_LOOKUP: AtomicU64 = AtomicU64::new(1);
+
+        if self.browser.private {
+            return false;
+        }
+        for (id, url, _) in &polled.committed {
+            let Some(tab) = self.browser.tab_mut(*id) else {
+                continue;
+            };
+            if tab.committed_url != *url || tab.url != *url || tab.engine.pending_load.is_some() {
+                continue;
+            }
+            let Some(navigation) = tab.omnibox_navigation.take() else {
+                continue;
+            };
+            match navigation {
+                Navigation::Search { input, target } => {
+                    if url != &target
+                        && PermissionStore::origin(url) != PermissionStore::origin(&target)
+                    {
+                        continue;
+                    }
+                    let request = NEXT_LOOKUP.fetch_add(1, Ordering::Relaxed);
+                    tab.omnibox_navigation = Some(Navigation::Checking(request));
+                    self.browser.send(
+                        *id,
+                        crate::engine::ViewCommand::CheckSearchHost { input, request },
+                    );
+                }
+                Navigation::Site(site) => {
+                    if site != *url
+                        && let Some(storage) = &self.storage
+                        && let Err(error) = storage
+                            .history()
+                            .record_visit(&site, address::host_for_address(&site))
+                    {
+                        elaris_core::log::warn!(
+                            "storage",
+                            "cannot record the redirected site: {error}"
+                        );
+                    }
+                }
+                Navigation::Checking(_) | Navigation::Resolved(..) => {}
+            }
+        }
+
+        self.sync_search_host_offer(tx)
+    }
+
+    fn sync_search_host_offer(&mut self, tx: &mut Tx) -> bool {
+        let mut changed = false;
+        if let Some((tab, request, toast)) = self.omnibox.local_offer {
+            if self
+                .browser
+                .active_tab()
+                .is_some_and(|active| active.id() == tab)
+                && self.toasts.shown.iter().any(|shown| shown.id == toast)
+                && matches!(self.browser.tab(tab).and_then(|tab| tab.omnibox_navigation.as_ref()),
+                    Some(Navigation::Resolved(token, _)) if *token == request)
+            {
+                return false;
+            }
+            if let Some(previous) = self.browser.tab_mut(tab)
+                && matches!(previous.omnibox_navigation, Some(Navigation::Resolved(token, _)) if token == request)
+            {
+                previous.omnibox_navigation = None;
+            }
+            self.omnibox.local_offer = None;
+            changed = self.toasts.dismiss(toast);
+        }
+        if let Some(active) = self.browser.active_tab()
+            && let Some(Navigation::Resolved(request, url)) = &active.omnibox_navigation
+        {
+            let (tab, request) = (active.id(), *request);
+            let toast = crate::toast::Toast::new("Open this local address?")
+                .detail(omnibox::editing_address(url))
+                .persistent()
+                .action("Open", move |state, _| {
+                    if let Some(active) = state.browser.active_tab()
+                        && active.id() == tab
+                        && let Some(Navigation::Resolved(token, url)) = &active.omnibox_navigation
+                        && *token == request
+                    {
+                        let url = url.clone();
+                        if let Err(error) = state.browser.navigate(tab, &url) {
+                            state.address_error = Some(error.to_string());
+                        }
+                    }
+                });
+            self.omnibox.local_offer = Some((tab, request, self.toasts.show_with_id(tx, toast)));
+            changed = true;
+        }
+        changed
+    }
+
+    fn navigate_destination(
+        &mut self,
+        url: &str,
+        search: Option<&str>,
+    ) -> Result<(), crate::browser::Error> {
         self.site_permissions_open = false;
+        if self.omnibox.mode == omnibox::Mode::Peek {
+            return self.browser.peek_address(url).then_some(()).ok_or(
+                crate::browser::Error::Address(
+                    "Peek needs an open tab, a supported address and the browser engine",
+                ),
+            );
+        }
         let route = InternalRoute::parse(url);
         // A pinned tab or favourite keeps its site: another site opens beside it.
         let current = self
@@ -429,23 +568,39 @@ impl super::AppState {
                 self.open_tab_in_front(url)?;
             }
         }
+        if !self.browser.private
+            && let Some(id) = self.browser.active_tab().map(Tab::id)
+            && let Some(tab) = self.browser.tab_mut(id)
+        {
+            tab.omnibox_navigation = match search {
+                Some(input) if self.omnibox.scope == Scope::All => Navigation::search(input, url),
+                Some(_) => None,
+                None => Navigation::site(url),
+            };
+        }
         self.address_error = None;
         Ok(())
     }
 
     fn opens_beside_pinned(&self, tab: &Tab, url: &str) -> bool {
-        // `site_of` knows only named hosts, so an IP address compares as its host.
-        let site = |url: &str| site_of(url).or_else(|| PermissionStore::host(url));
         self.settings.pinned_other_sites_in_new_tab
             && tab.section() != TabSection::Regular
             && tab.url != url
-            && site(&tab.url).is_none_or(|tab_site| site(url) != Some(tab_site))
+            && PermissionStore::host(&tab.url)
+                .is_none_or(|host| PermissionStore::host(url) != Some(host))
     }
 
     /// Opens `url` in a new tab where the New Tab setting places it, and shows it.
     pub(crate) fn open_tab_in_front(&mut self, url: &str) -> Result<TabId, crate::browser::Error> {
+        let count = self.browser.tabs().len();
         let tab = self.browser.open_tab(url)?;
-        self.bring_to_front(tab)
+        if url == elaris_session::internal::InternalPage::NewTab.address()
+            && self.browser.awaiting_extension_bindings()
+        {
+            self.extensions_page.pending_new_tab = Some(tab);
+        }
+        let added = self.browser.tabs().len() > count;
+        self.bring_to_front(tab, added)
     }
 
     /// Opens `url` in a new active tab in the space on screen, browsing with `profile`.
@@ -458,14 +613,16 @@ impl super::AppState {
         let tab =
             self.browser
                 .restore_tab_into(url, "", false, TabSection::Regular, space, profile)?;
-        self.bring_to_front(tab)
+        self.bring_to_front(tab, true)
     }
 
-    fn bring_to_front(&mut self, tab: TabId) -> Result<TabId, crate::browser::Error> {
-        if self.settings.new_tab_position == NewTabPosition::Top {
+    /// Shows `tab`, moved to the top first when it was `added` and new tabs go there.
+    fn bring_to_front(&mut self, tab: TabId, added: bool) -> Result<TabId, crate::browser::Error> {
+        if added && self.settings.new_tab_position == NewTabPosition::Top {
             self.browser.move_tab_to(tab, TabSection::Regular, 0)?;
         }
         self.browser.activate_tab(tab);
+        self.sync_downloads_filter();
         Ok(tab)
     }
 }
@@ -492,15 +649,19 @@ mod tests {
             let bookmarks = state.bookmarks();
             bookmarks
                 .links()
-                .map(|link| omnibox::BookmarkHint {
-                    title: link.title.clone(),
-                    url: link.url().unwrap().to_owned(),
-                    folders: bookmarks
-                        .path(link.id)
-                        .iter()
-                        .map(|folder| folder.label())
-                        .collect::<Vec<_>>()
-                        .join(" "),
+                .map(|link| {
+                    omnibox::BookmarkHint::new(
+                        &link.title,
+                        link.url().unwrap(),
+                        omnibox::BookmarkPath::new(
+                            bookmarks
+                                .path(link.id)
+                                .iter()
+                                .map(|folder| folder.label())
+                                .collect::<Vec<_>>()
+                                .join(" "),
+                        ),
+                    )
                 })
                 .collect()
         };

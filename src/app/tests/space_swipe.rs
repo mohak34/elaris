@@ -50,6 +50,53 @@ fn drag(window: &mut Runtime<AppState>, deltas: &[(f32, f32)]) {
 }
 
 #[test]
+fn a_space_preview_builds_only_enough_rows_to_fill_the_window() {
+    let mut window = window();
+    let first = window.state.browser.active_space();
+    let second = window.state.neighbour_space(1).unwrap();
+    window.update(|state, _| {
+        state.browser.focus_space(second);
+        for _ in 0..280 {
+            state.browser.open_tab("elaris://history").unwrap();
+        }
+        state.browser.focus_space(first);
+    });
+    window.frame(0.0);
+    drag(&mut window, &[(-105.0, 0.0)]);
+    for height in [720.0, 1680.0, 460.0] {
+        window.set_viewport((1080.0, height), 1.0);
+        window.frame(0.0);
+        window.frame(1.0);
+        window.frame(0.0);
+        let preview = window.presented("space-ghost").unwrap().0;
+        let rows: Vec<_> = window
+            .elements()
+            .into_iter()
+            .filter(|e| {
+                !e.exiting
+                    && e.key.as_deref().is_some_and(|key| {
+                        key.strip_prefix("ghost-")
+                            .is_some_and(|suffix| suffix.parse::<u64>().is_ok())
+                    })
+            })
+            .collect();
+        let limit = (height / crate::ui::theme::ROW_HEIGHT).ceil() as usize + 1;
+        assert!(
+            rows.len() <= limit,
+            "{} rows for {height} points",
+            rows.len()
+        );
+        assert!(
+            rows.iter()
+                .any(|e| e.rect[1] + e.rect[3] >= preview[1] + preview[3] - 1.0)
+        );
+    }
+    window.wheel_event(pad(0.0, 0.0, GesturePhase::Ended));
+    window.frame(1.0);
+    assert_eq!(window.state.browser.active_space(), first);
+}
+
+#[test]
 fn new_space_indicator_stays_put_across_the_release_threshold() {
     let mut window = window();
     window.update(|state, _| {
@@ -268,6 +315,43 @@ fn a_dock_click_slides_both_pages_together() {
     assert!((seen[39] - home).abs() < 0.5, "it ended at {}", seen[39]);
 }
 
+/// Site controls, the page's menus and an address error belong to the page that was on screen.
+#[test]
+fn switching_space_closes_what_the_page_left_open() {
+    use crate::shortcuts::{Shortcut, dispatch};
+    use crate::ui::ZoomAnchor;
+    let mut window = window();
+    let first = window.state.browser.active_space();
+    let second = window.state.browser.spaces().neighbour(first, 1).unwrap();
+    // The other space has a page of its own, which the site controls would otherwise move to.
+    window.update(|state, tx| state.switch_space(second, tx));
+    window.state.browser.open_tab("elaris://history").unwrap();
+    window.update(|state, tx| state.switch_space(first, tx));
+    let tab = window.state.browser.active_tab().unwrap().id();
+    window.update(|state, _| {
+        state.site_permissions_open = true;
+        state.zoom_menu = Some((tab, ZoomAnchor::AddressBar));
+        state.translate_menu = Some(tab);
+        state.pane_menu = Some(tab);
+        state.address_error = Some("Not an address".to_owned());
+    });
+
+    // The space on screen is not a change of page.
+    window.update(|state, tx| state.switch_space(first, tx));
+    assert!(window.state.site_permissions_open);
+    assert!(window.state.zoom_menu.is_some());
+
+    window.update(|state, tx| dispatch(state, Shortcut::NextSpace, tx));
+    let state = &window.state;
+    assert_eq!(state.browser.active_space(), second);
+    assert_ne!(state.browser.active_tab().unwrap().id(), tab);
+    assert!(!state.site_permissions_open);
+    assert_eq!(state.zoom_menu, None);
+    assert_eq!(state.translate_menu, None);
+    assert_eq!(state.pane_menu, None);
+    assert_eq!(state.address_error, None);
+}
+
 #[test]
 fn a_space_searches_with_the_engine_it_chose() {
     use elaris_core::address::SearchEngine;
@@ -311,6 +395,46 @@ fn editing_a_space_keeps_the_actions_inside_the_panel() {
         assert!(x >= left && x + w <= left + width, "{key} outside panel");
         assert!(y >= top && y + h <= top + height, "{key} outside panel");
     }
+}
+
+#[test]
+fn keyboard_creates_a_space_and_jumps_back_by_number() {
+    use elaris_ui::{Key, KeyEvent, Mods};
+    let mut window = window();
+    window.on_key = Some(crate::shortcuts::on_key);
+    let first = window.state.browser.active_space();
+    let chord = |c| KeyEvent {
+        key: Key::Command(c),
+        mods: Mods {
+            cmd: true,
+            alt: true,
+            ..Default::default()
+        },
+    };
+    window.key(chord('n'));
+    window.frame(0.016);
+    assert!(window.state.making_space());
+    assert!(
+        window
+            .elements()
+            .iter()
+            .any(|el| el.focused && el.key.as_deref() == Some("space-name"))
+    );
+    for key in [Key::Text("Reading".into()), Key::Enter] {
+        window.key(KeyEvent {
+            key,
+            mods: Mods::default(),
+        });
+        window.frame(0.016);
+    }
+    let browser = &window.state.browser;
+    assert_eq!(
+        browser.spaces().get(browser.active_space()).unwrap().name,
+        "Reading"
+    );
+    window.key(chord('1'));
+    window.frame(0.016);
+    assert_eq!(window.state.browser.active_space(), first);
 }
 
 #[test]
@@ -615,4 +739,81 @@ fn the_space_engine_dropdown_sits_above_its_editor_and_dismisses_first() {
     );
     click(&mut window, (1000.0, 600.0));
     assert!(window.state.spaces_ui.editor.is_none());
+}
+
+#[test]
+fn a_crowded_dock_leaves_room_for_the_buttons_beside_it() {
+    let mut state = AppState::new(Some("elaris://newtab"));
+    state.settings.glass_enabled = false;
+    state.sidebar.width = crate::ui::theme::SIDEBAR_MIN_WIDTH;
+    for at in 0..5 {
+        state
+            .browser
+            .create_space(&format!("Space {at}"), None, None)
+            .unwrap();
+    }
+    let mut window = Runtime::new(state, crate::ui::view, (1080.0, 720.0), Env::default());
+    for _ in 0..10 {
+        window.frame(0.016);
+    }
+    let rect = |key: &str| window.presented(key).expect(key).0;
+    let [row_x, _, row_w, _] = rect("toolbar-end");
+    let [dock_x, _, dock_w, _] = rect("space-dock");
+    let [settings_x, _, settings_w, _] = rect("sidebar-settings");
+    assert!(
+        dock_x + dock_w <= settings_x,
+        "the dock ends at {} over Settings at {settings_x}",
+        dock_x + dock_w
+    );
+    assert!(
+        settings_x + settings_w <= row_x + row_w,
+        "Settings ends at {} past the row's end at {}",
+        settings_x + settings_w,
+        row_x + row_w
+    );
+}
+
+#[test]
+fn tab_reaches_new_space_and_the_arrows_stay_among_the_spaces() {
+    use elaris_ui::{Key, KeyEvent, Mods};
+
+    let mut window = window();
+    let ids: Vec<_> = window
+        .state
+        .browser
+        .spaces()
+        .all()
+        .iter()
+        .map(|space| format!("space-tab-{}", space.id.raw()))
+        .collect();
+    let press = |window: &mut Runtime<AppState>, key: Key| {
+        window.key(KeyEvent {
+            key,
+            mods: Mods::default(),
+        });
+        for _ in 0..5 {
+            window.frame(0.016);
+        }
+        let mut focused = None;
+        window.update(|_, tx| focused = tx.focused().map(str::to_owned));
+        focused
+    };
+    let focus = |window: &mut Runtime<AppState>, key: &str| {
+        let key = key.to_owned();
+        window.update(move |_, tx| tx.focus(key.as_str(), true));
+        window.frame(0.016);
+    };
+
+    focus(&mut window, &ids[0]);
+    assert_eq!(
+        press(&mut window, Key::Tab).as_deref(),
+        Some("space-dock-new"),
+        "Tab goes from the open space to New Space"
+    );
+    focus(&mut window, &ids[1]);
+    assert_eq!(
+        press(&mut window, Key::Right).as_deref(),
+        Some(ids[0].as_str()),
+        "Right wraps from the last space to the first"
+    );
 }

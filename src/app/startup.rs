@@ -5,6 +5,42 @@
 use super::AppState;
 
 impl AppState {
+    pub(crate) fn check_for_upgrade(&self, window: elaris_ui::AppHandle<Self>) {
+        if self.setup.is_some() || self.browser.private || !self.browser.engine_ready() {
+            return;
+        }
+        // The browser was upgraded once, whichever profile is on screen.
+        if let Some(storage) = self.session_storage() {
+            storage.record_launch(env!("ELARIS_BUILD_VERSION"), move || {
+                window.update(move |state, tx| {
+                    if !state.browser.private {
+                        state.open_release_notes(tx);
+                    }
+                });
+            });
+        }
+    }
+
+    pub(super) fn open_release_notes(&mut self, tx: &mut elaris_ui::Tx) {
+        let url = concat!(
+            "https://www.elarisbrowser.com/changelog#v",
+            env!("ELARIS_BUILD_VERSION")
+        );
+        let existing = self
+            .browser
+            .tabs()
+            .iter()
+            .find(|tab| tab.url == url)
+            .map(crate::tab::Tab::id);
+        if let Some(tab) = existing {
+            self.activate(tab);
+        } else if self.open_tab_in_front(url).is_err() {
+            return;
+        }
+        self.omnibox.close();
+        self.focus_after_navigation(tx);
+    }
+
     /// Applies what each profile's storage loaded at launch: the window's own profile's, and
     /// those of other profiles its tabs and downloads use, whose history writes wait for it.
     pub(crate) fn poll_startup_data(&mut self) -> bool {

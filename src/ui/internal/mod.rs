@@ -23,7 +23,7 @@ mod settings;
 mod task_manager;
 use crate::ui::components::widgets;
 
-use elaris_ui::El;
+use elaris_ui::{Cx, El, Tx};
 use elaris_ui_kit::Kit;
 
 use crate::app::AppState;
@@ -38,7 +38,10 @@ use self::layout::PageLayout;
 /// Everything a page renderer reads, built once per frame by [`view`].
 pub(crate) struct PageContext<'a> {
     pub(crate) tab: crate::tab::TabId,
+    rune: &'a mut Cx<AppState>,
+    side: usize,
     pub(crate) state: &'a AppState,
+    pub(crate) route: &'a InternalRoute,
     pub(crate) theme: &'a Theme,
     /// Rune Kit palette seeded from the page's grouped surface.
     pub(crate) kit: Kit,
@@ -47,8 +50,33 @@ pub(crate) struct PageContext<'a> {
     pub(crate) reduced_motion: bool,
     /// The pane is narrow, so rows stack their controls under their copy.
     pub(crate) compact: bool,
+    width: f32,
     /// The pane is wide enough for category navigation beside the content.
     pub(crate) side_nav: bool,
+}
+
+impl PageContext<'_> {
+    pub(crate) fn narrow(&self) -> bool {
+        self.width < theme::PAGE_MIN_WIDTH
+    }
+
+    pub(crate) fn switch(
+        &mut self,
+        id: &str,
+        label: &str,
+        read: impl Fn(&AppState) -> bool + Copy + 'static,
+        set: impl Fn(&mut AppState, bool, &mut Tx) + Clone + 'static,
+    ) -> El {
+        crate::ui::components::controls::switch(
+            self.state,
+            self.rune,
+            &self.kit,
+            format!("page-switch-{}-{id}", self.side),
+            label,
+            read,
+            set,
+        )
+    }
 }
 
 /// A command a page offers in its context menu.
@@ -136,41 +164,64 @@ pub(crate) use self::settings::{category_for as settings_category, route_for as 
 pub(crate) fn view(
     state: &AppState,
     tab: crate::tab::TabId,
+    rune: &mut Cx<AppState>,
     route: &InternalRoute,
     theme: &Theme,
     overlays: &mut Vec<El>,
     reduced_motion: bool,
-    pane_width: f32,
+    side: usize,
 ) -> El {
+    let pane_width = state.browser.pane_width(side);
+    let minimum = match route.page() {
+        Some(
+            InternalPage::Bookmarks
+            | InternalPage::History
+            | InternalPage::Downloads
+            | InternalPage::TaskManager
+            | InternalPage::Settings,
+        ) => theme::PAGE_LIST_MIN_WIDTH,
+        _ => theme::PAGE_MIN_WIDTH,
+    };
+    let width = if pane_width > 0.0 {
+        pane_width.max(minimum)
+    } else {
+        theme::PAGE_CONTENT_WIDTH
+    };
     let mut cx = PageContext {
         tab,
+        rune,
+        side,
         state,
+        route,
         theme,
         kit: theme.kit(theme.settings_surface),
         overlays,
         reduced_motion,
-        compact: pane_width > 0.0 && pane_width < theme::PAGE_COMPACT_BREAKPOINT,
-        side_nav: pane_width <= 0.0 || pane_width >= theme::PAGE_NAV_BREAKPOINT,
+        compact: width < theme::PAGE_COMPACT_BREAKPOINT,
+        width,
+        side_nav: width >= theme::PAGE_NAV_BREAKPOINT,
     };
     let content = match route.page() {
         Some(page_id) => match page(page_id).view {
             Frame::Custom(render) => render(&mut cx),
-            Frame::Standard(render) => render(&mut cx).view(route.title(), theme, cx.side_nav),
+            Frame::Standard(render) => render(&mut cx).view(route.title(), &cx),
         },
-        None => not_found(&route.address(), theme).view(route.title(), theme, cx.side_nav),
+        None => not_found(&route.address(), theme).view(route.title(), &cx),
     };
     // In very narrow split panes, keep controls reachable without collapsing
     // their labels or allowing adjacent targets to overlap.
-    if pane_width > 0.0 && pane_width < theme::PAGE_MIN_WIDTH {
-        elaris_ui::row()
-            .key("internal-overflow")
-            .w_full()
-            .h_full()
-            .scroll_x()
-            .child(content.min_w(theme::PAGE_MIN_WIDTH))
+    if pane_width > 0.0 && pane_width < minimum {
+        overflow(content, minimum).key("internal-overflow").h_full()
     } else {
         content
     }
+}
+
+fn overflow(content: El, minimum: f32) -> El {
+    elaris_ui::row()
+        .w_full()
+        .scroll_x()
+        .child(content.w(minimum).min_w(minimum))
 }
 
 fn not_found(address: &str, theme: &Theme) -> PageLayout {

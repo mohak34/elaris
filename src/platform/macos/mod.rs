@@ -6,6 +6,7 @@
 pub(crate) mod customize;
 pub(crate) mod default_browser;
 pub(crate) mod desktop_drag;
+pub(crate) mod dia;
 pub(crate) mod dock_tag;
 pub(crate) mod drag_overlay;
 #[cfg(elaris_ui = "macos")]
@@ -14,6 +15,8 @@ pub(crate) mod haptics;
 pub(crate) mod menu;
 #[cfg(elaris_ui = "macos")]
 pub(crate) mod site_controls;
+#[cfg(elaris_ui = "macos")]
+pub(crate) mod startup_overlay;
 pub(crate) mod titlebar;
 pub(crate) mod trackpad;
 pub(crate) mod window;

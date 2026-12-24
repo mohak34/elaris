@@ -9,7 +9,7 @@ use crate::tab::TabId;
 
 impl AppState {
     pub(crate) fn for_profile(profile: elaris_core::context::ProfileId) -> Self {
-        Self::build_inner(None, false, profile, None)
+        Self::build_inner(None, false, profile)
     }
 
     /// The engine handle this window sends through: its owner and its profile's lease.

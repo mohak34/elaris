@@ -3,10 +3,7 @@
 use crate::browser::folders::{Node, SavedFolder};
 use crate::browser::split::Split;
 use crate::tab::{Tab, TabId, TabSection};
-use elaris_session::spaces::SpaceId;
-use elaris_session::{
-    PinnedPage, Restore, Session, SessionFolder, SessionIdentity, SessionSplit, SessionTab,
-};
+use elaris_session::{Restore, Session, SessionFolder, SessionIdentity, SessionSplit, SessionTab};
 
 use std::sync::Arc;
 
@@ -83,16 +80,15 @@ impl super::AppState {
         };
         let session = &session;
         self.restore_spaces(session);
-        let spaces = self.browser.spaces().clone();
-        let restored = session.restore_tabs(Restore::All, |index, tab, deferred, section| {
-            self.restore_tab(
-                tab,
-                deferred,
-                section,
-                session.space_of(index, &spaces),
-                session.profile_of(index),
-            )
-        });
+        let restored = self.browser.restore_session_tabs(
+            session,
+            Restore::All,
+            self.settings.pinned_restore_home,
+        );
+        #[cfg(feature = "ladybird-bridge")]
+        {
+            self.restored_session_tabs = restored.iter().any(Option::is_some);
+        }
         let active = restored
             .get(session.active_tab)
             .copied()
@@ -111,6 +107,7 @@ impl super::AppState {
         }
         if let Some(active) = active {
             self.browser.activate_tab(active);
+            self.sync_downloads_filter();
         }
     }
 
@@ -126,17 +123,11 @@ impl super::AppState {
         };
         let session = &session;
         self.restore_spaces(session);
-        let spaces = self.browser.spaces().clone();
-        let restored =
-            session.restore_tabs(Restore::Persistent, |index, tab, deferred, section| {
-                self.restore_tab(
-                    tab,
-                    deferred,
-                    section,
-                    session.space_of(index, &spaces),
-                    session.profile_of(index),
-                )
-            });
+        let restored = self.browser.restore_session_tabs(
+            session,
+            Restore::Persistent,
+            self.settings.pinned_restore_home,
+        );
         self.browser.clear_active_tab();
         // A blank window shows no tab, so even the split that was on screen waits parked.
         self.restore_parked_splits(
@@ -161,6 +152,14 @@ impl super::AppState {
         restored: &[Option<TabId>],
         keep_regular: bool,
     ) {
+        // A fresh window already has flat roots from batch insertion. Existing
+        // tabs may still need their old folder and space assignments repaired.
+        if saved.is_empty()
+            && self.browser.folders().is_empty()
+            && self.browser.tabs().len() == restored.iter().flatten().count()
+        {
+            return;
+        }
         let saved: Vec<SavedFolder> = saved
             .iter()
             .map(|folder| SavedFolder {
@@ -188,56 +187,15 @@ impl super::AppState {
         saved: impl Iterator<Item = &'a SessionSplit>,
         restored: &[Option<TabId>],
     ) {
+        let mut occupied: std::collections::HashSet<_> =
+            self.browser.splits().flat_map(Split::tabs).collect();
         for split in saved.filter_map(|saved| saved.restore(restored)) {
             // A tab belongs to one split; a session that says otherwise keeps the first.
-            if !split
-                .tabs()
-                .any(|tab| self.browser.splits().any(|kept| kept.contains(tab)))
-            {
+            if !split.tabs().any(|tab| occupied.contains(&tab)) {
+                occupied.extend(split.tabs());
                 self.browser.parked_splits.push(split);
             }
         }
-    }
-
-    /// Restores a saved tab into `section` of `space`, browsing with the `profile` it was saved
-    /// with. Favourites and pinned tabs keep their pinned page, and open on it instead when the
-    /// settings ask.
-    fn restore_tab(
-        &mut self,
-        tab: &SessionTab,
-        deferred: bool,
-        section: TabSection,
-        space: SpaceId,
-        profile: u64,
-    ) -> Option<TabId> {
-        let profile = self.browser.profile_by_raw(profile)?;
-        let pinned = (section != TabSection::Regular).then(|| {
-            tab.pinned_page.clone().unwrap_or_else(|| PinnedPage {
-                url: tab.url.clone(),
-                title: tab.title.clone(),
-                favicon: tab.favicon.clone(),
-                landing: None,
-            })
-        });
-        let (url, title, favicon) = match &pinned {
-            Some(page) if self.settings.pinned_restore_home => {
-                (&page.url, &page.title, &page.favicon)
-            }
-            _ => (&tab.url, &tab.title, &tab.favicon),
-        };
-        let favicon = favicon.clone();
-        let id = self
-            .browser
-            .restore_tab_into(url, title, deferred, section, space, profile)
-            .ok()?;
-        if let Some(restored) = self.browser.tab_mut(id) {
-            restored.set_favicon(favicon);
-            if pinned.is_some() {
-                restored.set_pinned_page(pinned);
-            }
-            restored.set_custom_title(tab.custom_title.as_deref());
-        }
-        Some(id)
     }
 
     /// Whether this window must not write its session. A closed window keeps polling while its

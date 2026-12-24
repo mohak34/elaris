@@ -222,6 +222,9 @@ impl Browser {
             self.begin_split(partner, usize::from(side == 0));
         }
         if let Some(split) = &mut self.split {
+            if split.panes().contains(&Some(id)) && split.panes().get(side) == Some(&None) {
+                return;
+            }
             while side >= split.pane_count && side < self.split_view_limit.min(MAX_PANES) {
                 *split = split.grown();
             }
@@ -598,13 +601,8 @@ impl Browser {
         self.split = (remaining >= 2).then_some(split);
         self.mark_session_changed();
         if shown {
-            let visible = split.panes();
-            let next = visible
-                .get(at.min(visible.len().saturating_sub(1)))
-                .copied()
-                .flatten()
-                .or_else(|| split.tabs().next());
-            if let Some(next) = next {
+            let (before, after) = split.panes().split_at(at);
+            if let Some(&next) = after.iter().chain(before.iter().rev()).flatten().next() {
                 self.activate_tab(next);
             }
         }
@@ -701,6 +699,17 @@ impl Browser {
         }
         arrived
     }
+
+    /// Puts divider `index` back where it was in `before`, the split a cancelled drag started
+    /// from. This writes the stored split rather than the displayed one, so entering fullscreen
+    /// mid-drag still restores the split that fullscreen hides.
+    pub(crate) fn restore_split_divider(&mut self, before: &Split, index: usize) {
+        if let Some(split) = &mut self.split
+            && split.restore_divider(before, index)
+        {
+            self.mark_session_changed();
+        }
+    }
 }
 
 #[cfg(test)]
@@ -739,6 +748,23 @@ mod tests {
         browser.exit_split(Some(first));
         assert_eq!(browser.visible_tabs(), [Some(first), None]);
         assert_eq!(browser.tabs().len(), 2);
+    }
+
+    #[test]
+    fn closing_the_last_filled_pane_skips_the_picker_and_focuses_its_neighbour() {
+        let mut browser = Browser {
+            split_view_limit: 4,
+            ..Browser::default()
+        };
+        let [a, b, c] =
+            ["a.example", "b.example", "c.example"].map(|url| browser.open_tab(url).unwrap());
+        browser.split = Split::of(&[a, b, c], 0.5);
+        browser.activate_tab(c);
+        assert!(browser.add_split_pane(false));
+
+        browser.close_tab(c);
+        assert_eq!(browser.visible_tabs(), [Some(a), Some(b), None]);
+        assert_eq!(browser.active_tab().map(|tab| tab.id()), Some(b));
     }
 
     #[test]

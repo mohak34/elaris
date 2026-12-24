@@ -211,6 +211,24 @@ impl Split {
         })
     }
 
+    pub fn divider_limits(&self, width: f32, index: usize) -> Option<(f32, f32)> {
+        let row = self.divider_row(index)?;
+        Some(self.limits_in_row(&row, index, available(width, row.len())))
+    }
+
+    fn limits_in_row(&self, row: &std::ops::Range<usize>, index: usize, space: f32) -> (f32, f32) {
+        let column = index + 1 - row.start;
+        if self.pane_count == 2 {
+            let min = MIN_PANE.min(space / 2.0);
+            (min, space - min)
+        } else {
+            let min = space / (2 * row.len()) as f32;
+            let left = self.boundary(row, column - 1) * space + min;
+            let right = self.boundary(row, column + 1) * space - min;
+            (left, right.max(left))
+        }
+    }
+
     /// Move just the boundary after pane `index`. Returns true on reaching a limit.
     pub fn resize(&mut self, width: f32, index: usize, position: f32) -> bool {
         let Some(row) = self.divider_row(index) else {
@@ -221,24 +239,32 @@ impl Split {
             return false;
         }
         let column = index + 1 - row.start;
-        let (left, right) = if self.pane_count == 2 {
-            let min = MIN_PANE.min(space / 2.0);
-            (min, space - min)
-        } else {
-            let min = space / (2 * row.len()) as f32;
-            let left = self.boundary(&row, column - 1) * space + min;
-            let right = self.boundary(&row, column + 1) * space - min;
-            (left, right.max(left))
-        };
+        let (left, right) = self.limits_in_row(&row, index, space);
         let next = position.clamp(left, right);
         let share = next / space;
         let old = self.dividers[index];
-        self.dividers[index] = if share == column as f32 / row.len() as f32 {
+        self.dividers[index] = if (share - column as f32 / row.len() as f32).abs() <= f32::EPSILON {
             0.0
         } else {
             share
         };
         self.dividers[index] != old && (next == left || next == right)
+    }
+
+    /// Becomes `before` again when divider `index` is all that changed since then, so the result
+    /// is exactly a split that was valid. Does nothing once anything else differs: a closed or
+    /// moved pane can leave that divider in another row or at a row's end. True when it moved.
+    pub fn restore_divider(&mut self, before: &Self, index: usize) -> bool {
+        let Some(&dragged) = self.dividers.get(index) else {
+            return false;
+        };
+        let mut moved = *before;
+        moved.dividers[index] = dragged;
+        if moved != *self || *self == *before {
+            return false;
+        }
+        *self = *before;
+        true
     }
 
     /// The panes of each row, in order.
@@ -466,6 +492,20 @@ mod tests {
     }
 
     #[test]
+    fn balancing_a_pair_keeps_the_other_panes_width() {
+        let mut split = Split::of(&tabs(3), 0.5)
+            .unwrap()
+            .moved(2, 1, PaneDrop::After)
+            .unwrap();
+        split.resize(916.0, 0, 240.0);
+        let (min, max) = split.divider_limits(916.0, 1).unwrap();
+        split.resize(916.0, 1, (min + max) / 2.0);
+        let widths = [0, 1, 2].map(|i| split.pane_rect([0.0, 0.0, 916.0, 400.0], i)[2]);
+        assert_eq!(widths, [240.0, 330.0, 330.0]);
+        assert!(split.valid_dividers());
+    }
+
+    #[test]
     fn second_divider_only_resizes_its_neighbors_and_snaps_once_per_limit() {
         let mut split = Split::of(&tabs(3), 0.5)
             .unwrap()
@@ -509,6 +549,41 @@ mod tests {
         split.remove_pane(0);
         split.remove_pane(0);
         assert_eq!(split.divider_position(1008.0, 0), Some(400.0));
+    }
+
+    #[test]
+    fn restoring_a_divider_is_exact_and_only_while_the_panes_are_unchanged() {
+        let mut split = Split::of(&tabs(4), 0.5).unwrap();
+        split.resize(1008.0, 2, 300.0);
+        let before = split;
+        split.resize(1008.0, 2, 200.0);
+        assert!(split.restore_divider(&before, 2));
+        assert!(split == before);
+        assert!(
+            !split.restore_divider(&before, 2),
+            "nothing left to put back"
+        );
+
+        let mut even = Split::of(&tabs(4), 0.5).unwrap();
+        let before = even;
+        even.resize(1008.0, 0, 300.0);
+        assert!(even.restore_divider(&before, 0));
+        assert!(
+            even.is_even(),
+            "the even sentinel comes back, not a rounded share"
+        );
+
+        // Closing the last pane reflows two over two into two over one, so slot 2 now ends a
+        // row. Writing the old share there would make the split fail to load next launch.
+        let mut split = before;
+        split.resize(1008.0, 2, 300.0);
+        let before = split;
+        split.resize(1008.0, 2, 200.0);
+        split.remove_pane(3);
+        assert_eq!(split.row_ranges(), [0..2, 2..3]);
+        assert!(!split.restore_divider(&before, 2));
+        assert!(split.valid_dividers());
+        assert!(!split.restore_divider(&before, MAX_PANES));
     }
 
     #[test]

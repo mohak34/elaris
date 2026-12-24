@@ -12,6 +12,131 @@ use std::sync::{Arc, Mutex};
 static NEXT_STORAGE_STRESS: AtomicU64 = AtomicU64::new(1);
 
 #[test]
+#[ignore = "ui_only timing probe, run with --nocapture"]
+fn session_restore_timings() {
+    for count in [100, 1_000, 5_000] {
+        let mut session = Session::new(
+            (0..count)
+                .map(|i| SessionTab {
+                    url: format!("https://example.com/{i}"),
+                    title: format!("Tab {i}"),
+                    custom_title: None,
+                    pinned_page: None,
+                    favicon: None,
+                })
+                .collect(),
+            0,
+        );
+        let mut spaces = elaris_session::spaces::Spaces::default();
+        for split in [false, true] {
+            if split {
+                let second = spaces.create("Work", None, None, 1).unwrap();
+                session.set_spaces(
+                    &spaces,
+                    spaces.first(),
+                    |i| {
+                        Some(if i < count / 2 {
+                            spaces.first()
+                        } else {
+                            second
+                        })
+                    },
+                    |_| 1,
+                );
+            }
+            let mut samples = Vec::new();
+            for _ in 0..11 {
+                let mut state = AppState::new(None);
+                let start = std::time::Instant::now();
+                state.restore_session(&session);
+                samples.push(start.elapsed());
+                assert_eq!(state.browser.tabs().len(), count);
+                assert_eq!(state.session_snapshot().spaces, session.spaces);
+            }
+            samples.sort_unstable();
+            eprintln!(
+                "{count} tabs, {} spaces median {:?}",
+                spaces.len(),
+                samples[5]
+            );
+        }
+    }
+}
+
+#[test]
+fn restore_keeps_saved_indices_across_skipped_tabs_and_space_reordering() {
+    let mut session = Session::new(
+        [
+            "https://first.example/",
+            "elaris://settings",
+            "elaris://settings",
+            "https://work.example/",
+            "https://favourite.example/",
+            "https://active.example/",
+            "https://last.example/",
+        ]
+        .map(|url| SessionTab {
+            url: url.into(),
+            title: String::new(),
+            custom_title: None,
+            pinned_page: None,
+            favicon: None,
+        })
+        .into(),
+        5,
+    );
+    session.pinned = vec![0, 3];
+    session.favourites = vec![4];
+    let mut spaces = elaris_session::spaces::Spaces::default();
+    let work = spaces.create("Work", None, None, 1).unwrap();
+    session.set_spaces(
+        &spaces,
+        work,
+        |index| match index {
+            0..=2 => Some(spaces.first()),
+            4 => None,
+            _ => Some(work),
+        },
+        |_| 1,
+    );
+    // A duplicate assignment keeps the first space. A stale index is ignored.
+    session.spaces[1].tabs.extend([0, 99]);
+
+    let mut state = AppState::new(None);
+    state.restore_session(&session);
+    let saved = state.session_snapshot();
+    let urls = saved
+        .tabs
+        .iter()
+        .map(|tab| tab.url.as_str())
+        .collect::<Vec<_>>();
+    assert_eq!(
+        urls,
+        [
+            "https://favourite.example/",
+            "https://work.example/",
+            "https://active.example/",
+            "https://last.example/",
+            "https://first.example/",
+            "elaris://settings",
+        ]
+    );
+    assert_eq!(saved.active_tab, 2);
+    assert_eq!(saved.spaces[0].tabs, [4, 5]);
+    assert_eq!(saved.spaces[1].tabs, [1, 2, 3]);
+
+    let mut blank = AppState::new(None);
+    blank.restore_persistent_tabs(&session);
+    let saved = blank.session_snapshot();
+    assert!(saved.blank);
+    assert_eq!(saved.favourites, [0]);
+    assert_eq!(saved.pinned, [1, 2]);
+    assert_eq!(saved.spaces[0].tabs, [2]);
+    assert_eq!(saved.spaces[1].tabs, [1]);
+    assert_eq!(saved.tabs[1].url, "https://work.example/");
+}
+
+#[test]
 fn session_snapshots_share_unchanged_tabs_without_mutating_queued_saves() {
     let mut state = AppState::new(Some("https://first.example/"));
     let first = state.browser.active_tab().unwrap().id();
@@ -377,6 +502,79 @@ fn closing_the_final_window_then_quitting_restores_it() {
 
     forget_registered(a.window_id);
     std::fs::remove_dir_all(root).expect("remove profile");
+}
+
+#[test]
+fn pinned_sites_survive_quit_and_relaunch_with_or_without_a_url() {
+    let _registry = super::session_registry_guard();
+    let (root, paths, storage) = closed_window_storage("pinned-launch");
+    let mut state = window_with_tabs(&storage, "launch");
+    let tab = state.browser.active_tab().unwrap().id();
+    let mut tx = Tx::default();
+    state.move_tab_to_section_animated(tab, TabSection::Pinned, &mut tx);
+    crate::app::shut_down(&mut state, &mut tx);
+    forget_registered(state.window_id);
+    drop(state);
+    drop(storage);
+
+    let sessions = Storage::open(paths).unwrap().take_sessions().unwrap();
+    let link = "https://link.example/";
+    for start in [None, Some(link), Some("unsupported://invalid")] {
+        let mut restored = AppState::new(None);
+        restored.open_start_page(start, sessions.first());
+        let pin = restored
+            .browser
+            .section_tabs(TabSection::Pinned)
+            .next()
+            .expect("saved pin");
+        assert_eq!(pin.url, "https://launch-a.example/");
+        assert_eq!(pin.pinned_page().unwrap().url, pin.url);
+        assert_eq!(restored.browser.tabs().len(), 2);
+        if start == Some(link) {
+            assert_eq!(active_url(&restored), link);
+        } else {
+            assert_eq!(restored.session_snapshot(), sessions[0]);
+            assert_eq!(restored.address_error.is_some(), start.is_some());
+        }
+    }
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn reopening_the_final_window_keeps_pins_beside_the_new_tab() {
+    let _registry = super::session_registry_guard();
+    let (root, paths, storage) = closed_window_storage("pinned-reopen");
+    let mut state = window_with_tabs(&storage, "reopen");
+    let tab = state.browser.active_tab().unwrap().id();
+    let mut tx = Tx::default();
+    state.move_tab_to_section_animated(tab, TabSection::Pinned, &mut tx);
+    crate::app::window_closed(&mut state, &mut tx);
+
+    let mut reopened = AppState::new_window();
+    reopened.storage = Some(Arc::clone(&storage));
+    assert_eq!(
+        active_url(&reopened),
+        elaris_session::internal::InternalPage::NewTab.address()
+    );
+    assert_eq!(reopened.browser.tabs().len(), 2);
+    let pin = reopened
+        .browser
+        .section_tabs(TabSection::Pinned)
+        .next()
+        .unwrap();
+    assert_eq!(pin.url, "https://reopen-a.example/");
+    assert_eq!(AppState::new_window().browser.tabs().len(), 1);
+    reopened
+        .browser
+        .navigate(reopened.browser.active_tab().unwrap().id(), "next.example")
+        .unwrap();
+    crate::app::shut_down(&mut reopened, &mut tx);
+
+    let sessions = Storage::open(paths).unwrap().take_sessions().unwrap();
+    assert_eq!(sessions.len(), 1);
+    assert_eq!(sessions[0].pinned, [0]);
+    assert_eq!(sessions[0].tabs[0].url, "https://reopen-a.example/");
+    std::fs::remove_dir_all(root).unwrap();
 }
 
 #[test]
@@ -1255,6 +1453,212 @@ fn dragging_the_second_divider_resizes_only_the_last_two_panes() {
     assert!((after[1] - before[1] - 60.0).abs() <= 1.0);
     assert!((before[2] - after[2] - 60.0).abs() <= 1.0);
     assert_ne!(runtime.state.browser.session_revision(), revision);
+}
+
+/// The centre of the divider keyed `key`, where a press grabs it.
+fn divider_centre(runtime: &elaris_ui::Runtime<AppState>, key: &str) -> [f32; 2] {
+    let [x, y, w, h] = runtime
+        .elements()
+        .into_iter()
+        .find(|element| element.key.as_deref() == Some(key))
+        .unwrap()
+        .rect;
+    [x + w / 2.0, y + h / 2.0]
+}
+
+#[test]
+fn divider_snaps_to_equal_widths_and_accepts_precise_keyboard_changes() {
+    use elaris_ui::{Env, Key, KeyEvent, Runtime};
+
+    let mut state = AppState::new(Some("one.example"));
+    let two = state.browser.open_tab("two.example").unwrap();
+    state.browser.place_split(two, 1);
+    let mut runtime = Runtime::new(state, crate::ui::view, (1280.0, 640.0), Env::default());
+    runtime.frame(0.0);
+    runtime.frame(0.016);
+    let [x, y] = divider_centre(&runtime, "split-divider");
+    runtime.pointer_down(x, y);
+    runtime.pointer_move(x + 60.0, y);
+    runtime.frame(0.016);
+    assert!(!runtime.state.browser.split.unwrap().is_even());
+    runtime.pointer_move(x + 9.0, y);
+    runtime.pointer_up(x + 9.0, y);
+    runtime.frame(0.016);
+    assert!(runtime.state.browser.split.unwrap().is_even());
+
+    runtime.update(|_, tx| tx.focus("split-divider", true));
+    runtime.frame(0.016);
+    let width = runtime.state.browser.content_width();
+    let split = runtime.state.browser.split.unwrap();
+    let middle = split.divider_position(width, 0).unwrap();
+    let (min, max) = split.divider_limits(width, 0).unwrap();
+    for (key, shift, expected) in [
+        (Key::Right, false, middle + 16.0),
+        (Key::Left, true, middle + 15.0),
+        (Key::Home, false, min),
+        (Key::End, false, max),
+        (Key::Enter, false, middle),
+    ] {
+        runtime.key(KeyEvent {
+            key,
+            mods: Mods {
+                shift,
+                ..Default::default()
+            },
+        });
+        runtime.frame(0.016);
+        let current = runtime
+            .state
+            .browser
+            .split
+            .unwrap()
+            .divider_position(width, 0)
+            .unwrap();
+        assert!((current - expected).abs() < 0.01, "{current} vs {expected}");
+    }
+}
+
+#[test]
+fn escape_during_a_divider_drag_puts_the_split_back() {
+    use elaris_ui::{Env, Key, KeyEvent, Runtime};
+
+    let mut state = AppState::new(Some("one.example"));
+    let two = state.browser.open_tab("two.example").unwrap();
+    state.browser.place_split(two, 0);
+    state.browser.set_viewport([1008.0, 600.0]);
+    state.browser.resize_split(0, 625.0);
+    let split = state.browser.split;
+    let saved = state.session_snapshot().split;
+    assert!(!split.unwrap().is_even());
+    let mut runtime = Runtime::new(
+        state,
+        crate::ui::view,
+        (1040.0, 640.0),
+        Env::new(false, 1.0),
+    );
+    runtime.frame(0.0);
+    runtime.frame(1.0 / 60.0);
+    let [x, y] = divider_centre(&runtime, "split-divider");
+
+    runtime.pointer_down(x, y);
+    runtime.pointer_move(x - 120.0, y);
+    runtime.frame(2.0 / 60.0);
+    assert!(
+        runtime.state.browser.split != split,
+        "the drag moves the divider"
+    );
+    runtime.key(KeyEvent {
+        key: Key::Escape,
+        mods: Mods::default(),
+    });
+    runtime.frame(3.0 / 60.0);
+    assert!(runtime.state.browser.split == split, "Escape puts it back");
+    runtime.pointer_up(x - 120.0, y);
+    runtime.frame(4.0 / 60.0);
+    assert!(
+        runtime.state.browser.split == split,
+        "the release after Escape doesn't move it again"
+    );
+    assert_eq!(runtime.state.session_snapshot().split, saved);
+}
+
+#[test]
+fn a_cancelled_divider_drag_keeps_three_even_panes_even() {
+    use elaris_ui::{Env, Runtime};
+
+    let open = |width: f32| {
+        let mut state = AppState::new(Some("one.example"));
+        let one = state.browser.active_tab().unwrap().id();
+        let two = state.browser.open_tab("two.example").unwrap();
+        let three = state.browser.open_tab("three.example").unwrap();
+        state.set_split_view_limit(3);
+        state.browser.place_split(one, 0);
+        state.browser.place_split(two, 1);
+        state.browser.place_split(three, 2);
+        assert!(
+            state
+                .browser
+                .move_pane(2, 1, crate::browser::split::PaneDrop::After)
+        );
+        let mut runtime =
+            Runtime::new(state, crate::ui::view, (width, 640.0), Env::new(false, 1.0));
+        runtime.frame(0.0);
+        runtime.frame(1.0 / 60.0);
+        runtime
+    };
+    // Turning the even third into pixels and back misses it by a rounding error at some
+    // widths, 810 among them, so the restore must not round-trip through the pointer.
+    let sidebar = 960.0 - open(960.0).state.browser.content_width();
+    let mut runtime = open(810.0 + sidebar);
+    assert_eq!(runtime.state.browser.content_width(), 810.0);
+    let split = runtime.state.browser.split.unwrap();
+    assert_eq!(split.row_ranges().len(), 1, "one row of three");
+    assert!(split.is_even());
+    let [x, y] = divider_centre(&runtime, "split-grid-divider-0");
+
+    runtime.pointer_down(x, y);
+    runtime.pointer_move(x + 60.0, y);
+    runtime.frame(2.0 / 60.0);
+    assert!(!runtime.state.browser.split.unwrap().is_even());
+    // Losing the pointer to the system (focus loss, a modal) cancels without Escape.
+    runtime.cancel_pointer();
+    runtime.frame(3.0 / 60.0);
+    assert!(
+        runtime.state.browser.split.unwrap().is_even(),
+        "{:?}",
+        &runtime.state.browser.split.unwrap().dividers[..3]
+    );
+}
+
+#[test]
+fn a_pane_closing_mid_divider_drag_keeps_the_saved_split_loadable() {
+    use elaris_ui::{Env, Runtime};
+
+    let mut state = AppState::new(Some("one.example"));
+    let one = state.browser.active_tab().unwrap().id();
+    let two = state.browser.open_tab("two.example").unwrap();
+    let three = state.browser.open_tab("three.example").unwrap();
+    let four = state.browser.open_tab("four.example").unwrap();
+    state.set_split_view_limit(4);
+    for (side, id) in [one, two, three, four].into_iter().enumerate() {
+        state.browser.place_split(id, side);
+    }
+    state.browser.activate_tab(one);
+    state.browser.set_viewport([1008.0, 600.0]);
+    assert_eq!(state.browser.split.unwrap().row_ranges(), [0..2, 2..4]);
+    state.browser.resize_split(2, 600.0);
+    let mut runtime = Runtime::new(
+        state,
+        crate::ui::view,
+        (1040.0, 640.0),
+        Env::new(false, 1.0),
+    );
+    runtime.frame(0.0);
+    runtime.frame(1.0 / 60.0);
+    let [x, y] = divider_centre(&runtime, "split-grid-divider-2");
+
+    runtime.pointer_down(x, y);
+    runtime.pointer_move(x - 40.0, y);
+    runtime.frame(2.0 / 60.0);
+    // The last pane closes under the held pointer (a shortcut, or the page calling
+    // `window.close()`), so two over two reflows into two over one and the divider unmounts.
+    runtime.update(|state, _| state.browser.remove_from_split(four));
+    runtime.frame(3.0 / 60.0);
+    runtime.pointer_up(x - 40.0, y);
+    runtime.frame(4.0 / 60.0);
+
+    let split = runtime.state.browser.split.unwrap();
+    assert_eq!(split.row_ranges(), [0..2, 2..3]);
+    assert_eq!(split.dividers[2], 0.0, "a row's end holds no share");
+    let json = serde_json::to_string(&runtime.state.session_snapshot()).unwrap();
+    let session: Session = serde_json::from_str(&json).unwrap();
+    let mut restored = AppState::new(None);
+    restored.restore_session(&session);
+    assert_eq!(
+        restored.browser.split.map(|split| split.pane_count),
+        Some(3),
+        "the split survives a relaunch"
+    );
 }
 
 #[test]

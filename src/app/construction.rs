@@ -8,19 +8,18 @@ use super::AppState;
 use super::LinuxTitlebar;
 use super::history::HistoryPage;
 use super::registry::mark_private_window;
-use super::window_sessions::{kept_beside, seed_window_session};
+use super::window_sessions::{beside_pins, kept_beside, seed_window_session};
 use crate::browser::Browser;
 use crate::omnibox;
 use crate::storage;
 use crate::ui::SidebarState;
-#[cfg(test)]
-use elaris_core::config::ConfigLoad;
 use elaris_core::context::ProfileId;
 use elaris_core::permissions::PermissionStore;
 use elaris_core::settings::{Settings, StartupMode};
 use elaris_session::Session;
 use elaris_session::internal::InternalPage;
 use elaris_ui::TextEdit;
+#[cfg(not(test))]
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -39,89 +38,80 @@ impl AppState {
         shared: &Arc<crate::profiles::ProfileShared>,
         start: Option<&str>,
     ) -> Self {
-        Self::build_inner(start, true, ProfileId::DEFAULT, Some(Arc::clone(shared)))
+        Self::build_state(start, true, Some(Arc::clone(shared)), None)
+    }
+
+    /// Every window a launch with `start` opens, as `main` opens them.
+    #[cfg(test)]
+    pub(crate) fn launch(
+        services: Arc<crate::profiles::ProfileServices>,
+        start: Option<&str>,
+    ) -> Vec<Self> {
+        let mut first = Self::build_state(start, true, None, Some(Ok(services)));
+        let others: Vec<_> = first
+            .take_restored_windows()
+            .into_iter()
+            .filter_map(|session| first.new_window_from_session(session))
+            .collect();
+        std::iter::once(first).chain(others).collect()
     }
 
     pub(super) fn build(start: Option<&str>, restore: bool) -> Self {
         crate::startup_perf::measure_once("application_state_construction", || {
-            Self::build_inner(start, restore, ProfileId::DEFAULT, None)
+            Self::build_inner(start, restore, ProfileId::DEFAULT)
         })
     }
 
-    pub(super) fn build_inner(
+    /// A window of `profile`, on the storage this process opened for it.
+    pub(super) fn build_inner(start: Option<&str>, restore: bool, profile: ProfileId) -> Self {
+        #[cfg(test)]
+        let source = crate::profiles::opened().map(|host| host.services(profile));
+        #[cfg(not(test))]
+        let source = Some(
+            crate::startup_perf::measure_once("profile_path_resolution", resolve_paths).and_then(
+                |paths| {
+                    crate::startup_perf::measure_once("storage_initialization", || {
+                        crate::profiles::host(paths)?.services(profile)
+                    })
+                },
+            ),
+        );
+        Self::build_state(start, restore, None, source)
+    }
+
+    fn build_state(
         start: Option<&str>,
         restore: bool,
-        #[cfg_attr(test, allow(unused_variables))] profile_id: ProfileId,
         #[cfg_attr(not(test), allow(unused_variables))] provided: Option<
             Arc<crate::profiles::ProfileShared>,
         >,
+        source: Option<std::io::Result<Arc<crate::profiles::ProfileServices>>>,
     ) -> Self {
-        #[cfg(test)]
-        let services = crate::profiles::opened().map(|host| host.services(profile_id).unwrap());
-        #[cfg(test)]
-        let (storage, _profile_dir, config_file, config_load, sessions, _storage_error, profile) =
-            if let Some(services) = services {
-                let storage = Arc::clone(services.storage());
-                let sessions = launch_sessions(&storage, restore, profile_id);
-                (
-                    Some(storage),
-                    None::<PathBuf>,
-                    Some(services.paths().config_file.clone()),
-                    services.storage().take_config_load(),
-                    sessions,
-                    None::<String>,
-                    Some(services),
-                )
-            } else {
-                (
-                    None,
-                    None,
-                    None,
-                    None::<Result<ConfigLoad, String>>,
-                    Vec::new(),
-                    None,
-                    None,
-                )
-            };
-        #[cfg(not(test))]
-        let (storage, _profile_dir, config_file, config_load, sessions, _storage_error, profile) =
-            match crate::startup_perf::measure_once("profile_path_resolution", resolve_paths) {
-                Ok(paths) => {
-                    // The engine is one per process and starts in the default profile's directory,
-                    // whichever profile this window belongs to.
-                    let profile_dir = Some(paths.profile_dir.clone());
-                    match crate::startup_perf::measure_once("storage_initialization", || {
-                        crate::profiles::host(paths)
-                            .and_then(|profiles| profiles.services(profile_id))
-                    }) {
-                        Ok(services) => {
-                            let storage = Arc::clone(services.storage());
-                            let sessions = launch_sessions(&storage, restore, profile_id);
-                            let config_load = storage.take_config_load();
-                            let config_file = Some(services.paths().config_file.clone());
-                            (
-                                Some(storage),
-                                profile_dir,
-                                config_file,
-                                config_load,
-                                sessions,
-                                None,
-                                Some(services),
-                            )
-                        }
-                        Err(error) => {
-                            let message = format!("Cannot open browser storage: {error}");
-                            elaris_core::log::error!("storage", "{message}");
-                            (None, None, None, None, Vec::new(), Some(message), None)
-                        }
-                    }
-                }
-                Err(error) => {
-                    let message = format!("Cannot locate browser storage: {error}");
-                    elaris_core::log::error!("storage", "{message}");
-                    (None, None, None, None, Vec::new(), Some(message), None)
-                }
-            };
+        let (profile, _storage_error) = match source {
+            Some(Ok(services)) => (Some(services), None),
+            Some(Err(error)) => {
+                let message = format!("Cannot open browser storage: {error}");
+                elaris_core::log::error!("storage", "{message}");
+                (None, Some(message))
+            }
+            None => (None, None),
+        };
+        #[cfg(feature = "ladybird-bridge")]
+        let profile_dir = profile
+            .as_ref()
+            .map(|services| services.engine_root.clone());
+        let storage = profile
+            .as_ref()
+            .map(|services| Arc::clone(services.storage()));
+        let config_file = profile
+            .as_ref()
+            .map(|services| services.paths().config_file.clone());
+        let config_load = storage
+            .as_ref()
+            .and_then(|storage| storage.take_config_load());
+        let sessions = profile.as_ref().map_or_else(Vec::new, |services| {
+            launch_sessions(services.storage(), restore, services.id())
+        });
         let permission_store = config_load
             .as_ref()
             .and_then(|load| load.as_ref().ok())
@@ -158,27 +148,23 @@ impl AppState {
                     .join("\n"),
             );
         }
+        let launch_link = start
+            .filter(|_| restore && !settings.link_routes.is_empty())
+            .and_then(super::mini::web_address);
+        let start = start.filter(|_| launch_link.is_none());
         let initial_session = sessions.first().cloned();
+        let other_windows = sessions.into_iter().skip(1);
+        let (restored_windows, skipped): (Vec<_>, Vec<_>) =
+            if start.is_none() && settings.startup == StartupMode::BlankWindow {
+                other_windows.partition(Session::has_pins)
+            } else {
+                (other_windows.collect(), Vec::new())
+            };
         if restore && let Some(storage) = &storage {
             let mut windows = shared.sessions();
             windows.guard_skipped(storage.take_skipped_windows());
-            // The first window opens here, so only the others go unopened.
-            if start.is_none() && settings.startup == StartupMode::BlankWindow {
-                windows.guard_skipped(sessions.iter().skip(1).cloned());
-            }
+            windows.guard_skipped(skipped);
         }
-        // A launch that opens a link keeps the saved windows for the next launch.
-        let kept_windows = if start.is_some() {
-            sessions.clone()
-        } else {
-            Vec::new()
-        };
-        let restored_windows =
-            if restore && start.is_none() && settings.startup != StartupMode::BlankWindow {
-                sessions.into_iter().skip(1).collect()
-            } else {
-                Vec::new()
-            };
         let default_download_directory = storage::default_download_directory();
         #[cfg_attr(test, allow(unused_mut))]
         let mut download_directory_override = None;
@@ -192,12 +178,16 @@ impl AppState {
         }
         let mut state = Self {
             window_id: NEXT_WINDOW_ID.fetch_add(1, Ordering::Relaxed),
+            profile_switch: None,
+            replaced_by_window: false,
             load_progress_before: Vec::new(),
             omnibox: omnibox::State::default(),
             bookmark_hint_cache: std::cell::RefCell::new(None),
             suggestion_cache: std::cell::RefCell::new(None),
             page_guards: Default::default(),
             fullscreen: Default::default(),
+            #[cfg(target_os = "linux")]
+            requested_backdrop: None,
             clear_data: None,
             clear_data_status: None,
             clear_data_pending: false,
@@ -217,6 +207,7 @@ impl AppState {
             folder_move_search: TextEdit::default(),
             find_tab: None,
             omnibox_tab: None,
+            page_ui_tab: None,
             find_selection_request: 0,
             settings,
             shared,
@@ -264,11 +255,13 @@ impl AppState {
             pane_handle: Default::default(),
             pane_menu: None,
             pane_drag: None,
+            divider_drag_start: None,
             pane_drag_card: elaris_ui::Live::new([0.0, 0.0]),
-            split_selection: 0,
+            split_selection: None,
             tab_selection: Vec::new(),
             tab_drag: crate::ui::TabDragState::default(),
             settings_search: TextEdit::default(),
+            route_editor: Default::default(),
             site_filter: TextEdit::default(),
             spaces_ui: Default::default(),
             profile_editor: false,
@@ -311,20 +304,26 @@ impl AppState {
             saved_session_revision: 0,
             mini: false,
             mini_start: None,
+            launch_link,
             #[cfg(feature = "ladybird-bridge")]
-            profile_dir: _profile_dir,
+            profile_dir,
             config_file,
             default_download_directory,
             download_directory_override,
             configuration_issue,
             default_browser: None,
             default_browser_error: None,
+            default_browser_work: elaris_ui::Latest::default(),
+            default_browser_setting: false,
             #[cfg(feature = "ladybird-bridge")]
             storage_error: _storage_error,
             last_saved_session: initial_session.clone(),
+            #[cfg(feature = "ladybird-bridge")]
+            restored_session_tabs: false,
             restored_windows,
             history_revision: 0,
             history_page: HistoryPage::default(),
+            archive: Default::default(),
             downloads_page: Default::default(),
             task_manager: Default::default(),
             extensions_page: Default::default(),
@@ -337,6 +336,7 @@ impl AppState {
             zoom_menu: None,
             translate_menu: None,
             bookmarks: Default::default(),
+            setup: None,
             bookmark_import: Default::default(),
             passport: Default::default(),
             zoom_chip: None,
@@ -383,31 +383,32 @@ impl AppState {
         }
         state.adopt_window_profile();
         state.open_start_page(start, initial_session.as_ref());
-        if start.is_none()
-            && let Some(session) = initial_session
-        {
-            seed_window_session(&state.session_shared(), state.window_id, session);
-        }
-        // A link that could not open restored the first window here instead.
-        let kept_windows = if state.address_error.is_some() {
-            kept_windows.into_iter().skip(1).collect()
-        } else if let Some(start) = start {
-            if let Some(tab) = state.browser.active_tab() {
-                state.launched.set(Some(super::session::Launch {
-                    tab: tab.id(),
-                    link: start.to_owned(),
-                    at: std::time::Instant::now(),
-                    navigations: state.browser.navigations,
-                    opened: state.session_snapshot(),
-                }));
+        if let Some(start) = start {
+            // The page opens in one window. The others stay saved for the next launch.
+            let mut kept = state.take_restored_windows();
+            // An address that could not open restored the first window here instead.
+            if state.address_error.is_none() {
+                if let Some(tab) = state.browser.active_tab() {
+                    state.launched.set(Some(super::session::Launch {
+                        tab: tab.id(),
+                        link: start.to_owned(),
+                        at: std::time::Instant::now(),
+                        navigations: state.browser.navigations,
+                        opened: state.session_snapshot(),
+                    }));
+                }
+                // This window took the first one's pins, so only its other tabs are kept.
+                if let Some(first) = initial_session.as_ref().and_then(beside_pins) {
+                    kept.insert(0, first);
+                }
+                kept = kept_beside(kept, &state.session_snapshot());
             }
-            kept_beside(kept_windows, &state.session_snapshot())
-        } else {
-            kept_windows
-        };
-        for session in kept_windows {
-            let id = NEXT_WINDOW_ID.fetch_add(1, Ordering::Relaxed);
-            seed_window_session(&state.session_shared(), id, session);
+            for session in kept {
+                let id = NEXT_WINDOW_ID.fetch_add(1, Ordering::Relaxed);
+                seed_window_session(&state.session_shared(), id, session);
+            }
+        } else if let Some(session) = initial_session {
+            seed_window_session(&state.session_shared(), state.window_id, session);
         }
         super::registry::note_window_profile(state.window_id, state.engine_owner().profile);
         state
@@ -417,19 +418,29 @@ impl AppState {
     /// back to another profile's storage.
     pub(crate) fn new_window_for_profile(profile: ProfileId) -> Result<Self, String> {
         let mut state = crate::startup_perf::measure_once("application_state_construction", || {
-            Self::build_inner(None, false, profile, None)
+            Self::build_inner(None, false, profile)
         });
         if state._profile.as_ref().map(|services| services.id()) != Some(profile) {
+            super::unregister_window(state.window_id);
             #[cfg(feature = "ladybird-bridge")]
             if let Some(error) = state.storage_error.take() {
                 return Err(error);
             }
             return Err("the profile could not be opened".into());
         }
+        {
+            // A closed window's pins stay saved for the next launch. Without this, the first
+            // save of this window would drop them.
+            let shared = state.session_shared();
+            let mut windows = shared.sessions();
+            if let Some(closed) = windows.take_closed_with_pins() {
+                windows.seed(NEXT_WINDOW_ID.fetch_add(1, Ordering::Relaxed), closed);
+            }
+        }
         if state.browser.active_tab().is_none() {
             state
                 .open_tab_in_front(InternalPage::NewTab.address())
-                .map_err(|error| error.to_string())?;
+                .expect("valid built-in New Tab route");
             state.open_omnibox(omnibox::Mode::New);
         }
         Ok(state)
@@ -437,6 +448,7 @@ impl AppState {
 
     pub(crate) fn new_window() -> Self {
         let mut state = Self::build(None, false);
+        state.adopt_closed_pins();
         if !state
             .browser
             .active_tab()
@@ -450,19 +462,56 @@ impl AppState {
         state
     }
 
-    /// A full browser window that opens `url` in its first tab.
-    pub(crate) fn new_window_with_url(url: &str) -> Self {
-        let mut state = Self::build(None, false);
-        state.omnibox.close();
-        state.discard_startup_tab();
-        if let Err(error) = state.browser.open_tab(url) {
-            state.open_omnibox(omnibox::Mode::New);
-            state.address_error = Some(error.to_string());
+    /// Brings in the pins of the last window if it has closed. That window's session
+    /// stays saved under this one until this window's first save replaces it.
+    fn adopt_closed_pins(&mut self) {
+        if self.browser.private {
+            return;
         }
-        state
+        let shared = self.session_shared();
+        let closed = shared.sessions().take_closed_with_pins();
+        if let Some(session) = closed {
+            self.restore_persistent_tabs(&session);
+            seed_window_session(&shared, self.window_id, session);
+        }
+    }
+
+    pub(crate) fn open_related_window(
+        &mut self,
+        url: Option<&str>,
+        private: bool,
+        tx: &mut elaris_ui::Tx,
+    ) {
+        if let Some(window) = self.related_window(url, private) {
+            crate::queue_browser_window(window, None);
+        } else {
+            self.toasts
+                .show(tx, "Could not open a window in this profile");
+        }
+    }
+
+    pub(super) fn related_window(&self, url: Option<&str>, private: bool) -> Option<Self> {
+        let mut state = self.empty_related_window()?;
+        if private && !state.browser.private {
+            state.make_private();
+        }
+        state.adopt_closed_pins();
+        if let Some(url) = url {
+            if let Err(error) = state.browser.open_tab(url) {
+                state.open_omnibox(omnibox::Mode::New);
+                state.address_error = Some(error.to_string());
+            }
+        } else {
+            state
+                .open_tab_in_front(InternalPage::NewTab.address())
+                .expect("valid built-in New Tab route");
+            state.open_omnibox(omnibox::Mode::New);
+        }
+        Some(state)
     }
 
     /// A window whose pages share the private session and leave no history or saved session.
+    #[cfg(any(test, target_os = "macos"))]
     pub(crate) fn new_private_window() -> Self {
         let mut state = Self::build(None, false);
         state.discard_startup_tab();
@@ -475,6 +524,7 @@ impl AppState {
     }
 
     /// A private window that opens `url` in its first tab.
+    #[cfg(test)]
     pub(crate) fn new_private_window_with_url(url: &str) -> Self {
         let mut state = Self::build(None, false);
         state.omnibox.close();
@@ -510,11 +560,15 @@ impl AppState {
 
     /// A detached tab must land in an empty window of its own profile and privacy mode.
     pub(super) fn new_window_for_detach(&self) -> Option<Self> {
-        let mut state = Self::build_inner(
+        self.empty_related_window()
+    }
+
+    pub(super) fn empty_related_window(&self) -> Option<Self> {
+        let mut state = Self::build_state(
             None,
             false,
-            self.window_profile(),
             Some(Arc::clone(&self.shared)),
+            self._profile.clone().map(Ok),
         );
         if !Arc::ptr_eq(&self.shared, &state.shared) {
             super::unregister_window(state.window_id);
@@ -531,13 +585,13 @@ impl AppState {
     /// An additional window restored from the application's session file. Its spaces open the
     /// profiles they name; a window whose session cannot be used opens nothing.
     pub(crate) fn new_window_from_session(&self, session: Session) -> Option<Self> {
-        let mut state = Self::build_inner(None, false, ProfileId::DEFAULT, None);
+        let mut state = self.empty_related_window()?;
         let Some(session) = state.restorable(&session) else {
             super::unregister_window(state.window_id);
             return None;
         };
         state.omnibox.close();
-        state.restore_session(&session);
+        state.open_start_page(None, Some(&session));
         state.last_saved_session = Some(session.clone());
         seed_window_session(&state.session_shared(), state.window_id, session);
         Some(state)
@@ -548,24 +602,22 @@ impl AppState {
     }
 
     pub(super) fn open_start_page(&mut self, start: Option<&str>, session: Option<&Session>) {
-        if let Some(start) = start {
-            match self.browser.open_tab(start) {
-                Ok(_) => {}
-                Err(error) => {
-                    if let Some(session) = session {
-                        self.restore_session(session);
-                    }
-                    self.open_omnibox(omnibox::Mode::New);
-                    self.address_error = Some(error.to_string());
-                }
-            }
-        } else if self.settings.startup == StartupMode::BlankWindow {
-            // Keep the viewport blank while restoring live persistent tabs in the sidebar.
-            if let Some(session) = session {
+        if let Some(session) = session {
+            if start.is_none() && self.settings.startup == StartupMode::RestoreSession {
+                self.restore_session(session);
+            } else {
                 self.restore_persistent_tabs(session);
             }
-        } else if let Some(session) = session {
-            self.restore_session(session);
+        }
+        if let Some(start) = start
+            && let Err(error) = self.open_tab_in_front(start)
+        {
+            if let Some(session) = session {
+                self.discard_startup_tab();
+                self.restore_session(session);
+            }
+            self.open_omnibox(omnibox::Mode::New);
+            self.address_error = Some(error.to_string());
         }
     }
 }

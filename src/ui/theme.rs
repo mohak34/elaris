@@ -11,7 +11,9 @@ mod tests;
 
 use elaris_ui::tok::radius;
 use elaris_ui::{Color, oklch, oklcha};
-use elaris_ui_kit::{Kit, PaletteFocus, PaletteSeed};
+use elaris_ui_kit::{
+    ButtonMetrics, Kit, PaletteFocus, PaletteSeed, SegmentedLook, SegmentedMetrics,
+};
 
 use elaris_core::appearance::{AccentColor, BackgroundColor, GlassStyle};
 use elaris_core::settings::Settings;
@@ -50,6 +52,13 @@ thread_local! {
     /// Whether the window's compositor blurs what is behind it (Wayland `ext_background_effect_v1`
     /// or KDE blur). It can change while running, so the view records it once per build.
     static COMPOSITOR_BLUR: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    static REDUCED_TRANSPARENCY: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+pub(super) fn follow_system(cx: &elaris_ui::Cx<crate::app::AppState>) {
+    follow_system_contrast(cx.system_increased_contrast());
+    follow_compositor_blur(cx.window_backdrop_supported(elaris_ui::WindowBackdrop::Blur));
+    REDUCED_TRANSPARENCY.set(cx.system_reduced_transparency());
 }
 
 /// Records the system's Increase Contrast (macOS), high contrast (Windows, GNOME) preference for
@@ -79,7 +88,7 @@ pub(crate) struct Theme {
     /// Soft surface behind cohesive settings groups. It thins with the window tint so glass
     /// reads through it.
     pub(crate) settings_surface: Color,
-    /// The settings sidebar and cards, raised above `settings_surface` and as translucent.
+    /// The settings pane and search field behind the grouped rows.
     pub(crate) settings_panel: Color,
     /// Hairlines between rows inside a grouped surface.
     pub(crate) separator: Color,
@@ -135,6 +144,11 @@ pub(crate) struct Theme {
 }
 
 impl Theme {
+    pub(crate) fn window_accent_ink(&self) -> Color {
+        let surfaces = [self.window, self.window_to.unwrap_or(self.window)];
+        ink_on(self.accent, &surfaces, 4.5)
+    }
+
     /// A folder icon's ink on the sidebar: its chosen colour, or the sidebar's muted icon colour.
     /// It keeps 3:1 on the window's own colour, under a row's hover and a hovered folder's tint.
     pub(crate) fn folder_ink(&self, color: Option<FolderColor>) -> Color {
@@ -142,7 +156,11 @@ impl Theme {
         let tinted = paint(self.hover.alpha(self.hover.a * 0.75), window);
         let surfaces = [window, paint(self.hover, window), paint(self.hover, tinted)];
         color.map_or(self.text_muted, |color| {
-            folder_ink_on(color, self.dark, &surfaces)
+            ink_on(
+                folder_color(color, self.dark),
+                &surfaces,
+                FOLDER_INK_CONTRAST,
+            )
         })
     }
 
@@ -155,7 +173,11 @@ impl Theme {
             paint(self.overlay_selected, panel),
         ];
         color.map_or(self.text_muted, |color| {
-            folder_ink_on(color, self.dark, &surfaces)
+            ink_on(
+                folder_color(color, self.dark),
+                &surfaces,
+                FOLDER_INK_CONTRAST,
+            )
         })
     }
 
@@ -226,6 +248,57 @@ impl Theme {
         kit.c.icon_faint = self.icon;
         kit.c.hover = self.hover;
         kit.c.pressed = self.press;
+        let mut buttons = ButtonMetrics::kit(&kit);
+        buttons.regular.height = ACTION_HEIGHT;
+        buttons.regular.radius = FIELD_RADIUS;
+        kit.metrics.button = Some(buttons);
+        kit.metrics.segmented = Some(SegmentedMetrics {
+            height: ACTION_HEIGHT,
+            padding_x: 9.0,
+            radius: 10.0,
+            inset: 3.0,
+            gap: 2.0,
+        });
+        let base = surface.alpha(1.0);
+        kit.metrics.segmented_look = Some(SegmentedLook {
+            track: base.mix(self.text, if self.dark { 0.02 } else { 0.08 }),
+            selection: if self.dark {
+                base.mix(self.text, 0.11)
+            } else {
+                Color::WHITE
+            },
+            shadow: elaris_ui::Shadow {
+                y: 1.0,
+                blur: 3.0,
+                color: Color::BLACK.alpha(if self.dark { 0.25 } else { 0.13 }),
+                ..Default::default()
+            },
+        });
+        kit.c.bg_button_neutral = surface
+            .alpha(1.0)
+            .mix(self.text, if self.dark { 0.025 } else { 0.10 });
+        kit.c.bg_icon_button_contrast = self.text;
+        kit.c.submit_fg = self.overlay_panel.alpha(1.0);
+        kit.c.submit_icon = kit.c.submit_fg;
+        kit.c.submit_highlight = Color::TRANSPARENT;
+        let input = kit.elevation.input().to_vec();
+        kit.elevation = kit.elevation.with_input(input);
+        kit.elevation.button_neutral.clear();
+        kit.elevation.button_contrast.clear();
+        let mut sizes = elaris_ui_kit::SwitchMetrics::NS_SWITCH;
+        sizes.mini = sizes.small;
+        kit.metrics.switch = Some(sizes);
+        kit.metrics.switch_look = Some(elaris_ui_kit::SwitchLook::flat(&kit));
+        kit.elevation.switch_off.clear();
+        kit.elevation.switch_on.clear();
+        let c = &mut kit.c;
+        c.knob = Color::WHITE;
+        c.knob_on = Color::WHITE;
+        c.bg_accent = c.bg_accent.alpha(1.0);
+        c.layer_04 = c
+            .bg_base
+            .alpha(1.0)
+            .mix(c.text_base.alpha(1.0), if kit.dark { 0.14 } else { 0.13 });
         kit.metrics.dialog = Some(elaris_ui_kit::DialogMetrics {
             radius: radius::LG,
             padding: DIALOG_INSET,
@@ -280,19 +353,25 @@ pub(crate) fn for_look(look: &Look, system_dark: bool) -> Theme {
 /// Glass over a web page can have the opposite contrast to the browser window.
 pub(crate) fn toolbar_theme(look: &Look, background: Color) -> Theme {
     let dark = background.to_oklab()[0] < DARK_BELOW_LIGHTNESS;
-    let mut theme = tinted(
-        dark,
-        window_alpha(look),
-        glass(look),
-        Neutral::default(),
-        look.accent,
-    );
+    let mut theme = chrome_theme(look, dark, Neutral::default());
     theme.pin(&look.overrides);
     if INCREASED_CONTRAST.get() {
         theme.with_increased_contrast()
     } else {
         theme
     }
+}
+
+fn chrome_theme(look: &Look, dark: bool, neutral: Neutral) -> Theme {
+    let mut theme = tinted(
+        dark,
+        panel_alpha(look),
+        panel_glass(look),
+        neutral,
+        look.accent,
+    );
+    theme.window = theme.window.alpha(window_alpha(look));
+    theme
 }
 
 fn resolved(look: &Look, system_dark: bool) -> Theme {
@@ -303,13 +382,7 @@ fn resolved(look: &Look, system_dark: bool) -> Theme {
     };
     let alpha = window_alpha(look);
     let Some(picked) = look.background else {
-        return tinted(
-            forced.unwrap_or(system_dark),
-            alpha,
-            glass(look),
-            Neutral::default(),
-            look.accent,
-        );
+        return chrome_theme(look, forced.unwrap_or(system_dark), Neutral::default());
     };
     let strength = f32::from(look.background_opacity.min(100)) / 100.0;
     let base = tinted(
@@ -328,45 +401,72 @@ fn resolved(look: &Look, system_dark: bool) -> Theme {
         hue: b.atan2(a).to_degrees().rem_euclid(360.0),
         chroma: (a.hypot(b) * COLOR_NEUTRAL_CHROMA).min(COLOR_NEUTRAL_CHROMA_MAX),
     };
-    let mut theme = tinted(
+    let mut theme = chrome_theme(
+        look,
         forced.unwrap_or(lightness < DARK_BELOW_LIGHTNESS),
-        alpha,
-        glass(look),
         neutral,
-        look.accent,
     );
     theme.window = window.alpha(alpha);
     theme.window_to = window_to.map(|to| to.alpha(alpha));
     theme
 }
 
-/// Whether the interface draws glass: always on macOS, and on Linux where the compositor blurs
+/// Whether the window draws glass: available on macOS, and on Linux where the compositor blurs
 /// behind the window. Elsewhere the window stays opaque whatever the setting says.
-pub(crate) fn glass(look: &Look) -> bool {
-    look.glass_enabled && (cfg!(elaris_ui = "macos") || COMPOSITOR_BLUR.get())
+pub(crate) fn glass_supported() -> bool {
+    cfg!(elaris_ui = "macos") || COMPOSITOR_BLUR.get()
 }
 
-/// Hosts `content` in a native glass surface when `enabled`. Only macOS has one; elsewhere the
-/// authored fill and blur stay, so callers need no platform check.
-pub(crate) fn native_glass_panel(
-    cx: &mut elaris_ui::Cx<crate::app::AppState>,
-    enabled: bool,
-    key: &'static str,
-    radius: f32,
-    content: elaris_ui::El,
-) -> elaris_ui::El {
+pub(crate) fn glass(look: &Look) -> bool {
+    look.glass_enabled && glass_supported() && !REDUCED_TRANSPARENCY.get()
+}
+
+pub(crate) fn panel_glass(look: &Look) -> bool {
+    !REDUCED_TRANSPARENCY.get() && (cfg!(elaris_ui = "macos") || glass(look))
+}
+
+impl Theme {
     #[cfg(target_os = "macos")]
-    if enabled {
-        return cx.native_glass(key, radius.round() as u32, content);
+    pub(super) fn glass_scheme(&self) -> elaris_ui::ColorScheme {
+        if self.dark {
+            elaris_ui::ColorScheme::Dark
+        } else {
+            elaris_ui::ColorScheme::Light
+        }
     }
-    #[cfg(not(target_os = "macos"))]
-    let _ = (cx, enabled, key, radius);
-    content
+
+    /// Hosts `content` in a native glass surface when `enabled`. Only macOS has one; elsewhere the
+    /// authored fill and blur stay, so callers need no platform check.
+    pub(super) fn native_glass_panel(
+        &self,
+        cx: &mut elaris_ui::Cx<crate::app::AppState>,
+        enabled: bool,
+        key: &'static str,
+        radius: f32,
+        content: elaris_ui::El,
+    ) -> elaris_ui::El {
+        #[cfg(target_os = "macos")]
+        if enabled {
+            return cx.native_glass_with_scheme(
+                key,
+                radius.round() as u32,
+                self.glass_scheme(),
+                content,
+            );
+        }
+        #[cfg(not(target_os = "macos"))]
+        let _ = (cx, enabled, key, radius);
+        content
+    }
 }
 
 /// How much of the window's tint covers the glass behind it.
 pub(crate) fn window_alpha(look: &Look) -> f32 {
-    if !glass(look) {
+    if glass(look) { panel_alpha(look) } else { 1.0 }
+}
+
+fn panel_alpha(look: &Look) -> f32 {
+    if !panel_glass(look) {
         return 1.0;
     }
     let tint = f32::from(look.tint_opacity.min(100)) / 100.0;
@@ -437,7 +537,7 @@ fn tinted(dark: bool, alpha: f32, glass: bool, tint: Neutral, accent_choice: Acc
             window_to: None,
             window: neutral(0.185, 0.004).alpha(alpha),
             page: neutral(0.232, 0.005),
-            internal_page: neutral(0.232, 0.005)
+            internal_page: neutral(0.218, 0.005)
                 .alpha((alpha + INTERNAL_PAGE_OPACITY_BOOST).min(1.0)),
             settings_surface: neutral(0.255, 0.006).alpha(chrome_alpha),
             settings_panel: neutral(0.255, 0.006).alpha(chrome_alpha),
@@ -482,7 +582,7 @@ fn tinted(dark: bool, alpha: f32, glass: bool, tint: Neutral, accent_choice: Acc
             window_to: None,
             window: neutral(0.956, 0.007).alpha(alpha),
             page: oklch(1.0, 0.0, 0.0),
-            internal_page: oklch(1.0, 0.0, 0.0)
+            internal_page: neutral(0.978, 0.005)
                 .alpha((alpha + INTERNAL_PAGE_OPACITY_BOOST).min(1.0)),
             settings_surface: neutral(0.971, 0.005).alpha(chrome_alpha),
             settings_panel: neutral(0.995, 0.002).alpha(chrome_alpha),
@@ -538,10 +638,20 @@ const PAGE_SELECTION_DARK_ALPHA: f32 = 0.6;
 
 /// The page text selection colours for this accent, as `0xAARRGGBB` for light and dark pages.
 pub(crate) fn page_selection_colors(accent: Accent) -> (u32, u32) {
-    let swatch = accent_of(accent);
+    let swatch = match accent {
+        Accent::Named(named) => accent_color(named),
+        // `color_of` leaves a theme file's channels in sRGB, so they are decoded here.
+        Accent::Custom(rgba) => {
+            let Color { r, g, b, a } = color_of(rgba);
+            let [r, g, b] = [r, g, b].map(elaris_ui::color::srgb_decode);
+            Color { r, g, b, a }
+        }
+    };
+    // Ladybird takes sRGB bytes; `Color` is linear, so the channels are encoded first.
     let argb = |color: Color| {
         let channel = |value: f32| (value.clamp(0.0, 1.0) * 255.0).round() as u32;
-        channel(color.a) << 24 | channel(color.r) << 16 | channel(color.g) << 8 | channel(color.b)
+        let [r, g, b] = [color.r, color.g, color.b].map(elaris_ui::color::srgb_encode);
+        channel(color.a) << 24 | channel(r) << 16 | channel(g) << 8 | channel(b)
     };
     let light = swatch.mix(Color::WHITE, PAGE_SELECTION_LIGHT_MIX);
     let dark = Color {
@@ -606,10 +716,14 @@ fn folder_color(color: FolderColor, dark: bool) -> Color {
     oklch(if dark { dark_lightness } else { light }, chroma, hue)
 }
 
-/// `color` at its appearance's lightness, moved away from `surfaces` until it keeps 3:1 on each
-/// of them, as a custom window colour can sit near it.
-fn folder_ink_on(color: FolderColor, dark: bool, surfaces: &[Color]) -> Color {
-    let [start, a, b, _] = folder_color(color, dark).to_oklab();
+fn ink_on(color: Color, surfaces: &[Color], minimum: f32) -> Color {
+    if surfaces
+        .iter()
+        .all(|&surface| contrast(color, surface) >= minimum)
+    {
+        return color;
+    }
+    let [start, a, b, _] = color.to_oklab();
     let (chroma, hue) = (a.hypot(b), b.atan2(a).to_degrees());
     let darken = surfaces.iter().all(|surface| surface.luminance() > 0.18);
     let mut lightness = start;
@@ -617,7 +731,7 @@ fn folder_ink_on(color: FolderColor, dark: bool, surfaces: &[Color]) -> Color {
         let ink = oklch(lightness, chroma, hue);
         let legible = surfaces
             .iter()
-            .all(|&surface| contrast(ink, surface) >= FOLDER_INK_CONTRAST);
+            .all(|&surface| contrast(ink, surface) >= minimum);
         if legible || !(0.0..=1.0).contains(&lightness) {
             return ink;
         }

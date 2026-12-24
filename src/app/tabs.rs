@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
+use std::collections::HashSet;
 use std::time::{Duration, Instant};
 
 use elaris_ui::{PointerPress, Tx};
@@ -17,6 +18,7 @@ use elaris_core::settings::PinnedClose;
 const CLOSE_DECISION_TIMEOUT: Duration = Duration::from_secs(2);
 
 pub(super) enum CloseAction {
+    Archive,
     Tabs {
         keep: Option<TabId>,
     },
@@ -111,6 +113,16 @@ impl super::AppState {
         tx.animated();
     }
 
+    pub(crate) fn choose_open_tab(&mut self, tab: TabId) {
+        if let Some(split) = self.browser.displayed_split()
+            && split.contains(tab)
+            && let Some(side) = self.split_picker_side()
+        {
+            self.browser.cancel_split_picker(side);
+        }
+        self.activate(tab);
+    }
+
     /// A click on a tab: Ctrl (Cmd on macOS) adds it to or drops it from the selection, which
     /// starts with the active tab; a plain click shows it.
     pub(crate) fn press_tab(&mut self, tab: TabId, tx: &mut Tx) {
@@ -126,9 +138,9 @@ impl super::AppState {
             }
             return;
         }
-        self.activate(tab);
+        self.choose_open_tab(tab);
         // The release that opened this tab's name field also presses the tab; keep the field.
-        if self.browser.split.is_some() && self.renaming_tab != Some(tab) {
+        if self.renaming_tab != Some(tab) {
             tx.focus(focus_key(&self.browser), false);
         }
     }
@@ -252,12 +264,22 @@ impl super::AppState {
         }
     }
 
+    pub(crate) fn split_candidates(&self) -> impl Iterator<Item = &Tab> {
+        let split = self.browser.displayed_split();
+        self.browser.space_tabs().filter(move |tab| {
+            split
+                .as_ref()
+                .is_some_and(|split| !split.panes().contains(&Some(tab.id())))
+        })
+    }
+
     pub(crate) fn begin_split_picker(&mut self, tab: TabId, side: usize) {
         self.cancel_tab_drag();
         self.dismiss_find();
         self.browser.begin_split(tab, side);
         self.refresh_active_page();
-        self.split_selection = 0;
+        let first = self.split_candidates().next().map(Tab::id);
+        self.split_selection = first;
     }
 
     /// Add Pane and Add Pane Below: an empty pane waits for a tab in the split on screen, at the
@@ -271,6 +293,8 @@ impl super::AppState {
             if !self.browser.add_split_pane(below) {
                 return;
             }
+            let first = self.split_candidates().next().map(Tab::id);
+            self.split_selection = first;
         } else if let Some(tab) = self.browser.active_tab().map(Tab::id) {
             self.begin_split_picker(tab, 0);
             if below && let Some(split) = &mut self.browser.split {
@@ -283,7 +307,6 @@ impl super::AppState {
         } else {
             return;
         }
-        self.split_selection = 0;
         tx.focus(crate::ui::viewport::PICKER, false);
         tx.animated();
     }
@@ -317,15 +340,49 @@ impl super::AppState {
         }
     }
 
+    /// Closes what belongs to the page that was on screen, once another tab has become active
+    /// without `refresh_active_page`: the engine opened or closed one, say, or its space was
+    /// deleted. Whether it closed anything.
+    pub(crate) fn sync_page_ui(&mut self) -> bool {
+        // A pane's handle, which its menu hangs from, goes when the pane closes, when the rest of
+        // its split does, and while an empty pane waits for a tab.
+        let orphaned = self.pane_menu.is_some_and(|tab| {
+            !self.browser.displayed_split().is_some_and(|split| {
+                split.contains(tab) && split.panes().iter().all(Option::is_some)
+            })
+        });
+        if orphaned {
+            self.pane_menu = None;
+        }
+        let active = self.browser.active_tab().map(Tab::id);
+        let Some(last) = self.page_ui_tab else {
+            // Nothing came before the window's first page, and an error opening it has to show.
+            self.page_ui_tab = Some(active);
+            return orphaned;
+        };
+        if last == active {
+            return orphaned;
+        }
+        self.refresh_active_page();
+        true
+    }
+
     pub(crate) fn refresh_active_page(&mut self) {
+        self.page_ui_tab = Some(self.browser.active_tab().map(Tab::id));
+        self.close_page_ui();
+        self.sync_find_tab();
+        self.address_error = None;
+    }
+
+    /// Closes the site controls and every menu of the page on screen.
+    fn close_page_ui(&mut self) {
         self.site_permissions_open = false;
         self.dismiss_page_menu();
         self.dismiss_navigation_menu();
         self.reload_menu = None;
         self.zoom_menu = None;
+        self.translate_menu = None;
         self.pane_menu = None;
-        self.sync_find_tab();
-        self.address_error = None;
     }
 
     /// Closes the tab and opens the omnibox when the window becomes empty. Favourites and pinned
@@ -361,6 +418,14 @@ impl super::AppState {
     /// Closes the tab for good, whatever the pinned close setting says.
     pub(crate) fn close_now(&mut self, tab: TabId) {
         self.begin_close(vec![tab], CloseAction::Tabs { keep: None });
+    }
+
+    pub(super) fn return_to_link_source(&mut self) -> bool {
+        let Some((tab, source)) = self.browser.take_link_back() else {
+            return false;
+        };
+        self.begin_close(vec![tab], CloseAction::Tabs { keep: Some(source) });
+        true
     }
 
     /// Puts a favourite or pinned tab back on its pinned page, which loads at once, as the back
@@ -435,23 +500,29 @@ impl super::AppState {
     /// Elaris's own Linux close button: closes the window once every page has agreed to unload.
     #[cfg(elaris_ui = "linux")]
     pub(crate) fn request_window_close(&mut self, tx: &mut Tx) {
+        #[cfg(target_os = "linux")]
+        if self.holds_close_for_quit_dialog(crate::app::open_window_count()) {
+            return;
+        }
         self.request_window_unload(false, tx);
+    }
+
+    /// Whether a close of the last window waits for the quit dialog, so "Ask before quitting"
+    /// covers Elaris's own close button as well as the system's. Opens the dialog when it should.
+    #[cfg(target_os = "linux")]
+    pub(super) fn holds_close_for_quit_dialog(&mut self, open_windows: usize) -> bool {
+        if open_windows == 1 && !self.browser.tabs().is_empty() && self.settings.confirm_quit {
+            self.quit_confirmation = true;
+        }
+        self.quit_confirmation
     }
 
     /// Rune's close request (the close button, the system's Close): closes now when no page
     /// objects, otherwise once every page has agreed to unload.
     pub(crate) fn close_requested(&mut self, _: &mut Tx) -> bool {
+        self.replaced_by_window = false;
         #[cfg(target_os = "linux")]
-        if crate::app::open_window_count() == 1
-            && !self.browser.tabs().is_empty()
-            && self.settings.confirm_quit
-            && !self.quit_confirmation
-        {
-            self.quit_confirmation = true;
-            return false;
-        }
-        #[cfg(target_os = "linux")]
-        if self.quit_confirmation {
+        if self.holds_close_for_quit_dialog(crate::app::open_window_count()) {
             return false;
         }
         if !self.closing_tabs.is_empty() {
@@ -487,6 +558,7 @@ impl super::AppState {
     }
 
     fn request_window_unload(&mut self, quit: bool, tx: &mut Tx) {
+        self.replaced_by_window = false;
         let targets = self.browser.tabs().iter().map(Tab::id).collect();
         if !self.closing_tabs.is_empty() {
             self.show_unload_prompt();
@@ -565,7 +637,9 @@ impl super::AppState {
     pub(super) fn begin_close(&mut self, targets: Vec<TabId>, action: CloseAction) -> bool {
         let (closes, keep) = match action {
             CloseAction::Tabs { keep } => (true, keep),
-            CloseAction::Window { .. } | CloseAction::Folder { .. } => (true, None),
+            CloseAction::Archive | CloseAction::Window { .. } | CloseAction::Folder { .. } => {
+                (true, None)
+            }
             CloseAction::Reset { .. } | CloseAction::Sleep { .. } | CloseAction::Unload { .. } => {
                 (false, None)
             }
@@ -618,6 +692,10 @@ impl super::AppState {
         }
 
         let keep = match close.action {
+            CloseAction::Archive => {
+                self.save_archived_tabs(&close.targets, true);
+                return false;
+            }
             CloseAction::Tabs { keep } => keep,
             CloseAction::Window { .. } => return true,
             CloseAction::Reset { sleep, switch } => {
@@ -653,6 +731,7 @@ impl super::AppState {
                 return false;
             }
         };
+        self.save_archived_tabs(&close.targets, false);
         self.close_with_layout(close.targets, close.started);
         if let Some(keep) = keep {
             // Splits of the tabs left open, such as pinned ones, are put away rather than ended.
@@ -673,11 +752,7 @@ impl super::AppState {
         targets: Vec<TabId>,
         started: Instant,
     ) -> Vec<(TabId, RecentlyClosedTab)> {
-        self.site_permissions_open = false;
-        self.dismiss_page_menu();
-        self.dismiss_navigation_menu();
-        self.reload_menu = None;
-        self.zoom_menu = None;
+        let before = self.browser.active_tab().map(Tab::id);
         elaris_core::perf::record(elaris_core::perf::Stage::TabClose, started.elapsed());
         let mut remembered = Vec::with_capacity(targets.len());
         for tab in targets.into_iter().rev() {
@@ -687,6 +762,11 @@ impl super::AppState {
                 remembered.push((tab, entry));
                 self.browser.close_tab(tab);
             }
+        }
+        // Closing a background tab, as archiving does, leaves the active page as it is. Find waits
+        // for the caller, which may show another tab than the neighbour.
+        if self.browser.active_tab().map(Tab::id) != before {
+            self.close_page_ui();
         }
         remembered.reverse();
         remembered
@@ -738,7 +818,7 @@ impl super::AppState {
             .find_map(|&(tab, approved)| (tab == checking).then_some(approved))
             .or_else(|| {
                 close_decision_timed_out(&mut self.browser, checking, close.asked, tx)
-                    .then_some(true)
+                    .then_some(!matches!(close.action, CloseAction::Archive))
             });
         match decision {
             Some(true) if !close.cancelled => {
@@ -797,12 +877,64 @@ impl super::AppState {
         self.begin_close(targets, CloseAction::Tabs { keep: Some(tab) });
     }
 
-    /// Closes every regular tab, leaving favourites open.
+    pub(crate) fn clear_inactive_tabs(&mut self) {
+        let mut keep: HashSet<_> = self.browser.visible_tabs().into_iter().flatten().collect();
+        for tab in self.browser.tabs().iter().filter(|tab| tab.playing_audio) {
+            keep.insert(tab.id());
+        }
+        let mut protected_folders = HashSet::new();
+        loop {
+            let before = keep.len();
+            for split in self.browser.splits() {
+                if split.tabs().any(|id| keep.contains(&id)) {
+                    keep.extend(split.tabs());
+                }
+            }
+            let folders: Vec<_> = keep
+                .iter()
+                .filter_map(|&id| self.browser.tab(id)?.folder())
+                .map(|folder| {
+                    self.browser
+                        .folder_ancestors(folder)
+                        .last()
+                        .copied()
+                        .unwrap_or(folder)
+                })
+                .filter(|folder| protected_folders.insert(*folder))
+                .collect();
+            for folder in folders {
+                keep.extend(self.browser.folder_tabs(folder).map(Tab::id));
+            }
+            if keep.len() == before {
+                break;
+            }
+        }
+        if let Some(active) = self.browser.active_tab()
+            && active.section() == TabSection::Regular
+            && !active.playing_audio
+            && active.folder().is_none()
+            && !self
+                .browser
+                .splits()
+                .any(|split| split.contains(active.id()))
+            && self.browser.section_tabs(TabSection::Regular).count() == 1
+        {
+            self.clear_regular_tabs();
+            return;
+        }
+        self.clear_regular_except(&keep);
+    }
+
     pub(crate) fn clear_regular_tabs(&mut self) {
+        self.clear_regular_except(&Default::default());
+    }
+
+    fn clear_regular_except(&mut self, keep: &HashSet<TabId>) {
         let targets: Vec<_> = self
             .browser
             .section_tabs(TabSection::Regular)
             .map(Tab::id)
+            .filter(|id| !keep.contains(id))
             .collect();
         if !targets.is_empty() {
             self.begin_close(targets, CloseAction::Tabs { keep: None });

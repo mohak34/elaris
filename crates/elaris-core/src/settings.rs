@@ -68,6 +68,31 @@ impl StartupMode {
     }
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum ProfileSwitchMode {
+    #[default]
+    SameWindow,
+    NewWindow,
+}
+
+impl ProfileSwitchMode {
+    pub const ALL: [Self; 2] = [Self::SameWindow, Self::NewWindow];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::SameWindow => "Same window",
+            Self::NewWindow => "Open a new window",
+        }
+    }
+
+    pub fn config_key(self) -> &'static str {
+        match self {
+            Self::SameWindow => "same-window",
+            Self::NewWindow => "new-window",
+        }
+    }
+}
+
 /// A named arrangement of the browser chrome, available from the browser's context menus.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct LayoutPreset {
@@ -150,12 +175,14 @@ pub enum ToolbarItem {
     Settings,
     /// The dock of spaces, which switches between them and makes another.
     Spaces,
+    /// One button for each extension pinned to the toolbar.
+    Extensions,
     /// Empty room between groups of buttons. A row holds as many as it has room for.
     Spacer,
 }
 
 impl ToolbarItem {
-    pub const ALL: [Self; 11] = [
+    pub const ALL: [Self; 12] = [
         Self::SidebarToggle,
         Self::Back,
         Self::Forward,
@@ -166,6 +193,7 @@ impl ToolbarItem {
         Self::History,
         Self::Settings,
         Self::Spaces,
+        Self::Extensions,
         Self::Spacer,
     ];
 
@@ -181,6 +209,7 @@ impl ToolbarItem {
             Self::History => "History",
             Self::Settings => "Settings",
             Self::Spaces => "Spaces",
+            Self::Extensions => "Pinned Extensions",
             Self::Spacer => "Spacer",
         }
     }
@@ -197,6 +226,7 @@ impl ToolbarItem {
             Self::History => "history",
             Self::Settings => "settings",
             Self::Spaces => "spaces",
+            Self::Extensions => "extensions",
             Self::Spacer => "spacer",
         }
     }
@@ -732,6 +762,8 @@ pub struct Settings {
     pub address_bar: AddressBarPosition,
     /// The interface's font family: a CSS family list naming installed or bundled fonts.
     pub font: String,
+    #[cfg(target_os = "linux")]
+    pub follow_desktop_font: bool,
     /// A hidden vertical sidebar leaves a toolbar above the page. Off, with the address bar in the
     /// sidebar, the page fills the window and the sidebar floats in with the address bar.
     pub collapsed_toolbar: bool,
@@ -745,6 +777,8 @@ pub struct Settings {
     pub pinned_restore_home: bool,
     /// An address typed into a pinned or favourite tab opens in a new tab when it is on another site.
     pub pinned_other_sites_in_new_tab: bool,
+    pub archive_hours: u16,
+    pub link_routes: Vec<(String, String)>,
     pub toolbar: Toolbar,
     /// The vertical sidebar's width in points, as last dragged; none keeps the built-in width.
     pub sidebar_width: Option<u16>,
@@ -761,6 +795,10 @@ pub struct Settings {
     /// Whether every pane of a split shows its title; otherwise only the focused pane does.
     pub split_all_titles: bool,
     pub accent_color: AccentColor,
+    #[cfg(target_os = "linux")]
+    pub follow_desktop_accent: bool,
+    #[cfg(target_os = "linux")]
+    pub desktop_accent: Option<crate::theme::Rgba>,
     /// The themes `theme.toml` and the presets offer, and which one is the default.
     pub themes: crate::theme::ThemeBook,
     pub search_engine: SearchEngine,
@@ -772,6 +810,8 @@ pub struct Settings {
     pub download_directory: DownloadDirectory,
     pub hide_idle_downloads_button: bool,
     pub startup: StartupMode,
+    pub profile_switch_mode: ProfileSwitchMode,
+    pub close_previous_window: bool,
     pub glass_enabled: bool,
     pub glass_style: GlassStyle,
     /// How much of the window's colour tints the glass, 0 through 100. The settings page shows
@@ -786,9 +826,12 @@ pub struct Settings {
     /// How strong the still noise is, 0 through 100.
     pub grain: u8,
     pub reduce_motion: bool,
+    /// Extensions pinned to the toolbar, in order.
+    pub pinned_extensions: crate::pinned_extensions::PinnedExtensions,
     pub memory_saver: elaris_memory_saver::MemorySaver,
     /// Sites whose tabs Memory Saver never puts to sleep, as [`elaris_memory_saver::site_of`] names them.
     pub keep_awake_sites: Vec<String>,
+    pub keep_spare_renderer: bool,
     pub content_blocking: ContentBlocking,
     /// Keyboard shortcut overrides from `[keybindings]`; actions not listed keep their defaults.
     pub keybindings: crate::keybindings::KeyBindings,
@@ -812,6 +855,8 @@ impl Default for Settings {
             force_dark: false,
             address_bar: AddressBarPosition::default(),
             font: DEFAULT_FONT.to_owned(),
+            #[cfg(target_os = "linux")]
+            follow_desktop_font: true,
             collapsed_toolbar: true,
             sidebar_side: SidebarSide::default(),
             new_tab_position: NewTabPosition::default(),
@@ -820,6 +865,8 @@ impl Default for Settings {
             pinned_close: PinnedClose::default(),
             pinned_restore_home: false,
             pinned_other_sites_in_new_tab: true,
+            archive_hours: 0,
+            link_routes: Vec::new(),
             toolbar: Toolbar::default(),
             sidebar_width: None,
             sidebar_collapsed: false,
@@ -830,6 +877,10 @@ impl Default for Settings {
             split_view_limit: 2,
             split_all_titles: true,
             accent_color: AccentColor::Blue,
+            #[cfg(target_os = "linux")]
+            follow_desktop_accent: true,
+            #[cfg(target_os = "linux")]
+            desktop_accent: None,
             themes: crate::theme::ThemeBook::default(),
             search_engine: SearchEngine::Google,
             custom_search_engines: Vec::new(),
@@ -837,6 +888,8 @@ impl Default for Settings {
             download_directory: DownloadDirectory::Default,
             hide_idle_downloads_button: false,
             startup: StartupMode::RestoreSession,
+            profile_switch_mode: ProfileSwitchMode::default(),
+            close_previous_window: false,
             glass_enabled: true,
             glass_style: GlassStyle::Frosted,
             tint_opacity: 20,
@@ -845,8 +898,10 @@ impl Default for Settings {
             grain_enabled: false,
             grain: 40,
             reduce_motion: false,
+            pinned_extensions: Default::default(),
             memory_saver: elaris_memory_saver::MemorySaver::default(),
             keep_awake_sites: Vec::new(),
+            keep_spare_renderer: false,
             content_blocking: ContentBlocking::default(),
             keybindings: Default::default(),
         }
@@ -854,8 +909,25 @@ impl Default for Settings {
 }
 
 impl Settings {
-    pub fn set_accent_color(&mut self, accent_color: AccentColor) {
+    pub fn set_font(&mut self, font: &str) -> bool {
+        let changed = self.font != font;
+        #[cfg(target_os = "linux")]
+        let changed = std::mem::take(&mut self.follow_desktop_font) || changed;
+        if changed {
+            font.clone_into(&mut self.font);
+        }
+        changed
+    }
+
+    pub fn set_accent_color(&mut self, accent_color: AccentColor) -> bool {
+        let changed = self.accent_color != accent_color;
+        #[cfg(target_os = "linux")]
+        let changed = {
+            self.desktop_accent = None;
+            std::mem::take(&mut self.follow_desktop_accent) || changed
+        };
         self.accent_color = accent_color;
+        changed
     }
 
     pub fn set_search_engine(&mut self, search_engine: SearchEngine) {
@@ -1117,6 +1189,8 @@ pub enum SettingsChange {
     PinnedClose(PinnedClose),
     PinnedRestoreHome(bool),
     PinnedOtherSitesInNewTab(bool),
+    ArchiveHours(u16),
+    LinkRoutes(Vec<(String, String)>),
     Toolbar(Toolbar),
     SidebarWidth(u16),
     SidebarCollapsed(bool),
@@ -1136,6 +1210,8 @@ pub enum SettingsChange {
     DownloadDirectory(DownloadDirectory),
     HideIdleDownloadsButton(bool),
     Startup(StartupMode),
+    ProfileSwitchMode(ProfileSwitchMode),
+    ClosePreviousWindow(bool),
     GlassEnabled(bool),
     GlassStyle(GlassStyle),
     TintOpacity(u8),
@@ -1144,11 +1220,13 @@ pub enum SettingsChange {
     GrainEnabled(bool),
     Grain(u8),
     ReduceMotion(bool),
+    PinnedExtensions(crate::pinned_extensions::PinnedExtensions),
     ForceDark(bool),
     /// Adds or removes one host's force-dark override.
     SiteForceDark(String, SiteForceDark),
     MemorySaver(elaris_memory_saver::MemorySaver),
     KeepAwakeSites(Vec<String>),
+    KeepSpareRenderer(bool),
     SplitViewLimit(usize),
     SplitAllTitles(bool),
     ContentBlocking(bool),

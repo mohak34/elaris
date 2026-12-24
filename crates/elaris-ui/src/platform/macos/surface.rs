@@ -211,20 +211,56 @@ pub(crate) fn pin_contents(
     });
 }
 
-/// Sets `CAMetalLayer.drawableSize` to `(width, height)` (clamped to at least 1×1) on either
-/// Rune's native Metal backend or wgpu's Metal backend.
+/// Shrinks the layer's drawable pool while the hosting window or panel is unseen, flushed so the
+/// unused full-size drawables go without waiting for another run-loop turn.
 ///
-/// Shrinking to `1×1` while a window or overlay is hidden lets Core Animation release unused
-/// full-size drawables from the layer's pool while keeping any currently displayed surface intact;
-/// restoring `(config.width, config.height)` before the next show or draw keeps acquired
-/// drawables aligned with the surface configuration.
-pub(crate) fn set_drawable_size(surface: &wgpu::Surface<'_>, width: u32, height: u32) {
+/// The last presented drawable stays: `contents` belongs to `CAMetalLayer`, and setting it, even
+/// to nil, stops every later drawable from reaching the screen.
+pub(crate) fn release_hidden_drawables(surface: &wgpu::Surface<'_>) {
+    use objc2::runtime::{AnyClass, Bool};
     use objc2_core_foundation::CGSize;
-    let size = CGSize::new(f64::from(width.max(1)), f64::from(height.max(1)));
-    // SAFETY: `layer` is a live `CAMetalLayer` on the main thread under wgpu's lock.
+    crate::gpu::set_metal_hidden(surface, true);
+    // SAFETY: with_layer borrows a live CAMetalLayer on the main thread for this transaction.
     crate::gpu::with_layer(surface, |layer| unsafe {
-        let _: () = msg_send![layer, setDrawableSize: size];
+        let transaction = AnyClass::get(c"CATransaction");
+        if let Some(transaction) = transaction {
+            let _: () = msg_send![transaction, begin];
+            let _: () = msg_send![transaction, setDisableActions: Bool::YES];
+        }
+        let _: () = msg_send![layer, setDrawableSize: CGSize::new(1.0, 1.0)];
+        let _: () = msg_send![layer, setMaximumDrawableCount: 2usize];
+        if let Some(transaction) = transaction {
+            let _: () = msg_send![transaction, commit];
+            let _: () = msg_send![transaction, flush];
+        }
     });
+}
+
+/// Restores the configured drawable pool and pixel dimensions before a visible acquire.
+pub(crate) fn restore_hidden_drawables(
+    surface: &wgpu::Surface<'_>,
+    width: u32,
+    height: u32,
+    maximum_drawable_count: u32,
+) {
+    use objc2::runtime::{AnyClass, Bool};
+    use objc2_core_foundation::CGSize;
+    let count = maximum_drawable_count.saturating_add(1).clamp(2, 3) as usize;
+    let size = CGSize::new(f64::from(width.max(1)), f64::from(height.max(1)));
+    // SAFETY: with_layer borrows a live CAMetalLayer and count is within its supported range.
+    crate::gpu::with_layer(surface, |layer| unsafe {
+        let transaction = AnyClass::get(c"CATransaction");
+        if let Some(transaction) = transaction {
+            let _: () = msg_send![transaction, begin];
+            let _: () = msg_send![transaction, setDisableActions: Bool::YES];
+        }
+        let _: () = msg_send![layer, setMaximumDrawableCount: count];
+        let _: () = msg_send![layer, setDrawableSize: size];
+        if let Some(transaction) = transaction {
+            let _: () = msg_send![transaction, commit];
+        }
+    });
+    crate::gpu::set_metal_hidden(surface, false);
 }
 
 /// Matches the Metal layer's `contentsScale` to `scale` right away, closing the gap between a

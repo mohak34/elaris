@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
-//! Profiles: each has its own history, bookmarks, downloads, settings and website data, and a
-//! window belongs to one of them for as long as it lives.
+//! Profiles: each has its own history, bookmarks, downloads, settings and website data.
 
 use elaris_core::context::ProfileId;
 use elaris_core::profiles::{ProfileInfo, ProfileState};
@@ -62,6 +61,7 @@ pub(super) fn profiles(cx: &mut PageContext) -> El {
         PROFILES.key(),
         intro.w_full().gap(space::S3).child(create),
     )];
+    rows.extend(super::general::profile_switch(cx));
     if !cx.state.profile_editor
         && let Some(error) = &cx.state.profile_error
     {
@@ -147,7 +147,19 @@ fn profile_row(cx: &mut PageContext, profile: &ProfileInfo) -> El {
     } else {
         None
     };
-    let mut line = row()
+    let name = text(profile.name.clone())
+        .font(type_::BODY)
+        .color(cx.theme.text)
+        .single_line()
+        .truncate()
+        .min_w(0.0);
+    let switch = (!current && active).then(|| {
+        Button::new("Switch")
+            .variant(ButtonVariant::GhostMuted)
+            .on_press_tx(move |state: &mut AppState, tx| state.switch_to_profile(id, tx))
+            .build(&cx.kit)
+    });
+    let line = row()
         .w_full()
         .center_y()
         .gap(space::S2)
@@ -156,25 +168,8 @@ fn profile_row(cx: &mut PageContext, profile: &ProfileInfo) -> El {
             opened && !current,
             cx.theme,
             cx.reduced_motion,
-        ))
-        .child(
-            text(profile.name.clone())
-                .font(type_::BODY)
-                .color(cx.theme.text)
-                .single_line()
-                .truncate()
-                .grow(1.0)
-                .min_w(0.0),
-        )
-        .children(status.map(|label| text(label).font(type_::LABEL).color(cx.theme.text_muted)));
-    if !current && active {
-        line = line.child(
-            Button::new("Switch")
-                .variant(ButtonVariant::GhostMuted)
-                .on_press_tx(move |state: &mut AppState, tx| state.switch_to_profile(id, tx))
-                .build(&cx.kit),
-        );
-    }
+        ));
+    let status = status.map(|label| text(label).font(type_::LABEL).color(cx.theme.text_muted));
     let mut column = col()
         .key(format!("profile-{}", id.raw()))
         .w_full()
@@ -183,8 +178,18 @@ fn profile_row(cx: &mut PageContext, profile: &ProfileInfo) -> El {
             cx.reduced_motion,
             elaris_ui::Side::Bottom,
         ))
-        .animated_changes()
-        .child(line.child(menu));
+        .animated_changes();
+    column = if cx.narrow() {
+        let copy = col().grow(1.0).min_w(0.0).child(name).children(status);
+        column.child(line.child(copy).child(menu)).children(switch)
+    } else {
+        column.child(
+            line.child(name.grow(1.0))
+                .children(status)
+                .children(switch)
+                .child(menu),
+        )
+    };
     if cx.state.profile_delete_confirm == Some(id) {
         column = column.child(delete_confirmation(cx, profile));
     }
@@ -214,15 +219,18 @@ fn delete_confirmation(cx: &PageContext, profile: &ProfileInfo) -> El {
             .color(cx.theme.text)
             .wrap(),
         )
-        .child(actions([
-            Button::new("Delete Profile")
-                .variant(ButtonVariant::Danger)
-                .on_press(move |state: &mut AppState| state.delete_profile(id))
-                .build(&cx.kit)
-                .key("profile-delete"),
-            Button::new("Cancel")
-                .variant(ButtonVariant::GhostMuted)
-                .on_press(AppState::cancel_delete_profile)
-                .build(&cx.kit),
-        ]))
+        .child(
+            actions([
+                Button::new("Delete Profile")
+                    .variant(ButtonVariant::Danger)
+                    .on_press(move |state: &mut AppState| state.delete_profile(id))
+                    .build(&cx.kit)
+                    .key("profile-delete"),
+                Button::new("Cancel")
+                    .variant(ButtonVariant::Neutral)
+                    .on_press(AppState::cancel_delete_profile)
+                    .build(&cx.kit),
+            ])
+            .flex_wrap(),
+        )
 }

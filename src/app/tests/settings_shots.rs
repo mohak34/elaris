@@ -63,18 +63,31 @@ fn settings_screenshots() {
                 "gallery-pages",
                 "cheatsheet",
                 "tabs",
+                "address-idle",
+                "sidebar-address-idle",
+                "address-loading",
+                "sidebar-player",
+                "sidebar-player-live",
                 "confirm",
                 "clear-data",
                 "quit",
                 "peek",
                 "extension-popup",
                 "extension-install",
+                "http-authentication",
+                "form-suggestions",
+                "extension-sidebar",
                 "library",
+                "library-selection",
                 "visits",
+                "tab-archive",
+                "tab-routing",
+                "tab-routing-editor",
                 "transfers",
                 "private",
                 "mini-private",
                 "commands",
+                "omnibox-links",
                 "commands-inline",
                 "split",
                 "folders",
@@ -98,10 +111,12 @@ fn settings_screenshots() {
                 "page-processes",
                 "page-extensions",
                 "page-extensions-empty",
+                "page-extensions-discover",
                 "page-extensions-install",
                 "page-privacy",
                 "page-unknown",
                 "profiles",
+                "profiles-switch",
                 "profiles-actions",
                 "profiles-error",
                 "profiles-edit",
@@ -138,6 +153,10 @@ fn settings_screenshots() {
                     size,
                     elaris_ui::Env::new(dark, scale),
                 );
+                if key.starts_with("tab-routing") {
+                    runtime.frame(0.0);
+                    runtime.update(|_, tx| tx.scroll_to_instant("settings-scroll", 0.0, 385.0));
+                }
                 if key.starts_with("profiles") {
                     runtime.frame(0.0);
                     runtime.update(|_, tx| tx.scroll_into_view("profile-2"));
@@ -210,7 +229,7 @@ fn settings_screenshots() {
     assert!(changes.is_empty(), "changed screenshots: {changes:?}");
 }
 
-fn fixture(key: &'static str) -> AppState {
+pub(super) fn fixture(key: &'static str) -> AppState {
     if key == "mini-private" {
         let opener = AppState::new_private_window();
         let mut state = opener
@@ -226,21 +245,28 @@ fn fixture(key: &'static str) -> AppState {
         return state;
     }
     let route = match key {
-        "library" | "library-empty" => "elaris://bookmarks",
-        "visits" | "visits-empty" | "confirm" | "clear-data" => "elaris://history",
+        "library" | "library-empty" | "library-selection" => "elaris://bookmarks",
+        "tab-archive" | "visits" | "visits-empty" | "confirm" | "clear-data" => "elaris://history",
         "page-downloads-empty" | "page-downloads" => "elaris://downloads",
         "page-downloads-filtered" => "elaris://downloads?q=report",
         "page-about" => "elaris://about",
         "page-processes" => "elaris://processes",
-        "page-extensions" | "page-extensions-empty" | "page-extensions-install" => {
-            "elaris://extensions"
-        }
+        "page-extensions"
+        | "page-extensions-empty"
+        | "page-extensions-install"
+        | "page-extensions-discover" => "elaris://extensions",
         "page-privacy" => "elaris://privacy",
         "page-unknown" => "elaris://nothing-here",
-        "peek" | "extension-popup" | "extension-install" => "example.com",
+        "sidebar-address-idle" => "google.com",
+        "http-authentication" => "https://accounts.example.com/",
+        "form-suggestions" | "extension-sidebar" => "example.com",
+        "peek" | "extension-popup" | "extension-install" | "address-idle" | "address-loading" => {
+            "example.com"
+        }
         "private"
         | "transfers"
         | "commands"
+        | "omnibox-links"
         | "commands-inline"
         | "folders"
         | "folders-nested"
@@ -269,8 +295,12 @@ fn fixture(key: &'static str) -> AppState {
     state.settings.glass_enabled = false;
     match key {
         "profiles" | "profiles-actions" | "profiles-error" | "profiles-edit" | "profiles-new"
-        | "profiles-menu" | "profiles-delete" => {
+        | "profiles-menu" | "profiles-delete" | "profiles-switch" => {
             state.show_settings_category("settings-general");
+            if key == "profiles-switch" {
+                state.settings.profile_switch_mode =
+                    elaris_core::settings::ProfileSwitchMode::NewWindow;
+            }
             let dir = tempfile::tempdir().unwrap();
             let registry = elaris_core::profiles::ProfileRegistry::open(
                 elaris_core::paths::Paths::for_profile_root(dir.path()),
@@ -306,6 +336,58 @@ fn fixture(key: &'static str) -> AppState {
         "gallery" => state.settings_search.insert("tabs"),
         "cheatsheet" => state.shortcut_cheatsheet_open = true,
         "quit" => state.quit_confirmation = true,
+        "extension-sidebar" => {
+            let id = state.browser.active_tab().unwrap().id();
+            let (engine, fake) = crate::engine::Engine::fake();
+            state.browser.connect(engine);
+            fake.updates
+                .send(crate::engine::Update::ExtensionSidebarOpen(
+                    id,
+                    1,
+                    "Reading list".into(),
+                ))
+                .unwrap();
+            state.browser.poll();
+        }
+        "form-suggestions" => {
+            use elaris::engine_api::{DatalistSuggestion, FormPicker};
+            let id = state.browser.active_tab().unwrap().id();
+            state.browser.set_window_focus(true);
+            state.browser.set_viewport_focus(true);
+            let picker = FormPicker::Datalist {
+                x: 36,
+                y: 80,
+                minimum_width: 220,
+                height: 32,
+                rows: ["London", "Lisbon", "Lyon"]
+                    .into_iter()
+                    .enumerate()
+                    .map(|(index, city)| DatalistSuggestion {
+                        id: index as u32,
+                        value: city.into(),
+                        label: String::new(),
+                        highlighted: index == 0,
+                    })
+                    .collect(),
+            };
+            let mut polled = crate::browser::Polled::default();
+            polled.form_pickers.push((id, Some((1, picker))));
+            crate::ui::form_picker::poll(&mut state, &mut polled, &mut elaris_ui::Tx::default());
+        }
+        "http-authentication" => {
+            let id = state.browser.active_tab().unwrap().id();
+            state
+                .browser
+                .page_mut(id)
+                .unwrap()
+                .update(crate::engine::TabUpdate::Authentication(Some(
+                    elaris::engine_api::AuthenticationRequest {
+                        request_id: 1,
+                        origin: "https://accounts.example.com".into(),
+                        cross_site: false,
+                    },
+                )));
+        }
         "extension-install" => {
             let id = state.browser.active_tab().expect("a tab").id();
             state.browser.page_mut(id).expect("the tab").extension_prompt =
@@ -320,10 +402,10 @@ fn fixture(key: &'static str) -> AppState {
         "peek" => {
             state.browser.peek = Some(crate::browser::peek::PeekState {
                 extension: None,
-                page: crate::tab::Tab::new(
+                page: Box::new(crate::tab::Tab::new(
                     crate::tab::TabId::next(),
                     "https://preview.example/".into(),
-                ),
+                )),
                 source: state.browser.active_tab().unwrap().id(),
                 origin: [120., 100.],
             })
@@ -337,12 +419,65 @@ fn fixture(key: &'static str) -> AppState {
                     preferred: [320.0, 280.0],
                     bounds: None,
                     ready: true,
-                    reveal_at: None,
                 }),
-                page,
+                page: Box::new(page),
                 source: state.browser.active_tab().unwrap().id(),
                 origin: [0.0; 2],
             })
+        }
+        "sidebar-player" | "sidebar-player-live" => {
+            let active = state.browser.active_tab().unwrap().id();
+            let live = key.ends_with("live");
+            let id = state
+                .browser
+                .open_tab("https://radio.example.org/")
+                .unwrap();
+            let tab = state.browser.tab_mut(id).unwrap();
+            tab.title = "Radio".into();
+            tab.playback = Some(elaris::engine_api::Playback {
+                title: if live {
+                    "Live from the Barbican".into()
+                } else {
+                    "Sunset Lover".into()
+                },
+                artist: if live {
+                    String::new()
+                } else {
+                    "Petit Biscuit".into()
+                },
+                playing: !live,
+                previous: !live,
+                next: !live,
+                elapsed: (!live).then_some(83.0),
+                duration: (!live).then_some(237.0),
+            });
+            if !live {
+                let pixels = (0..32)
+                    .flat_map(|y| {
+                        (0..32).flat_map(move |x| {
+                            if (x - 21_i32).pow(2) + (y - 10_i32).pow(2) < 20 {
+                                [255, 235, 176, 255]
+                            } else if y > 26 - x / 3 {
+                                [85, 43, 65, 255]
+                            } else {
+                                [241, 105 + y as u8 * 4, 105, 255]
+                            }
+                        })
+                    })
+                    .collect();
+                tab.artwork = Some(elaris_ui::Pixels::from_rgba(32, 32, pixels));
+            }
+            state.browser.activate_tab(active);
+        }
+        "sidebar-address-idle" => {
+            state.set_address_bar(elaris_core::settings::AddressBarPosition::Sidebar);
+        }
+        "address-idle" | "address-loading" => {
+            state.set_address_bar(elaris_core::settings::AddressBarPosition::Toolbar);
+            if key == "address-loading" {
+                let id = state.browser.active_tab().unwrap().id();
+                state.browser.tab_mut(id).unwrap().load_progress.value = 0.6;
+            }
         }
         "tabs" => {
             use crate::tab::TabSection;
@@ -368,8 +503,73 @@ fn fixture(key: &'static str) -> AppState {
         "page-processes" => seed_processes(&mut state),
         "page-extensions" | "page-extensions-install" => seed_extensions(&mut state, key),
         "page-extensions-empty" => state.extensions_page.list = Some(Vec::new()),
+        "page-extensions-discover" => {
+            state.extensions_page.list = Some(Vec::new());
+            let catalog = &mut state.extensions_page.catalog;
+            catalog.open = true;
+            for (name, author, summary) in [
+                (
+                    "uBlock Origin",
+                    "Raymond Hill",
+                    "An efficient blocker. Easy on CPU and memory.",
+                ),
+                (
+                    "Bitwarden Password Manager",
+                    "Bitwarden",
+                    "Securely store, share, and autofill passwords and passkeys anywhere.",
+                ),
+                (
+                    "Dark Reader",
+                    "Dark Reader Ltd",
+                    "Dark mode for every website.",
+                ),
+            ] {
+                catalog.results.push(serde_json::from_value(serde_json::json!({
+                    "guid": name, "name": {"en-US":name}, "authors":[{"name":author}],
+                    "summary":{"en-US":summary},
+                    "current_version":{"version":"1.0","file":{"status":"public","url":"","hash":""}}
+                })).unwrap());
+            }
+        }
         "library" => seed_bookmarks(&mut state),
+        "library-selection" => {
+            seed_bookmarks(&mut state);
+            let bookmarks = state.bookmarks();
+            state.bookmarks.page.refresh(
+                &bookmarks,
+                state.bookmarks_revision(),
+                bookmarks.roots()[0],
+                "",
+            );
+            drop(bookmarks);
+            state.bookmarks.page.select_all();
+        }
         "visits" => seed_history(&mut state),
+        "tab-archive" => {
+            seed_history(&mut state);
+            state.history_page.archive = true;
+            for row in &mut state.history_page.page.as_mut().unwrap().entries {
+                row.space = Some("Work".into());
+            }
+        }
+        "tab-routing" | "tab-routing-editor" => {
+            state.show_settings_category("settings-layout");
+            state
+                .browser
+                .create_space("Work", None, None, elaris_core::context::ProfileId::DEFAULT)
+                .unwrap();
+            state.settings.archive_hours = 24;
+            if key == "tab-routing-editor" {
+                state.edit_link_route(None, &mut Tx::default());
+                state.route_editor.input.replace_text("figma.com");
+                state.route_editor.space = "Work".into();
+                state.route_editor.scope = ".";
+            }
+            state.settings.link_routes = vec![
+                ("github.com".into(), "Work".into()),
+                ("*".into(), String::new()),
+            ];
+        }
         "visits-empty" => {
             state.history_page.page = Some(elaris_core::history::Page {
                 entries: vec![],
@@ -381,6 +581,31 @@ fn fixture(key: &'static str) -> AppState {
         }
         "transfers" => state.downloads_open = true,
         "private" => state.browser.private = true,
+        "omnibox-links" => {
+            use elaris_core::bookmarks::BookmarkId;
+            state
+                .change_bookmarks(|bookmarks| {
+                    let url = "https://www.youtube.com/watch?v=example&list=design&start_radio=1";
+                    bookmarks.add_link(BookmarkId::BAR, url, url, 0)?;
+                    bookmarks.add_link(
+                        BookmarkId::BAR,
+                        "YouTube",
+                        "https://www.youtube.com/",
+                        1,
+                    )?;
+                    bookmarks.add_link(
+                        BookmarkId::BAR,
+                        "Designing for contrast — YouTube",
+                        "https://www.youtube.com/watch?v=contrast",
+                        2,
+                    )?;
+                    Ok(())
+                })
+                .unwrap();
+            state.open_omnibox(crate::omnibox::Mode::New);
+            state.omnibox.input.replace_text("https://www.youtube.com/");
+            state.omnibox.selection_moved = true;
+        }
         "commands" | "commands-inline" => {
             if key == "commands-inline" {
                 state.set_address_bar(elaris_core::settings::AddressBarPosition::Toolbar);
@@ -747,7 +972,7 @@ fn seed_bookmarks(state: &mut AppState) {
             let work = bookmarks.add_folder(BookmarkId::BAR, "Work", 0)?;
             for (index, (title, url)) in [
                 ("Linear — Elaris", "https://linear.app/elaris"),
-                ("GitHub — elarisbrowser/elaris", "https://github.com/elarisbrowser/elaris"),
+                ("GitHub — obliqueco/elaris", "https://github.com/obliqueco/elaris"),
                 ("Design review notes", "https://docs.example.com/design-review"),
             ]
             .into_iter()
@@ -783,6 +1008,10 @@ fn seed_extensions(state: &mut AppState, key: &str) {
         update_pending: false,
         removal_pending: false,
         has_options: true,
+        private_browsing_allowed: false,
+        private_browsing_refused: false,
+        load_error: None,
+        can_review: false,
         permissions: Some(vec![
             ExtensionPermissions {
                 heading: "Websites".into(),
@@ -814,6 +1043,22 @@ fn seed_extensions(state: &mut AppState, key: &str) {
         disabled,
         stuck,
     ]);
+    let pixels = (0..32)
+        .flat_map(|y| {
+            (0..32).flat_map(move |x| {
+                if (x - 16_i32).pow(2) + (y - 16_i32).pow(2) < 200 {
+                    [38, 104, 230, 255]
+                } else {
+                    [0, 0, 0, 0]
+                }
+            })
+        })
+        .collect();
+    state.extensions_page.installed_icons =
+        Some(std::sync::Arc::new(std::collections::HashMap::from([(
+            "bitwarden@example.com".into(),
+            elaris_ui::Pixels::from_rgba(32, 32, pixels),
+        )])));
     state
         .extensions_page
         .expanded
@@ -907,6 +1152,7 @@ fn seed_history(state: &mut AppState) {
             .into_iter()
             .enumerate()
             .map(|(index, (date, time, title, url))| PageEntry {
+                space: None,
                 entry: Entry {
                     url: url.into(),
                     title: title.into(),

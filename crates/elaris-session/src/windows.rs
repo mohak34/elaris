@@ -41,6 +41,18 @@ impl WindowSessions {
         self.windows.get(&id).map(Arc::as_ref)
     }
 
+    pub fn take_closed(&mut self) -> Option<Session> {
+        let id = self.last_closed.take()?;
+        self.windows.remove(&id).map(Arc::unwrap_or_clone)
+    }
+
+    pub fn take_closed_with_pins(&mut self) -> Option<Session> {
+        if !self.get(self.last_closed?)?.has_pins() {
+            return None;
+        }
+        self.take_closed()
+    }
+
     pub fn remove(&mut self, id: u64) {
         self.windows.remove(&id);
         self.last_closed.take_if(|closed| *closed == id);

@@ -9,6 +9,61 @@ See [profile migrations](profile-migrations.md) for how Elaris handles older or 
 
 Looks and per-space colours live in `theme.toml`; see [Themes](themes.md).
 
+## Glass on macOS
+
+In **Settings → Appearance → Material**, turn on Glass and choose **Frosted** for the
+classic macOS blur or **Liquid** for Liquid Glass on the window and sidebar. The default
+is Frosted. Turning Glass off makes the window background opaque. The address bar
+and floating panels such as the omnibox and Downloads keep their own glass unless
+Reduce Transparency is enabled. On macOS versions before 26, Liquid falls back to Frosted.
+
+```toml
+[appearance]
+glass = true
+glass_style = "frosted" # or "liquid"
+```
+
+## Linux desktop appearance
+
+On Linux, a new or reset configuration follows the desktop font family and accent colour
+when the desktop settings portal provides them. Explicit font and accent settings still win,
+as do theme and Space accent overrides.
+
+## Spare renderer
+
+**Keep a spare renderer** in the default profile trades idle memory for faster new tabs.
+The setting applies to the whole engine and is off by default.
+
+```toml
+[performance]
+keep_spare_renderer = false
+```
+
+## Switching profiles
+
+In **Settings → General → Profiles**, **Same window** saves the current session, closes
+its pages and loads the selected profile in the same native window. Finish active downloads
+first. **Open a new window** always creates a fresh window. Turn on **Close previous window**
+to request closing the original once the new one is ready. Pages can still ask about unsaved
+work. These preferences belong to the profile you switch from.
+
+Spaces within a profile share site data. Use separate profiles for different accounts.
+System credentials and passkeys are shared across profiles.
+
+Extensions belong to the default profile. In a regular window, open `elaris://extensions`
+and select an extension's details to **Allow in private windows**. Access is off by default;
+granting it lets that extension see or change private browsing activity in this profile.
+Other profiles do not inherit the grant.
+
+Session cookies survive a restart only when Elaris restores tabs for that profile.
+Clearing cookies on quit takes precedence over restoration.
+
+```toml
+[profiles]
+switch = "same-window" # or "new-window"
+close_previous_window = false
+```
+
 ## Clear browsing data on quit
 
 Under **Settings → Privacy & security → Clear on quit**, select the categories Elaris
@@ -50,8 +105,9 @@ hide_idle_button = true
 ## Page zoom
 
 Set the default under **Settings → Site settings**. Zooming with the shortcut or zoom menu
-remembers the level for the current HTTP(S) origin (scheme, host and port). The zoom chip stays
-visible on pages with an override. **Reset Page Zoom** removes that site's override and returns
+remembers the level for the current HTTP(S) origin (scheme, host and port). The zoom level appears in the
+top right of the page for two seconds. On pages with an override, it then appears in the
+address bar. Click either percentage to adjust the zoom. **Reset Page Zoom** removes that site's override and returns
 to the browser default. Pinch gestures don't save a zoom level.
 
 Regular-window overrides are stored by origin in `[site_zoom]` in `config.toml`:
@@ -79,7 +135,7 @@ end = ["downloads", "bookmarks", "spacer", "settings"]
 ```
 
 The buttons are `sidebar`, `back`, `forward`, `reload`, `new_tab`, `downloads`, `bookmarks`,
-`history` and `settings`, each listed once, plus `spacer`, which can repeat. Spacers split a sidebar
+`history`, `spaces`, `extensions` and `settings`, each listed once, plus `spacer`, which can repeat. Spacers split a sidebar
 row into groups: the first group keeps to the row's start, the last to its end, and the spacers
 share the room left over. Two spacers put the buttons between them in the center. Two spacers side
 by side merge into one. A row takes buttons and spacers while it has room for them, and the sidebar
@@ -87,6 +143,21 @@ is never narrower than its rows need.
 
 An area left out of the file keeps its default buttons, except those the other area lists. A button
 listed in both areas stays in `start`.
+
+`extensions` stands for one button per pinned extension, in pin order, and shows nothing while
+none is pinned. Pin an extension with **Pin to toolbar** on the Extensions page; the first pin adds
+the button to the `end` area. To put an extension beside the copy link button instead, right-click
+it in Site Control Center and choose **Pin to Address Bar**. Choose **Unpin from Address Bar**
+to remove it. Address bar pins have `location = "address-bar"` in the same list.
+A pinned extension's button runs the extension on the active website tab, and
+opens the Extensions page where that website has no button for it. On Elaris pages the icon is
+dimmed and inactive. Buttons are matched to pins by extension ID. Pins are kept in `[extensions]` and
+drop out when the extension is removed:
+
+```toml
+[extensions]
+pinned = [{ id = "uBlock0@raymondhill.net", name = "uBlock Origin" }]
+```
 
 A hidden sidebar always keeps its toggle atop the window. A mini window shows only back, forward
 and reload.
@@ -203,11 +274,58 @@ reported in Settings and skipped:
 - a chord reserved for editing or the application: `mod` with `z`, `shift+z`, `x`, `c`, `v`, `a`
   or `q`, and on macOS `h` and `m`.
 
-Escape, Control-Tab, and `mod+1` to `mod+8` (select a tab by position) are fixed. A chord you assign
-to one of `mod+1` to `mod+8` takes precedence over tab selection.
+Escape and Control-Tab remain contextual. Use `mod+k` to search commands by name, including
+ones without a default shortcut. Numbered shortcuts follow the current order of tabs and spaces.
+With a tab open, press `mod+p`, enter a web address or search, and press Enter to preview it
+in Peek. Escape closes the preview without replacing the original tab.
 
 | Action | Default |
 |---|---|
+| `duplicate_tab` | `mod+alt+d` |
+| `toggle_mute` | `mod+shift+m` |
+| `toggle_favourite` | `mod+shift+b` |
+| `close_other_tabs` | Unassigned |
+| `clear_inactive_tabs` | Unassigned |
+| `new_folder` | `mod+shift+e` |
+| `folder_with_tab` | `mod+alt+shift+e` |
+| `remove_from_folder` | Unassigned |
+| `select_tab_1` | `mod+1` |
+| `select_tab_2` | `mod+2` |
+| `select_tab_3` | `mod+3` |
+| `select_tab_4` | `mod+4` |
+| `select_tab_5` | `mod+5` |
+| `select_tab_6` | `mod+6` |
+| `select_tab_7` | `mod+7` |
+| `select_tab_8` | `mod+8` |
+| `new_space` | `mod+alt+n` |
+| `previous_space` | `mod+alt+,` |
+| `next_space` | `mod+alt+.` |
+| `edit_space` | `mod+alt+shift+n` |
+| `move_tab_previous_space` | `mod+alt+shift+,` |
+| `move_tab_next_space` | `mod+alt+shift+.` |
+| `move_space_left` | Unassigned |
+| `move_space_right` | Unassigned |
+| `select_space_1` | `mod+alt+1` |
+| `select_space_2` | `mod+alt+2` |
+| `select_space_3` | `mod+alt+3` |
+| `select_space_4` | `mod+alt+4` |
+| `select_space_5` | `mod+alt+5` |
+| `select_space_6` | `mod+alt+6` |
+| `select_space_7` | `mod+alt+7` |
+| `select_space_8` | `mod+alt+8` |
+| `select_space_9` | `mod+alt+9` |
+| `open_peek` | `mod+p` |
+| `peek_to_tab` | `mod+alt+p` |
+| `peek_to_split` | `mod+alt+shift+p` |
+| `close_peek` | `mod+alt+w` |
+| `exit_split` | `mod+alt+\` |
+| `remove_pane` | `mod+alt+shift+\` |
+| `command_palette` | `mod+k` |
+| `open_extensions` | `mod+shift+u` |
+| `customize_toolbar` | Unassigned |
+| `customize_appearance` | Unassigned |
+| `open_clear_data` | Unassigned |
+| `new_profile` | Unassigned |
 | `new_window` | `mod+n` |
 | `new_private_window` | `mod+shift+n` |
 | `new_tab` | `mod+t` (shows or hides the omnibox for a new tab; the tab opens when an address is committed) |
@@ -225,6 +343,7 @@ to one of `mod+1` to `mod+8` takes precedence over tab selection.
 | `find_previous` | `mod+shift+g` |
 | `reload` | `mod+r` |
 | `reload_bypassing_cache` | `mod+shift+r` |
+| `view_source` | `mod+alt+u` |
 | `back` | `mod+[` |
 | `forward` | `mod+]` |
 | `zoom_in` | `mod+=`, `mod+shift+=` |
@@ -237,6 +356,8 @@ to one of `mod+1` to `mod+8` takes precedence over tab selection.
 | `open_history` | `mod+y` on macOS, `mod+h` on Linux |
 | `open_downloads` | `mod+shift+j` on macOS, `mod+j` on Linux |
 | `open_settings` | `mod+,` |
+| `open_shortcut_cheatsheet` | `mod+shift+/` |
+| `open_performance_inspector` | `mod+shift+i` |
 | `bookmark_page` | `mod+d` |
 | `bookmark_all_tabs` | `mod+shift+d` |
 | `open_bookmarks` | `mod+alt+b` |

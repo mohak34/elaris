@@ -68,6 +68,19 @@ mod store;
 mod store_tests;
 mod submit;
 mod surface;
+
+pub use store::release_buffer_spares;
+
+#[cfg(target_os = "macos")]
+pub fn set_hidden(surface: &wgpu::Surface<'_>, hidden: bool) {
+    if let Some(surface) = surface.as_custom::<surface::MetalSurface>() {
+        if hidden {
+            surface.gate.hide();
+        } else {
+            surface.gate.show();
+        }
+    }
+}
 #[cfg(all(test, target_os = "macos"))]
 mod surface_tests;
 #[cfg(test)]

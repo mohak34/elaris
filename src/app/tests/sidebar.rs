@@ -5,6 +5,9 @@ use elaris_core::settings::SidebarSide;
 use elaris_ui::Mods;
 
 mod close_motion;
+mod panels;
+mod tab_choices;
+mod windowing;
 
 #[test]
 fn layout_submenu_stays_open_across_parent_rows_until_the_pointer_turns_away() {
@@ -442,6 +445,44 @@ fn a_tab_dropped_in_a_later_space_stays_in_the_sidebar_as_it_settles() {
 }
 
 #[test]
+fn tab_reorder_survives_polling_with_tabs_in_another_space() {
+    use elaris_ui::{Env, Runtime, Tx};
+
+    let mut state = AppState::new(Some("home.example"));
+    let home_tab = state.browser.active_tab().unwrap().id();
+    let work = state
+        .browser
+        .create_space("Work", None, None, elaris_core::context::ProfileId::DEFAULT)
+        .unwrap();
+    state.browser.focus_space(work);
+    let first = state.browser.open_tab("first.example").unwrap();
+    let second = state.browser.open_tab("second.example").unwrap();
+    let mut window = Runtime::new(state, crate::ui::view, (960.0, 640.0), Env::new(false, 1.0));
+    settle(&mut window);
+    let row = |id: TabId| window.presented(&format!("tab-{}", id.raw())).unwrap().0;
+    let [left, top, _, height] = row(first);
+    let x = left + 24.0;
+    let y = top + height / 2.0;
+    let drop_y = row(second)[1] + height / 2.0 + 5.0;
+    window.pointer_move(x, y);
+    window.pointer_down(x, y);
+    window.frame(0.0);
+    window.pointer_move(x, drop_y);
+    window.frame(1.0 / 60.0);
+    assert!(window.state.tab_drag.is_dragging());
+    crate::app::poll(&mut window.state, 1.0, &mut Tx::default());
+    assert!(window.state.tab_drag.is_dragging());
+    window.pointer_up(x, drop_y);
+    settle(&mut window);
+    let browser = &window.state.browser;
+    assert_eq!(
+        browser.space_tabs().map(Tab::id).collect::<Vec<_>>(),
+        [second, first]
+    );
+    assert!(browser.tab(home_tab).is_some());
+}
+
+#[test]
 fn dragging_a_background_tab_reorders_live_without_activating_it() {
     use elaris_ui::{Env, Runtime};
 
@@ -574,6 +615,85 @@ fn dragging_a_tab_in_a_window_without_pinned_tabs_offers_a_spot_to_pin_it() {
         Some(TabSection::Pinned)
     );
     assert!(element_rect(&runtime, spot).is_none());
+}
+
+#[test]
+fn an_empty_pinned_section_stays_hidden_until_a_tab_is_pinned() {
+    use elaris_ui::{Env, Runtime};
+
+    let state = AppState::new(Some("one.example"));
+    let mut runtime = Runtime::new(state, crate::ui::view, (960.0, 640.0), Env::new(false, 1.0));
+    runtime.frame(0.0);
+
+    assert!(element_rect(&runtime, "pinned-section").is_none());
+}
+
+#[test]
+fn sidebar_player_controls_only_the_background_tab() {
+    use crate::engine::{Command, Engine, TabUpdate, ViewCommand};
+    use elaris::engine_api::{Playback, PlaybackAction};
+    use elaris_ui::{Env, Runtime};
+
+    let mut state = AppState::new(Some("radio.example"));
+    let (engine, fake) = Engine::fake();
+    state.browser.connect(engine);
+    let source = state.browser.active_tab().unwrap().id();
+    let track = Playback {
+        title: "A very long title for a small sidebar".into(),
+        playing: true,
+        previous: true,
+        next: true,
+        elapsed: Some(10.0),
+        duration: Some(120.0),
+        ..Default::default()
+    };
+    state
+        .browser
+        .tab_mut(source)
+        .unwrap()
+        .update(TabUpdate::Playback(Some(track)));
+    assert!(state.browser.background_player().is_none());
+    let active = state.browser.open_tab("notes.example").unwrap();
+    state.activate(active);
+    state.sidebar.width = crate::ui::theme::SIDEBAR_MIN_WIDTH;
+    let mut runtime = Runtime::new(state, crate::ui::view, (960.0, 640.0), Env::new(false, 1.0));
+    settle(&mut runtime);
+    let [_, y, _, h] = element_rect(&runtime, "sidebar-player").unwrap();
+    assert!(y + h <= element_rect(&runtime, "sidebar-bottom-controls").unwrap()[1]);
+    for (key, action) in [
+        ("player-pause", PlaybackAction::Pause),
+        ("player-next", PlaybackAction::Next),
+        ("player-previous", PlaybackAction::Previous),
+        (
+            &format!("player-seek-{}", source.raw()),
+            PlaybackAction::Seek(60.0),
+        ),
+    ] {
+        click(&mut runtime, key);
+        assert!(
+            fake.commands
+                .try_iter()
+                .any(|command| command == Command::View(source, ViewCommand::Playback(action)))
+        );
+        assert_eq!(runtime.state.browser.active_tab().unwrap().id(), active);
+    }
+    runtime.update(|state, _| {
+        state
+            .browser
+            .tab_mut(source)
+            .unwrap()
+            .update(TabUpdate::Playback(Some(Playback::default())));
+    });
+    settle(&mut runtime);
+    assert!(element_rect(&runtime, "player-next").is_none());
+    assert!(element_rect(&runtime, &format!("player-seek-{}", source.raw())).is_none());
+    click(&mut runtime, "player-play");
+    assert!(fake.commands.try_iter().any(
+        |command| command == Command::View(source, ViewCommand::Playback(PlaybackAction::Play))
+    ));
+    click(&mut runtime, "player-source");
+    assert_eq!(runtime.state.browser.active_tab().unwrap().id(), source);
+    assert!(element_rect(&runtime, "sidebar-player").is_none());
 }
 
 #[test]
@@ -959,11 +1079,15 @@ fn a_collapsed_sidebar_floats_over_the_page_while_the_pointer_is_on_its_edge() {
     let mut runtime = peeking_runtime(state);
 
     let panel = element_rect(&runtime, "sidebar-peek").expect("the sidebar floats in");
+    assert!(element_rect(&runtime, "sidebar-peek-header").is_none());
+    let inset = runtime.state.page_inset();
     assert_eq!(
         [panel[0], panel[1]],
-        [0.0, crate::ui::theme::HEADER_HEIGHT],
-        "with the toolbar kept the sidebar slides in flush, not as an inset panel"
+        [inset, crate::ui::theme::HEADER_HEIGHT],
+        "the floating sidebar starts directly below the visible toolbar"
     );
+    let body = element_rect(&runtime, "sidebar-body").unwrap();
+    assert_eq!(body[1] - panel[1], crate::ui::theme::SIDEBAR_PAGE_PADDING);
     let row_rect = element_rect(&runtime, &row).expect("its tabs float with it");
     assert!(row_rect[0] >= panel[0] && row_rect[0] + row_rect[2] <= panel[0] + panel[2]);
 
@@ -1194,7 +1318,7 @@ fn downloads_open_in_the_omnibox_panel_and_give_way_to_it() {
     runtime.update(|state, _| state.downloads_open = true);
     runtime.frame(1.0);
     let panel = element_rect(&runtime, "downloads-panel").expect("downloads panel");
-    assert!((panel[1] + panel[3] / 2.0 - 320.0).abs() < 0.5);
+    assert_eq!(panel[1], crate::ui::theme::OMNIBOX_TOP_OFFSET);
     assert!(element_rect(&runtime, "downloads-empty").is_some());
     assert_eq!(
         runtime
@@ -1246,6 +1370,67 @@ fn downloads_panel_escape_dismisses_and_preserves_history() {
     runtime.frame(2.0);
     assert!(!runtime.state.downloads_open);
     assert_eq!(runtime.state.browser.downloads().len(), 1);
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn sidebar_glass_scales_with_the_pressed_launcher() {
+    let mut state = AppState::new(Some("elaris://settings/appearance"));
+    state.settings.glass_enabled = false;
+    let mut runtime = elaris_ui::Runtime::new(
+        state,
+        crate::ui::view,
+        (960.0, 640.0),
+        elaris_ui::Env::new(false, 1.0),
+    );
+    runtime.set_system_reduced_transparency(false);
+    runtime.frame(0.0);
+    runtime.frame(1.0);
+    let key = "omnibox-launcher";
+    let [x, y, w, h] = runtime.presented(key).unwrap().0;
+    let width = runtime.capture_subtree_pixels(key).unwrap().size().0;
+    runtime.pointer_move(x + w / 2.0, y + h / 2.0);
+    runtime.pointer_down(x + w / 2.0, y + h / 2.0);
+    for _ in 0..30 {
+        runtime.frame(1.0 / 120.0);
+    }
+    let pressed = runtime.capture_subtree_pixels(key).unwrap().size().0;
+    assert!(pressed < width, "glass stayed at {pressed}/{width}");
+    assert!((pressed as f32 - w * crate::ui::theme::PRESS_SCALE).abs() < 2.0);
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn disabling_window_glass_keeps_the_address_and_downloads_glass() {
+    let mut state = AppState::new(Some("elaris://settings/appearance"));
+    state.settings.glass_enabled = true;
+    let mut runtime = elaris_ui::Runtime::new(
+        state,
+        crate::ui::view,
+        (960.0, 640.0),
+        elaris_ui::Env::new(false, 1.0),
+    );
+    runtime.set_system_reduced_transparency(false);
+    runtime.frame(0.0);
+    runtime.update(|state, _| state.settings.glass_enabled = false);
+    runtime.frame(1.0);
+    runtime.frame(1.0);
+    assert!(runtime.system_materials().is_empty());
+    let address = runtime.capture_subtree_pixels("omnibox-launcher").unwrap();
+    assert_eq!(address.rgba()[address.size().0 as usize / 2 * 4 + 3], 0);
+    runtime.update(|state, _| state.downloads_open = true);
+    runtime.frame(1.0);
+    runtime.frame(1.0);
+    let panel = element_rect(&runtime, "downloads-panel").unwrap();
+    let materials = runtime.system_materials();
+    assert_eq!(materials.len(), 1, "{materials:?}");
+    assert_eq!(materials[0].material, elaris_ui::SystemMaterial::Glass);
+    assert!((materials[0].rect[2] - panel[2]).abs() < 0.5);
+    runtime.set_system_reduced_transparency(true);
+    runtime.frame(1.0);
+    let address = runtime.capture_subtree_pixels("omnibox-launcher").unwrap();
+    assert!(address.rgba()[address.size().0 as usize / 2 * 4 + 3] > 0);
+    assert!(runtime.system_materials().is_empty());
 }
 
 #[cfg(target_os = "macos")]
@@ -2529,6 +2714,22 @@ fn a_floating_sidebar_hides_its_address_buttons_once_the_pointer_leaves() {
 }
 
 #[test]
+fn a_bookmark_editor_keeps_its_floating_sidebar_anchor_past_the_hide_delay() {
+    let mut state = AppState::new(Some("https://one.example/"));
+    state.settings.collapsed_toolbar = false;
+    state.settings.reduce_motion = true;
+    state.sidebar.collapsed = true;
+    let mut runtime = peeking_runtime(state);
+    press_center(&mut runtime, "bookmark-star");
+    assert!(runtime.state.bookmarks.editor.is_some());
+    runtime.pointer_move(800.0, 320.0);
+    settle_peek(&mut runtime, 0.05);
+    settle_peek(&mut runtime, 1.0);
+    assert!(element_rect(&runtime, "sidebar-peek").is_some());
+    assert!(element_rect(&runtime, "bookmark-star").is_some());
+}
+
+#[test]
 fn site_controls_keep_a_floating_sidebars_buttons_for_their_popover() {
     let mut state = AppState::new(Some("https://one.example/"));
     state.settings.collapsed_toolbar = false;
@@ -2630,4 +2831,20 @@ fn space_heading_opens_actions_and_can_be_hidden() {
     assert!(!window.state.spaces_ui.menu_open);
     assert!(element_rect(&window, &key).is_none());
     assert!(element_rect(&window, "space-actions").is_none());
+}
+
+#[test]
+fn zoom_hud_in_a_collapsed_sidebar_window_does_not_hold_the_sidebar_open() {
+    let mut state = AppState::new(Some("https://example.org"));
+    state.sidebar.collapsed = true;
+    state.settings.collapsed_toolbar = false;
+    let id = state.browser.active_tab().unwrap().id();
+    state.zoom_menu = Some((id, crate::ui::ZoomAnchor::Hud));
+    let mut runtime = peeking_runtime(state);
+    assert!(element_rect(&runtime, "zoom-hud").is_some());
+    runtime.pointer_move(800.0, 320.0);
+    settle_peek(&mut runtime, 0.0);
+    settle_peek(&mut runtime, 0.5);
+    assert!(element_rect(&runtime, "sidebar-peek").is_none());
+    assert!(element_rect(&runtime, "page-zoom-in").is_some());
 }

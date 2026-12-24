@@ -136,8 +136,7 @@ pub(crate) struct ElCold {
     pub(crate) virtual_overscan: Option<(f32, f32)>,
     /// [`El::virtual_row_set_pos`](crate::El::virtual_row_set_pos).
     pub(crate) virtual_row_set_pos: Option<crate::el::virtual_rows::RowSetPos>,
-    /// [`El::virtual_sticky_headers`](crate::El::virtual_sticky_headers), sorted and deduplicated row indices.
-    pub(crate) virtual_sticky_headers: Option<Rc<[usize]>>,
+    pub(crate) virtual_pins: Option<Rc<crate::el::virtual_rows::RowPins>>,
     /// [`El::virtual_items`](crate::El::virtual_items): app-windowed keyed item source.
     pub(crate) virtual_items: Option<Rc<dyn crate::el::items::VirtualItems>>,
     /// The memo this element was expanded from (`El::expand_memo`) to mount virtual rows.
@@ -216,7 +215,7 @@ impl Empty for ElCold {
         wheel_scrolls: None,
         on_path: None,
         sticky: None,
-        scroll_edges: ScrollEdges { fade: 0.0, fade_style: crate::el::FadeStyle::SMOOTH, margin: 0.0, anchor: false, no_anchor: false },
+        scroll_edges: ScrollEdges { fade: 0.0, fade_style: crate::el::FadeStyle::SMOOTH, margin: 0.0, anchor: false, no_anchor: false, overscroll_x: crate::OverscrollBehavior::Auto, overscroll_y: crate::OverscrollBehavior::Auto },
         growth: None,
         folds_from_bottom: false,
         virtual_estimate: None,
@@ -227,7 +226,7 @@ impl Empty for ElCold {
         virtual_rows_append_only: false,
         virtual_overscan: None,
         virtual_row_set_pos: None,
-        virtual_sticky_headers: None,
+        virtual_pins: None,
         virtual_items: None,
         expanded_memo: None,
         virtual_flat: VirtualFlat::None,

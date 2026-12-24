@@ -28,6 +28,54 @@ fn pinned_split_and_regular_tabs() -> (AppState, [TabId; 4]) {
 }
 
 #[test]
+fn the_folded_pinned_pane_back_badge_is_reachable_from_the_keyboard() {
+    let (mut state, [a, b, _, _]) = pinned_split_and_regular_tabs();
+    state.settings.split_all_titles = false;
+    state.activate(a);
+    state.browser.tab_mut(b).unwrap().url = "https://away.example/".into();
+    let mut runtime = Runtime::new(state, crate::ui::view, (960.0, 640.0), Env::default());
+    runtime.set_full_keyboard_access(true);
+    runtime.frame(0.0);
+    runtime.update(|_, tx| tx.focus(format!("tab-{}", a.raw()), true));
+    runtime.frame(1.0);
+    let badge = format!("pinned-back-{}", b.raw());
+    assert!(runtime.presented(&badge).is_some());
+    runtime.key(elaris_ui::KeyEvent {
+        key: elaris_ui::Key::End,
+        mods: elaris_ui::Mods::default(),
+    });
+    runtime.frame(1.0);
+    assert_eq!(focused(&runtime), Some(badge));
+    runtime.key(elaris_ui::KeyEvent {
+        key: elaris_ui::Key::Enter,
+        mods: elaris_ui::Mods::default(),
+    });
+    runtime.frame(1.0);
+    assert!(!runtime.state.browser.tab(b).unwrap().left_pinned_page());
+}
+
+#[test]
+fn selecting_a_visible_tab_dismisses_only_the_empty_pane() {
+    let mut state = AppState::new(Some("one.example"));
+    let first = state.browser.active_tab().unwrap().id();
+    let second = state.browser.open_tab("two.example").unwrap();
+    state.begin_split_picker(first, 0);
+    state.press_tab(first, &mut Tx::default());
+    assert!(state.browser.split.is_none());
+    state.set_split_view_limit(3);
+    state.begin_split_picker(first, 0);
+    state.choose_open_tab(second);
+    state.browser.set_viewport([1008.0, 640.0]);
+    state.browser.resize_split(0, 620.0);
+    let before = state.browser.split;
+    assert!(state.browser.add_split_pane(true));
+    state.choose_open_tab(first);
+    assert!(state.browser.split == before);
+    assert_eq!(state.browser.active_tab().unwrap().id(), first);
+    assert_eq!(state.browser.tabs().len(), 2);
+}
+
+#[test]
 fn closing_other_tabs_keeps_a_split_of_pinned_tabs() {
     for shown in [false, true] {
         let (mut state, [a, b, c, d]) = pinned_split_and_regular_tabs();
@@ -159,6 +207,25 @@ fn a_config_reload_trimming_the_split_keeps_focus_on_the_page() {
         };
         assert_eq!(focused(&runtime).as_deref(), Some(expected));
     }
+}
+
+#[cfg(not(feature = "ladybird-bridge"))]
+#[test]
+fn the_ui_only_badge_is_only_on_the_pane_missing_a_web_engine() {
+    let mut state = AppState::new(Some("elaris://settings"));
+    let settings = state.browser.active_tab().unwrap().id();
+    let web = state.browser.open_tab("example.com").unwrap();
+    state.browser.split = Split::of(&[settings, web], 0.5);
+    state.activate(settings);
+    let mut runtime = Runtime::new(state, crate::ui::view, (1280.0, 860.0), Env::default());
+    runtime.frame(0.0);
+    let badges: Vec<_> = runtime
+        .elements()
+        .into_iter()
+        .filter(|node| node.key.as_deref() == Some("ui-only-mode") && !node.exiting)
+        .collect();
+    assert_eq!(badges.len(), 1);
+    assert!(badges[0].target[0] > 640.0);
 }
 
 #[test]
@@ -388,6 +455,68 @@ fn the_focused_pane_handle_opens_a_pane_menu_and_fades_when_idle() {
         runtime.state.browser.active_tab().map(|tab| tab.id()),
         Some(b)
     );
+}
+
+/// An empty pane takes every handle off screen, and Escape on it removes the pane first.
+#[test]
+fn a_pane_menu_stays_closed_after_an_empty_pane_is_cancelled() {
+    let mut state = AppState::new(Some("a.example"));
+    let a = state.browser.active_tab().unwrap().id();
+    let b = state.browser.open_tab("b.example").unwrap();
+    state.set_split_view_limit(3);
+    state.browser.split = Split::of(&[a, b], 0.5);
+    state.browser.activate_tab(a);
+    let mut runtime = Runtime::new(
+        state,
+        crate::ui::view,
+        (1040.0, 640.0),
+        Env::new(false, 1.0),
+    );
+    runtime.poll = Some(crate::app::poll);
+    runtime.on_key = Some(crate::shortcuts::on_key);
+    runtime.frame(0.0);
+    let menu_shown = |runtime: &Runtime<AppState>| {
+        runtime.elements().into_iter().any(|element| {
+            element.role == "menuitem"
+                && element.label.as_deref() == Some("Even Out Panes")
+                && !element.exiting
+        })
+    };
+    let label = format!("{} pane", runtime.state.browser.tab(a).unwrap().label());
+    let [x, y, w, h] = runtime
+        .elements()
+        .into_iter()
+        .find(|element| element.label.as_deref() == Some(label.as_str()) && !element.exiting)
+        .unwrap()
+        .rect;
+    runtime.pointer_down(x + w / 2.0, y + h / 2.0);
+    runtime.pointer_up(x + w / 2.0, y + h / 2.0);
+    runtime.frame(0.1);
+    assert_eq!(runtime.state.pane_menu, Some(a));
+    assert!(menu_shown(&runtime));
+
+    runtime.key(elaris_ui::KeyEvent {
+        key: elaris_ui::Key::Command('\\'),
+        mods: elaris_ui::Mods {
+            cmd: true,
+            ..elaris_ui::Mods::default()
+        },
+    });
+    runtime.frame(0.1);
+    assert_eq!(
+        runtime.state.browser.visible_tabs(),
+        [Some(a), Some(b), None]
+    );
+    assert!(!menu_shown(&runtime));
+
+    runtime.key(elaris_ui::KeyEvent {
+        key: elaris_ui::Key::Escape,
+        mods: elaris_ui::Mods::default(),
+    });
+    runtime.frame(0.1);
+    assert_eq!(runtime.state.browser.visible_tabs(), [Some(a), Some(b)]);
+    assert!(!menu_shown(&runtime), "the menu came back");
+    assert_eq!(runtime.state.pane_menu, None);
 }
 
 #[test]

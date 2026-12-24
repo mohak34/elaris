@@ -1,6 +1,6 @@
 # Development setup
 
-These steps build Elaris from source. If you already have an alpha package, use the [install guide](docs/install.md) instead.
+These steps build Elaris from source. To try the public beta without compiling it, follow the [install guide](docs/install.md).
 
 ## 1. Install the bootstrap tools
 
@@ -144,6 +144,7 @@ For editor integration, open the repository as a [Dev Container](.devcontainer/d
 | `./elaris check --ci` | What CI runs on this machine, adding the C++ formatting and Ladybird patch checks when their tools are present. |
 | `./elaris check --only fmt tests` | Just the named steps. `./elaris check --list` shows them. |
 | `./elaris format` | Format Rust and Elaris-owned C++ code. |
+| `./elaris run --ui --onboarding` | Quit Elaris first, then replay setup once with your current settings. On macOS this includes the first-launch animation and music unless Reduce Motion is on. Changes and imports are saved. Omit `--ui` for the full browser. |
 | `./elaris run --ui --gallery` | Open the [component gallery](docs/ui-design.md#component-gallery) instead of the browser. No engine needed. |
 | `./elaris shots [--gallery] [--only NAME]` | Capture screenshots of browser surfaces and compare them with an earlier set. See [UI design](docs/ui-design.md#screenshots-and-comparisons). |
 | `./elaris build` | Build Ladybird's browser runtime and Elaris without launching; bridge test executables are skipped. |
@@ -181,7 +182,7 @@ ELARIS_LADYBIRD_PROFILE_DIR="$data_dir/profile" \
 ./elaris run https://example.com
 ```
 
-Plain `cargo run` also builds the interface only. `./elaris hot` supports compatible UI function-body edits under `src/ui/` without restarting the process. It needs Dioxus CLI 0.7.10 (`dx`) and Python 3.11+; use `--patch 'src/app.rs'` to include another file.
+Plain `cargo run` also builds the interface only. `./elaris hot` supports compatible UI function-body edits under `src/ui/` without restarting the process. It needs Dioxus CLI 0.7.10 (`dx`) and Python 3.11+; use `--patch 'src/app/mod.rs'` to include another file.
 
 See the [bridge guide](bridge/README.md) for C++ and engine checks, or the [release guide](docs/release.md) for packaging.
 

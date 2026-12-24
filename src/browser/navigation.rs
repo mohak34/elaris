@@ -42,6 +42,7 @@ impl Browser {
         let open_view = tab.is_internal();
         if open_view {
             tab.extension_prompt = None;
+            tab.extension_review = None;
             tab.internal = None;
             tab.leave_for_web();
             tab.title.clear();
@@ -54,6 +55,7 @@ impl Browser {
         }
         tab.thumbnail = None;
         tab.navigated_at = std::time::Instant::now();
+        tab.omnibox_navigation = None;
         tab.url.clone_from(&url);
         tab.error = None;
         // A tab the engine has not laid out yet loads once it has.
@@ -75,15 +77,25 @@ impl Browser {
     ) -> Result<(), Error> {
         self.navigations += 1;
         let tab = self.tab(id).ok_or(Error::NoSuchTab(id))?;
+        if let Some(existing) = self.settings_for_route(&route).filter(|other| *other != id) {
+            self.activate_tab(existing);
+            return self.push_internal_route(existing, route);
+        }
         if !tab.is_internal() {
             self.replace_with_internal(id, route, None);
             return Ok(());
         }
         self.decline_pending_install(tab);
+        self.push_internal_route(id, route)
+    }
+
+    fn push_internal_route(&mut self, id: TabId, route: InternalRoute) -> Result<(), Error> {
         let tab = self.tab_mut(id).ok_or(Error::NoSuchTab(id))?;
         tab.extension_prompt = None;
+        tab.extension_review = None;
         tab.push_route(route);
         self.bump_tabs_revision();
+        self.mark_session_changed();
         Ok(())
     }
 
@@ -102,11 +114,15 @@ impl Browser {
             Some(trail) => internal.resume_trail(trail),
             None => internal.continue_trail(tab.take_trail()),
         }
+        internal.set_space(tab.space());
         internal.set_section(tab.section());
         internal.set_folder(tab.folder());
         internal.set_pinned_page(tab.pinned_page().cloned());
         internal.set_custom_title(tab.custom_title());
+        internal.muted = tab.muted;
+        internal.zoom_override = tab.zoom_override;
         *tab = internal;
+        self.forget_view_keys(id);
         if let Some(engine) = self.engines.get(&profile) {
             if !asleep {
                 engine.send(Command::Close(id));
@@ -168,6 +184,7 @@ impl Browser {
         fresh.set_space(tab.space());
         fresh.set_pinned_page(tab.pinned_page().cloned());
         fresh.set_custom_title(tab.custom_title());
+        fresh.set_space(tab.space());
         fresh.set_section(tab.section());
         fresh.set_folder(tab.folder());
         fresh.title = page.title;
@@ -182,6 +199,7 @@ impl Browser {
             setup.open(&engine.batch(), &mut fresh, None);
         }
         *tab = fresh;
+        self.forget_view_keys(id);
         self.bump_tabs_revision();
         self.mark_session_changed();
         Ok(())
@@ -414,7 +432,27 @@ impl Browser {
         self.send(id, ViewCommand::TraverseToStep(step));
     }
 
+    fn link_source(&self, tab: &crate::tab::Tab) -> Option<TabId> {
+        let source = self.tab(tab.link_source?)?;
+        (!tab.is_internal() && !tab.can_go_back && source.in_space(tab.space()))
+            .then_some(source.id())
+    }
+
+    pub(crate) fn can_go_back(&self, tab: &crate::tab::Tab) -> bool {
+        tab.can_go_back || self.link_source(tab).is_some()
+    }
+
+    pub(crate) fn take_link_back(&mut self) -> Option<(TabId, TabId)> {
+        let id = self.pending_link_back.take()?;
+        let tab = self.active_tab().filter(|tab| tab.id() == id)?;
+        Some((id, self.link_source(tab)?))
+    }
+
     pub(crate) fn go_back(&mut self, id: TabId) {
+        if self.tab(id).and_then(|tab| self.link_source(tab)).is_some() {
+            self.pending_link_back = Some(id);
+            return;
+        }
         if self.step_internal(id, -1) || self.back_into_internal(id) {
             return;
         }
@@ -430,10 +468,22 @@ impl Browser {
         self.send(id, ViewCommand::Traverse(1));
     }
 
+    fn reuse_history_settings(&mut self, id: TabId, steps: isize) -> bool {
+        let Some(route) = self.tab(id).and_then(|tab| tab.history_route(steps)) else {
+            return false;
+        };
+        self.settings_for_route(route)
+            .is_some_and(|other| other != id)
+            && self.navigate_internal(id, route.clone()).is_ok()
+    }
+
     /// Back or Forward on an internal page, which the engine knows nothing of. True if the tab
     /// is one, whether or not there was a page to move to. Forward past the last internal page
     /// loads the website Back left.
     fn step_internal(&mut self, id: TabId, steps: isize) -> bool {
+        if self.tab(id).is_some_and(Tab::is_internal) && self.reuse_history_settings(id, steps) {
+            return true;
+        }
         let Some(tab) = self.tab_mut(id).filter(|tab| tab.is_internal()) else {
             return false;
         };
@@ -448,6 +498,7 @@ impl Browser {
                 }
                 if let Some(tab) = self.tab_mut(id) {
                     tab.extension_prompt = None;
+                    tab.extension_review = None;
                 }
             }
             self.bump_tabs_revision();
@@ -466,6 +517,10 @@ impl Browser {
     /// Back from the first entry of a website that follows an internal page returns to that page.
     /// The website's view closes, so Forward loads it again.
     fn back_into_internal(&mut self, id: TabId) -> bool {
+        if self.tab(id).is_some_and(Tab::backs_into_internal) && self.reuse_history_settings(id, 0)
+        {
+            return true;
+        }
         let Some(tab) = self.tab_mut(id).filter(|tab| tab.backs_into_internal()) else {
             return false;
         };

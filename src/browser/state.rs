@@ -2,14 +2,14 @@
 
 //! The browser's state: what it owns, and how it starts.
 
-use std::cell::Cell;
+use std::cell::{Cell, OnceCell};
 use std::collections::{BTreeMap, HashMap};
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
 use super::{folders, input_routing, peek, spaces::SpaceMemory, split};
 use crate::engine::Engine;
-use crate::tab::{Tab, TabId};
+use crate::tab::{FolderId, Tab, TabId};
 use elaris_core::context::ProfileId;
 use elaris_core::downloads::DownloadList;
 use elaris_core::profiles::ProfileLease;
@@ -31,7 +31,7 @@ pub(crate) struct Polled {
         elaris_core::permissions::PermissionKind,
         elaris_core::permissions::PermissionState,
     )>,
-    pub(crate) clipboard: Option<String>,
+    pub(crate) clipboard: Option<elaris::ladybird::ClipboardText>,
     /// An image a page menu's Copy Image asked for.
     pub(crate) clipboard_image: Option<elaris::engine_api::Favicon>,
     pub(crate) close_decisions: Vec<(TabId, bool)>,
@@ -65,12 +65,14 @@ pub(crate) struct Polled {
     pub(crate) slept: Vec<TabId>,
     /// Whether a screenshot this window asked for was saved, or failed, and listed.
     pub(crate) screenshot_saved: bool,
+    /// One of those could not be saved, which its entry in the list says too.
+    pub(crate) screenshot_failed: bool,
     /// The engine's processes, for the Task Manager in this tab.
     pub(crate) processes: Option<(TabId, Result<Vec<elaris_core::processes::Process>, String>)>,
     /// Why a process the Task Manager in this tab asked to end could not be ended.
     pub(crate) processes_error: Option<(TabId, String)>,
     /// The installed extensions, for the extensions page in this tab.
-    pub(crate) extensions: Vec<(TabId, Result<elaris::ladybird::ExtensionList, String>)>,
+    pub(crate) extensions: Vec<(TabId, u64, Result<elaris::ladybird::ExtensionList, String>)>,
     /// Pages whose process crashed or ran out of memory in this poll.
     pub(crate) crashed: Vec<(TabId, elaris::engine_api::Crash)>,
     /// The engine failed and was started again, so this window's tabs open again.
@@ -96,6 +98,8 @@ pub(crate) struct Browser {
     /// The page trees last handed to Rune, to forget those of closed tabs.
     pub(super) accessibility_trees: std::collections::HashSet<elaris_ui::accesskit::TreeId>,
     pub(crate) peek: Option<peek::PeekState>,
+    pub(crate) extension_sidebar: Option<super::extension_sidebar::ExtensionSidebar>,
+    pub(super) hidden_sidebars: Vec<super::extension_sidebar::ExtensionSidebar>,
     pub(super) peek_origin: Option<(TabId, [f32; 2])>,
     pub(super) promoted_visit: Option<(TabId, elaris_core::context::ProfileId, String, String)>,
     pub(crate) split: Option<split::Split>,
@@ -104,6 +108,7 @@ pub(crate) struct Browser {
     pub(crate) parked_splits: Vec<split::Split>,
     /// The window's tab folders in sidebar order, empty ones included.
     pub(super) folders: Vec<folders::Folder>,
+    pub(super) folder_slots: OnceCell<HashMap<FolderId, usize>>,
     /// The pinned and regular sections' root entries; see [`folders`].
     pub(super) folder_roots: [Vec<folders::Node>; 2],
     /// The window's spaces. Private windows keep only the default one.
@@ -128,6 +133,7 @@ pub(crate) struct Browser {
     /// The tab whose zoom changed since the window last polled.
     pub(super) zoom_changed: Option<TabId>,
     pub(super) input: input_routing::Held,
+    pub(super) pending_link_back: Option<TabId>,
     /// The active space's profile's handle. None until the app connects one, and in a build
     /// without an engine.
     pub(super) engine: Option<Engine>,
@@ -171,8 +177,12 @@ pub(super) struct Window {
     pub(super) applied_dark: Cell<Option<bool>>,
     /// The page selection colours the engine was last told, light then dark.
     pub(super) applied_selection: Cell<Option<[u32; 2]>>,
+    /// The window's size in points (Linux).
+    pub(super) size: [f32; 2],
     /// The viewport's size in points, from layout.
     pub(super) viewport: [f32; 2],
+    /// Wait for the window bounds to change before resizing an already loaded page.
+    pub(super) fullscreen_resize_deadline: Option<f64>,
     /// Whether the window, and the viewport within it, have focus.
     pub(super) focused: bool,
     pub(super) viewport_focused: bool,
@@ -191,11 +201,14 @@ impl Default for Browser {
             accessibility: false,
             accessibility_trees: Default::default(),
             peek: None,
+            extension_sidebar: None,
+            hidden_sidebars: Vec::new(),
             peek_origin: None,
             promoted_visit: None,
             split: None,
             parked_splits: Vec::new(),
             folders: Vec::new(),
+            folder_slots: OnceCell::new(),
             folder_roots: Default::default(),
             spaces: Spaces::default(),
             active_space: SpaceId::FIRST,
@@ -209,6 +222,7 @@ impl Default for Browser {
             display: 60.0.into(),
             zoom_changed: None,
             input: Default::default(),
+            pending_link_back: None,
             engine: None,
             engines: Default::default(),
             profiles: vec![(ProfileId::DEFAULT, None)],
@@ -224,7 +238,9 @@ impl Default for Browser {
                 dark: Cell::new(None),
                 applied_dark: Cell::new(None),
                 applied_selection: Cell::new(None),
+                size: [0.0; 2],
                 viewport: [0.0; 2],
+                fullscreen_resize_deadline: None,
                 focused: true,
                 viewport_focused: false,
                 suspended: false,

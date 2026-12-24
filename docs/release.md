@@ -33,7 +33,7 @@ one, so without a warm cache each release recompiles Ladybird (about an hour on 
 
 ## Manual updates and security releases
 
-Until Elaris has a signed updater, users update from the versioned GitHub Release linked by the official Elaris site:
+For manual updates, use the versioned [GitHub Release](https://github.com/obliqueco/elaris/releases):
 quit Elaris, download the newest platform artifact and its `.sha256` file, verify the checksum, then install or extract
 the new version over the old application. Keep the profile directory intact. For macOS, also verify the app signature
 and Gatekeeper assessment after mounting the DMG:
@@ -50,8 +50,7 @@ On Linux, verify the archive checksum before extraction:
 sha256sum -c Elaris-<version>-linux-x86_64.tar.gz.sha256
 ```
 
-The Linux checksum is published beside the archive and is not a detached publisher signature. Linux remains out of
-public beta downloads until its runtime gate and distribution trust requirements are met. Do not use nightly or
+The Linux checksum is published beside the archive and is not a detached publisher signature. Do not use nightly or
 Actions artifacts for a security update.
 
 Elaris reviews Ladybird advisories and upstream security fixes weekly, and reviews the pinned engine and native
@@ -60,6 +59,19 @@ the release notes name affected Elaris versions, the fixed version and the Ladyb
 triage priorities, pin mapping and emergency release steps are in [Ladybird security maintenance](ladybird-security-maintenance.md).
 
 ## Building Ladybird separately
+
+Release and warm-cache builds use Ladybird's `Release` build type, LTO and a
+target-specific PGO profile. Symbol generation keeps Rust function names aligned
+with training. Ordinary local builds retain `RelWithDebInfo`.
+
+When updating Ladybird, download the three `pgo-profile-*` ZIP artifacts from
+the matching upstream release run before they expire (currently
+[2026.52.0](https://github.com/LadybirdBrowser/ladybird/actions/runs/51099236834)).
+Check the run's head SHA against the submodule pin. Save the original archives
+under `tools/pgo/<full-pin>/` as `macos-arm64.zip`, `linux-x86_64.zip` and
+`linux-aarch64.zip` (upstream Linux arm64). Verify `shasum -a 256 *.zip` against
+GitHub's artifact digests and save that output as `SHA256SUMS`. Replace the
+previous pin's directory. A missing profile stops a cold release build.
 
 Keep using **Release** or pushing a version tag. Release calls [Build release Ladybird](../.github/workflows/release-engine.yml)
 once per target (macOS arm64, Linux x86-64 and Linux arm64). Each Elaris job links against its own runtime and
@@ -122,7 +134,9 @@ built in the container, so its vcpkg metadata is staged out of the container's v
 
 ## Versions
 
-Releases use SemVer tags such as `v0.1.0-beta.1` and `v0.1.0`; the leading `v` is only part of the Git tag. `Cargo.toml`,
+`v0.1.0` was the first public beta. Use `v1.0.0` for the first stable release. All bare
+`v0.x.y` releases are public beta, as are explicit `-beta.N` tags. Bare tags from `v1.0.0` onward
+are stable. The leading `v` is only part of the Git tag. `Cargo.toml`,
 the release artifacts, the updater and `BUILD-INFO.txt` use the same semantic version without that prefix. The macOS bundle also records the full semantic version as
 `ElarisVersion`. Bundles without Sparkle use the numeric version core in the Apple version
 fields. Sparkle bundles use the semantic version for `CFBundleShortVersionString` and a
@@ -151,38 +165,29 @@ The ARM64 build is checked under Xvfb; this does not validate Wayland GPU presen
 Each package comes with a `.sha256` checksum and a `BUILD-INFO.txt` that records the Elaris commit, the pinned Ladybird
 commit, and the toolchain used. Elaris UI is built from the Elaris commit itself.
 
-## Test a Debian package from a Linux build
+## Linux installers
 
-The Ubuntu 24.04 package candidate reuses the completed Linux prefix. It does not build Elaris or Ladybird again.
-Run this on the matching Ubuntu 24.04 build architecture after the usual prefix smoke test. Install `dpkg-dev`
-and `binutils` if they are not already available:
+For each versioned release and manual test, the native Ubuntu 24.04 jobs run
+[build-installers.sh](../packaging/linux/build-installers.sh) after testing the Linux prefix.
+They build `Elaris-<version>-linux-<arch>.{deb,rpm}` with a checksum for each file.
+The RPM uses Fedora 44 in Docker. Flatpak is deferred pending Flathub review.
+Each install must produce a headless snapshot and open a visible X11 window under Xvfb. The draft validator requires
+both architectures and all checksums. Rolling canaries keep the AppImage and tarball only.
 
-```sh
-SOURCE_DATE_EPOCH="$(git log -1 --format=%ct)" \
-  python3 packaging/linux/make-deb.py build/linux/Elaris 0.1.0-beta.1 "$(uname -m)" dist
-cd dist
-sha256sum Elaris-0.1.0-beta.1-linux-x86_64.deb > Elaris-0.1.0-beta.1-linux-x86_64.deb.sha256
-```
-
-Use `aarch64` instead of `x86_64` in the checksum command for the ARM64 build. Build on Ubuntu rather than a newer
-distro: the package resolves linked dependencies from the build machine's package database. The bundle's private
-libraries and Ladybird helpers are installed under `/usr/lib/elaris`, with a desktop entry and an `elaris` command.
-
-On a clean Ubuntu 24.04 desktop for each supported architecture, verify the checksum, install with
-`sudo apt install ./Elaris-<version>-linux-<arch>.deb`, open Elaris from the app launcher, and load an HTTPS page.
-Install a newer package over it and confirm settings and open tabs survive. Finally, run `sudo apt remove elaris`
-and confirm the browser is gone but the user's profile remains. Install the latest package manually to update;
-the AppImage updater does not manage Debian installs.
-
-These are test packages until both architectures pass the clean-desktop checks. The release workflow and website
-do not publish them yet. AppImage and tarball releases are unchanged.
+To reproduce, use a disposable native Ubuntu runner with the release dependencies, Docker,
+`dpkg-dev`, `libpulse0`, `x11-utils` and a completed `build/linux/Elaris`. Run
+`packaging/linux/build-installers.sh 0.1.0-beta.1 "$(uname -m)"` from the checkout.
+This installs the Debian package on that runner. Collect the files from `dist/installers/`.
+Before publishing, check HTTPS, desktop launch, upgrade and profile preservation on clean
+desktops. See [install and upgrade instructions](install.md#linux-packages) and
+[signed package repositories](update-publication.md#linux-package-repositories).
 
 ## Limitations of this release process
 
 - macOS releases target Apple Silicon only. Signed distribution requires the Apple Developer membership and protected
   `apple-signing` secrets described in [the signing guide](macos-signing.md); release signing intentionally fails closed
   until those credentials are configured.
-- Intel Macs and 32-bit ARM Linux are not supported for the alpha. The signing script discovers Mach-O
+- Intel Macs and 32-bit ARM Linux are not supported. The signing script discovers Mach-O
   architectures at runtime and does not assume arm64.
 - The minimum macOS version is 14.4, the lowest version Ladybird supports.
 - Linux needs a Vulkan driver at run time, which the system's GPU driver or Mesa provides.

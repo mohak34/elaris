@@ -14,7 +14,7 @@ if sys.version_info < (3, 9):
     raise SystemExit("elaris: Python 3.9 or newer is required")
 
 def run_bench(args: argparse.Namespace) -> None:
-    script = Path(__file__).resolve().parent.parent / "scripts/perf/native_bench.py"
+    script = Path(__file__).resolve().parent.parent / "benchmarks/scripts/native_bench.py"
     command = [sys.executable, str(script), *args.workloads, "--count", str(args.count),
                "--runs", str(args.runs), "--idle-seconds", str(args.idle_seconds),
                "--output", str(args.output)]
@@ -38,7 +38,7 @@ def parser() -> argparse.ArgumentParser:
     bench.add_argument("workloads", nargs="*")
     bench.add_argument("--count", type=int, default=10)
     bench.add_argument("--runs", type=int, default=3)
-    bench.add_argument("--idle-seconds", type=float, default=60)
+    bench.add_argument("--idle-seconds", type=int, default=60)
     bench.add_argument("--output", type=Path, default=Path("target/native-bench"))
     bench.add_argument("--refresh-hz", type=float, help="display refresh rate used for captures")
     bench.set_defaults(handler=run_bench)

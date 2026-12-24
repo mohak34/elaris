@@ -9,6 +9,9 @@ use elaris_session::internal::{InternalPage, InternalRoute};
 
 /// Rune's per-frame hook: forwards UI changes to the browser and shows what it reported.
 pub(crate) fn poll(state: &mut AppState, clock: f64, tx: &mut Tx) -> bool {
+    if state.poll_profile_switch(tx) {
+        return true;
+    }
     #[cfg(any(target_os = "linux", target_os = "macos"))]
     if super::super::termination::take_request() {
         // A SIGTERM quits as the Quit command does, so the session is saved first.
@@ -19,6 +22,7 @@ pub(crate) fn poll(state: &mut AppState, clock: f64, tx: &mut Tx) -> bool {
     let startup_data_changed = state.poll_startup_data();
     let filter_file_import_changed = state.poll_filter_file_import(tx);
     let bookmark_import_changed = state.poll_bookmark_import(tx);
+    let default_browser_changed = state.poll_default_browser();
     let feedback_changed = state.feedback.poll();
     state.browser.sync_pointer_lock(clock, tx);
     let idle_changed = state.poll_idle(tx) | crate::ui::viewport::poll_handle(state, clock, tx);
@@ -63,9 +67,7 @@ pub(crate) fn poll(state: &mut AppState, clock: f64, tx: &mut Tx) -> bool {
             .tab_drag
             .forget_empty_pinned(state.browser.shown_tabs());
     }
-    state
-        .tab_drag
-        .forget_closed(state.browser.shown_tabs(), state.browser.folders());
+    state.tab_drag.sync_membership(&state.browser);
     if state
         .renaming_tab
         .is_some_and(|tab| state.browser.tab(tab).is_none())
@@ -85,12 +87,19 @@ pub(crate) fn poll(state: &mut AppState, clock: f64, tx: &mut Tx) -> bool {
     #[cfg(not(elaris_ui = "macos"))]
     let customize_changed = false;
     super::super::detach::poll(state, tx);
-    let focused = tx.focused() == Some(crate::ui::viewport::page_focus_key(&state.browser));
+    let page_key = crate::ui::viewport::page_focus_key(&state.browser);
+    let focused = tx.focused() == Some(page_key);
     let focus_changed = state.browser.set_viewport_focus(focused);
+    // A press on plain chrome clears focus; keys go back to the page unless something else took it.
+    let refocusing = focus_changed && tx.focused().is_none();
+    if refocusing {
+        tx.focus_when_shown(page_key, false);
+    }
     // Before this frame's page updates, so a load that starts now is drawn empty once first.
     let load_released = state.browser.release_load_progress();
     let settling = crate::ui::settle_sidebar(state, tx);
     let link_copy_settled = crate::ui::settle_copy_link(state, clock);
+    #[cfg(not(target_os = "linux"))]
     let font_changed = state.sync_font(tx);
     let peek_settled = crate::ui::settle_sidebar_peek(state, clock, tx);
     let site_action_settled = crate::ui::settle_site_action(state, clock);
@@ -132,9 +141,22 @@ pub(crate) fn poll(state: &mut AppState, clock: f64, tx: &mut Tx) -> bool {
     state
         .load_progress_before
         .extend(state.browser.load_progress());
+    let previous_fullscreen = state.browser.fullscreen_tab().is_some();
+    state.browser.expire_fullscreen_resize(clock);
     let mut polled = state.browser.poll();
     // A prepared foreground link can activate its opener's space inside poll.
     state.follow_space_profile();
+    if state.extensions_page.pending_new_tab.is_some()
+        && !state.browser.awaiting_extension_bindings()
+        && let Some(id) = state.extensions_page.pending_new_tab.take()
+        && state.omnibox.input.text.is_empty()
+        && state.browser.finish_initial_new_tab(id)
+    {
+        state.omnibox.close();
+        state.focus_after_navigation(tx);
+        polled.changed = true;
+    }
+    polled.changed |= state.return_to_link_source();
     let content_blocking_changed = state.poll_content_blocker_results(&polled, tx);
     let mini_changed = super::super::mini::poll(state, tx);
     open_popups(state, &mut polled);
@@ -149,32 +171,91 @@ pub(crate) fn poll(state: &mut AppState, clock: f64, tx: &mut Tx) -> bool {
         }
         polled.changed = true;
     }
+    for tab in std::mem::take(&mut state.sidebar.pending_background_rows) {
+        if state.browser.tab(tab).is_some()
+            && state.browser.selection.active() != Some(tab)
+            && !state.tab_drag.row_in_view(tab)
+        {
+            state
+                .toasts
+                .show(tx, crate::toast::Toast::background_tab(tab));
+            polled.changed = true;
+        }
+    }
     for &tab in &polled.background_tabs {
-        state
-            .toasts
-            .show(tx, crate::toast::Toast::background_tab(tab));
+        if state.sidebar.collapsed || state.is_mini() || state.browser.fullscreen_tab().is_some() {
+            state
+                .toasts
+                .show(tx, crate::toast::Toast::background_tab(tab));
+        } else {
+            state.sidebar.pending_background_rows.push(tab);
+            tx.wake_after(std::time::Duration::ZERO);
+        }
     }
     if polled.screenshot_saved {
-        state.downloads_open = true;
+        if state.omnibox.open
+            || state.shortcut_cheatsheet_open
+            || state.tab_switcher.is_some()
+            || state.browser.peek.is_some()
+        {
+            let message = if polled.screenshot_failed {
+                "Could not save screenshot"
+            } else {
+                "Screenshot saved"
+            };
+            state.toasts.show(tx, message);
+            tx.announce(message, elaris_ui::LiveRegion::Polite);
+        } else if !state.downloads_open {
+            crate::ui::toggle_downloads(state, tx);
+        }
+    }
+    if !polled.downloads_changed.is_empty() && state.downloads_open {
+        crate::ui::reconcile_downloads_panel(state, tx);
     }
     announce_downloads(state, &mut polled, tx);
     recover_from_crashes(state, &mut polled, tx);
     let shelf_settled = crate::ui::settle_downloads_shelf(state, clock, tx);
     state.poll_tab_close(&polled, tx);
+    polled.changed |= state.poll_archive(tx);
     let page_fullscreen = state.browser.fullscreen_tab().is_some();
-    if let Some(fullscreen) = state.fullscreen.update_page(page_fullscreen) {
+    let new_page_key = crate::ui::viewport::page_focus_key(&state.browser);
+    if previous_fullscreen != page_fullscreen && page_key != new_page_key {
+        // A split's active page moves to the only pane and back.
+        if refocusing {
+            tx.focus_when_shown(new_page_key, false);
+        } else if tx.focused() == Some(page_key) {
+            tx.return_focus(new_page_key, false);
+        }
+    }
+    let wants_fullscreen = state
+        .browser
+        .active_tab()
+        .is_some_and(crate::tab::Tab::wants_fullscreen);
+    let window_change = state.fullscreen.update_page(wants_fullscreen);
+    if let Some(fullscreen) = window_change {
         tx.set_full_screen(fullscreen);
     }
-    // Rectangular Wayland subsurfaces show through rounded pages under translucent chrome.
-    let rounded_pages = !page_fullscreen && state.page_radius() > 0.0;
-    let translucent_chrome = crate::ui::theme::window_alpha(&state.look()) < 1.0;
-    state.browser.set_hosted_pages_allowed(
-        cfg!(target_os = "macos")
-            || (!state.settings.rune_compositor && (!rounded_pages || !translucent_chrome)),
-    );
+    if cfg!(target_os = "linux")
+        && (window_change.is_some() || previous_fullscreen != page_fullscreen)
+    {
+        // The page area has its old size until the window lays out anew. A compositor may decline
+        // the request or keep the same window size.
+        let timeout = std::time::Duration::from_millis(50);
+        state
+            .browser
+            .defer_fullscreen_resize(clock + timeout.as_secs_f64());
+        tx.wake_after(timeout);
+    }
+    #[cfg(target_os = "linux")]
+    state.browser.answer_fullscreen_resize();
     crate::ui::form_picker::poll(state, &mut polled, tx);
     let peek_changed = update_peek(state, previous_peek, clock, tx);
     close_site_controls_after_navigation(state, &polled);
+    let page_ui_closed = state.sync_page_ui();
+    if page_ui_closed {
+        // The native site controls popover was polled above, and closes on the next poll.
+        tx.wake_after(std::time::Duration::ZERO);
+    }
 
     let context_menu_changed = crate::ui::components::menu::poll_highlight(state, tx);
     let context_menu_open =
@@ -190,6 +271,29 @@ pub(crate) fn poll(state: &mut AppState, clock: f64, tx: &mut Tx) -> bool {
     let configuration_changed = update_configuration(state, &polled, tx);
     let browsing_data_changed = update_browsing_data_size(state, clock, tx);
     let shared_settings_changed = state.sync_shared_settings();
+    let look = state.active_look();
+    #[cfg(target_os = "linux")]
+    {
+        use elaris_ui::WindowBackdrop;
+
+        let backdrop = if look.glass_enabled && !page_fullscreen {
+            WindowBackdrop::Blur
+        } else {
+            WindowBackdrop::None
+        };
+        if state.requested_backdrop != Some(backdrop) {
+            tx.set_window_backdrop(backdrop);
+            state.requested_backdrop = Some(backdrop);
+        }
+    }
+    // A page leaving fullscreen goes back to the window's own drawing while it still looks the same.
+    let can_host = !crate::ui::theme::glass(&look) || (page_fullscreen && wants_fullscreen);
+    state.browser.set_hosted_pages_allowed(
+        cfg!(target_os = "macos") || (!state.settings.rune_compositor && can_host),
+    );
+    #[cfg(target_os = "linux")]
+    let font_changed =
+        crate::platform::linux::appearance::sync(&mut state.settings) | state.sync_font(tx);
     let profiles_changed = state.sync_profile_directory();
     let sidebar_widened = crate::ui::widen_sidebar(state, tx);
     let shared_permissions_changed = state.sync_shared_permissions();
@@ -210,6 +314,7 @@ pub(crate) fn poll(state: &mut AppState, clock: f64, tx: &mut Tx) -> bool {
     for update in accessibility.updates {
         tx.update_accessibility_subtree(update);
     }
+    polled.changed |= state.poll_omnibox_navigation(&polled, tx);
     record_history_updates(state, &polled);
     refresh_find_after_navigation(state, &polled);
     state.persist_session_if_changed();
@@ -247,12 +352,17 @@ pub(crate) fn poll(state: &mut AppState, clock: f64, tx: &mut Tx) -> bool {
     let preview_changed = folder_panel_changed | crate::ui::poll_tab_preview(state, clock, tx)
         || crate::ui::displayed_tab_preview(state)
             .is_some_and(|id| polled.thumbnails_ready.contains(&id));
+    if cfg!(target_os = "linux") && previous_fullscreen != page_fullscreen {
+        // The page already has its new layout, so the sidebar must not slide after it.
+        tx.instant();
+    }
     let swipe_interrupted = std::mem::take(&mut state.spaces_ui.settle_pending);
     let changed = deactivated_drag
         || swipe_interrupted
         || startup_data_changed
         || filter_file_import_changed
         || bookmark_import_changed
+        || default_browser_changed
         || feedback_changed
         || mini_changed
         || native_preview_changed
@@ -295,6 +405,7 @@ pub(crate) fn poll(state: &mut AppState, clock: f64, tx: &mut Tx) -> bool {
         || shared_permissions_changed
         || context_menu_changed
         || switcher_changed
+        || page_ui_closed
         || tab_drag_changed;
     idle_changed || (changed && state.window_active != Some(false))
 }
@@ -425,27 +536,8 @@ fn update_peek(state: &mut AppState, previous: Option<TabId>, clock: f64, tx: &m
         tx.focus_when_shown(crate::ui::peek::PAGE, false);
         tx.animated();
     }
-    if let Some(popup) = state
-        .browser
-        .peek
-        .as_mut()
-        .and_then(|peek| peek.extension.as_mut())
-        .filter(|popup| !popup.ready)
-    {
-        let at = *popup
-            .reveal_at
-            .get_or_insert(clock + EXTENSION_REVEAL_DELAY);
-        if clock >= at {
-            popup.ready = true;
-        } else {
-            tx.wake_after(std::time::Duration::from_secs_f64(at - clock));
-        }
-    }
     crate::ui::peek::advance(state, clock, tx)
 }
-
-/// How long an extension popup waits for its page's size before it opens at a default.
-const EXTENSION_REVEAL_DELAY: f64 = 0.4;
 
 fn close_site_controls_after_navigation(state: &mut AppState, polled: &crate::browser::Polled) {
     if state.site_permissions_open
@@ -575,10 +667,6 @@ fn poll_history(
     polled: &crate::browser::Polled,
     tx: &mut Tx,
 ) -> (bool, bool) {
-    let page_changed = state.poll_history_page(
-        tx,
-        !polled.committed.is_empty() || !polled.titles.is_empty(),
-    );
     let history_changed = if let Some(storage) = &state.storage {
         let revision = storage.history().revision();
         let changed = state.history_revision != revision;
@@ -587,6 +675,12 @@ fn poll_history(
     } else {
         false
     };
+    let page_changed = state.poll_history_page(
+        tx,
+        !polled.committed.is_empty()
+            || !polled.titles.is_empty()
+            || (history_changed && state.history_page.archive),
+    );
     (page_changed, history_changed)
 }
 
@@ -604,10 +698,14 @@ fn copy_ready_image(state: &mut AppState, tx: &mut Tx) {
 }
 
 fn apply_page_updates(state: &mut AppState, polled: &mut crate::browser::Polled, tx: &mut Tx) {
-    if let Some(text) = polled.clipboard.take() {
+    if let Some(copy) = polled.clipboard.take() {
         // A newer text copy wins over an image still being prepared.
         state.copying_image = None;
-        tx.copy(text);
+        if copy.from_extension {
+            tx.copy_secret(copy.text, std::time::Duration::from_secs(60));
+        } else {
+            tx.copy(copy.text);
+        }
     }
     if let Some(image) = polled.clipboard_image.take() {
         state.copying_image = Some(state.images.rgba(image.width, image.height, image.rgba));

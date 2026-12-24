@@ -400,6 +400,26 @@ impl Browser {
         self.folder_roots = Default::default();
     }
 
+    /// The space each saved tab goes in, by session index: the first that lists it, as in
+    /// `Session::space_of`, without searching the session once for every tab.
+    pub(super) fn restored_spaces(&self, session: &elaris_session::Session) -> Vec<SpaceId> {
+        let first = self.spaces.first();
+        let mut spaces = vec![first; session.tabs.len()];
+        for space in session.spaces.iter().rev() {
+            let id = if self.spaces.contains(space.id) {
+                space.id
+            } else {
+                first
+            };
+            for &index in &space.tabs {
+                if let Some(slot) = spaces.get_mut(index) {
+                    *slot = id;
+                }
+            }
+        }
+        spaces
+    }
+
     /// The nodes of the pinned or regular root of `space`, wherever it is kept.
     pub(crate) fn space_root(&self, section: TabSection, space: SpaceId) -> &[Node] {
         if space == self.active_space {

@@ -17,6 +17,7 @@ mod general;
 mod keyboard;
 
 mod layout;
+mod link_routes;
 mod memory;
 mod nav;
 mod privacy;
@@ -102,7 +103,7 @@ static CATEGORIES: &[Category] = &[
             group: None,
             icon: &icons::STAR,
         },
-        summary: "Import bookmarks from a browser or file, or export a copy.",
+        summary: "Import bookmarks, tabs and browsing history, or export bookmarks.",
         entries: bookmarks::ENTRIES,
         sections: bookmarks::sections,
     },
@@ -223,7 +224,7 @@ pub(super) fn about_sections(cx: &mut PageContext) -> Vec<El> {
 pub(super) fn view(cx: &mut PageContext) -> El {
     let current = CATEGORIES
         .iter()
-        .find(|category| category.nav.key == cx.state.settings_category())
+        .find(|category| category.nav.key == category_for(cx.route.section()))
         .unwrap_or(&CATEGORIES[0]);
     style::configure_controls(cx);
     shell::shell(cx, current)
@@ -258,10 +259,7 @@ fn section_content(title: &str, theme: &Theme, action: Option<El>, content: El) 
 }
 
 fn settings_group(theme: &Theme) -> El {
-    widgets::surface(theme)
-        .radius(style::CARD_RADIUS)
-        .clip_rounded(style::CARD_RADIUS)
-        .fill(theme.settings_panel)
+    widgets::group(theme).border(1.0, theme.separator.alpha(theme.separator.a * 0.5))
 }
 
 /// Settings groups resize immediately when their contents change.

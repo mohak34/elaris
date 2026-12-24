@@ -13,6 +13,10 @@ use crate::input;
 
 /// Wheel points per unit of Rune's Ctrl + wheel magnification (`MagnifyEvent::wheel`).
 const PINCH_WHEEL: f32 = 200.0;
+/// The page zoom change of one Ctrl + wheel notch, as Ctrl + and Ctrl - change it.
+const ZOOM_STEP: i16 = 10;
+/// Precise Ctrl + wheel points that count as one wheel notch.
+const PRECISE_NOTCH: f32 = 40.0;
 
 /// How long a page's pointer lock request waits for the host to hold the pointer before it is refused.
 const POINTER_LOCK_WAIT: f64 = 2.0;
@@ -34,6 +38,8 @@ pub(super) struct Held {
     swipes: Swipes,
     /// The tab a trackpad pinch has zoomed since its fingers touched down.
     pinch: Option<TabId>,
+    /// Wheel notches Ctrl + wheel has turned toward the next page zoom step.
+    zoom_wheel: f32,
     /// Whether Cmd was held when the last press began, which sends a popup to a mini window.
     pub(super) cmd_press: bool,
     /// The page's pointer lock, if it has asked for one.
@@ -72,6 +78,11 @@ impl Browser {
             return false;
         }
         if kind == MouseKind::Down {
+            self.focus_extension_sidebar(
+                self.extension_sidebar
+                    .as_ref()
+                    .is_some_and(|p| p.page.id() == id),
+            );
             self.input.cmd_press = mods.cmd;
             // Pane clicks can be delivered before the next frame's focus poll.
             if self.split.is_some() {
@@ -311,6 +322,28 @@ impl Browser {
         false
     }
 
+    /// Turns Ctrl + wheel into page zoom steps, as Ctrl + and Ctrl - take them: one per wheel
+    /// notch, and one per notch's worth of a precise scroll. Returns the zoom change, if any.
+    pub(crate) fn wheel_zoom_step(&mut self, magnify: MagnifyEvent) -> Option<i16> {
+        // A precise scroll is `dy / 200` and counts linearly, so how it is split into events
+        // doesn't change the total.
+        let notches = magnify
+            .ticks
+            .unwrap_or(magnify.delta * PINCH_WHEEL / PRECISE_NOTCH);
+        let held = &mut self.input.zoom_wheel;
+        if *held != 0.0 && held.signum() != notches.signum() {
+            *held = 0.0;
+        }
+        *held += notches;
+        // Rounding error must not cost a notch: 0.999 still turns one step.
+        let steps = (*held + 0.001 * held.signum()).trunc();
+        if steps == 0.0 {
+            return None;
+        }
+        *held -= steps;
+        Some(steps as i16 * ZOOM_STEP)
+    }
+
     /// Zooms the page's visual viewport for a trackpad pinch, as Ladybird's own UI does. Ctrl +
     /// wheel, which Rune also reports as a pinch, stays a wheel for the page.
     pub(crate) fn pinch_page(&mut self, id: TabId, magnify: MagnifyEvent, mods: Mods) {
@@ -343,9 +376,9 @@ impl Browser {
 
     /// Ladybird finished a wheel event; returns whether that began a history swipe.
     pub(super) fn wheel_result(&mut self, id: TabId, used: bool) -> bool {
-        let (back, forward) = self
-            .tab(id)
-            .map_or((false, false), |tab| (tab.can_go_back, tab.can_go_forward));
+        let (back, forward) = self.tab(id).map_or((false, false), |tab| {
+            (self.can_go_back(tab), tab.can_go_forward)
+        });
         self.input
             .swipes
             .page_result(id, used, |direction| match direction {
@@ -402,17 +435,46 @@ impl Browser {
 
     fn accepts_pointer(&self, id: TabId) -> bool {
         self.peek.as_ref().map_or_else(
-            || self.visible_tabs().contains(&Some(id)),
+            || {
+                self.visible_tabs().contains(&Some(id))
+                    || self.shown_sidebar().is_some_and(|p| p.page.id() == id)
+            },
             |peek| peek.page.id() == id,
         )
+    }
+
+    // A tab can outlive its view. Neither a physical release nor a blur belongs to its successor.
+    pub(super) fn forget_view_keys(&mut self, id: TabId) {
+        self.input.keys.retain(|(owner, ..)| *owner != id);
+    }
+
+    pub(super) fn forget_all_keys(&mut self) {
+        self.input.keys.clear();
+    }
+
+    // Wayland can take keyboard focus between a fullscreen shortcut and its release.
+    #[cfg(target_os = "linux")]
+    pub(super) fn release_window_keys(&mut self) {
+        while let Some((id, _, key)) = self.input.keys.pop() {
+            self.send(
+                id,
+                ViewCommand::Key(elaris::engine_api::KeyEvent {
+                    key,
+                    pressed: false,
+                    modifiers: 0,
+                    repeat: false,
+                }),
+            );
+        }
     }
 
     pub(super) fn reset_input(&mut self) {
         if let Some((id, _)) = self.input.drag {
             self.cancel_pointer(id);
         }
-        self.input.keys.clear();
+        self.forget_all_keys();
         self.input.swipes.cancel();
         self.input.pinch = None;
+        self.input.zoom_wheel = 0.0;
     }
 }

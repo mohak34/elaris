@@ -10,7 +10,8 @@ use elaris_ui::{
 use elaris_ui_kit::{Button, ButtonVariant};
 
 use crate::app::{self, AppState};
-use crate::ui::components::controls;
+use crate::shortcuts::Shortcut;
+use crate::ui::components::controls::{self, CommandHint};
 use crate::ui::icons;
 use crate::ui::sidebar::{header, spaces};
 use crate::ui::theme::{self, Theme};
@@ -91,7 +92,14 @@ const GROUPS: [(&str, &[ToolbarItem]); 4] = [
             ToolbarItem::History,
         ],
     ),
-    ("Tools", &[ToolbarItem::Downloads, ToolbarItem::Settings]),
+    (
+        "Tools",
+        &[
+            ToolbarItem::Downloads,
+            ToolbarItem::Extensions,
+            ToolbarItem::Settings,
+        ],
+    ),
     (
         "Layout",
         &[
@@ -120,9 +128,16 @@ pub(in crate::ui) fn area(
     let items = state.settings.toolbar.area(area);
     let reserved = reserved(state, area);
     let Some(customizing) = &state.toolbar_customize else {
+        let mut pins = visible_pins(state, false);
         let parts: Vec<_> = shown(state, items, bar)
             .into_iter()
-            .map(|(index, item)| (item, button(state, theme, item, area, bar, index, layer)))
+            .map(|(index, item)| {
+                if item == ToolbarItem::Extensions {
+                    let index = pins.next().expect("visible toolbar pin");
+                    return (item, pinned_extension_button(state, theme, index));
+                }
+                (item, button(state, theme, item, area, bar, index, layer))
+            })
             .collect();
         let size = RowSize::measure(parts.iter().map(|&(item, _)| item));
         let spacer = size.spacer_width(reserved, &[SPACER]);
@@ -271,13 +286,22 @@ fn visible_items<'a>(
                 !state.compact_toolbar()
             }
             ToolbarItem::Downloads => crate::ui::downloads::trigger_visible(state),
+            ToolbarItem::Extensions => visible_pins(state, false).next().is_some(),
             _ => true,
         })
 }
 
 /// A horizontal toolbar also has no spacer at either end or beside another.
 fn shown(state: &AppState, items: &[ToolbarItem], bar: Bar) -> Vec<(usize, ToolbarItem)> {
-    let mut shown: Vec<_> = visible_items(state, items, bar).collect();
+    let mut shown: Vec<_> = visible_items(state, items, bar)
+        .flat_map(|(index, item)| {
+            let copies = match item {
+                ToolbarItem::Extensions => visible_pins(state, false).count(),
+                _ => 1,
+            };
+            std::iter::repeat_n((index, item), copies)
+        })
+        .collect();
     if bar == Bar::Horizontal {
         let spacer = |&(_, item): &(usize, ToolbarItem)| item == ToolbarItem::Spacer;
         shown.dedup_by(|a, b| spacer(a) && spacer(b));
@@ -459,21 +483,24 @@ fn button(
             header::navigation_button(state, theme, item)
         }
         ToolbarItem::NewTab => plain("toolbar-new-tab", &icons::PLUS)
-            .shortcut_hint("cmd+t")
+            .command_hint(Shortcut::NewTab)
             .on_press_tx(app::open_new_tab_omnibox),
-        ToolbarItem::Downloads => crate::ui::downloads::trigger(state, theme),
+        ToolbarItem::Downloads => {
+            crate::ui::downloads::trigger(state, theme).command_hint(Shortcut::OpenDownloads)
+        }
         ToolbarItem::Bookmarks => {
             // The sidebar's bottom row opens its menu upward; every other row sits at the top.
             let up = bar == Bar::Vertical && area == ToolbarArea::End;
             crate::ui::bookmarks::toolbar_button(state, theme, layer, up)
         }
-        ToolbarItem::History => {
-            plain("toolbar-history", &icons::HISTORY).on_press_tx(app::open_history)
-        }
-        ToolbarItem::Settings => {
-            plain("sidebar-settings", &icons::SETTINGS).on_press_tx(app::open_settings)
-        }
+        ToolbarItem::History => plain("toolbar-history", &icons::HISTORY)
+            .command_hint(Shortcut::OpenHistory)
+            .on_press_tx(app::open_history),
+        ToolbarItem::Settings => plain("sidebar-settings", &icons::SETTINGS)
+            .command_hint(Shortcut::OpenSettings)
+            .on_press_tx(app::open_settings),
         ToolbarItem::Spaces => spaces::dock(state, theme).unwrap_or_else(el),
+        ToolbarItem::Extensions => el(),
         ToolbarItem::Spacer => {
             let spacer = el().key(key(item, area, index));
             match bar {
@@ -505,6 +532,7 @@ fn glyph(item: ToolbarItem) -> Option<&'static Icon> {
         ToolbarItem::History => &icons::HISTORY,
         ToolbarItem::Settings => &icons::SETTINGS,
         ToolbarItem::Spaces => &icons::SPACES,
+        ToolbarItem::Extensions => &icons::EXTENSION,
         ToolbarItem::Spacer => return None,
     })
 }
@@ -806,5 +834,127 @@ fn ghost(theme: &Theme, item: ToolbarItem, x: f32, y: f32) -> El {
     match glyph(item) {
         Some(glyph) => ghost.child(icon(glyph, theme::ICON).color(theme.icon)),
         None => ghost.w(size * 2.0),
+    }
+}
+
+fn visible_pins(state: &AppState, address_bar: bool) -> impl Iterator<Item = usize> + '_ {
+    state
+        .settings
+        .pinned_extensions
+        .iter()
+        .enumerate()
+        .filter(move |(index, pin)| {
+            pin.address_bar == address_bar
+                && state.extension_actions_allowed()
+                && (!state.browser.private || state.pinned_extension_target(*index).is_some())
+        })
+        .map(|(index, _)| index)
+}
+
+pub(super) fn address_pins<'a>(
+    state: &'a AppState,
+    theme: &'a Theme,
+) -> impl Iterator<Item = El> + 'a {
+    visible_pins(state, true).map(move |index| pinned_extension_button(state, theme, index))
+}
+
+fn pinned_extension_button(state: &AppState, theme: &Theme, index: usize) -> El {
+    let Some(pin) = state.settings.pinned_extensions.get(index) else {
+        return el();
+    };
+    let live = state
+        .pinned_extension_target(index)
+        .map(|(_, button)| button);
+    let key = format!("toolbar-pinned-extension-{}", pin.id);
+    let inactive = state
+        .browser
+        .active_tab()
+        .is_none_or(|tab| tab.is_internal());
+    let image = if inactive {
+        state.inactive_extension_icon(&pin.id)
+    } else {
+        live.as_ref()
+            .and_then(|button| button.icon.as_ref())
+            .or_else(|| state.pinned_extension_icon(&pin.id))
+    };
+    let glyph = match image {
+        Some(icon) => el().size(theme::ICON, theme::ICON).pixels(icon),
+        None => icon(&icons::EXTENSION, theme::ICON).color(theme.icon),
+    };
+    let button =
+        controls::icon_button_frame(&key, &pin.name, theme::ICON_BUTTON, theme).child(glyph);
+    if inactive {
+        return crate::ui::components::widgets::block_pointer(button.disabled(true)).opacity(0.65);
+    }
+    let button = crate::ui::components::hover_highlight::attach(button)
+        .on_press_tx(move |state: &mut AppState, tx| state.press_pinned_extension(index, tx));
+    if live.is_some_and(|button| !button.enabled) {
+        button.opacity(theme.disabled_opacity)
+    } else {
+        button
+    }
+}
+
+#[cfg(test)]
+mod shortcut_tests {
+    use super::*;
+    use elaris_ui::{Cx, Env, Runtime};
+
+    #[test]
+    fn toolbar_announces_current_bindings_and_drops_reload_when_loading() {
+        let mut state = AppState::new(Some("example.org"));
+        let tab = state.browser.active_tab().unwrap().id();
+        state.browser.tab_mut(tab).unwrap().loading = false;
+        let mut runtime = Runtime::new(
+            state,
+            |state: &AppState, _: &mut Cx<AppState>| {
+                let theme = theme::for_settings(&state.settings, false);
+                row().children(
+                    [
+                        ToolbarItem::NewTab,
+                        ToolbarItem::SidebarToggle,
+                        ToolbarItem::Reload,
+                    ]
+                    .into_iter()
+                    .enumerate()
+                    .map(|(index, item)| {
+                        button(
+                            state,
+                            &theme,
+                            item,
+                            ToolbarArea::Start,
+                            Bar::Vertical,
+                            index,
+                            &mut Vec::new(),
+                        )
+                    }),
+                )
+            },
+            (400.0, 80.0),
+            Env::default(),
+        );
+        runtime.frame(0.0);
+        let tree = runtime.accessibility_tree();
+        for (key, command) in [
+            ("toolbar-new-tab", Shortcut::NewTab),
+            ("toggle-sidebar", Shortcut::ToggleSidebar),
+            ("reload", Shortcut::Reload),
+        ] {
+            let (_, node) = tree
+                .nodes
+                .iter()
+                .find(|(_, node)| node.author_id() == Some(key))
+                .unwrap();
+            assert_eq!(node.keyboard_shortcut().unwrap(), command.hint().unwrap());
+        }
+        runtime.update(|state, _| state.browser.tab_mut(tab).unwrap().loading = true);
+        runtime.frame(0.1);
+        let tree = runtime.accessibility_tree();
+        let (_, stop) = tree
+            .nodes
+            .iter()
+            .find(|(_, node)| node.label() == Some("Stop loading"))
+            .unwrap();
+        assert_eq!(stop.keyboard_shortcut(), None);
     }
 }

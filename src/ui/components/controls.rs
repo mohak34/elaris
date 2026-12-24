@@ -3,13 +3,80 @@
 //! The interface's shared control shapes: square icon buttons, and full-width rows that tabs and
 //! sidebar buttons share.
 
-use elaris_ui::tok::{space, type_};
-use elaris_ui::{Color, El, Icon, Transition, el, icon, row, text};
-use elaris_ui_kit::{Button, ButtonVariant};
+use elaris_ui::tok::type_;
+use elaris_ui::{
+    Color, Cx, El, Icon, NativeControlSize, NativeSwitch, NativeValue, Transition, Tx, el, icon,
+    row, text,
+};
+use elaris_ui_kit::{Button, ButtonVariant, Kit, Switch, list_nav::NavStep};
 
 use super::hover_highlight;
+use crate::app::AppState;
+use crate::shortcuts::Shortcut;
 use crate::ui::icons;
 use crate::ui::theme::{self, Theme};
+
+pub(in crate::ui) fn list_step(event: &elaris_ui::KeyEvent) -> Option<NavStep> {
+    use elaris_ui::Key;
+
+    if event.mods != elaris_ui::Mods::default() {
+        return None;
+    }
+    match event.key {
+        Key::Up => Some(NavStep::Up),
+        Key::Down => Some(NavStep::Down),
+        Key::Home => Some(NavStep::Home),
+        Key::End => Some(NavStep::End),
+        _ => None,
+    }
+}
+
+pub(crate) trait CommandHint {
+    fn command_hint(self, command: Shortcut) -> Self;
+}
+
+impl CommandHint for El {
+    fn command_hint(self, command: Shortcut) -> Self {
+        match command.hint() {
+            Some(keys) => self.shortcut_hint(keys),
+            None => self,
+        }
+    }
+}
+
+pub(crate) fn switch(
+    state: &AppState,
+    cx: &mut Cx<AppState>,
+    kit: &Kit,
+    key: String,
+    label: &str,
+    read: impl Fn(&AppState) -> bool + Copy + 'static,
+    set: impl Fn(&mut AppState, bool, &mut Tx) + Clone + 'static,
+) -> El {
+    let value = read(state);
+    let toggle = set.clone();
+    let fallback = Switch::new(value)
+        .label(label)
+        .hide_label()
+        .on_toggle_tx(move |state: &mut AppState, tx| toggle(state, !read(state), tx))
+        .build(kit);
+    cx.native_view(
+        key,
+        NativeSwitch::new(value)
+            .accent(kit.c.bg_accent)
+            .off_track(kit.c.layer_04)
+            .control_size(NativeControlSize::Small)
+            .accessibility_label(label)
+            .fallback(fallback),
+    )
+    .on_native_value_change_tx(move |state: &mut AppState, value, tx| {
+        if let NativeValue::Boolean(next) = value
+            && next != read(state)
+        {
+            set(state, next, tx);
+        }
+    })
+}
 
 /// Text action button shared by settings and modal footers.
 pub(crate) fn settings_button(label: impl Into<String>) -> Button {
@@ -17,25 +84,13 @@ pub(crate) fn settings_button(label: impl Into<String>) -> Button {
 }
 
 pub(crate) fn editor_cancel() -> Button {
-    editor_action("Cancel", &icons::CLOSE)
-        .variant(ButtonVariant::Neutral)
-        .shortcut("Esc")
+    settings_button("Cancel").shortcut("Esc")
 }
 
 pub(crate) fn editor_submit(label: &'static str) -> Button {
-    editor_action(label, &icons::CHECK)
+    Button::new(label)
         .variant(ButtonVariant::Submit)
         .shortcut("Enter")
-}
-
-fn editor_action(label: &'static str, glyph: &'static Icon) -> Button {
-    Button::new(label).label_with(move |font, ink| {
-        row()
-            .center_y()
-            .gap(space::S1)
-            .child(text(label).font(font).color(ink))
-            .child(icon(glyph, theme::ICON).color(ink))
-    })
 }
 
 /// Shared selection and pointer feedback for keyboard-driven result lists.
@@ -46,6 +101,10 @@ pub(crate) fn result_row(theme: &Theme, selected: bool, radius: f32) -> El {
         .radius(radius)
         .continuous_corners()
         .hover(theme.hover);
+    row_selection(entry, theme, selected)
+}
+
+pub(crate) fn row_selection(entry: El, theme: &Theme, selected: bool) -> El {
     if selected {
         // Define the edge rather than deepening the fill under muted text and keycaps.
         entry

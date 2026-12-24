@@ -1,9 +1,45 @@
 # Public beta readiness
 
-This is the release gate for a public beta. Alpha features, CI, and release packaging are not
+[v0.1.0](https://github.com/obliqueco/elaris/releases/tag/v0.1.0) launched the public beta on
+December 22, 2026. This checklist records the pre-launch assessment. Publication does not
+resolve the open findings below. For downloads, see [Install Elaris](install.md).
+
+Alpha features, CI, and release packaging are not
 evidence that a gate has passed. Record a dated result and the tested commit or artifact beside
 each gate before changing its status. `Open` means evidence is missing; it does not mean the
 feature is absent. This checklist is maintained here while the Linear workspace is at capacity.
+
+## Ladybird 2026.52.0 integration — 2026-12-22
+
+Tested Elaris `9fa1d2e6aa0126e16f9f6c0ec19158b2e92ca312` on Apple Silicon macOS 27.3.
+The [release](https://github.com/LadybirdBrowser/ladybird/releases/tag/2026.52.0)
+pins Ladybird `839165a3e293f736395ac4268ce3c5ea1f489e99`. Elaris `v0.1.0` pinned
+`6ba5e96cb7fbc75ae4035f74a63fa1b402059fb9` (2026.51.2); no published Elaris tag yet
+contains this update. This is a source comparison, not an advisory impact determination.
+
+- **Pin decision:** take the tag, not `master` (`8567481dec5630b30fdd26c4fc8f043dad6718ca`)
+  or `release/2026.52` (`4578cd4e234b019404a7cc037a9f47a10a671c6e`). The latter was
+  three Python dependency and CI changes ahead. All 27 build-tree patches apply cleanly;
+  upstream now supplies the selection IPC and sandboxed extension resource handling.
+- **Security-sensitive changes:** the Hub creates and resolves blob URLs (`66c71257aec`,
+  `5661120192d`), cookie change notifications respect document access (`4a7db4703ff`),
+  and fetch directives cover prefetches (`dd41535266b`). Session cookies now depend on
+  restoring tabs (`9aeebc8d934`). Elaris keeps private extension access opt-in and limited
+  to the owning default profile. Native messaging relies on Ladybird's host checks.
+- **Inputs:** mimalloc 2.2.7#2 → #5, Skia 148#3 → #4, FFmpeg overlay changes, and Rust
+  allocator and service changes. The Linux emoji font and licence are revision- and
+  checksum-pinned. The release cache still keys the downloaded Chromium HSTS list.
+- **Local checks:** `./elaris check --ci`, `./elaris patches check --ref 839165a3e293f736395ac4268ce3c5ea1f489e99`,
+  native Clippy, `cargo test --locked --features ladybird-bridge --test ladybird_forms`,
+  and the [bridge checks](../bridge/README.md). The form fixture tests a loopback sign-in,
+  datalist selection and immediate restarts with and without restored tabs. With
+  `ELARIS_SESSION_PROBES=1`, the `native_session_leases`, `two_profiles_keep` and
+  `two_profiles --include-ignored` tests covered profile isolation, renderer loss, downloads
+  and reopening. The `requestserver_service-test` binary ran directly with the native
+  library path (176 passed), replacing the historical `TestRequestServer` invocation below.
+- **Limits:** no independent security audit, private advisory assessment, signed release
+  test, Linux desktop run, live third-party sign-in or screen-reader listening test. The
+  existing gate statuses remain unchanged.
 
 ## Security and privacy audit — 2026-12-04
 
@@ -24,7 +60,7 @@ inspection is recorded separately from runtime evidence.
 | OS permission denial | Same permission example with `ELARIS_TEST_MICROPHONE_DENIED=1` | Passed with the bridge's simulated OS-denied state. Elaris showed the denial and did not save a site decision. This does not replace testing a real macOS or Linux permission denial. |
 | TLS certificate validation | `ctest --test-dir build/cpp-ladybird --output-on-failure -R '^TestRequestServer$'` | Passed. Ladybird's headless RequestServer tests cover self-signed certificates, exception scoping, expired certificates, and system-trust reason mapping on macOS. This does not validate Elaris's complete certificate error page, hostname-mismatch presentation, trust UI, or release build. |
 | Profile directory permissions | `cargo test --locked existing_browser_data_directories_are_restricted_to_the_current_user`; `cargo test --locked broadly_accessible_symlinked_data_directory_fails_closed` | Passed on macOS. Existing Unix app/profile/config directories are restricted to `0700`; broadly accessible symlink targets fail closed. Atomic profile/config files use `0600` by source inspection. |
-| Diagnostic normalization | `python3 -m unittest discover -s tools/perf -p 'test_frame_capture.py' -v` | All 13 tests passed. The allowlist removes URLs, titles, credentials and source paths from performance captures. This does not prove that all engine stderr or operating-system logs omit page data. |
+| Diagnostic normalization | `python3 -m unittest discover -s tools/benchmarks -p 'test_frame_capture.py' -v` | All 13 tests passed. The allowlist removes URLs, titles, credentials and source paths from performance captures. This does not prove that all engine stderr or operating-system logs omit page data. |
 
 The other existing headless bridge tests (`elaris_ladybird_smoke`, `elaris_ladybird_form_pickers`, and
 `elaris_ladybird_engine_features`) passed. These tests exercise the engine and C ABI, not a signed public release.
@@ -116,7 +152,7 @@ a public beta on the current engine pin.
 | Website permission prompts | Partial | Headless checks passed for cross-origin geolocation policy, requesting-origin display, navigation/frame-removal cancellation, stale replies, and a simulated OS microphone denial. Real OS denial and native prompt behavior on supported releases remain unverified. |
 | Private browsing and profile isolation | Partial | The dated audit records passing headless storage/download isolation and Rust history, permission and transfer checks. Release-artifact verification, last-window destruction, workers, logs/diagnostics and cross-platform cleanup remain open. Existing background: [private browsing](private-browsing.md). |
 | Crash recovery and session restoration | Open | Force-quit during browsing and persistence; verify recovery, closed-tab behavior, active tab, ordering, and no loss or resurrection of saved data. |
-| Failed cross-window tab transfer | In progress | The regression test `failed_merge_save_restores_tab_and_leaves_source_open` covers failed final-tab merge persistence in [transfer/tests.rs](../src/app/transfer/tests.rs): the original session snapshot and active tab return, the live surface is retained, the destination does not own the tab, and the failed-save path remains intact. The focused test passed locally; broader transfer and session-recovery coverage remains open. Tracked upstream as [#366](https://github.com/elarisbrowser/elaris/issues/366). |
+| Failed cross-window tab transfer | In progress | The regression test `failed_merge_save_restores_tab_and_leaves_source_open` covers failed final-tab merge persistence in [transfer/tests.rs](../src/app/transfer/tests.rs): the original session snapshot and active tab return, the live surface is retained, the destination does not own the tab, and the failed-save path remains intact. The focused test passed locally; broader transfer and session-recovery coverage remains open. Tracked upstream as [#366](https://github.com/obliqueco/elaris/issues/366). |
 | Everyday site compatibility and sign-in | Open | Test Google, YouTube, GitHub, Gmail, Reddit, Discord, and representative sign-in flows on release builds. Record failures and unsupported features. Include passkey sign-in with a platform passkey, a security key and a phone, and explicitly document password manager and passkey limitations. |
 
 ## Distribution and first launch
@@ -126,9 +162,9 @@ a public beta on the current engine pin.
 | Signed and notarized macOS installer | Open | Verify the exact public DMG signature, notarization ticket, checksum, clean install, first launch, and uninstall/reinstall behavior on a clean supported Mac. Packaging procedure: [release](release.md) and [macOS signing](macos-signing.md). |
 | Linux runtime | Open | Keep Linux out of public downloads until the exact packages pass runtime checks on supported real Wayland and X11 desktops, including GPU and media behavior. Xvfb packaging smoke tests are insufficient. |
 | Updates and security releases | Partial | 2026-12-18, `e7a186260`. Beta and stable publication enabled. Verified the two Sparkle public keys are distinct, all four TUF roots are signed and unexpired, and signing secrets are present. Alpha and canary remain manual. The native Sparkle fixture rejected a modified archive and prepared the signed update. Production signing, notarized DMG installation and Type 2 AppImage replacement and relaunch on native x86_64 and ARM64 still need release evidence. |
-| First-launch onboarding | Open | Complete and verify the public-beta onboarding flow ([#351](https://github.com/elarisbrowser/elaris/issues/351)). |
-| Default-browser setup | Open | Verify setup, success, cancellation, and recovery on macOS and Linux ([#323](https://github.com/elarisbrowser/elaris/issues/323)). |
-| Bookmark import and export | Open | Verify HTML import/export, folders, duplicate handling, and malformed input ([#326](https://github.com/elarisbrowser/elaris/issues/326)). |
+| First-launch onboarding | Open | Complete and verify the public-beta onboarding flow ([#351](https://github.com/obliqueco/elaris/issues/351)). |
+| Default-browser setup | Open | Verify setup, success, cancellation, and recovery on macOS and Linux ([#323](https://github.com/obliqueco/elaris/issues/323)). |
+| Bookmark import and export | Open | Verify HTML import/export, folders, duplicate handling, and malformed input ([#326](https://github.com/obliqueco/elaris/issues/326)). |
 | Public release information | Open | Prepare download page, verified checksums, known limitations, privacy information, issue reporting instructions, and redacted diagnostics. |
 
 ## Release candidate
@@ -139,7 +175,7 @@ a public beta on the current engine pin.
 | Critical regressions | Open | Resolve or explicitly block release on all critical security, stability, data-loss, installation, and compatibility findings. |
 | Owner approval | Open | Record the release owner's approval for the exact candidate commit and artifacts before public release. |
 
-## Release decision
+## Pre-launch release recommendation
 
 **Do not publish a public beta while any gate above is open or in progress.** Framework refactors and
 speculative optimisations are outside this gate. Keep the current compositor.

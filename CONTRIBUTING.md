@@ -32,11 +32,11 @@ Explain what changed and how you checked it in your pull request. Mention which 
 
 AI tools are welcome. Unreviewed output is not. If you can't explain what your PR changes, why it works, and how you checked it, don't open it.
 
-- **Don't flood the review queue.** Check for existing issues and PRs first. Start with one focused PR and wait for feedback before opening a batch. If you have several changes ready, agree on a plan with a maintainer first. Don't open duplicate PRs or split one fix into a pile of tiny PRs.
-- **Own the whole diff.** Read every changed line, follow the project's conventions, and remove unrelated edits or generated filler. Be ready to explain the tradeoffs and address review feedback yourself.
+- **Avoid duplicate work.** Check for existing issues and PRs first. Don't open duplicate PRs or split one fix into a pile of tiny PRs.
+- **Own the whole diff.** Read every changed line, follow the project's conventions, and remove generated filler. Be ready to explain the tradeoffs and address review feedback yourself.
 - **Show what you verified.** For bug fixes, explain how you reproduced the problem and how you confirmed the fix. List the checks you actually ran and what you couldn't verify. If you can't build or test the change, report the issue or ask for help rather than submitting a batch of speculative fixes.
 
-Maintainers may close duplicate, unreviewable, or bulk-submitted PRs without reviewing them one by one. The same standards apply whether or not AI was used.
+Maintainers may close duplicate or unreviewable PRs without reviewing them one by one. The same standards apply whether or not AI was used.
 
 ## Work in the right place
 
@@ -45,7 +45,7 @@ Maintainers may close duplicate, unreviewable, or bulk-submitted PRs without rev
 - `bridge/`: Elaris's C ABI bridge to Ladybird.
 - `tools/elaris_cli/`: the `./elaris` developer commands.
 
-Keep browser state separate from Elaris UI rendering, and isolate platform-specific code under `src/platform/`. The [architecture boundaries](docs/architecture.md#boundaries) are checked automatically. Reuse existing Elaris UI APIs and avoid unrelated refactors. Keep ordinary `cargo run` working without Ladybird.
+Keep browser state separate from Elaris UI rendering, and isolate platform-specific code under `src/platform/`. The [architecture boundaries](docs/architecture.md#boundaries) are checked automatically. Reuse existing Elaris UI APIs. Keep ordinary `cargo run` working without Ladybird.
 
 Ladybird follows the revision pinned by the repository. Don't edit `vendor/ladybird` directly; keep Elaris's integration and any documented compatibility patches in this repository. See [Architecture](docs/architecture.md), [Ladybird integration](docs/ladybird-embedding.md) and [moving the pin](#update-the-pinned-ladybird).
 
@@ -55,7 +55,7 @@ Each lists the places a change touches, found by following an existing example.
 
 **A component.** Add it under `src/ui/components/` (shared controls) or beside the surface that owns it. Take colours, sizes and fonts from `src/ui/theme.rs`, `src/ui/theme/tokens.rs` and the Elaris UI kit, never literal values. Add a `section` to `src/ui/gallery.rs` with one row per state, then check it with `./elaris run --ui --gallery` and `./elaris shots --gallery`.
 
-**A keyboard command.** In `crates/elaris-commands/src/lib.rs`, add a `Shortcut` variant, its default in `DEFAULTS`, its menu title in `GROUPS` and its `config.toml` name in `NAMES`. Handle it in the `match shortcut` in `src/shortcuts.rs`. The crate's tests cover conflicts and the settings list; add the native menu item under `src/platform/macos/menu/` only if macOS needs one.
+**A keyboard command.** In `crates/elaris-commands/src/lib.rs`, add a `Shortcut` variant, its default in `DEFAULTS`, its menu title in `GROUPS` and its `config.toml` name in `NAMES`. Handle it in the `match shortcut` in `src/browser/shortcuts.rs`. The crate's tests cover conflicts and the settings list; add the native menu item under `src/platform/macos/menu/` only if macOS needs one.
 
 **A setting.** Follow `reduce_motion`. Add the field and its default to `Settings` in `crates/elaris-core/src/settings.rs`, a `SettingsChange` variant, the key in `config/load.rs` and `config/write.rs` (and `DEFAULT_CONFIG` in `config/mod.rs`), a setter on `AppState` in `src/app/settings_actions.rs`, and the control in the matching file under `src/ui/internal/settings/`. Describe the key in [docs/configuration.md](docs/configuration.md). Settings that need a restart or touch the engine say so in their row.
 

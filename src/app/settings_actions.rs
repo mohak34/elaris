@@ -17,8 +17,8 @@ use elaris_core::permissions::{AutoplayPolicy, PermissionKind, PermissionState, 
 use elaris_core::settings::WindowDecorations;
 use elaris_core::settings::{
     AddressBarPosition, CompactToolbarStyle, ContentBlockList, DownloadDirectory, LAYOUT_PRESETS,
-    LayoutPresetId, NewTabPosition, PageStyle, PinnedClose, Settings, SettingsChange, SidebarSide,
-    SiteForceDark, StartupMode, Toolbar,
+    LayoutPresetId, NewTabPosition, PageStyle, PinnedClose, ProfileSwitchMode, Settings,
+    SettingsChange, SidebarSide, SiteForceDark, StartupMode, Toolbar,
 };
 use elaris_core::theme::Field as ThemeField;
 use elaris_session::internal::InternalPage;
@@ -145,8 +145,7 @@ impl super::AppState {
     }
 
     pub(crate) fn set_font(&mut self, font: &str) {
-        if self.settings.font != font {
-            self.settings.font = font.to_owned();
+        if self.settings.set_font(font) {
             self.save_setting(SettingsChange::Font(font.to_owned()));
         }
     }
@@ -393,11 +392,10 @@ impl super::AppState {
     }
 
     pub(crate) fn set_accent_color(&mut self, accent_color: AccentColor) {
-        if self.settings.accent_color == accent_color {
+        if !self.settings.set_accent_color(accent_color) {
             return;
         }
         self.release_theme(ThemeField::Accent);
-        self.settings.set_accent_color(accent_color);
         self.save_setting(SettingsChange::AccentColor(accent_color));
     }
 
@@ -458,13 +456,77 @@ impl super::AppState {
             .expect("the built-in settings route is valid")
     }
 
+    /// Reads whether Elaris is the default browser. On Linux that runs a shell script that can
+    /// stall, so the answer arrives later through [`Self::poll_default_browser`].
     pub(crate) fn refresh_default_browser(&mut self) {
-        self.default_browser = crate::platform::default_browser::is_default();
+        use crate::platform::default_browser::is_default;
+        if cfg!(target_os = "linux") {
+            self.query_default_browser(is_default);
+        } else {
+            self.default_browser = is_default();
+        }
     }
 
     pub(crate) fn make_default_browser(&mut self) {
-        self.default_browser_error = crate::platform::default_browser::make_default().err();
-        self.refresh_default_browser();
+        use crate::platform::default_browser::{is_default, make_default};
+        if cfg!(target_os = "linux") {
+            self.change_default_browser(make_default, is_default);
+        } else {
+            self.default_browser_error = make_default().err();
+            self.refresh_default_browser();
+        }
+    }
+
+    /// Runs `query` off the UI thread. One already running is left to answer, so reopening
+    /// Settings over a hung helper takes up no more workers. A pending change ends with a query of
+    /// its own.
+    pub(super) fn query_default_browser(
+        &mut self,
+        query: impl FnOnce() -> Option<bool> + Send + 'static,
+    ) {
+        if self.default_browser_setting || self.default_browser_work.is_pending() {
+            return;
+        }
+        self.default_browser_work
+            .request(query, |query| (None, query()));
+    }
+
+    /// Runs `set` and then, if that worked, `query` in one job off the UI thread. It replaces a
+    /// query still out, and nothing replaces it until its answer is taken, so the change is never
+    /// dropped.
+    pub(super) fn change_default_browser(
+        &mut self,
+        set: impl FnOnce() -> Result<(), String> + Send + 'static,
+        query: impl FnOnce() -> Option<bool> + Send + 'static,
+    ) {
+        if self.default_browser_setting {
+            return;
+        }
+        self.default_browser_setting = true;
+        self.default_browser_work
+            .request((set, query), |(set, query)| {
+                let set = set();
+                // A helper that failed may be hung, so it isn't waited for again.
+                let is_default = if set.is_ok() { query() } else { None };
+                (Some(set), is_default)
+            });
+    }
+
+    pub(crate) fn poll_default_browser(&mut self) -> bool {
+        let Some((set, is_default)) = self.default_browser_work.take() else {
+            return false;
+        };
+        if let Some(result) = set {
+            self.default_browser_error = result.err();
+            self.default_browser_setting = false;
+        }
+        self.default_browser = is_default;
+        true
+    }
+
+    /// Whether setup can rely on Elaris being the default. An answer still out counts as unknown.
+    pub(crate) fn is_known_default_browser(&self) -> bool {
+        self.default_browser == Some(true) && !self.default_browser_work.is_pending()
     }
 
     pub(crate) fn set_search_engine(&mut self, search_engine: SearchEngine) {
@@ -481,14 +543,17 @@ impl super::AppState {
             directory: Some(self.download_directory()),
             ..Default::default()
         };
-        tx.open_folder(options, |state: &mut Self, result, _| match result {
-            Ok(Some(path)) => match DownloadDirectory::custom(path) {
-                Ok(directory) => state.set_download_directory(directory),
-                Err(error) => state.configuration_issue = Some(error),
-            },
-            Ok(None) => {}
-            Err(error) => state.configuration_issue = Some(error.to_string()),
-        });
+        tx.open_folder(
+            options,
+            self.profile_dialog(|state: &mut Self, result, _| match result {
+                Ok(Some(path)) => match DownloadDirectory::custom(path) {
+                    Ok(directory) => state.set_download_directory(directory),
+                    Err(error) => state.configuration_issue = Some(error),
+                },
+                Ok(None) => {}
+                Err(error) => state.configuration_issue = Some(error.to_string()),
+            }),
+        );
     }
 
     pub(crate) fn set_download_directory(&mut self, directory: DownloadDirectory) {
@@ -536,6 +601,21 @@ impl super::AppState {
         }
         self.settings.set_startup(startup);
         self.save_setting(SettingsChange::Startup(startup));
+    }
+
+    pub(crate) fn set_profile_switch_mode(&mut self, mode: ProfileSwitchMode) {
+        if self.settings.profile_switch_mode == mode {
+            return;
+        }
+        self.settings.profile_switch_mode = mode;
+        self.save_setting(SettingsChange::ProfileSwitchMode(mode));
+    }
+
+    pub(crate) fn set_close_previous_window(&mut self, enabled: bool) {
+        if self.settings.close_previous_window != enabled {
+            self.settings.close_previous_window = enabled;
+            self.save_setting(SettingsChange::ClosePreviousWindow(enabled));
+        }
     }
 
     #[cfg(elaris_ui = "macos")]
@@ -670,6 +750,26 @@ impl super::AppState {
         // The next poll checks at once under the new mode.
         self.memory_saver.check_now();
         self.save_setting(SettingsChange::MemorySaver(mode));
+    }
+
+    pub(crate) fn can_set_spare_renderer(&self) -> bool {
+        self.engine_owner() == crate::engine::Owner::DEFAULT
+    }
+
+    pub(crate) fn set_keep_spare_renderer(&mut self, enabled: bool) {
+        if !self.can_set_spare_renderer() || self.settings.keep_spare_renderer == enabled {
+            return;
+        }
+        self.settings.keep_spare_renderer = enabled;
+        self.sync_engine_spare_renderer();
+        self.save_setting(SettingsChange::KeepSpareRenderer(enabled));
+    }
+
+    pub(super) fn sync_engine_spare_renderer(&self) {
+        if self.can_set_spare_renderer() {
+            self.browser
+                .send_application(Command::SetSpareRenderer(self.settings.keep_spare_renderer));
+        }
     }
 
     pub(crate) fn set_page_zoom(&mut self, zoom: u16) {
@@ -953,6 +1053,7 @@ impl super::AppState {
             self.sync_custom_filters();
         }
         self.sync_engine_force_dark();
+        self.sync_engine_spare_renderer();
         let download_directory = self.engine_download_directory();
         if previous_download_directory != download_directory {
             self.browser.set_download_directory(download_directory);
@@ -1176,5 +1277,9 @@ pub(super) fn open_path(path: &std::path::Path) -> std::io::Result<()> {
             "Opening files is not supported on this platform",
         ))
     };
-    result.map(|_| ())
+    result.map(|mut child| {
+        std::thread::spawn(move || {
+            let _ = child.wait();
+        });
+    })
 }

@@ -87,6 +87,7 @@ pub(in crate::ui) fn page_hover(page: El, tab: &crate::tab::Tab, theme: &Theme) 
 /// The interactive page content above the pane's backing surface.
 pub(super) fn page(
     state: &AppState,
+    cx: &mut elaris_ui::Cx<AppState>,
     theme: &Theme,
     overlays: &mut Vec<El>,
     reduced_motion: bool,
@@ -97,16 +98,20 @@ pub(super) fn page(
     let focused = state.browser.focused_side() == side;
     let mut internal = false;
     if let Some(tab) = id.and_then(|id| state.browser.tab(id)) {
+        if tab.page_covered {
+            return page.w_full().h_full().inert().a11y_hidden();
+        }
         if let Some(route) = &tab.internal {
             internal = true;
             page = page.child(crate::ui::internal::view(
                 state,
                 tab.id(),
+                cx,
                 route,
                 theme,
                 overlays,
                 reduced_motion,
-                state.browser.pane_width(side),
+                side,
             ));
         }
         if focused
@@ -248,7 +253,21 @@ pub(super) fn page(
         })
         .on_magnify(move |state: &mut AppState, magnify, tx| {
             if let Some(id) = id.filter(|_| !internal) {
-                state.browser.pinch_page(id, magnify, tx.mods());
+                // Ctrl + wheel is page zoom, as Ctrl + and Ctrl - are: kept for the site and
+                // across navigations. A trackpad pinch magnifies the page's own viewport.
+                if magnify.wheel {
+                    // It focuses its pane, as a press does: the zoom shows only for the focused
+                    // tab, and notches turned over another pane don't count toward this one.
+                    if state.browser.active_tab().map(crate::tab::Tab::id) != Some(id) {
+                        state.activate(id);
+                        tx.focus(pane_key(side), false);
+                    }
+                    if let Some(step) = state.browser.wheel_zoom_step(magnify) {
+                        state.change_page_zoom(id, step);
+                    }
+                } else {
+                    state.browser.pinch_page(id, magnify, tx.mods());
+                }
                 true
             } else {
                 false
@@ -309,7 +328,7 @@ pub(super) fn page(
         });
 
     #[cfg(not(feature = "ladybird-bridge"))]
-    let page = page.child(ui_only_badge(theme));
+    let page = page.children((!internal).then(|| ui_only_badge(theme)));
 
     page
 }
@@ -321,6 +340,7 @@ fn ui_only_badge(theme: &Theme) -> El {
 
     row()
         .key("ui-only-mode")
+        .inert()
         .pin(
             None,
             None,
@@ -339,37 +359,30 @@ fn ui_only_badge(theme: &Theme) -> El {
         )
 }
 
+fn frame_layer(key: &'static str) -> El {
+    el().key(key)
+        .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
+        .inert()
+        .transition(elaris_ui::Transition::none())
+}
+
+pub(super) fn pixel_layer() -> El {
+    frame_layer("page-pixels-surface")
+}
+
 /// Shows the page's frames in `pane`: Rune's GPU samples Ladybird's own surface where it can,
 /// and otherwise the engine copies each frame into pixels.
 pub(in crate::ui) fn page_surface(pane: El, surface: &crate::engine::Surface) -> El {
-    #[cfg(any(target_os = "macos", target_os = "linux"))]
-    let page_surface = surface
-        .gpu
-        .as_ref()
-        .filter(|gpu| !gpu.shows_bitmap())
-        .map(|gpu| {
-            el().key("page-native-surface")
-                .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
-                .inert()
-                .native_surface(gpu.native(), elaris_ui::SurfaceFit::Fill)
-        });
-    #[cfg(any(target_os = "macos", target_os = "linux"))]
-    let page_surface = page_surface.unwrap_or_else(|| {
-        el().key("page-pixels-surface")
-            .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
-            .inert()
-            .pixels(&surface.pixels)
-    });
-    #[cfg(not(any(target_os = "macos", target_os = "linux")))]
-    let page_surface = el()
-        .key("page-pixels-surface")
-        .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
-        .inert()
-        .pixels(&surface.pixels);
-
     // Keep the surface directly under the interactive pane; the pane supplies the Rune clip,
     // while a hosted CALayerHost receives its mask above.
-    pane.child(page_surface)
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
+    if let Some(gpu) = surface.gpu.as_ref().filter(|gpu| !gpu.shows_bitmap()) {
+        return pane.child(
+            frame_layer("page-native-surface")
+                .native_surface(gpu.native(), elaris_ui::SurfaceFit::Fill),
+        );
+    }
+    pane.child(pixel_layer().pixels(&surface.pixels))
 }
 
 #[test]

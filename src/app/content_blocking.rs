@@ -73,15 +73,18 @@ impl AppState {
             title: "Choose Filter List".to_owned(),
             ..Default::default()
         };
-        tx.open_file(options, |state: &mut AppState, result, tx| match result {
-            Ok(Some(path)) => {
-                state.filter_file_import.request(path, load_filter_file);
-            }
-            Ok(None) => {}
-            Err(error) => state
-                .toasts
-                .show(tx, format!("Could not open the filter list: {error}")),
-        });
+        tx.open_file(
+            options,
+            self.profile_dialog(|state: &mut AppState, result, tx| match result {
+                Ok(Some(path)) => {
+                    state.filter_file_import.request(path, load_filter_file);
+                }
+                Ok(None) => {}
+                Err(error) => state
+                    .toasts
+                    .show(tx, format!("Could not open the filter list: {error}")),
+            }),
+        );
     }
 
     pub(crate) fn poll_filter_file_import(&mut self, tx: &mut Tx) -> bool {
@@ -110,6 +113,11 @@ impl AppState {
             Err(error) => self.toasts.show(tx, error),
         }
         true
+    }
+
+    pub(crate) fn custom_filters_changed(&mut self, _tx: &mut Tx) {
+        self.custom_filter_validation.cancel();
+        self.content_blocking_error = None;
     }
 
     pub(crate) fn save_custom_content_blocker_rules(&mut self, _tx: &mut Tx) {

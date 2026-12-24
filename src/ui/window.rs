@@ -12,10 +12,10 @@ use super::gallery;
 #[cfg(not(elaris_ui = "macos"))]
 use super::site_permissions;
 use super::{
-    WINDOW_MIN_SIZE, components, customize, downloads, feedback, find, folder_close, folder_style,
-    form_picker, mini, omnibox, page_dialog, peek, permission_prompt, profiles, quit_dialog,
-    shortcuts_panel, sidebar, spaces, tab_name, tab_preview, tab_switcher, theme, toast, toolbar,
-    viewport,
+    WINDOW_MIN_SIZE, components, customize, downloads, extension_sidebar, feedback, find,
+    folder_close, folder_style, form_picker, mini, omnibox, page_dialog, peek, permission_prompt,
+    profiles, quit_dialog, shortcuts_panel, sidebar, spaces, tab_name, tab_preview, tab_switcher,
+    theme, toast, toolbar, viewport,
 };
 
 /// Paints the header over the sidebar and the page it comes before in the tree.
@@ -25,13 +25,12 @@ pub(crate) fn view(state: &AppState, cx: &mut Cx<AppState>) -> El {
     #[cfg(elaris_ui = "macos")]
     crate::platform::macos::menu::refresh(state);
     state.system_reduced_motion.set(cx.system_reduced_motion());
-    theme::follow_compositor_blur(cx.window_backdrop_supported(elaris_ui::WindowBackdrop::Blur));
     // `./elaris run --ui --gallery`: the component sheet in place of the browser, for UI work.
     #[cfg(debug_assertions)]
     if gallery::requested() {
         return gallery::view(state, cx);
     }
-    theme::follow_system_contrast(cx.system_increased_contrast());
+    theme::follow_system(cx);
     let look = state.look();
     let theme = theme::for_look(&look, cx.system_dark());
     if state.settings.reduce_motion {
@@ -40,6 +39,22 @@ pub(crate) fn view(state: &AppState, cx: &mut Cx<AppState>) -> El {
     // Return activates a focused button, as it does in every other browser's chrome.
     cx.press_on_return();
     let reduced_motion = cx.is_reduced_motion();
+    // Keep the same overlay mounted while the browser replaces the empty base.
+    let window_size = cx
+        .layout_size("window")
+        .unwrap_or([WINDOW_MIN_SIZE.0, WINDOW_MIN_SIZE.1]);
+    let onboarding = state.setup.as_ref().map(|setup| {
+        super::onboarding::view(state, setup, cx)
+            .absolute(0., 0.)
+            .paint_order(100)
+    });
+    if state.setup.as_ref().is_some_and(|setup| !setup.finishing) {
+        return root(
+            elaris_ui::el(),
+            onboarding.into_iter().collect(),
+            reduced_motion,
+        );
+    }
     state.browser.note_scale(cx.env().scale);
     state.browser.note_dark(theme.dark);
     let (light_selection, dark_selection) = theme::page_selection_colors(look.accent);
@@ -61,9 +76,6 @@ pub(crate) fn view(state: &AppState, cx: &mut Cx<AppState>) -> El {
         theme::HEADER_HEIGHT,
         sidebar::peek_controls_inset(state),
     ));
-    let window_size = cx
-        .layout_size("window")
-        .unwrap_or([WINDOW_MIN_SIZE.0, WINDOW_MIN_SIZE.1]);
     let mut overlays = Vec::new();
     let mut window = layout(
         state,
@@ -88,13 +100,12 @@ pub(crate) fn view(state: &AppState, cx: &mut Cx<AppState>) -> El {
             state,
             cx,
             &theme,
-            window_size[1],
-            reduced_motion,
-            overlays.is_empty(),
+            overlays.is_empty() && onboarding.is_none(),
         )
     {
         window = window.child(panel);
     }
+    overlays.extend(onboarding);
     root(window, overlays, reduced_motion)
 }
 
@@ -131,19 +142,37 @@ fn layout(
     );
     window = sidebar::observe_edges(window, state, window_size);
     if fullscreen {
-        window = window.child(viewport::view(state, theme, overlays, reduced_motion));
+        window = window.child(viewport::view(state, cx, theme, overlays, reduced_motion));
     } else {
-        let sidebar = sidebar::view(state, cx, theme, overlays, reduced_motion);
-        let page = viewport::view(state, theme, overlays, reduced_motion);
-        let header = sidebar::header::shown(state)
-            .then(|| sidebar::header::view(state, theme, cx, overlays, reduced_motion));
+        let entrance = state.setup.as_ref().and_then(|setup| setup.entrance());
+        let sidebar = assemble(
+            sidebar::view(state, cx, theme, overlays, reduced_motion),
+            entrance,
+            (0.16, 0.68),
+            [if state.sidebar_on_right() { 16. } else { -16. }, 0.],
+        );
+        let page = assemble(
+            viewport::view(state, cx, theme, overlays, reduced_motion),
+            entrance,
+            (0.25, 0.88),
+            [0., 8.],
+        );
+        let header = sidebar::header::shown(state).then(|| {
+            assemble(
+                sidebar::header::view(state, theme, cx, overlays, reduced_motion),
+                entrance,
+                (0.22, 0.72),
+                [0., -8.],
+            )
+        });
         // First in the tree, so Tab and screen readers meet the browser controls before the tabs
         // and the page; `paint_order` keeps them drawn over both.
         window = window.children(header.map(|header| header.paint_order(HEADER_PAINT_ORDER)));
+        let panel = extension_sidebar::view(state, theme, window_size[0]);
         window = if state.sidebar_on_right() {
-            window.child(page).child(sidebar)
+            window.child(page).children(panel).child(sidebar)
         } else {
-            window.child(sidebar).child(page)
+            window.child(sidebar).child(page).children(panel)
         };
         if state.sidebar.collapsed {
             window = window.child(sidebar::peek(
@@ -160,11 +189,33 @@ fn layout(
             window = window.child(sidebar::resize::handle(state, window_width));
         }
     }
-    // Once per frame: the docked and the floating sidebar both draw the tab list while it closes.
     if !fullscreen {
         sidebar::tabs::drag_overlay(state, theme, overlays, reduced_motion);
     }
     peek::with_layer(window, state, theme, reduced_motion)
+}
+
+/// Stagger a browser region in behind the closing setup: it slides from `from` and fades in
+/// across the `window` share of the exit.
+fn assemble(el: El, entrance: Option<f32>, window: (f32, f32), from: [f32; 2]) -> El {
+    let Some(p) = entrance else {
+        return el;
+    };
+    let t = ((p - window.0) / (window.1 - window.0)).clamp(0., 1.);
+    let rest = (1. - t).powi(3);
+    el.offset(from[0] * rest, from[1] * rest).opacity(1. - rest)
+}
+
+pub(super) fn page_overlays(
+    state: &AppState,
+    theme: &theme::Theme,
+    reduced_motion: bool,
+    window_width: f32,
+    overlays: &mut Vec<El>,
+) {
+    let origin = viewport::page_origin(state);
+    overlays.extend(find::view(state, reduced_motion, origin));
+    sidebar::header::zoom_hud(state, theme, origin, window_width, overlays);
 }
 
 fn collect_overlays(
@@ -176,10 +227,8 @@ fn collect_overlays(
     show_panels: bool,
     overlays: &mut Vec<El>,
 ) {
-    if show_panels
-        && let Some(find) = find::view(state, theme, reduced_motion, viewport::page_origin(state))
-    {
-        overlays.push(find);
+    if show_panels {
+        page_overlays(state, theme, reduced_motion, window_size[0], overlays);
     }
     overlays.extend(tab_preview::view(state, cx, theme, reduced_motion));
     overlays.extend(sidebar::folder_panel::view(
@@ -228,33 +277,41 @@ fn hosted_panel(
     state: &AppState,
     cx: &mut Cx<AppState>,
     theme: &theme::Theme,
-    height: f32,
-    reduced_motion: bool,
     frontmost: bool,
 ) -> Option<El> {
     if !state.inline_omnibox()
-        && let Some(panel) = omnibox::view(state, cx, theme, height, reduced_motion, frontmost)
+        && let Some(panel) = omnibox::view(state, cx, theme, frontmost)
     {
         return Some(panel);
     }
-    shortcuts_panel::view(state, theme, height, reduced_motion)
-        .or_else(|| downloads::view(state, cx, theme, height, reduced_motion, frontmost))
+    shortcuts_panel::view(state, cx, theme, frontmost)
+        .or_else(|| downloads::view(state, cx, theme, frontmost))
 }
 
 /// The window's background, glass included.
 pub(super) fn surface(state: &AppState, theme: &theme::Theme, scale: f32, system_dark: bool) -> El {
     let mut window = row().key("window").w_full().h_full();
+    #[cfg(target_os = "linux")]
+    {
+        // Window bounds change before the child page reports its final layout.
+        window = window.on_layout_tx(|state: &mut AppState, rect, tx| {
+            state.browser.window_resized([rect[2], rect[3]]);
+            tx.live_only();
+        });
+    }
     // The material, tint and grain follow the space committed to; the colours drawn over them
     // crossfade space to space (see `sidebar::spaces::backdrop`).
     let look = state.active_look();
     let glass_enabled = theme::glass(&look);
     let backdrop = sidebar::spaces::backdrop(state, system_dark);
     // The window's own colour, shown through glass by the tint layers or drawn straight.
-    let base = if backdrop.is_empty() {
+    let mut base = if backdrop.is_empty() {
         theme.clone()
     } else {
         theme::for_look(&look, system_dark)
     };
+    base.window = base.window.alpha(1.0);
+    base.window_to = base.window_to.map(|to| to.alpha(1.0));
     // macOS glass replaces the fill, while compositor blur keeps it as a tint. The tint layers
     // already tint the glass, so only the fallback fill stays here.
     window = window.fill(if glass_enabled && !cfg!(elaris_ui = "macos") {
@@ -265,7 +322,7 @@ pub(super) fn surface(state: &AppState, theme: &theme::Theme, scale: f32, system
     if !glass_enabled && let Some(to) = base.window_to {
         window = window.gradient(base.window, to);
     }
-    if glass_enabled {
+    if cfg!(elaris_ui = "macos") && glass_enabled {
         window = window.system_material(glass_material(look.glass_style));
     }
     // Keep the effect layers mounted as their settings change. Stable children let the renderer
@@ -274,29 +331,32 @@ pub(super) fn surface(state: &AppState, theme: &theme::Theme, scale: f32, system
     // between translucent and opaque colours while the material is added or removed at once,
     // which would leave the desktop showing through for the length of the ease. The floor snaps
     // opaque the moment the material goes, and fades away behind the glass as it arrives.
-    let mut floor = base.clone();
-    floor.window = floor.window.alpha(1.0);
-    floor.window_to = floor.window_to.map(|to| to.alpha(1.0));
     window = window.child(
-        tint_layer("window-solid", &floor, !glass_enabled).opacity_motion(if glass_enabled {
+        tint_layer("window-solid", &base, !glass_enabled).opacity_motion(if glass_enabled {
             theme::SPACE_SETTLE.into()
         } else {
             elaris_ui::Anim::INSTANT
         }),
     );
-    window = window.child(
-        elaris_ui::el()
+    if cfg!(elaris_ui = "macos") {
+        let frost = elaris_ui::el()
             .key("window-frost")
             .absolute(0.0, 0.0)
             .w_full()
             .h_full()
-            .opacity(if glass_enabled && theme::frosts(&look) {
+            .opacity(if theme::frosts(&look) {
                 f32::from(look.tint_opacity) / 100.0
             } else {
                 0.0
-            })
-            .system_material(SystemMaterial::Popover),
-    );
+            });
+        window = window.child(if glass_enabled {
+            frost
+                .fill(base.window)
+                .system_material(SystemMaterial::Popover)
+        } else {
+            frost
+        });
+    }
     window = if backdrop.is_empty() {
         window.child(tint_layer("window-tint", theme, glass_enabled))
     } else {

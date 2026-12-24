@@ -22,6 +22,19 @@ use std::{cell::Cell, rc::Rc};
 /// from the renderer's analytic clip by less than a device pixel.
 const CLIP_OVERLAP_PX: f32 = 1.0;
 
+fn material_z(above_surfaces: u32, paint_order: usize) -> f64 {
+    f64::from(above_surfaces) - 1.0 + (paint_order + 1) as f64 / (MAX_NATIVE_MATERIALS_CAP + 1) as f64
+}
+
+#[test]
+fn new_window_material_stays_behind_reused_address_glass() {
+    let window = material_z(0, 0);
+    let address = material_z(0, 1);
+    assert!(window < address && address < 0.0);
+    assert!(material_z(1, 0) > 0.0);
+    assert!(material_z(1, MAX_NATIVE_MATERIALS_CAP - 1) < 1.0);
+}
+
 /// The host view: flipped, so frames come straight from Rune's top-left points, never hit by
 /// pointer events, and hidden from AppKit accessibility so backdrop effect views neither appear
 /// in VoiceOver nor capture accessibility hit tests.
@@ -192,13 +205,13 @@ impl Materials {
     /// Presents the frame with the material views matching `draws` and the surface layers
     /// matching `surfaces`: in one transaction with the drawable when synced, or just before it
     /// otherwise.
-    pub(crate) fn present(&mut self, draws: &[MaterialDraw], surfaces: &[crate::native_surface::SurfaceDraw], scale: f32, present: impl FnOnce()) {
+    pub(crate) fn present(&mut self, draws: &[MaterialDraw], surfaces: &[crate::native_surface::SurfaceDraw], scale: f32, style: crate::GlassStyle, present: impl FnOnce()) {
         if !self.active && self.slots.iter().all(|s| s.shown.is_none()) && !self.layers_on && self.layers.is_empty() { return present(); }
         let draws = if self.active { draws } else { &[] };
         let transaction = AnyClass::get(c"CATransaction");
         let synced = self.mode != Mode::Unsynced && transaction.is_some();
         let mut open = Transaction::begin(transaction);
-        self.sync(draws, scale);
+        self.sync(draws, scale, style);
         self.sync_layers(if self.layers_on { surfaces } else { &[] }, scale);
         if !synced { open.commit(); }
         present();
@@ -206,15 +219,15 @@ impl Materials {
         open.commit();
     }
 
-    fn sync(&mut self, draws: &[MaterialDraw], scale: f32) {
+    fn sync(&mut self, draws: &[MaterialDraw], scale: f32, style: crate::GlassStyle) {
         let draws = &draws[..draws.len().min(MAX_NATIVE_MATERIALS_CAP)];
         if draws.is_empty() && self.slots.iter().all(|s| s.shown.is_none()) { return; }
         let Some(host) = self.host() else { return };
         let mode = self.mode;
-        let wanted: Vec<_> = draws.iter().map(|d| (mode.resolve(d.material).kind(), d.id)).collect();
+        let wanted: Vec<_> = draws.iter().map(|d| (mode.resolve_with(d.material, style == crate::GlassStyle::Liquid).kind(), d.id)).collect();
         let views: Vec<_> = self.slots.iter().map(|s| (s.material, s.owner)).collect();
         let mut taken = vec![false; self.slots.len()];
-        for (draw, (at, &(material, id))) in draws.iter().zip(assign(&views, &wanted).into_iter().zip(&wanted)) {
+        for (order, (draw, (at, &(material, id)))) in draws.iter().zip(assign(&views, &wanted).into_iter().zip(&wanted)).enumerate() {
             let k = match at {
                 Some(k) => k,
                 None => {
@@ -233,7 +246,7 @@ impl Materials {
             let view = &*slot.view;
             let look = draw.material.look();
             // Above the layers of surfaces painted before it, below those painted after.
-            let z = f64::from(draw.above_surfaces) - 0.5;
+            let z = material_z(draw.above_surfaces, order);
             // SAFETY: NSView and NSGlassEffectView setters and CALayer properties on the main thread.
             unsafe {
                 if slot.glass && slot.look != Some(look) { set_look(view, look); }
@@ -478,6 +491,7 @@ pub(super) fn unwatch_live_end(token: &AnyObject) {
     }
 }
 
+#[cfg(test)]
 impl Mode {
     /// Resolves the material, falling back from glass when unavailable or in legacy mode.
     pub(super) fn resolve(self, material: SystemMaterial) -> SystemMaterial {

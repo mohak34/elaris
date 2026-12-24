@@ -13,8 +13,9 @@ use elaris_ui::{Cx, El, Icon, el, row, spacer, text};
 use crate::app::AppState;
 use crate::browser::Browser;
 use crate::engine::ViewCommand;
+use crate::shortcuts::Shortcut;
 use crate::tab::TabId;
-use crate::ui::components::controls::icon_button;
+use crate::ui::components::controls::{CommandHint, icon_button};
 use crate::ui::icons;
 use crate::ui::theme::{self, Theme};
 use crate::ui::toolbar::{self, Bar};
@@ -23,8 +24,8 @@ use elaris_core::settings::{ToolbarArea, ToolbarItem};
 mod reload;
 mod zoom;
 
-pub(crate) use zoom::settle_zoom_chip;
-pub(in crate::ui) use zoom::zoom_indicator;
+pub(crate) use zoom::{ZoomAnchor, settle_zoom_chip};
+pub(in crate::ui) use zoom::{zoom_hud, zoom_indicator};
 
 /// What a navigation button does to the active tab.
 type Navigate = fn(&mut Browser, TabId);
@@ -43,7 +44,7 @@ pub(crate) fn view(
         // Revealing the row only adds Elaris's window controls.
         let visible = header_revealed(state);
         let header = header_content(state, theme, cx, visible, overlays, reduced);
-        if visible {
+        if visible && !crate::ui::viewport::floating_toolbar(state) {
             header.on_hover_change(|state: &mut AppState, inside, tx| {
                 if state.titlebar.set_toolbar_hovered(inside) {
                     titlebar_visibility_changed(tx);
@@ -146,7 +147,7 @@ pub(in crate::ui) fn toggle_button(state: &AppState, theme: &Theme) -> El {
         theme::ICON_BUTTON,
         theme,
     )
-    .shortcut_hint("cmd+s")
+    .command_hint(Shortcut::ToggleSidebar)
     .on_press_tx(super::toggle)
 }
 
@@ -171,7 +172,10 @@ fn header_revealed_with_decorations(
     collapsed
         || state.toolbar_address_bar()
         || state.titlebar.is_visible()
-        || state.zoom_menu.is_some()
+        || matches!(
+            state.zoom_menu,
+            Some((_, crate::ui::ZoomAnchor::AddressBar))
+        )
 }
 
 #[cfg(all(test, elaris_ui = "linux"))]
@@ -207,12 +211,17 @@ mod tests {
     }
 }
 
-/// Notes a window pointer move at height `y` for the strip along the top edge that reveals the
-/// header.
+fn compact_height(state: &AppState) -> f32 {
+    state.page_inset() + theme::COMPACT_TOOLBAR_HEIGHT
+}
+
 #[cfg(elaris_ui = "linux")]
-pub(super) fn note_top_edge(state: &mut AppState, y: f32, tx: &mut elaris_ui::Tx) {
-    let in_reveal_strip = (0.0..theme::TITLEBAR_HOT_ZONE).contains(&y);
-    update_top_hover(state, in_reveal_strip, tx);
+pub(super) fn reveal_height(state: &AppState) -> f32 {
+    if crate::ui::viewport::floating_toolbar(state) {
+        compact_height(state)
+    } else {
+        theme::TITLEBAR_HOT_ZONE
+    }
 }
 
 /// Hides the header revealed from the top edge once the pointer leaves the window.
@@ -228,7 +237,7 @@ pub(super) fn observe_top_leave(window: El) -> El {
 }
 
 #[cfg(elaris_ui = "linux")]
-fn update_top_hover(state: &mut AppState, hovered: bool, tx: &mut elaris_ui::Tx) {
+pub(super) fn update_top_hover(state: &mut AppState, hovered: bool, tx: &mut elaris_ui::Tx) {
     if state.titlebar.set_top_hovered(hovered) {
         titlebar_visibility_changed(tx);
     } else {
@@ -247,7 +256,7 @@ pub(in crate::ui) fn private_label(state: &AppState, theme: &Theme) -> Option<El
         text("Private")
             .key("private-window")
             .font(elaris_ui::tok::type_::LABEL)
-            .color(theme.accent)
+            .color(theme.window_accent_ink())
             .label("Private window")
             .single_line()
     })
@@ -342,7 +351,7 @@ fn header_content(
         // begins immediately below the standard window controls.
         header = header
             .w_full()
-            .h(inset + theme::COMPACT_TOOLBAR_HEIGHT)
+            .h(compact_height(state))
             .gap(0.0)
             .pr(trailing)
             .child(draggable(lead.h(theme::HEADER_HEIGHT).self_start()))
@@ -441,7 +450,7 @@ fn history_button(state: &AppState, theme: &Theme, direction: i32) -> El {
         (
             "Back",
             &icons::BACK,
-            tab.is_some_and(|t| t.can_go_back),
+            tab.is_some_and(|t| state.browser.can_go_back(t)),
             Browser::go_back,
             "Back (right-click for history)",
         )
@@ -459,6 +468,11 @@ fn history_button(state: &AppState, theme: &Theme, direction: i32) -> El {
         return button;
     }
     button
+        .command_hint(if direction < 0 {
+            Shortcut::Back
+        } else {
+            Shortcut::Forward
+        })
         .help(help)
         .on_secondary_press(move |state: &mut AppState, point, _| {
             let Some(id) = state.browser.active_tab().map(crate::tab::Tab::id) else {
@@ -514,6 +528,22 @@ pub(in crate::ui) fn reload_menu(
     window_height: f32,
 ) {
     reload::menu(state, theme, layer, window_height);
+}
+
+pub(super) fn compact_controls_width(state: &AppState) -> f32 {
+    #[cfg(elaris_ui = "linux")]
+    {
+        if crate::app::LinuxDecorations::current() == crate::app::LinuxDecorations::System {
+            0.0
+        } else {
+            (2 + usize::from(state.titlebar.can_minimize())) as f32 * theme::ICON_BUTTON
+        }
+    }
+    #[cfg(not(elaris_ui = "linux"))]
+    {
+        let _ = state;
+        0.0
+    }
 }
 
 #[cfg(elaris_ui = "linux")]

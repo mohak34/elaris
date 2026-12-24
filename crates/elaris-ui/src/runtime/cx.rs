@@ -25,6 +25,8 @@ pub(crate) struct ViewDefaults {
     #[cfg(target_os = "macos")]
     pub(crate) native_glass: Vec<(&'static str, u32, crate::ColorScheme)>,
     #[cfg(target_os = "macos")]
+    pub(crate) glass_style: crate::GlassStyle,
+    #[cfg(target_os = "macos")]
     pub(crate) glass_overlays: Vec<&'static str>,
     #[cfg(target_os = "macos")]
     pub(crate) native_glass_groups: Vec<(String, f32)>,
@@ -113,6 +115,7 @@ pub(crate) struct CxCore {
     pub(super) system_scroll_bars: crate::platform::scroll_bars::SystemScrollBars,
     pub(super) system_languages: Option<Rc<[String]>>,
     pub(super) system_reduced_motion: bool,
+    pub(super) system_screen_reader: bool,
     pub(super) pointer_locked: bool,
     pub(super) pointer_mode: crate::PointerMode,
     pub(super) reduced_motion: bool,
@@ -483,6 +486,8 @@ impl<S> Cx<S> {
     /// The host's OS accessibility preference, independent of this commit's override.
     #[inline(always)]
     pub fn system_reduced_motion(&self) -> bool { self.core.system_reduced_motion() }
+
+    pub fn system_screen_reader(&self) -> bool { self.core.system_screen_reader }
     /// The system's text-size scale factor (`1.0` by default): Windows Settings > Accessibility >
     /// Text size (`UISettings.TextScaleFactor`, `1.0..=2.25`), iOS Dynamic Type relative to the
     /// default `Large` body size, Linux's `org.gnome.desktop.interface` `text-scaling-factor`,
@@ -642,6 +647,10 @@ pub(crate) fn caret_of(caret: &Option<(String, [f32; 4])>, key: &str) -> Option<
 
 #[cfg(target_os = "macos")]
 impl<S: 'static> Cx<S> {
+    pub fn glass_style(&mut self, style: crate::GlassStyle) {
+        self.core.defaults.glass_style = style;
+    }
+
     /// Places the keyed element in a native glass view, with a radius in logical points.
     ///
     /// Give each unnested surface a unique window-wide key. Declare surfaces in back-to-front
@@ -665,6 +674,7 @@ impl<S: 'static> Cx<S> {
     /// Like [`Self::native_glass`], with a local appearance for glass over a contrasting
     /// background. System inherits the enclosing view's appearance.
     pub fn native_glass_with_scheme(&mut self, key: &'static str, radius: u32, scheme: crate::ColorScheme, mut content: El) -> El {
+        if self.system_reduced_transparency() { return content.key(key); }
         self.core.defaults.native_glass.push((key, radius, scheme));
         content.vis.cold_mut().native_glass_root = true;
         content.key(key)
@@ -695,9 +705,13 @@ impl<S: 'static> Cx<S> {
     pub fn native_view(&mut self, key: impl Into<String>, control: impl Into<crate::native_view::NativeControl>) -> El {
         let key = key.into();
         let prepared = control.into();
+        let switch_accent = match &prepared.control {
+            crate::native_view::Control::Switch { accent, .. } => *accent,
+            _ => None,
+        };
         let (kind, label, symbol, tooltip, accessibility_label, style, size, enabled, selected, tint, value, range, segments, disabled_segments, segment_symbols, symbol_size, symbol_weight, symbol_scale) = match prepared.control {
             crate::native_view::Control::AppKitButton { title, symbol, tooltip, accessibility_label, style, size, enabled, selected, tint, symbol_size, symbol_weight, symbol_scale } => (crate::native_view::ControlKind::AppKitButton, title, symbol, tooltip, accessibility_label, style, size, enabled, selected, tint, None, None, Vec::new(), Vec::new(), Vec::new(), symbol_size, symbol_weight, symbol_scale),
-            crate::native_view::Control::Switch { value, enabled, accessibility_label } => (crate::native_view::ControlKind::Switch, String::new(), None, None, accessibility_label, crate::native_view::NativeStyle::Standard, crate::native_view::NativeControlSize::Regular, enabled, false, None, Some(crate::native_view::NativeValue::Boolean(value)), None, Vec::new(), Vec::new(), Vec::new(), None, None, None),
+            crate::native_view::Control::Switch { value, off_track, size, enabled, accessibility_label, .. } => (crate::native_view::ControlKind::Switch, String::new(), None, None, accessibility_label, crate::native_view::NativeStyle::Standard, size, enabled, false, off_track.filter(|_| !value), Some(crate::native_view::NativeValue::Boolean(value)), None, Vec::new(), Vec::new(), Vec::new(), None, None, None),
             crate::native_view::Control::Slider { value, min, max, enabled, accessibility_label } => (crate::native_view::ControlKind::Slider, String::new(), None, None, accessibility_label, crate::native_view::NativeStyle::Standard, crate::native_view::NativeControlSize::Regular, enabled, false, None, Some(crate::native_view::NativeValue::Number(value)), Some((min, max)), Vec::new(), Vec::new(), Vec::new(), None, None, None),
             crate::native_view::Control::Segmented { labels, symbols, disabled, accessibility_label, selected, enabled } => (crate::native_view::ControlKind::Segmented, String::new(), None, None, accessibility_label, crate::native_view::NativeStyle::Standard, crate::native_view::NativeControlSize::Regular, enabled, false, None, Some(crate::native_view::NativeValue::Selection(selected)), None, labels, disabled, symbols, None, None, None),
             #[cfg(feature = "native-swiftui")]
@@ -726,9 +740,8 @@ impl<S: 'static> Cx<S> {
             size,
             enabled,
             selected,
+            switch_accent,
             tint,
-            width,
-            height,
         });
         fallback.key(key)
     }

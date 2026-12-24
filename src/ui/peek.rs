@@ -4,6 +4,7 @@
 
 mod animation;
 mod input;
+pub(super) use input::page_input;
 #[cfg(test)]
 mod tests;
 
@@ -19,8 +20,8 @@ use super::components::controls;
 use super::components::frosted::Frosted;
 use super::{icons, theme};
 
-use animation::{AnimationKind, PeekAnimation, ease_out, opening_pose, promote};
-pub(crate) use animation::{Presentation, advance, dismiss};
+use animation::{AnimationKind, PeekAnimation, ease_out, opening_pose};
+pub(crate) use animation::{Presentation, advance, dismiss, promote};
 
 pub(crate) const PAGE: &str = "peek-page";
 const ACTION_SPACING: f32 = 4.0;
@@ -31,7 +32,11 @@ const CLOSE_MOTION: Spring = Spring::new(0.15, 0.0);
 fn card(state: &AppState, theme: &theme::Theme, reduced: bool, peek: &peek::PeekState) -> El {
     let page = &peek.page;
     let id = page.id();
-    let mut content = input::webpage(id);
+    let mut content = if page.page_covered {
+        el().key(PAGE).w_full().h_full().inert()
+    } else {
+        input::webpage(id)
+    };
     let status = page_status(page);
     content = paint_page(content, &page.surface, status, theme);
     if status.is_none() {
@@ -91,6 +96,9 @@ pub(super) fn page_point(state: &AppState, point: [f32; 2], reduced: bool) -> Op
 }
 
 fn page_status(page: &Tab) -> Option<&str> {
+    if page.page_covered {
+        return Some("Loading preview…");
+    }
     page.error.as_deref().or_else(|| {
         (page.loading && page.committed_url == "about:blank").then_some("Loading preview…")
     })
@@ -253,8 +261,12 @@ fn extension_panel(
         .on_screen_layout(move |state: &mut AppState, rect| {
             state.browser.layout_extension_popup(id, rect)
         });
-    let content = super::viewport::page_surface(content, &page.surface);
-    let content = super::viewport::page_hover(content, page, theme);
+    let content = if page.page_covered {
+        content.inert().a11y_hidden()
+    } else {
+        let content = super::viewport::page_surface(content, &page.surface);
+        super::viewport::page_hover(content, page, theme)
+    };
     // The page sits in a card, concentric with the glass frame around it.
     let card = el()
         .transition(elaris_ui::Transition::none())
@@ -282,7 +294,7 @@ fn extension_panel(
         .padding(design::PADDING)
         .fill(theme.overlay_panel)
         .liquid_glass(
-            theme::glass(&state.look()),
+            theme::panel_glass(&state.look()),
             theme.overlay_glass,
             theme::OMNIBOX_BACKDROP_BLUR,
         )

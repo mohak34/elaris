@@ -15,6 +15,11 @@ use crate::tab::{TabId, TabSection};
 use elaris_core::bookmarks::{Bookmark, BookmarkId, Bookmarks, Error, Favicon};
 use elaris_session::internal::InternalPage;
 
+mod page;
+mod selection;
+pub(crate) use page::Rows;
+pub(crate) use selection::{DropPosition, SelectionDialog};
+
 pub(crate) type SharedBookmarks = Arc<BookmarkList>;
 
 pub(crate) struct BookmarkList {
@@ -93,6 +98,8 @@ pub(crate) struct Editor {
 pub(crate) struct Page {
     pub(crate) folder: BookmarkId,
     pub(crate) search: TextEdit,
+    pub(crate) editing_multiple: bool,
+    pub(crate) drop_mark: Option<(BookmarkId, bool, DropPosition)>,
     list: std::cell::RefCell<RowList>,
 }
 
@@ -100,36 +107,10 @@ pub(crate) struct Page {
 /// from the view whenever the folder, search or bookmarks change.
 #[derive(Default)]
 struct RowList {
-    key: Option<(BookmarkId, String, u64)>,
-    ids: Vec<BookmarkId>,
-}
-
-impl Page {
-    /// Brings the list up to date with `folder` and `query` (a search when not blank) over
-    /// `bookmarks`, and returns how many rows it has.
-    pub(crate) fn refresh(
-        &self,
-        bookmarks: &Bookmarks,
-        revision: u64,
-        folder: &Bookmark,
-        query: &str,
-    ) -> usize {
-        let key = (folder.id, query.to_owned(), revision);
-        let mut list = self.list.borrow_mut();
-        if list.key.as_ref() != Some(&key) {
-            list.ids = if query.is_empty() {
-                folder.children().iter().map(|child| child.id).collect()
-            } else {
-                bookmarks.search(query).iter().map(|link| link.id).collect()
-            };
-            list.key = Some(key);
-        }
-        list.ids.len()
-    }
-
-    pub(crate) fn id(&self, index: usize) -> Option<BookmarkId> {
-        self.list.borrow().ids.get(index).copied()
-    }
+    rows: Option<std::rc::Rc<Rows>>,
+    selected: std::collections::HashSet<BookmarkId>,
+    anchor: Option<BookmarkId>,
+    dialog: Option<SelectionDialog>,
 }
 
 impl Default for Page {
@@ -137,6 +118,8 @@ impl Default for Page {
         Self {
             folder: BookmarkId::BAR,
             search: TextEdit::default(),
+            editing_multiple: false,
+            drop_mark: None,
             list: Default::default(),
         }
     }
@@ -214,6 +197,8 @@ impl AppState {
             self.bookmarks.sidebar_menu = false;
             self.bookmarks.row_menu = None;
             self.bookmarks.page.folder = BookmarkId::BAR;
+            self.bookmarks.page.clear_selection();
+            self.bookmarks.page.drop_mark = None;
             self.bookmarks.icons.get_mut().clear();
             self.bookmarks.error = None;
         }
@@ -445,18 +430,29 @@ impl AppState {
                 self.bookmarks_changed();
             }
         }
-        let wanted = self.bookmarks_on_show();
-        let mut fetched = self.bookmarks.list.fetched_pages();
-        for url in wanted {
-            if !fetched.contains_key(&url) && self.browser.fetch_page(&url) {
-                fetched.insert(url, self.window_id);
-            }
+        if self.browser.can_fetch_page() {
+            self.start_bookmark_fetches();
         }
-        drop(fetched);
         if self.browser.fetching() {
             tx.wake_after(std::time::Duration::from_millis(500));
         }
         changed
+    }
+
+    fn start_bookmark_fetches(&mut self) {
+        let wanted = self.bookmarks_on_show();
+        if wanted.is_empty() {
+            return;
+        }
+        let mut fetched = self.bookmarks.list.fetched_pages();
+        for url in wanted {
+            if !fetched.contains_key(&url) && self.browser.fetch_page(&url) {
+                fetched.insert(url, self.window_id);
+                if !self.browser.can_fetch_page() {
+                    break;
+                }
+            }
+        }
     }
 
     /// Lets another window fetch the pages this closing window was still fetching.
@@ -478,9 +474,18 @@ impl AppState {
     /// The addresses of links on show in the sidebar's menu or the bookmarks page that
     /// still lack a title or icon.
     fn bookmarks_on_show(&self) -> Vec<String> {
+        let menu_open = self.bookmarks.sidebar_menu || !self.bookmarks.open_folders.is_empty();
+        let on_page = self.browser.active_tab().is_some_and(|tab| {
+            tab.internal
+                == Some(elaris_session::internal::InternalRoute::Page(
+                    InternalPage::Bookmarks,
+                ))
+        });
+        if !menu_open && !on_page {
+            return Vec::new();
+        }
         let bookmarks = self.bookmarks();
         let mut shown: Vec<&Bookmark> = Vec::new();
-        let menu_open = self.bookmarks.sidebar_menu || !self.bookmarks.open_folders.is_empty();
         if menu_open {
             shown.extend(bookmarks.bar());
         }
@@ -492,12 +497,6 @@ impl AppState {
         {
             shown.extend(folder.children());
         }
-        let on_page = self.browser.active_tab().is_some_and(|tab| {
-            tab.internal
-                == Some(elaris_session::internal::InternalRoute::Page(
-                    InternalPage::Bookmarks,
-                ))
-        });
         if on_page {
             let query = self.bookmarks.page.search.text.trim();
             if query.is_empty() {
@@ -581,7 +580,7 @@ impl AppState {
         };
         self.toasts.show(tx, message);
         open_bookmarks(self, tx);
-        self.bookmarks.page.folder = BookmarkId::OTHER;
+        self.bookmarks.page.open_folder(BookmarkId::OTHER);
         self.edit_bookmark(folder, BookmarkEditorOrigin::Page);
     }
 

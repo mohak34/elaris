@@ -503,6 +503,10 @@ def bundle(args: argparse.Namespace) -> None:
 
 
 def launch(args: argparse.Namespace) -> None:
+    if getattr(args, "onboarding", False):
+        if args.url and not args.url.startswith("--"):
+            raise SystemExit("elaris: run --onboarding without a URL")
+        os.environ["ELARIS_ONBOARDING"] = "1"
     if getattr(args, "gallery", False):
         if args.release:
             raise SystemExit("elaris: the component gallery is built into debug builds only")
@@ -729,10 +733,15 @@ def check_steps(*, ci: bool, members: tuple) -> list:
     These run on the repository's pinned Rust toolchain, the one CI installs, so a local pass means a CI pass.
     """
     ui_packages = [name for name in members if name.startswith("elaris-ui") or name == "procwatch"]
-    # Metal runs the framework's GPU tests and doctests on macOS; elsewhere only the library tests run.
-    framework_tests = (
-        ("--features", UI_FEATURES) if sys.platform == "darwin" else ("--lib",)
-    )
+    ui_test = ("cargo", "test", "--locked", *package_flags(ui_packages), "--no-fail-fast")
+    if sys.platform == "darwin":
+        ui_test += ("--features", UI_FEATURES)
+        framework_tests = [
+            ("ui-tests", "Elaris UI tests", (*ui_test, "--lib", "--tests"), "full"),
+            ("ui-tests", "Elaris UI doctests", (*ui_test, "--doc"), "full"),
+        ]
+    else:
+        framework_tests = [("ui-tests", "Elaris UI tests", (*ui_test, "--lib"), "full")]
     steps = [
         ("fmt", "Formatting", ("cargo", "fmt", *package_flags(n for n in members if n not in UNFORMATTED), "--", "--check"), "fast"),
         ("architecture", "Architecture boundaries", (sys.executable, _tool("check_architecture.py")), "fast"),
@@ -741,13 +750,10 @@ def check_steps(*, ci: bool, members: tuple) -> list:
         ("clippy", "Clippy lints", ("cargo", "clippy", "--workspace", "--all-targets", "--locked", "--", "-D", "warnings"), "full"),
         ("ui-lints", "Elaris UI lint ratchet", (sys.executable, _tool("check_ui_lints.py")), "full"),
         ("tests", "Browser tests", ("cargo", "test", "--locked"), "full"),
-        (
-            "ui-tests", "Elaris UI tests",
-            ("cargo", "test", "--locked", *package_flags(ui_packages), *framework_tests, "--no-fail-fast"), "full",
-        ),
+        *framework_tests,
         (
             "tools-tests", "Developer CLI tests",
-            (sys.executable, "-m", "unittest", "discover", "-s", _tool("tests"), "-t", str(ROOT / "tools")), "fast",
+            (sys.executable, "-m", "unittest", "discover", "-b", "-s", _tool("tests"), "-t", str(ROOT / "tools")), "fast",
         ),
     ]
     if ci:
@@ -817,7 +823,7 @@ def register_commands(commands) -> None:
             )
         elif handler is check:
             subcommand.add_argument("--fast", action="store_true", help="Only the checks that skip Clippy and the test suites")
-            subcommand.add_argument("--only", nargs="+", metavar="STEP", help="Run just these steps (see --list)")
+            subcommand.add_argument("--only", action="extend", nargs="+", metavar="STEP", help="Run just these steps (see --list)")
             subcommand.add_argument("--list", action="store_true", help="List the steps without running them")
             subcommand.add_argument(
                 "--ci", action="store_true", help="Also run the C++ formatting and Ladybird patch checks that CI runs"
@@ -854,7 +860,9 @@ def register_commands(commands) -> None:
                 help="Run the interface with the Linux layout on any host, to preview it on macOS (implies --ui)",
             )
             subcommand.add_argument("--release", action="store_true", help="Run Elaris optimised (cargo --release)")
-            subcommand.add_argument(
+            start = subcommand.add_mutually_exclusive_group()
+            start.add_argument("--onboarding", action="store_true", help="Replay first-run setup on this launch")
+            start.add_argument(
                 "--gallery",
                 action="store_true",
                 help="Show the component gallery instead of the browser (debug builds, implies --ui)",

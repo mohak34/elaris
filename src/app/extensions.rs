@@ -4,10 +4,14 @@
 //! through the engine. The engine answers every action with the list as it then is, so the page
 //! never shows a guess.
 
-use std::collections::BTreeSet;
+mod catalog;
+mod mozilla;
+mod pins;
+
+use std::collections::{BTreeMap, BTreeSet};
 
 use elaris::ladybird::{
-    ExtensionList, ExtensionManagement, ExtensionPrompt, ExtensionPromptKind, InstalledExtension,
+    ExtensionManagement, ExtensionPrompt, ExtensionPromptKind, InstalledExtension,
 };
 use elaris_session::internal::{InternalPage, InternalRoute};
 use elaris_ui::Tx;
@@ -18,6 +22,8 @@ use crate::tab::TabId;
 
 #[derive(Default)]
 pub(crate) struct ExtensionsPage {
+    pub(super) pending_new_tab: Option<TabId>,
+    pub(crate) catalog: catalog::Catalog,
     /// The installed extensions, once the engine has listed them.
     pub(crate) list: Option<Vec<InstalledExtension>>,
     /// Why they could not be listed.
@@ -28,6 +34,8 @@ pub(crate) struct ExtensionsPage {
     /// The other Elaris page last shown, which asked the engine for the list so the site controls
     /// can name the installed extensions there.
     listed_for: Option<TabId>,
+    pins: BTreeMap<String, pins::PinIcon>,
+    pub(super) installed_icons: Option<crate::engine::ExtensionIcons>,
 }
 
 impl AppState {
@@ -36,6 +44,26 @@ impl AppState {
         (tab.internal == Some(InternalRoute::Page(InternalPage::Extensions))).then(|| tab.id())
     }
 
+    /// Whether the page on screen may use extension controls: only the default profile's pages
+    /// in an ordinary window.
+    pub(crate) fn extension_controls_allowed(&self) -> bool {
+        !self.browser.private && self.extension_actions_allowed()
+    }
+
+    /// Whether extensions run in the page on screen: the default profile's, private or not.
+    pub(crate) fn extension_actions_allowed(&self) -> bool {
+        let owner = self.engine_owner();
+        crate::engine::Owner {
+            profile: self
+                .browser
+                .active_tab()
+                .map_or(owner.profile, |tab| tab.profile()),
+            ..owner
+        }
+        .is_engine_default()
+    }
+
+    /// Whether the page on screen can manage the installed extensions now.
     pub(crate) fn extensions_manageable(&self) -> bool {
         self.browser
             .active_tab()
@@ -44,8 +72,41 @@ impl AppState {
 
     /// Lists the extensions when the page is shown, and takes in the engine's answers.
     pub(super) fn poll_extensions(&mut self, polled: &mut Polled) -> bool {
+        let icons = self.browser.extension_icons();
+        let icons_changed = match (&icons, &self.extensions_page.installed_icons) {
+            (Some(current), Some(old)) => !std::sync::Arc::ptr_eq(current, old),
+            (None, None) => false,
+            _ => true,
+        };
+        self.extensions_page.installed_icons = icons;
+        if polled.engine_restarted {
+            self.extensions_page.pins.clear();
+        }
+        if polled.changed || icons_changed {
+            self.remember_pinned_icons();
+        }
+        if let Some(error) = self.browser.engine_error() {
+            polled.extensions.clear();
+            let page = &mut self.extensions_page;
+            if page.list.is_none() && page.load_error.as_deref() == Some(error) {
+                return false;
+            }
+            page.list = None;
+            page.load_error = Some(error.to_owned());
+            return true;
+        }
+        if polled.engine_restarted {
+            polled.extensions.clear();
+            self.extensions_page.list = None;
+        }
         let active = self.active_extensions_tab();
-        let mut changed = active != self.extensions_page.active;
+        // Navigation can leave and return to the same tab between polls.
+        let needs_list = self.extensions_manageable()
+            && self
+                .browser
+                .active_tab()
+                .is_some_and(|tab| tab.is_internal() && tab.extension_review.is_none());
+        let mut changed = active != self.extensions_page.active || (active.is_some() && needs_list);
         if changed {
             self.extensions_page.active = active;
             if active.is_some() {
@@ -58,43 +119,57 @@ impl AppState {
             .active_tab()
             .filter(|tab| tab.is_internal() && Some(tab.id()) != active)
             .map(|tab| tab.id());
-        if other != self.extensions_page.listed_for {
+        if other != self.extensions_page.listed_for || (other.is_some() && needs_list) {
             self.extensions_page.listed_for = other;
             if let Some(tab) = other
                 && self.extensions_manageable()
             {
-                self.browser
-                    .manage_extensions(tab, ExtensionManagement::List);
+                self.request_extensions(tab, ExtensionManagement::List);
             }
         }
-        for (tab, result) in std::mem::take(&mut polled.extensions) {
+        for (tab, visit, result) in std::mem::take(&mut polled.extensions) {
             changed = true;
+            let Some(review) = self
+                .browser
+                .tab_mut(tab)
+                .and_then(|page| page.extension_review.as_mut())
+                .filter(|review| review.visit == visit)
+            else {
+                if let Ok(list) = result
+                    && let Some(prompt) = list.prompt.map(|p| p.into_prompt())
+                    && prompt.kind == ExtensionPromptKind::Install
+                {
+                    self.browser.manage_extensions(
+                        tab,
+                        visit,
+                        ExtensionManagement::Answer(prompt.token, false),
+                    );
+                }
+                continue;
+            };
+            review.pending = review.pending.saturating_sub(1);
             match result {
-                Ok(list) => self.apply_extension_list(tab, list),
-                Err(error) if self.extensions_page.list.is_some() => {
-                    self.show_extension_prompt(tab, notice(&error));
+                Ok(list) => {
+                    let page = &mut self.extensions_page;
+                    page.load_error = None;
+                    page.expanded
+                        .retain(|id| list.extensions.iter().any(|extension| extension.id == *id));
+                    page.list = Some(list.extensions);
+                    if let Some(prompt) = list.prompt {
+                        review.prompts.push_back(prompt.into_prompt());
+                    }
+                }
+                Err(error)
+                    if self.extensions_page.list.is_some() || !review.packages.is_empty() =>
+                {
+                    review.prompts.push_back(notice(&error));
                 }
                 Err(error) => self.extensions_page.load_error = Some(error),
             }
+            self.sync_pinned_extensions();
+            self.advance_extension_review(tab);
         }
-        changed
-    }
-
-    fn apply_extension_list(&mut self, tab: TabId, list: ExtensionList) {
-        let page = &mut self.extensions_page;
-        page.load_error = None;
-        page.expanded
-            .retain(|id| list.extensions.iter().any(|extension| extension.id == *id));
-        page.list = Some(list.extensions);
-        if let Some(prompt) = list.prompt {
-            self.show_extension_prompt(tab, prompt.into_prompt());
-        }
-    }
-
-    fn show_extension_prompt(&mut self, tab: TabId, prompt: ExtensionPrompt) {
-        if let Some(tab) = self.browser.page_mut(tab) {
-            tab.extension_prompt = Some(prompt);
-        }
+        self.poll_catalog() || changed || icons_changed
     }
 
     /// Asks the engine to do `action` for the page, which it answers with the list after.
@@ -106,15 +181,25 @@ impl AppState {
             return;
         };
         if !self.browser.extensions_allowed(tab) {
-            self.extensions_page.load_error = Some(if self.browser.private {
-                "Extensions are not available in private windows.".into()
-            } else {
-                "Extensions are available in the Default profile.".into()
-            });
+            self.extensions_page.load_error =
+                Some("Manage extensions in a non-private window of the default profile.".into());
             return;
         }
-        if !self.browser.manage_extensions(tab, action) {
+        self.request_extensions(tab, action);
+    }
+
+    fn request_extensions(&mut self, tab: TabId, action: ExtensionManagement) {
+        let Some(page) = self.browser.tab_mut(tab) else {
+            return;
+        };
+        let review = page.extension_review.get_or_insert_default();
+        let visit = review.visit;
+        review.pending += 1;
+        if !self.browser.manage_extensions(tab, visit, action) {
             self.extensions_page.load_error = Some("This build has no web engine.".into());
+            if let Some(page) = self.browser.tab_mut(tab) {
+                page.extension_review = None;
+            }
         }
     }
 
@@ -122,8 +207,19 @@ impl AppState {
         self.send_extension_action(ExtensionManagement::SetEnabled(id.to_owned(), enabled));
     }
 
+    pub(crate) fn set_extension_private_browsing_allowed(&mut self, id: &str, allowed: bool) {
+        self.send_extension_action(ExtensionManagement::SetPrivateBrowsingAllowed(
+            id.to_owned(),
+            allowed,
+        ));
+    }
+
     pub(crate) fn remove_extension(&mut self, id: &str) {
         self.send_extension_action(ExtensionManagement::Remove(id.to_owned()));
+    }
+
+    pub(crate) fn review_extension(&mut self, id: &str) {
+        self.send_extension_action(ExtensionManagement::Review(id.to_owned()));
     }
 
     pub(crate) fn open_extension_options(&mut self, id: &str) {
@@ -137,7 +233,6 @@ impl AppState {
         }
     }
 
-    /// Asks for a package to install, then has the engine read it and say what it may do.
     pub(crate) fn choose_extension_to_install(&mut self, tx: &mut Tx) {
         let Some(tab) = self
             .active_extensions_tab()
@@ -145,21 +240,59 @@ impl AppState {
         else {
             return;
         };
+        let Some(review) = self
+            .browser
+            .tab(tab)
+            .and_then(|page| page.extension_review.as_ref())
+        else {
+            return;
+        };
+        let visit = review.visit;
         let options = elaris_ui::FileDialogOptions {
             title: "Install Extension".into(),
             ..Default::default()
         }
         .filter("Extension", &["xpi", "zip"]);
-        tx.open_file(
+        tx.open_files(
             options,
             move |state: &mut AppState, result, tx| match result {
-                Ok(Some(path)) if state.active_extensions_tab() == Some(tab) => {
-                    state.send_extension_action(ExtensionManagement::Install(path))
+                Ok(Some(paths)) => {
+                    if state.browser.extension_engine(tab).is_some()
+                        && let Some(page) = state.browser.tab_mut(tab)
+                        && let Some(review) = &mut page.extension_review
+                        && review.visit == visit
+                    {
+                        review.packages.extend(paths);
+                        state.advance_extension_review(tab);
+                    }
                 }
-                Ok(_) => {}
+                Ok(None) => {}
                 Err(error) => state.toasts.show(tx, error.to_string()),
             },
         );
+    }
+
+    // Every management action returns a list and may include a prompt. Drain all
+    // replies and dismiss any notices before asking about the next package.
+    fn advance_extension_review(&mut self, tab: TabId) {
+        let Some(page) = self.browser.tab_mut(tab) else {
+            return;
+        };
+        let Some(review) = &mut page.extension_review else {
+            return;
+        };
+        if page.extension_prompt.is_some() {
+            return;
+        }
+        if let Some(prompt) = review.prompts.pop_front() {
+            page.extension_prompt = Some(prompt);
+        } else if review.pending == 0
+            && let Some(path) = review.packages.pop_front()
+        {
+            self.request_extensions(tab, ExtensionManagement::Install(path));
+        } else if review.pending == 0 {
+            review.download = None;
+        }
     }
 
     /// Answers a prompt on `tab`: an install is accepted or declined by the engine, and a notice
@@ -181,9 +314,13 @@ impl AppState {
                 tab,
                 crate::engine::ViewCommand::Extension(ExtensionCommand::Answer(token, accepted)),
             );
-        } else if on_extensions && prompt.kind == ExtensionPromptKind::Install {
-            self.browser
-                .manage_extensions(tab, ExtensionManagement::Answer(token, accepted));
+        } else if on_extensions
+            && prompt.kind == ExtensionPromptKind::Install
+            && self.browser.extension_engine(tab).is_some()
+        {
+            self.request_extensions(tab, ExtensionManagement::Answer(token, accepted));
+        } else {
+            self.advance_extension_review(tab);
         }
     }
 }

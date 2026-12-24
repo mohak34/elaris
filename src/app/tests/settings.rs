@@ -511,6 +511,32 @@ fn private_site_controls_use_the_view_without_changing_saved_site_settings() {
 }
 
 #[test]
+fn spare_renderer_changes_reach_the_engine_only_from_regular_windows() {
+    use crate::engine::{Command, Engine};
+
+    let mut state = AppState::new(None);
+    let (engine, fake) = Engine::fake();
+    state.browser.connect(engine);
+    fake.commands.try_iter().for_each(drop);
+
+    state.sync_engine_spare_renderer();
+    state.set_keep_spare_renderer(true);
+    state.set_keep_spare_renderer(true);
+    assert_eq!(
+        fake.commands.try_iter().collect::<Vec<_>>(),
+        [
+            Command::SetSpareRenderer(false),
+            Command::SetSpareRenderer(true)
+        ]
+    );
+    state.browser.private = true;
+    state.set_keep_spare_renderer(false);
+    state.sync_engine_spare_renderer();
+    assert!(state.settings.keep_spare_renderer);
+    assert!(fake.commands.try_recv().is_err());
+}
+
+#[test]
 fn site_force_dark_persists_by_host_and_keeps_other_overrides() {
     use crate::engine::{Command, Engine, TabUpdate};
     use elaris_core::settings::SiteForceDark;
@@ -698,4 +724,84 @@ fn clear_data_shows_each_option_label_once() {
             .count();
         assert_eq!(shown, 1, "{label}");
     }
+}
+
+/// Polls until the default browser job answers, as the window's waker would have it do.
+fn await_default_browser(state: &mut AppState) {
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    while !state.poll_default_browser() {
+        assert!(std::time::Instant::now() < deadline, "no answer");
+        std::thread::sleep(std::time::Duration::from_millis(1));
+    }
+}
+
+#[test]
+fn a_default_browser_query_keeps_the_previous_answer_until_it_returns() {
+    let mut state = AppState::new(None);
+    state.default_browser = Some(true);
+    let (release, held) = std::sync::mpsc::channel::<()>();
+    state.query_default_browser(move || {
+        held.recv().unwrap();
+        Some(false)
+    });
+    assert!(!state.poll_default_browser());
+    assert_eq!(state.default_browser, Some(true));
+    // Setup does not rely on an answer that is still out.
+    assert!(!state.is_known_default_browser());
+
+    release.send(()).unwrap();
+    await_default_browser(&mut state);
+    assert_eq!(state.default_browser, Some(false));
+}
+
+#[test]
+fn a_default_browser_change_replaces_a_query_that_is_still_running() {
+    let mut state = AppState::new(None);
+    let timeout = std::time::Duration::from_secs(10);
+    let (progress, reached) = std::sync::mpsc::channel::<()>();
+    let (release, held) = std::sync::mpsc::channel::<()>();
+    state.query_default_browser(move || {
+        progress.send(()).unwrap();
+        held.recv().unwrap();
+        progress.send(()).unwrap();
+        Some(false)
+    });
+    reached.recv_timeout(timeout).unwrap();
+    state.change_default_browser(|| Ok(()), || Some(true));
+    await_default_browser(&mut state);
+    assert!(state.is_known_default_browser());
+
+    // The query answers last, and its answer is dropped.
+    release.send(()).unwrap();
+    reached.recv_timeout(timeout).unwrap();
+    assert!(!state.poll_default_browser());
+    assert!(state.is_known_default_browser());
+}
+
+#[test]
+fn a_default_browser_change_is_not_replaced_by_later_requests() {
+    let mut state = AppState::new(None);
+    let (release, held) = std::sync::mpsc::channel::<()>();
+    state.change_default_browser(
+        move || {
+            held.recv().unwrap();
+            Err("refused".to_owned())
+        },
+        || unreachable!("a failed change is not followed by a query"),
+    );
+    state.query_default_browser(|| Some(true));
+    state.change_default_browser(|| Ok(()), || Some(true));
+    release.send(()).unwrap();
+    await_default_browser(&mut state);
+    assert_eq!(state.default_browser, None);
+    assert_eq!(state.default_browser_error.as_deref(), Some("refused"));
+
+    // A later query leaves the error on show; the next change clears it.
+    state.query_default_browser(|| Some(false));
+    await_default_browser(&mut state);
+    assert_eq!(state.default_browser_error.as_deref(), Some("refused"));
+    state.change_default_browser(|| Ok(()), || Some(true));
+    await_default_browser(&mut state);
+    assert_eq!(state.default_browser_error, None);
+    assert!(state.is_known_default_browser());
 }

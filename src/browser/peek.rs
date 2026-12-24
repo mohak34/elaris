@@ -10,7 +10,7 @@ pub(crate) const ACTION_SIZE: f32 = 32.0;
 pub(crate) const ACTION_GAP: f32 = 8.0;
 
 pub(crate) struct PeekState {
-    pub(crate) page: Tab,
+    pub(crate) page: Box<Tab>,
     pub(crate) extension: Option<ExtensionPopup>,
     /// The tab whose link opened this preview, kept when a link inside Peek replaces it.
     pub(crate) source: TabId,
@@ -31,10 +31,7 @@ pub(crate) struct ExtensionPopup {
     pub(crate) name: String,
     pub(crate) preferred: [f32; 2],
     pub(crate) bounds: Option<[f32; 4]>,
-    /// Shown once the page has reported its size, so it never opens at a guess and then jumps.
     pub(crate) ready: bool,
-    /// When to show it anyway, for a page that never reports a size.
-    pub(crate) reveal_at: Option<f64>,
 }
 
 impl ExtensionPopup {
@@ -89,8 +86,14 @@ impl Browser {
     pub(crate) fn page(&self, id: TabId) -> Option<&Tab> {
         self.peek
             .as_ref()
-            .map(|peek| &peek.page)
+            .map(|peek| peek.page.as_ref())
             .filter(|page| page.id() == id)
+            .or_else(|| {
+                self.extension_sidebar
+                    .as_ref()
+                    .filter(|p| p.page.id() == id)
+                    .map(|p| p.page.as_ref())
+            })
             .or_else(|| self.tab(id))
     }
 
@@ -98,10 +101,30 @@ impl Browser {
         self.peek
             .as_ref()
             .map(|peek| peek.page.id())
+            .or_else(|| {
+                self.shown_sidebar()
+                    .filter(|p| p.focused)
+                    .map(|p| p.page.id())
+            })
             .or(self.selection.active())
+            .filter(|&id| {
+                self.page(id)
+                    .is_some_and(|tab| tab.authentication.is_none() && !tab.page_covered)
+            })
     }
 
     pub(super) fn open_peek(&mut self, source: TabId, url: String, request: u64) -> bool {
+        self.start_peek(source, url, Some(request))
+    }
+
+    pub(crate) fn peek_address(&mut self, url: &str) -> bool {
+        let Some(source) = self.active_tab().map(Tab::id) else {
+            return false;
+        };
+        self.start_peek(source, url.to_owned(), None)
+    }
+
+    fn start_peek(&mut self, source: TabId, url: String, request: Option<u64>) -> bool {
         let is_preview = self
             .peek
             .as_ref()
@@ -118,7 +141,9 @@ impl Browser {
             )
             || owner.is_none()
         {
-            self.send(source, ViewCommand::DiscardPrepared(request));
+            if let Some(request) = request {
+                self.send(source, ViewCommand::DiscardPrepared(request));
+            }
             return false;
         }
         let Some((profile, engine)) = owner else {
@@ -137,10 +162,12 @@ impl Browser {
             .filter(|(owner, _)| *owner == source)
             .map_or([width / 2.0, height / 2.0], |(_, point)| point);
         let id = TabId::next();
-        let mut page = Tab::new(id, url);
+        let mut page = Box::new(Tab::new(id, url));
         page.set_profile(profile);
         page.set_space(self.active_space);
-        page.engine.pending_load = None;
+        if request.is_some() {
+            page.engine.pending_load = None;
+        }
         page.loading = true;
         if let Some(old) = &previous
             && old.page.engine.focused
@@ -162,7 +189,9 @@ impl Browser {
         });
         self.sync_engine();
         // A replacement originating inside Peek still needs the previous view's descriptor.
-        self.send(id, ViewCommand::LoadPrepared { source, request });
+        if let Some(request) = request {
+            self.send(id, ViewCommand::LoadPrepared { source, request });
+        }
         if let Some(old) = previous {
             self.destroy_peek(old);
         }
@@ -180,22 +209,25 @@ impl Browser {
         request: u64,
         name: String,
     ) -> bool {
-        if self.private || self.engine.is_none() || self.tab(source).is_none() {
+        let Some(profile) = self.tab(source).map(Tab::profile) else {
             return false;
-        }
+        };
+        let Some(engine) = self.engines.get(&profile).cloned() else {
+            return false;
+        };
         self.dismiss_peek();
         self.reset_input();
         let id = TabId::next();
-        let mut page = Tab::new(id, "about:blank".into());
+        let mut page = Box::new(Tab::new(id, "about:blank".into()));
         page.engine.pending_load = None;
         page.zoom_override = Some(100);
-        if let Some(engine) = &self.engine {
-            self.view_setup()
-                .open(&engine.batch(), &mut page, Some((source, request)));
-        }
+        page.set_profile(profile);
+        page.set_space(self.active_space);
+        self.view_setup()
+            .open(&engine.batch(), &mut page, Some((source, request)));
         // A late reply must release its native view without stealing focus from a new tab.
         if self.selection.active() != Some(source) {
-            self.send_engine(Command::Close(id));
+            engine.send(Command::Close(id));
             id.release();
             return false;
         }
@@ -205,10 +237,9 @@ impl Browser {
             origin: [0.0; 2],
             extension: Some(ExtensionPopup {
                 name,
-                preferred: [320.0, 360.0],
+                preferred: EXTENSION_POPUP_MIN,
                 bounds: None,
                 ready: false,
-                reveal_at: None,
             }),
         });
         self.sync_engine();
@@ -221,10 +252,8 @@ impl Browser {
             .as_mut()
             .filter(|p| p.page.id() == id)
             .and_then(|p| p.extension.as_mut())
-            && popup.bounds != Some(rect)
         {
             popup.bounds = Some(rect);
-            self.sync_engine();
         }
     }
 
@@ -286,7 +315,8 @@ impl Browser {
             .tab(source)
             .filter(|tab| tab.section() != crate::tab::TabSection::Favourite)
             .map_or(page.space(), Tab::space);
-        self.insert_page_in(page, crate::tab::TabSection::Regular, space);
+        let section = page.section();
+        self.insert_page_in(*page, section, space);
         self.join_source_folder(id, source);
         self.apply_committed_zoom(id);
         match destination {
@@ -451,6 +481,39 @@ mod tests {
         assert_eq!(browser.input_page(), Some(source));
         assert_eq!(browser.tabs()[0].url, SOURCE);
         assert_eq!(browser.recent_tabs(), [source]);
+    }
+
+    #[test]
+    fn promotion_keeps_the_latest_thumbnail_without_waiting_for_another_frame() {
+        use crate::engine::Thumbnail;
+        use std::sync::Arc;
+
+        let (mut browser, fake, source) = browser();
+        let preview = open(&mut browser, &fake, source, 1);
+        let page = browser
+            .page(preview)
+            .unwrap()
+            .surface
+            .preview_source
+            .clone();
+        let pixels = Arc::new(elaris_ui::Pixels::new());
+        let old = Arc::new(elaris_ui::Pixels::new());
+        for (revision, frame) in [(page.revision(), &pixels), (page.revision() + 1, &old)] {
+            fake.updates
+                .send(Update::Thumbnail(
+                    preview,
+                    Thumbnail {
+                        source: page.clone(),
+                        revision,
+                        pixels: Arc::downgrade(frame),
+                    },
+                ))
+                .unwrap();
+        }
+        browser.poll();
+        assert_eq!(browser.promote_peek(Destination::Tab), Some(preview));
+        assert!(Arc::ptr_eq(&browser.thumbnail(preview).unwrap(), &pixels));
+        assert!(browser.thumbnail(source).is_none());
     }
 
     #[test]

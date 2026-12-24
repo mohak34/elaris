@@ -26,6 +26,9 @@ use std::collections::HashMap;
 use std::path::PathBuf;
 use std::rc::Rc;
 
+/// A default browser change's result, if the job made one, and what the system said afterwards.
+pub(super) type DefaultBrowserAnswer = (Option<Result<(), String>>, Option<bool>);
+
 /// The window's title when the page has none.
 pub(crate) const APP_NAME: &str = "Elaris";
 pub(super) const RECENTLY_CLOSED_LIMIT: usize = 10;
@@ -114,6 +117,11 @@ pub(crate) struct PressRipple {
 /// State for one Rune window. Its Browser owns its tabs; process services are shared separately.
 pub(crate) struct AppState {
     pub(crate) window_id: u64,
+    /// The window a profile switch opened, and since when this one waits for it to be ready
+    /// before it closes.
+    pub(super) profile_switch: Option<(elaris_ui::WindowHandle, std::time::Instant)>,
+    /// A profile switch asked this window to close once its replacement was ready.
+    pub(super) replaced_by_window: bool,
     pub(crate) omnibox: omnibox::State,
     pub(super) bookmark_hint_cache: RefCell<Option<(u64, Rc<[omnibox::BookmarkHint]>)>>,
     /// The last omnibox suggestions, with every input they were computed from, so a frame that
@@ -142,6 +150,8 @@ pub(crate) struct AppState {
     /// Clock guards for website permission prompts and fullscreen.
     pub(crate) page_guards: crate::ui::permission_prompt::Guards,
     pub(super) fullscreen: super::fullscreen::PageFullscreen,
+    #[cfg(target_os = "linux")]
+    pub(super) requested_backdrop: Option<elaris_ui::WindowBackdrop>,
     /// Whether the floating Find in Page bar is mounted.
     pub(crate) find_open: bool,
     pub(crate) tab_switcher: Option<crate::ui::tab_switcher::Switcher>,
@@ -153,6 +163,9 @@ pub(crate) struct AppState {
     pub(crate) find_tab: Option<TabId>,
     /// The tab the omnibox's state belongs to; see `sync_omnibox_tab`.
     pub(crate) omnibox_tab: Option<TabId>,
+    /// The active tab, if any, that the page menus, site controls and address error belong to; see
+    /// `sync_page_ui`. Unset until the window's first page is noted.
+    pub(crate) page_ui_tab: Option<Option<TabId>>,
     /// Identifies asynchronous selected-text reads so previous tabs cannot seed this query.
     pub(super) find_selection_request: u64,
     pub(crate) settings: Settings,
@@ -238,15 +251,20 @@ pub(crate) struct AppState {
     /// The tab whose split pane menu is open.
     pub(crate) pane_menu: Option<TabId>,
     pub(crate) pane_drag: Option<crate::ui::viewport::PaneDrag>,
+    /// The split as a divider press found it. A cancelled drag puts the stored split back to it
+    /// while only that divider has changed.
+    pub(crate) divider_drag_start: Option<crate::browser::split::Split>,
     /// Where the card of a dragged pane sits in the window, moved without rebuilding the view.
     pub(crate) pane_drag_card: elaris_ui::Live<[f32; 2]>,
-    pub(crate) split_selection: usize,
+    pub(crate) split_selection: Option<TabId>,
     /// Tabs picked with Ctrl-click (Cmd-click on macOS), cleared by the next plain activation.
     pub(crate) tab_selection: Vec<TabId>,
     pub(crate) tab_drag: crate::ui::TabDragState,
     /// The category a native page with side navigation shows; its first when unset.
     /// The query typed into Settings' search field.
     pub(crate) settings_search: TextEdit,
+    pub(crate) route_editor: super::link_routes::RouteEditor,
+    pub(super) launch_link: Option<String>,
     /// The host filter above Settings' list of saved site settings.
     pub(crate) site_filter: TextEdit,
     pub(crate) spaces_ui: super::space_actions::SpaceUi,
@@ -324,12 +342,19 @@ pub(crate) struct AppState {
     pub(crate) default_browser: Option<bool>,
     /// Why the last request to become the default browser failed, until the next request.
     pub(crate) default_browser_error: Option<String>,
+    /// The default browser being read or changed away from the UI thread.
+    pub(super) default_browser_work: elaris_ui::Latest<DefaultBrowserAnswer>,
+    /// Whether that work is a change whose result has not been taken yet.
+    pub(super) default_browser_setting: bool,
     #[cfg(feature = "ladybird-bridge")]
     pub(super) storage_error: Option<String>,
     pub(super) last_saved_session: Option<Session>,
+    #[cfg(feature = "ladybird-bridge")]
+    pub(super) restored_session_tabs: bool,
     pub(super) restored_windows: Vec<Session>,
     pub(super) history_revision: u64,
     pub(crate) history_page: HistoryPage,
+    pub(super) archive: super::archive::ArchiveState,
     pub(crate) downloads_page: DownloadsPage,
     pub(crate) task_manager: TaskManagerPage,
     pub(crate) extensions_page: ExtensionsPage,
@@ -341,11 +366,12 @@ pub(crate) struct AppState {
     pub(crate) shortcut_recorder: super::keyboard::ShortcutRecorder,
     /// The page title the window shows.
     pub(super) window_title: Option<String>,
-    pub(crate) zoom_menu: Option<TabId>,
+    pub(crate) zoom_menu: Option<(TabId, crate::ui::ZoomAnchor)>,
     /// The tab whose translate menu is open in the address field.
     pub(crate) translate_menu: Option<TabId>,
     pub(crate) bookmarks: super::bookmarks::BookmarksState,
     /// Importing bookmarks from other browsers, and the page that offers it.
+    pub(crate) setup: Option<super::onboarding::Setup>,
     pub(crate) bookmark_import: super::bookmark_import::BookmarkImport,
     /// The profile's Passport and its dialogs.
     pub(crate) passport: super::passport::PassportState,

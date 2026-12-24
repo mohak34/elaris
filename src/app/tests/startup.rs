@@ -2,7 +2,33 @@
 
 use super::*;
 use crate::omnibox;
+use crate::storage::Paths;
 use elaris_ui::Mods;
+
+#[test]
+fn release_notes_open_in_front_without_replacing_or_duplicating_restored_tabs() {
+    let saved = AppState::new(Some("https://example.test/")).session_snapshot();
+    let mut state = AppState::new(None);
+    state.settings.set_startup(StartupMode::RestoreSession);
+    state.open_start_page(None, Some(&saved));
+    let restored = state.browser.active_tab().unwrap().id();
+    let (engine, _fake) = crate::engine::Engine::fake();
+    state.browser.connect(engine);
+    state.open_release_notes(&mut Tx::default());
+    assert_eq!(
+        active_url(&state),
+        format!(
+            "https://www.elarisbrowser.com/changelog#v{}",
+            env!("ELARIS_BUILD_VERSION")
+        )
+    );
+    let notes = state.browser.active_tab().unwrap().id();
+    state.activate(restored);
+    assert_eq!(active_url(&state), "https://example.test/");
+    state.open_release_notes(&mut Tx::default());
+    assert_eq!(state.browser.active_tab().unwrap().id(), notes);
+    assert_eq!(state.browser.tabs().len(), 2);
+}
 
 #[test]
 fn starts_with_an_empty_window_without_an_about_blank_tab() {
@@ -160,5 +186,125 @@ fn blank_window_startup_keeps_the_splits_of_pinned_tabs_parked() {
     {
         restored.activate(tab);
         assert_eq!(restored.browser.visible_tabs().iter().flatten().count(), 2);
+    }
+}
+
+/// A window saved with a page on `{name}.example` and, when `pinned`, a pin that has since moved
+/// on from its pinned page.
+fn saved_window(name: &str, pinned: bool) -> Session {
+    let mut state = AppState::new(Some(&format!("https://{name}.example/")));
+    if pinned {
+        let home = format!("https://{name}-pin.example/");
+        let pin = state.browser.open_tab(&home).unwrap();
+        state
+            .browser
+            .move_tab_to(pin, TabSection::Pinned, 0)
+            .unwrap();
+        state.browser.navigate(pin, &format!("{home}last")).unwrap();
+    }
+    state.session_snapshot()
+}
+
+/// A profile that last saved `windows`, set to start in `mode` with pins on their pinned page
+/// when `home`.
+fn saved_profile(windows: &[Session], mode: &str, home: bool) -> (tempfile::TempDir, Paths) {
+    let root = tempfile::tempdir().unwrap();
+    let paths = Paths::for_profile_root(root.path());
+    paths.create_directories().unwrap();
+    let sessions = elaris_session::encode(windows, true).unwrap();
+    std::fs::write(&paths.session_file, sessions).unwrap();
+    let config =
+        format!("[startup]\nmode = \"{mode}\"\n[pinned_tabs]\nrestore_pinned_page = {home}\n");
+    std::fs::write(&paths.config_file, config).unwrap();
+    (root, paths)
+}
+
+/// Starts Elaris on the profile at `paths` and quits again, returning the tabs each window
+/// opened with.
+fn launch_and_quit(paths: &Paths, start: Option<&str>) -> Vec<Vec<String>> {
+    let profiles = crate::profiles::Profiles::open(paths.clone()).unwrap();
+    let services = profiles
+        .services(elaris_core::context::ProfileId::DEFAULT)
+        .unwrap();
+    let mut windows = AppState::launch(services, start);
+    let opened = windows
+        .iter()
+        .map(|window| {
+            let tabs = window.browser.tabs().iter();
+            tabs.map(|tab| format!("{:?} {}", tab.section(), tab.url))
+                .collect()
+        })
+        .collect();
+    for window in &mut windows {
+        crate::app::shut_down(window, &mut Tx::default());
+    }
+    opened
+}
+
+fn page(name: &str) -> String {
+    format!("Regular https://{name}.example/")
+}
+
+#[test]
+fn every_windows_pins_return_with_either_startup_setting() {
+    let [a, b, plain] = [("a", true), ("b", true), ("plain", false)]
+        .map(|(name, pinned)| saved_window(name, pinned));
+    for home in [false, true] {
+        let pin = |name: &str| {
+            let path = if home { "" } else { "last" };
+            format!("Pinned https://{name}-pin.example/{path}")
+        };
+        for (mode, saved, expected) in [
+            (
+                "restore",
+                [&a, &b, &plain],
+                vec![
+                    vec![pin("a"), page("a")],
+                    vec![pin("b"), page("b")],
+                    vec![page("plain")],
+                ],
+            ),
+            (
+                "blank",
+                [&a, &b, &plain],
+                vec![vec![pin("a")], vec![pin("b")]],
+            ),
+            // The first window opens whatever it holds.
+            (
+                "blank",
+                [&plain, &a, &b],
+                vec![vec![], vec![pin("a")], vec![pin("b")]],
+            ),
+        ] {
+            let (_root, paths) = saved_profile(&saved.map(Clone::clone), mode, home);
+            assert_eq!(launch_and_quit(&paths, None), expected, "{mode}");
+            // That launch saved its own windows, so the next one finds the same.
+            assert_eq!(launch_and_quit(&paths, None), expected, "{mode} again");
+        }
+    }
+}
+
+#[test]
+fn a_launch_with_a_page_leaves_the_other_windows_for_the_next_one() {
+    let saved = ["a", "b"].map(|name| saved_window(name, true));
+    let pin = |name: &str| format!("Pinned https://{name}-pin.example/last");
+    for (mode, next) in [
+        (
+            "restore",
+            vec![
+                vec![pin("a"), page("link")],
+                vec![page("a")],
+                vec![pin("b"), page("b")],
+            ],
+        ),
+        ("blank", vec![vec![pin("a")], vec![pin("b")]]),
+    ] {
+        let (_root, paths) = saved_profile(&saved, mode, false);
+        assert_eq!(
+            launch_and_quit(&paths, Some("https://link.example/")),
+            [[pin("a"), page("link")]],
+            "{mode}"
+        );
+        assert_eq!(launch_and_quit(&paths, None), next, "{mode}");
     }
 }

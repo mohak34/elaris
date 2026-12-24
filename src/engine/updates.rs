@@ -27,6 +27,10 @@ pub(crate) enum Update {
     /// The pending tab holding this tab's page source.
     SourceTab(TabId, u64, bool),
     ExtensionPopup(TabId, u64, String),
+    ExtensionSidebarOpen(TabId, u64, String),
+    ExtensionSidebarVisibility(TabId, bool),
+    ExtensionSidebarClosed(TabId),
+    ExtensionMeasure(TabId, [u32; 2]),
     ExtensionSize(TabId, [u32; 2]),
     Activate(TabId),
     PopupClosed(TabId),
@@ -36,7 +40,7 @@ pub(crate) enum Update {
     ContextImage(TabId, Favicon),
     Peek(TabId, String, u64),
     ContextMenu(TabId, elaris::engine_api::PageMenu),
-    Clipboard(TabId, String),
+    Clipboard(TabId, elaris::ladybird::ClipboardText),
     /// The page asked for the pointer (`true`), or its lock ended (`false`).
     PointerLock(TabId, bool),
     CloseDecision(TabId, bool),
@@ -62,8 +66,15 @@ pub(crate) enum Update {
     Processes(TabId, Result<Vec<elaris_core::processes::Process>, String>),
     /// A process the Task Manager in this tab asked to end could not be ended.
     EndProcessFailed(TabId, String),
+    ExtensionIcon(Option<elaris::ladybird::ExtensionButton>),
+    ExtensionBindings(elaris::ladybird::ExtensionBindings),
     /// The installed extensions, for the extensions page in this tab.
-    Extensions(TabId, Result<elaris::ladybird::ExtensionList, String>),
+    Extensions(
+        TabId,
+        u64,
+        u64,
+        Result<elaris::ladybird::ExtensionList, String>,
+    ),
     /// The engine could not start or stopped; no tab will hear from it again.
     Failed(String),
 }
@@ -97,6 +108,10 @@ pub(crate) enum TabUpdate {
     },
     Navigation(String),
     NavigationCommitted(String),
+    SearchHost {
+        request: u64,
+        url: String,
+    },
     ImeCaret(Option<[i32; 4]>),
     Title(String),
     Loading(bool),
@@ -114,14 +129,21 @@ pub(crate) enum TabUpdate {
     Tooltip(String),
     Cursor(String),
     PageDialog(Option<elaris::engine_api::PageDialog>),
+    Authentication(Option<elaris::engine_api::AuthenticationRequest>),
+    PageCover(bool),
     PermissionPrompt(Option<elaris::engine_api::PermissionPrompt>),
     PrivateSitePermissions(String, [PermissionState; PermissionKind::ALL.len()]),
     PrivateSiteForceDark(String, SiteForceDark),
     ExternalUrl(Option<elaris::engine_api::ExternalUrl>),
     Passkey(Option<elaris::engine_api::PasskeyPrompt>),
     Accessibility(elaris::engine_api::AccessibilityEvent),
+    /// The page enters or leaves fullscreen and is laying out for it (Linux). `WebFullscreen`
+    /// follows with its first frame in the new layout.
+    FullscreenAsked(bool),
     WebFullscreen(bool),
     PlayingAudio(bool),
+    Playback(Option<elaris::engine_api::Playback>),
+    Artwork(Option<Favicon>),
     Crashed(Option<elaris::engine_api::Crash>),
     Translation(elaris::engine_api::Translation),
     /// Whether Ladybird kept what the tab holds, so its view may close, and if not, its reasons.
@@ -236,6 +258,10 @@ pub(crate) fn update_tab(update: &Update) -> Option<TabId> {
         | Update::Popup(id, _, _)
         | Update::SourceTab(id, _, _)
         | Update::ExtensionPopup(id, _, _)
+        | Update::ExtensionSidebarOpen(id, _, _)
+        | Update::ExtensionSidebarVisibility(id, _)
+        | Update::ExtensionSidebarClosed(id)
+        | Update::ExtensionMeasure(id, _)
         | Update::ExtensionSize(id, _)
         | Update::Activate(id)
         | Update::PopupClosed(id)
@@ -249,7 +275,7 @@ pub(crate) fn update_tab(update: &Update) -> Option<TabId> {
         | Update::FormPicker(id, _)
         | Update::Processes(id, _)
         | Update::EndProcessFailed(id, _)
-        | Update::Extensions(id, _) => Some(*id),
+        | Update::Extensions(id, ..) => Some(*id),
         Update::ContentBlockerLists(update) => Some(update.tab),
         _ => None,
     }

@@ -26,10 +26,12 @@ impl Tab {
             ),
             (using(PermissionKind::Location), AwakeReason::UsingLocation),
             (self.loading, AwakeReason::Loading),
-            (self.web_fullscreen, AwakeReason::Fullscreen),
+            (self.wants_fullscreen(), AwakeReason::Fullscreen),
             (
                 self.awaiting_close
                     || self.page_dialog.is_some()
+                    || self.authentication.is_some()
+                    || self.page_covered
                     || self.permission_prompt.is_some()
                     || self.external_url.is_some()
                     || self.passkey.is_some(),
@@ -94,6 +96,7 @@ impl Browser {
         if !tab.engine.opened {
             // With no view there is nothing to free and nothing to answer the request.
             tab.close_view(false);
+            self.forget_view_keys(id);
             return true;
         }
         request_sleep(&engine, tab, memory_pressure, force);
@@ -132,6 +135,7 @@ impl Browser {
         engine.discard_tab_updates(id);
         engine.send(Command::Close(id));
         tab.close_view(true);
+        self.forget_view_keys(id);
         true
     }
 
@@ -151,8 +155,15 @@ impl Browser {
     /// Opens every tab's view again after the engine restarted, which closed them all and lost
     /// what Ladybird kept for sleeping tabs. Each tab loads its current address once shown.
     pub(super) fn reopen_after_restart(&mut self) {
+        self.close_all_sidebars();
         self.dismiss_peek();
-        for tab in self.tabs.iter_mut().filter(|tab| !tab.is_internal()) {
+        self.forget_all_keys();
+        for tab in &mut self.tabs {
+            tab.extension_prompt = None;
+            tab.extension_review = None;
+            if tab.is_internal() {
+                continue;
+            }
             if let Some(engine) = self.engines.get(&tab.profile()) {
                 engine.discard_tab_updates(tab.id());
                 if tab.engine.restore || tab.engine.sleep_requested {
@@ -203,9 +214,13 @@ impl Tab {
         self.accessibility_events.clear();
         self.translation = Default::default();
         // What the page was doing ends with its view, which a forced sleep closes even mid-way.
-        self.web_fullscreen = false;
+        self.leave_fullscreen();
         self.playing_audio = false;
+        self.playback = None;
+        self.artwork = None;
         self.page_dialog = None;
+        self.authentication = None;
+        self.page_covered = false;
         self.permission_prompt = None;
         self.external_url = None;
         self.passkey = None;

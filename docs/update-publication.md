@@ -16,7 +16,10 @@ Private alpha builds do not embed production update configuration, run automatic
 checks, display nonfunctional update actions, or publish metadata. Existing local preview and
 signed fixture feeds remain available for development. Public beta builds check only beta
 metadata, which may offer newer beta releases and stable releases. Stable builds use only the
-stable feed. No installed alpha is migrated to beta, and stable clients do not receive beta.
+stable feed. Bare `v0.x.y` tags go to beta. They may be GitHub prereleases or normal
+releases with the word “Beta” in the title or first line of the release notes.
+Explicit `-beta.N` tags must be GitHub prereleases. Bare `v1.0.0` and later tags are stable. No installed alpha is migrated to beta,
+and stable clients do not receive beta.
 
 Linux TUF metadata authenticates target names, semantic versions, channels, architecture,
 lengths, hashes, and role versions. The signed target name maps to an exact URL of the form
@@ -38,7 +41,7 @@ the metadata branch before enabling production updates.
 
 ## Public downloads website
 
-The [landing repository](https://github.com/elarisbrowser/landing) builds its downloads page
+The [landing repository](https://github.com/obliqueco/landing) builds its downloads page
 from the public, immutable GitHub Releases catalogue. It links directly to versioned assets;
 the website does not store installers or decide what an installed application trusts. The
 signed updater feeds above are independent of the website.
@@ -221,6 +224,74 @@ building Elaris or Ladybird or changing target identities. It is disabled unless
 opt-in is set. Expiration remains bounded by TUF metadata; monitor the scheduled Actions runs
 and keep the refresh role keys available. If refresh fails, existing metadata stays deployed
 but eventually expires and clients fail closed.
+
+## Linux package repositories
+
+GitHub hosts the APT and DNF feeds. GitHub Releases stores the installers, signed
+`InRelease`, `Packages.gz`, public key and signed RPM metadata archive. Pages stores only
+the public key, a small [APT mirror list](https://manpages.debian.org/stable/apt/apt-transport-mirror.1.en.html)
+and DNF metadata. RPM download URLs point directly to the versioned release. No AWS
+account, additional site or scheduled key access is required.
+
+The [release workflow](../.github/workflows/release.yml) waits for the
+`package-publication` reviewer on version tags. It validates the original checksums,
+signs the RPMs, regenerates their checksums and signs both indexes before creating the
+draft. Review the tag and workflow source before approving. The environment is limited
+to `v*` tags and holds the armored `ELARIS_PACKAGE_GPG_PRIVATE_KEY` secret. The public
+fingerprint is pinned by the repository variable `ELARIS_PACKAGE_GPG_FINGERPRINT`.
+Back up the private key securely offline; the GitHub secret cannot be read back.
+
+Publishing an immutable public release verifies the signed metadata against that key
+and updates the existing Pages snapshot alongside TUF and Sparkle. The beta feed also
+receives stable releases; stable never receives beta. Alpha and canary do not change
+either feed. A failed publication can be retried from the original release event.
+To recover after a workflow fix, run **Publish signed update metadata** on `main`
+with `release_tag` set to the exact current GitHub Latest tag (for example `v0.1.0`).
+This verifies the existing immutable release and signs its feeds without rebuilding it.
+Leave the input blank for the Linux metadata refresh only.
+The first feed becomes available only on publication, not when a draft is created.
+
+### Enroll a machine
+
+Use `beta` for the public beta or `stable` after the first stable release. Verify the
+public key before installing it. Standalone installers do not silently add repositories.
+
+```sh
+channel=beta
+base=https://obliqueco.github.io/elaris/updates/packages
+curl -fsS "$base/elaris.asc" -o elaris.asc
+gpg --show-keys --fingerprint elaris.asc
+```
+
+Expected fingerprint: `55B9 0CE5 A5F9 71B9 285B  A0BF CB7C FF9D EF28 99A2`.
+Stop on any mismatch.
+
+Ubuntu 24.04:
+
+```sh
+sudo install -Dm644 elaris.asc /etc/apt/keyrings/elaris.asc
+echo "deb [signed-by=/etc/apt/keyrings/elaris.asc] mirror+$base/$channel/apt.txt ./" | sudo tee /etc/apt/sources.list.d/elaris.list
+sudo apt update && sudo apt install elaris
+```
+
+Fedora 44:
+
+```sh
+sudo install -Dm644 elaris.asc /etc/pki/rpm-gpg/elaris.asc
+sudo tee /etc/yum.repos.d/elaris.repo <<EOF
+[elaris]
+name=Elaris
+baseurl=$base/$channel/
+enabled=1
+gpgcheck=1
+repo_gpgcheck=1
+gpgkey=file:///etc/pki/rpm-gpg/elaris.asc
+EOF
+sudo dnf install elaris
+```
+
+APT and DNF control upgrade scheduling. The in-app TUF updater stays AppImage-only.
+Flatpak distribution is deferred pending a [Flathub submission](https://docs.flathub.org/docs/for-app-authors/submission).
 
 ## Local validation
 

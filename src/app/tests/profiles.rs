@@ -10,6 +10,158 @@ use elaris_session::{Session, SessionTab};
 const ORIGIN: &str = "https://example.test";
 
 #[test]
+fn switching_shows_a_space_of_the_profile_and_keeps_tabs_permissions_and_dialogs_apart() {
+    use elaris_core::context::ProfileId;
+    let root = tempfile::tempdir().unwrap();
+    let paths = elaris_core::paths::Paths::for_profile_root(root.path());
+    let host = crate::profiles::host(paths).unwrap();
+    let work = host.create("Work").unwrap();
+    let default = ProfileId::DEFAULT;
+    let mut state = AppState::new(None);
+    let id = state.window_id;
+    let personal = state
+        .browser
+        .create_space("Personal", None, None, default)
+        .unwrap();
+    state.browser.focus_space(personal);
+    let tab = state.browser.open_tab("https://personal.example/").unwrap();
+    state.activate(tab);
+    state.save_permission_choice(
+        ORIGIN.into(),
+        PermissionKind::Camera,
+        PermissionState::Allow,
+    );
+    assert_eq!(state.represent_profile(work.raw()), Some(work));
+    let office = state
+        .browser
+        .create_space("Office", None, None, work)
+        .unwrap();
+    let (engine, _fake) = crate::engine::Engine::fake();
+    state.browser.connect(engine);
+    let late = state.profile_dialog(|_, _, _| panic!("old profile dialog was accepted"));
+    let mut tx = Tx::default();
+
+    state.switch_to_profile(work, &mut tx);
+    state.follow_space_profile();
+    late(&mut state, Ok(None), &mut tx);
+    assert_eq!(state.window_id, id);
+    assert_eq!(state.window_profile(), work);
+    assert_eq!(state.browser.active_space(), office);
+    assert_eq!(state.browser.tab(tab).unwrap().profile(), default);
+    for private in [false, true] {
+        let related = state
+            .related_window(Some("https://link.example/"), private)
+            .unwrap();
+        assert_eq!(related.window_profile(), work);
+        assert_eq!(related.browser.private, private);
+        assert!(std::sync::Arc::ptr_eq(&state.shared, &related.shared));
+        assert_eq!(active_url(&related), "https://link.example/");
+        crate::app::unregister_window(related.window_id);
+    }
+    let work_tab = state.browser.open_tab("https://work.example/").unwrap();
+    state.activate(work_tab);
+    assert_eq!(state.browser.tab(work_tab).unwrap().profile(), work);
+    assert!(!state.extensions_manageable());
+    assert!(
+        crate::site_controls::SiteControlPresentation::from_state(&state)
+            .extensions
+            .is_none()
+    );
+    assert_ne!(
+        state.permission_store.state(ORIGIN, PermissionKind::Camera),
+        PermissionState::Allow
+    );
+
+    state.switch_to_profile(default, &mut tx);
+    state.follow_space_profile();
+    assert_eq!(state.window_id, id);
+    assert_eq!(state.window_profile(), default);
+    assert_eq!(state.browser.active_space(), personal);
+    assert_eq!(active_url(&state), "https://personal.example/");
+    assert_eq!(state.browser.tab(work_tab).unwrap().profile(), work);
+    assert_eq!(
+        state.permission_store.state(ORIGIN, PermissionKind::Camera),
+        PermissionState::Allow
+    );
+    crate::app::unregister_window(id);
+}
+
+#[test]
+fn switching_to_a_profile_without_a_space_offers_to_create_one() {
+    let root = tempfile::tempdir().unwrap();
+    let paths = elaris_core::paths::Paths::for_profile_root(root.path());
+    let host = crate::profiles::host(paths).unwrap();
+    let work = host.create("Work").unwrap();
+    let removed = host.create("Removed").unwrap();
+    host.delete(removed).unwrap();
+    let mut state = AppState::new(Some("https://personal.example/"));
+    state.sync_profile_directory();
+    let tab = state.browser.active_tab().unwrap().id();
+    let mut tx = Tx::default();
+
+    state.switch_to_profile(removed, &mut tx);
+    assert!(state.profile_error.is_some());
+    assert!(state.spaces_ui.editor.is_none());
+
+    state.switch_to_profile(work, &mut tx);
+    assert!(state.profile_error.is_none());
+    assert_eq!(state.spaces_ui.editor.as_ref().unwrap().profile, work);
+    assert_eq!(
+        state.window_profile(),
+        elaris_core::context::ProfileId::DEFAULT
+    );
+    assert_eq!(state.browser.active_tab().unwrap().id(), tab);
+    crate::app::unregister_window(state.window_id);
+}
+
+#[test]
+#[ignore = "opens native windows, run alone"]
+fn profile_switch_actions_keep_or_create_native_hosts() {
+    use elaris_core::context::ProfileId;
+    use elaris_core::settings::ProfileSwitchMode;
+    let root = tempfile::tempdir().unwrap();
+    let host =
+        crate::profiles::host(elaris_core::paths::Paths::for_profile_root(root.path())).unwrap();
+    let default = ProfileId::DEFAULT;
+    let work = host.create("Work").unwrap();
+    let mut state = AppState::new(None);
+    let id = state.window_id;
+    let mut tx = Tx::default();
+    let personal = state.browser.active_space();
+    state.represent_profile(work.raw()).unwrap();
+    state
+        .browser
+        .create_space("Office", None, None, work)
+        .unwrap();
+    let window = elaris_ui::open_window(elaris_ui::WindowSpec::from_app(
+        "profile-switch-test",
+        elaris_ui::App::new(crate::app_spec(AppState::new_window, false)),
+    ));
+    crate::app::register_window(id, window);
+    state.switch_to_profile(work, &mut tx);
+    state.follow_space_profile();
+    assert_eq!(state.window_id, id);
+    assert_eq!(crate::app::open_windows_of(work), 1);
+    assert_eq!(crate::app::open_windows_of(default), 0);
+    state.switch_to_profile(default, &mut tx);
+    state.follow_space_profile();
+    assert_eq!(state.browser.active_space(), personal);
+    state.switch_to_profile(work, &mut tx);
+    state.follow_space_profile();
+    state.set_profile_switch_mode(ProfileSwitchMode::NewWindow);
+    state.switch_to_profile(default, &mut tx);
+    assert_eq!(crate::app::open_windows_of(default), 1);
+    assert!(state.profile_switch.is_none());
+    state.set_close_previous_window(true);
+    state.switch_to_profile(default, &mut tx);
+    assert_eq!(crate::app::open_windows_of(default), 2);
+    assert_eq!(crate::app::open_windows_of(work), 1);
+    assert!(!state.poll_profile_switch(&mut tx));
+    assert!(state.profile_switch.is_some());
+    assert_eq!(state.window_profile(), work);
+}
+
+#[test]
 fn windows_of_one_profile_follow_its_settings() {
     let profile = ProfileShared::detached();
     let mut first = AppState::new_in(&profile, None);
@@ -98,7 +250,7 @@ fn migrated_windows_share_the_default_store_across_launches_and_close() {
     let host = crate::profiles::host(paths.clone()).unwrap();
     let mut first = AppState::new(None);
     assert_eq!(first.browser.tabs()[0].profile(), work);
-    let mut second = AppState::build_inner(None, false, work, None);
+    let mut second = AppState::build_inner(None, false, work);
     second.browser.open_tab("https://second.example/").unwrap();
     first.persist_session();
     second.persist_session();
@@ -158,7 +310,7 @@ fn clearing_work_history_excludes_old_pages_in_every_window_until_navigation() {
     let host = crate::profiles::host(paths.clone()).unwrap();
     let work = host.create("Work").unwrap();
     let mut home = AppState::new(Some("https://home.example/"));
-    let mut other = AppState::build_inner(None, false, work, None);
+    let mut other = AppState::build_inner(None, false, work);
     let tab = other.browser.open_tab("https://old.example/").unwrap();
     home.persist_session();
     other.persist_session();
@@ -184,7 +336,7 @@ fn a_transfer_snapshot_taken_before_a_clear_keeps_cleared_pages_out() {
     let host = crate::profiles::host(paths.clone()).unwrap();
     let work = host.create("Work").unwrap();
     let mut home = AppState::new(Some("https://home.example/"));
-    let mut other = AppState::build_inner(None, false, work, None);
+    let mut other = AppState::build_inner(None, false, work);
     other.browser.open_tab("https://old.example/").unwrap();
     home.persist_session();
     other.persist_session();

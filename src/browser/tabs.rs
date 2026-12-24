@@ -26,6 +26,18 @@ impl Browser {
         &self.tabs
     }
 
+    pub(crate) fn background_player(&self) -> Option<(&Tab, &elaris::engine_api::Playback)> {
+        let split = self.displayed_split();
+        self.tabs()
+            .iter()
+            .filter_map(|tab| tab.playback.as_ref().map(|session| (tab, session)))
+            .filter(|(tab, _)| {
+                let id = Some(tab.id());
+                id != self.selection.active() && !split.is_some_and(|s| s.panes().contains(&id))
+            })
+            .max_by_key(|(tab, playback)| (playback.playing, tab.last_seen))
+    }
+
     /// The revision of the open tabs: what the omnibox suggestions read about them, so their
     /// cache can tell when a change needs new suggestions.
     pub(crate) fn tabs_revision(&self) -> u64 {
@@ -139,6 +151,14 @@ impl Browser {
         shown[section.range(shown, Tab::section)].iter()
     }
 
+    pub(super) fn settings_for_route(&self, route: &InternalRoute) -> Option<TabId> {
+        if route.page() == Some(InternalPage::Settings) {
+            self.internal_tab(InternalPage::Settings)
+        } else {
+            None
+        }
+    }
+
     pub(crate) fn internal_tab(&self, page: InternalPage) -> Option<TabId> {
         self.shown_tabs()
             .iter()
@@ -152,8 +172,15 @@ impl Browser {
 
     /// The tab, or the peek page, with this id: whichever shows a page.
     pub(crate) fn page_mut(&mut self, id: TabId) -> Option<&mut Tab> {
+        if self
+            .extension_sidebar
+            .as_ref()
+            .is_some_and(|p| p.page.id() == id)
+        {
+            return self.extension_sidebar.as_mut().map(|p| p.page.as_mut());
+        }
         if self.peek.as_ref().is_some_and(|peek| peek.page.id() == id) {
-            return self.peek.as_mut().map(|peek| &mut peek.page);
+            return self.peek.as_mut().map(|peek| peek.page.as_mut());
         }
         self.tab_mut(id)
     }

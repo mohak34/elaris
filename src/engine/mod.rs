@@ -14,6 +14,8 @@
 
 #[cfg(feature = "ladybird-bridge")]
 mod backend;
+#[cfg(any(test, feature = "ladybird-bridge"))]
+mod bitmap;
 mod commands;
 mod frames;
 #[cfg(any(target_os = "macos", target_os = "linux"))]
@@ -131,6 +133,19 @@ impl Default for Surface {
 }
 
 impl Surface {
+    #[cfg(all(target_os = "linux", any(test, feature = "ladybird-bridge")))]
+    fn trim_hidden_buffers(&self) {
+        if let Some(gpu) = &self.gpu {
+            gpu.trim_buffers();
+            if self.pixels.size() != (0, 0)
+                && !gpu.shows_bitmap()
+                && (gpu.native().latest().is_some() || gpu.subsurface_shown())
+            {
+                self.pixels.set(0, 0, Vec::new());
+            }
+        }
+    }
+
     /// Whether the surface can show its frames in a layer the window server composites (macOS,
     /// unless `ELARIS_REMOTE_LAYERS=0`; a Wayland subsurface on Linux): each frame reaches the screen on the next refresh, with no
     /// copy and no redraw of the window's.
@@ -312,7 +327,11 @@ impl Drop for CommandBatch<'_> {
     }
 }
 
+pub(crate) type ExtensionIcons = Arc<HashMap<String, Pixels>>;
+
 struct SharedUpdates {
+    extension_icons: Mutex<ExtensionIcons>,
+    extension_bindings: Mutex<Option<elaris::ladybird::ExtensionBindings>>,
     receiver: Mutex<Receiver<Update>>,
     pending: Mutex<VecDeque<Update>>,
     /// How many times the engine has been restarted after failing. Every window compares it with
@@ -325,18 +344,36 @@ struct SharedUpdates {
 impl Engine {
     /// Starts the engine thread, which calls `notify` when there are updates to read. Returns at
     /// once; starting Ladybird happens on the thread.
+    #[cfg(test)]
     pub(crate) fn start(
         notify: Notify,
         profile: std::path::PathBuf,
         download_directory: Option<std::path::PathBuf>,
     ) -> Result<Self, String> {
+        Self::launch(notify, profile, download_directory, false)
+    }
+
+    fn launch(
+        notify: Notify,
+        profile: std::path::PathBuf,
+        download_directory: Option<std::path::PathBuf>,
+        restore_session_cookies: bool,
+    ) -> Result<Self, String> {
         #[cfg(feature = "ladybird-bridge")]
-        return thread::start::<runtime::Runtime>(notify, profile, download_directory);
+        return thread::start::<runtime::Runtime>(
+            notify,
+            backend::Startup {
+                profile,
+                download_directory,
+                restore_session_cookies,
+            },
+        );
         #[cfg(not(feature = "ladybird-bridge"))]
         {
             let _ = notify;
             let _ = profile;
             let _ = download_directory;
+            let _ = restore_session_cookies;
             Err("This build has no web engine. Rebuild with --features ladybird-bridge.".to_owned())
         }
     }
@@ -347,10 +384,16 @@ impl Engine {
         notify: Notify,
         profile: std::path::PathBuf,
         download_directory: Option<std::path::PathBuf>,
+        restore_session_cookies: bool,
     ) -> Result<Self, String> {
         match PROCESS_ENGINE.get_or_init(|| {
-            Self::start(notify, profile.clone(), download_directory)
-                .map(|engine| (profile.clone(), engine))
+            Self::launch(
+                notify,
+                profile.clone(),
+                download_directory,
+                restore_session_cookies,
+            )
+            .map(|engine| (profile.clone(), engine))
         }) {
             Ok((owner, engine)) if owner == &profile => Ok(engine.clone()),
             Ok(_) => Err("engine already bound to another profile directory".into()),
@@ -471,6 +514,55 @@ impl Engine {
         }
     }
 
+    pub(crate) fn extension_icons(&self) -> ExtensionIcons {
+        self.updates
+            .extension_icons
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone()
+    }
+
+    pub(crate) fn extension_bindings_ready(&self) -> bool {
+        self.updates
+            .extension_bindings
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .is_some()
+    }
+
+    pub(crate) fn extension_new_tab(&self) -> Option<String> {
+        if !self.owner.default_session() {
+            return None;
+        }
+        self.updates
+            .extension_bindings
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .as_ref()?
+            .new_tab
+            .clone()
+    }
+
+    pub(crate) fn has_extension_shortcut(&self, key: &str) -> bool {
+        if !self.owner.is_engine_default() {
+            return false;
+        }
+        let bindings = self
+            .updates
+            .extension_bindings
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let Some(bindings) = bindings.as_ref() else {
+            return false;
+        };
+        let keys = if self.owner.private {
+            &bindings.private
+        } else {
+            &bindings.normal
+        };
+        keys.iter().any(|shortcut| shortcut == key)
+    }
+
     /// Whether this handle's window may manage the installed extensions.
     pub(crate) fn manages_extensions(&self) -> bool {
         self.owner.default_session()
@@ -570,7 +662,37 @@ impl Engine {
         .key();
         let mut owned = Vec::new();
         let mut retained = VecDeque::new();
+        // The window's tab list is fixed for this batch. Page events often
+        // arrive together, so only scan it once per run of the same tab.
+        let mut last_owned = None;
         while let Some(update) = pending.pop_front() {
+            if let Update::ExtensionBindings(bindings) = update {
+                *self
+                    .updates
+                    .extension_bindings
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(bindings);
+                continue;
+            }
+            if let Update::ExtensionIcon(button) = update {
+                let mut icons = self
+                    .updates
+                    .extension_icons
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner);
+                match button {
+                    Some(button) => {
+                        if let Some(icon) = button.icon {
+                            Arc::make_mut(&mut icons).insert(
+                                button.id,
+                                Pixels::from_rgba(icon.width, icon.height, icon.rgba),
+                            );
+                        }
+                    }
+                    None => *icons = Default::default(),
+                }
+                continue;
+            }
             if let Update::Failed(error) = update {
                 let mut failure = self
                     .updates
@@ -591,7 +713,10 @@ impl Engine {
                 }
             }
             match update_tab(&update) {
-                Some(id) if tabs.contains(&id) => owned.push(update),
+                Some(id) if last_owned == Some(id) || tabs.contains(&id) => {
+                    last_owned = Some(id);
+                    owned.push(update);
+                }
                 Some(id) if !id.is_live() => {}
                 Some(_) => retained.push_back(update),
                 None => owned.push(update),
@@ -653,6 +778,21 @@ impl Engine {
     }
 }
 
+/// Install request numbers start over in each registry. A window can still send
+/// an old answer after the restart queue was drained, before its next poll.
+#[cfg(any(test, feature = "ladybird-bridge"))]
+pub(crate) fn drain_for_runtime(
+    commands: &Receiver<Command>,
+    generation: u64,
+    mut apply: impl FnMut(Command),
+) -> bool {
+    drain(commands, |command| {
+        if !matches!(&command, Command::Extensions(_, origin, ..) if *origin != generation) {
+            apply(command);
+        }
+    })
+}
+
 /// Applies every queued command in order, except resizes: only each tab's newest is applied,
 /// after the rest. A live resize sends a size every UI frame, and laying out only the newest keeps
 /// Ladybird on the size the window has now rather than working through old ones. Returns false
@@ -701,6 +841,8 @@ impl Engine {
             ownership: Arc::default(),
             application: false,
             updates: Arc::new(SharedUpdates {
+                extension_icons: Mutex::default(),
+                extension_bindings: Mutex::default(),
                 receiver: Mutex::new(updates),
                 pending: Mutex::new(VecDeque::new()),
                 restarts: AtomicU64::new(0),

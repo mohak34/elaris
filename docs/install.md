@@ -1,7 +1,9 @@
 # Installing Elaris
 
-Elaris is experimental alpha software. Download from a published release or the private link
-provided for your testing cohort. If you want to build from source, see [development setup](../SETUP.md).
+Elaris is in public beta. From [GitHub Releases](https://github.com/obliqueco/elaris/releases),
+download the package for your system and its matching `.sha256` file. If you're upgrading
+from a private alpha, install the beta manually. Alpha builds won't update to it automatically.
+To build from source, see [development setup](../SETUP.md).
 
 Before opening the package, verify it against the matching `.sha256` file. Replace `your-package.sha256`
 with the checksum filename and run the command in the directory containing both files:
@@ -11,7 +13,7 @@ with the checksum filename and run the command in the directory containing both 
 
 ## macOS (Apple Silicon)
 
-Requirements: macOS 14.4 or newer, on an Apple Silicon Mac. Intel Macs are not supported for the alpha.
+Requirements: macOS 14.4 or newer on an Apple Silicon Mac. Intel Macs are not supported.
 
 1. Open `Elaris-<version>-macos-arm64.dmg`.
 2. Drag **Elaris** into **Applications**.
@@ -29,7 +31,49 @@ Run `uname -m` and choose the package and checksum ending in the matching archit
 
 In the commands below, replace `<version>` with the version in your filename (without the tag's leading `v`).
 
+### Linux packages
+
+Choose the `.deb` or `.rpm` matching `uname -m`. Verify its checksum above,
+then run the command for **one** format in the download directory:
+
+```sh
+# Ubuntu 24.04
+sudo apt install "./Elaris-<version>-linux-$(uname -m).deb"
+
+# Fedora 44
+sudo dnf install "./Elaris-<version>-linux-$(uname -m).rpm"
+```
+
+Launch **Elaris** from the desktop menu or run `elaris`. Flatpak is deferred.
+
+Standalone files do not subscribe you to a repository. Quit the browser and repeat the
+same install command with the newer file to upgrade. If you've configured the
+[signed package repository](update-publication.md#linux-package-repositories), use
+`sudo apt update && sudo apt install --only-upgrade elaris` or `sudo dnf upgrade elaris`. Automatic scheduling follows
+your system's update settings. The AppImage updater never replaces these installs.
+
+### MP4 video playback
+
+If WebM plays but an MP4 video won’t start, check the system codecs. Elaris includes VP9 and AV1
+decoders but uses the system FFmpeg library (`libavcodec` 60–63) for H.264 video and AAC audio.
+The `.deb` and `.rpm` recommend this library, so APT and DNF normally install it automatically.
+
+For an AppImage, tarball, older release or install without recommended packages, run the command
+for your distribution, then quit and reopen Elaris:
+
+```sh
+# Ubuntu 24.04
+sudo apt install libavcodec60
+
+# Fedora 44
+sudo dnf install libavcodec-free
+```
+
 ### Guided AppImage install (public beta and stable)
+
+> **For v0.1.0, [install the AppImage manually](#appimage).** The guided installer
+> skips beta releases unless GitHub marks them as prereleases. [v0.1.0](https://github.com/obliqueco/elaris/releases/tag/v0.1.0)
+> was published without that flag.
 
 On supported x86-64 and ARM64 Linux desktops, the installer downloads the matching
 AppImage without sudo and places it at `~/.local/opt/elaris/Elaris.AppImage`. It
@@ -44,15 +88,15 @@ as the requirements above. It downloads a pinned installer into a temporary dire
 checks its SHA-256, runs it without sudo, and removes the temporary files.
 
 ```sh
-sh -c 'set -eu; d=$(mktemp -d); cleanup() { rm -rf -- "$d"; }; trap cleanup 0; cd "$d"; curl -fsS --proto =https "https://raw.githubusercontent.com/obliqueco/elaris/e7a186260d39837c01ec8432e1d6f5133f955ffd/packaging/linux/install-elaris.sh" -o install.sh; printf "%s  install.sh\n" "e09e98a8045851907ee1328373ccd0cd614b8542f4bd901a418d36225ca2ca70" | sha256sum -c -; sh install.sh "$@"' sh
+sh -c 'set -eu; d=$(mktemp -d); cleanup() { rm -rf -- "$d"; }; trap cleanup 0; cd "$d"; curl -fsS --proto =https -H "Accept: application/vnd.github.raw+json" "https://api.github.com/repos/obliqueco/elaris/git/blobs/a176d9baba53830ca51d3cee4a00b4239fd0d967" -o install.sh; printf "%s  install.sh\n" "8995d70c75e27e35baee88edb2a04d6fa2b455facc4ca2a0821096ddde03ec85" | sha256sum -c -; sh install.sh "$@"' sh
 ```
 
 The command installs the newest stable release if one exists, otherwise the newest public beta.
 It refuses drafts, mutable releases, alpha and canary. If no public beta or stable release is
 available, it exits without installing. Stable builds skip beta updates.
-[Read the pinned installer](https://raw.githubusercontent.com/obliqueco/elaris/e7a186260d39837c01ec8432e1d6f5133f955ffd/packaging/linux/install-elaris.sh) if you want to inspect it before running the command.
+[Read the installer source](https://github.com/obliqueco/elaris/blob/main/packaging/linux/install-elaris.sh) if you want to inspect it before running the command.
 
-<!-- When changing the downloaded installer, update both its pinned commit and SHA-256 here. -->
+<!-- When changing the downloaded installer, update both its pinned blob ID and SHA-256 here. -->
 
 Launch the full path printed after installation. The script does not launch the
 browser, overwrite an existing AppImage, edit the desktop menu, or use a background

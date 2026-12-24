@@ -215,6 +215,31 @@ pub fn write_change(path: &Path, change: &SettingsChange) -> Result<(), String> 
             Value::Array(kinds),
         );
     }
+    if let SettingsChange::PinnedExtensions(pinned) = change {
+        let pins: toml_edit::Array = pinned
+            .iter()
+            .map(|pin| {
+                let mut entry = toml_edit::InlineTable::new();
+                entry.insert("id", Value::from(pin.id.as_str()));
+                entry.insert("name", Value::from(pin.name.as_str()));
+                if pin.address_bar {
+                    entry.insert("location", Value::from("address-bar"));
+                }
+                Value::InlineTable(entry)
+            })
+            .collect();
+        return put(path, document, "extensions", "pinned", Value::Array(pins));
+    }
+    if let SettingsChange::LinkRoutes(routes) = change {
+        let mut entries = toml_edit::Array::new();
+        for (host, space) in routes {
+            let mut rule = toml_edit::InlineTable::new();
+            rule.insert("host", Value::from(host.as_str()));
+            rule.insert("space", Value::from(space.as_str()));
+            entries.push(rule);
+        }
+        return put(path, document, "tabs", "link_routes", Value::Array(entries));
+    }
     if let SettingsChange::KeepAwakeSites(sites) = change {
         let sites: toml_edit::Array = sites.iter().map(String::as_str).collect();
         if let Some(table) = document.get_mut("performance").and_then(Item::as_table_mut) {
@@ -271,6 +296,8 @@ pub fn write_change(path: &Path, change: &SettingsChange) -> Result<(), String> 
         | SettingsChange::ConfirmQuit(_)
         | SettingsChange::ClearOnQuit(_)
         | SettingsChange::KeepAwakeSites(_)
+        | SettingsChange::LinkRoutes(_)
+        | SettingsChange::PinnedExtensions(_)
         | SettingsChange::Toolbar(_)
         | SettingsChange::ContentBlockingCustomFilters(_)
         | SettingsChange::SearchEngines(_)
@@ -313,6 +340,7 @@ pub fn write_change(path: &Path, change: &SettingsChange) -> Result<(), String> 
         SettingsChange::ShowSpaceName(value) => {
             ("appearance", "show_space_name", value.to_string())
         }
+        SettingsChange::ArchiveHours(hours) => ("tabs", "archive_hours", hours.to_string()),
         SettingsChange::PinnedOtherSitesInNewTab(value) => {
             ("pinned_tabs", "other_sites_in_new_tab", value.to_string())
         }
@@ -366,6 +394,12 @@ pub fn write_change(path: &Path, change: &SettingsChange) -> Result<(), String> 
                 StartupMode::BlankWindow => "blank".to_owned(),
             },
         ),
+        SettingsChange::ProfileSwitchMode(value) => {
+            ("profiles", "switch", value.config_key().to_owned())
+        }
+        SettingsChange::ClosePreviousWindow(value) => {
+            ("profiles", "close_previous_window", value.to_string())
+        }
         SettingsChange::GlassEnabled(value) => ("appearance", "glass", value.to_string()),
         SettingsChange::GlassStyle(value) => {
             ("appearance", "glass_style", value.config_key().to_owned())
@@ -383,6 +417,9 @@ pub fn write_change(path: &Path, change: &SettingsChange) -> Result<(), String> 
         SettingsChange::Grain(value) => ("appearance", "grain", value.to_string()),
         SettingsChange::ForceDark(value) => ("pages", "force_dark", value.to_string()),
         SettingsChange::ReduceMotion(value) => ("performance", "reduce_motion", value.to_string()),
+        SettingsChange::KeepSpareRenderer(value) => {
+            ("performance", "keep_spare_renderer", value.to_string())
+        }
         SettingsChange::MemorySaver(value) => {
             ("performance", "memory_saver", value.config_key().to_owned())
         }
@@ -397,6 +434,7 @@ pub fn write_change(path: &Path, change: &SettingsChange) -> Result<(), String> 
         || key == "glass"
         || key == "grain_enabled"
         || key == "reduce_motion"
+        || key == "keep_spare_renderer"
         || key == "force_dark"
         || key == "sidebar_collapsed"
         || key == "show_feedback_bar"
@@ -410,12 +448,19 @@ pub fn write_change(path: &Path, change: &SettingsChange) -> Result<(), String> 
         || key == "confirm_folder_delete"
         || key == "ask_new_tab_profile"
         || key == "profile_tabs_in_own_space"
+        || key == "close_previous_window"
         || key == "show_space_name"
     {
         Value::from(value == "true")
     } else if matches!(
         key,
-        "tint_opacity" | "background_opacity" | "grain" | "max_panes" | "zoom" | "sidebar_width"
+        "tint_opacity"
+            | "background_opacity"
+            | "grain"
+            | "max_panes"
+            | "zoom"
+            | "sidebar_width"
+            | "archive_hours"
     ) {
         Value::from(
             value

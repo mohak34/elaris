@@ -36,13 +36,22 @@ struct Events {
     bool downloaded = false;
     uint64_t serial{};
     uint64_t popup{};
+    uint64_t sidebar{};
+    bool sidebar_loaded{};
+    bool sidebar_closed{};
     uint64_t source_request{};
     uint64_t activated{};
     uint64_t notice{};
     bool icon{};
+    bool installed_icon{};
     bool popup_loaded{};
     bool popup_sized{};
     bool expanded{};
+    bool popup_copied{};
+    bool picker_ready{};
+    bool picker_copied{};
+    bool login_filled{};
+    bool page_wrote{};
     bool isolated_event{};
     int peeks{};
 };
@@ -53,6 +62,10 @@ void on_event(void* context, ElarisLadybirdEvent const* event) {
         events.source_request = event->request_id;
     if (event->kind == ELARIS_LADYBIRD_ACTIVATE)
         events.activated = event->view_id;
+    if (event->kind == ELARIS_LADYBIRD_EXTENSION_SIDEBAR_OPEN && event->view_id == 2)
+        events.sidebar = event->request_id;
+    if (event->kind == ELARIS_LADYBIRD_EXTENSION_SIDEBAR_CLOSED && event->view_id == 7)
+        events.sidebar_closed = true;
     if (event->kind == ELARIS_LADYBIRD_EXTENSION_PROMPT && event->value == ELARIS_EXTENSION_NOTICE &&
         event->view_id == 2)
         events.notice = event->request_id;
@@ -62,6 +75,10 @@ void on_event(void* context, ElarisLadybirdEvent const* event) {
     if (event->kind == ELARIS_LADYBIRD_EXTENSION_PROMPT) {
         if (event->value == ELARIS_EXTENSION_NOTICE)
             std::cerr << event->text << '\n';
+    }
+    if (event->kind == ELARIS_LADYBIRD_EXTENSION && event->view_id == 0 && event->favicon_rgba) {
+        if (event->selection && std::string_view(event->selection) == "toolbar@example.com")
+            events.installed_icon = true;
     }
     if (event->kind == ELARIS_LADYBIRD_EXTENSION && event->view_id == 2) {
         events.serial = event->request_id;
@@ -73,6 +90,13 @@ void on_event(void* context, ElarisLadybirdEvent const* event) {
         events.popup_sized = event->value >= 240 && event->request_id >= 128;
     if (event->kind == ELARIS_LADYBIRD_EXTENSION_SIZE && event->view_id == 3 && event->request_id == 240)
         events.expanded = true;
+    if (event->kind == ELARIS_LADYBIRD_CLIPBOARD) {
+        bool expected = event->value == 1 && std::string_view(event->text) == "fixture-π";
+        if (event->view_id == 3)
+            events.popup_copied = expected;
+        if (event->view_id == 2)
+            events.picker_copied = expected;
+    }
     if (event->kind == ELARIS_LADYBIRD_DOWNLOAD)
         events.downloaded = true;
     if (event->kind == ELARIS_LADYBIRD_PEEK)
@@ -81,6 +105,10 @@ void on_event(void* context, ElarisLadybirdEvent const* event) {
         return;
     events.title = event->text ? event->text : "";
     events.popup_loaded |= events.title == "Extension popup";
+    events.sidebar_loaded |= event->view_id == 7 && events.title == "Extension sidebar";
+    events.picker_ready |= events.title == "Picker ready";
+    events.login_filled |= events.title == "Login filled";
+    events.page_wrote |= events.title == "Page wrote";
     events.saw_viewer_title = events.saw_viewer_title || events.title == "PDF.js viewer";
 }
 
@@ -404,6 +432,7 @@ bool extension_lifecycle(ElarisLadybird*& bridge, Events& events, char const* pa
     };
     if (!check(elaris_ladybird_set_visible(tab, 0), "hide tab") || !install(ELARIS_EXTENSION_ANSWER_DECLINE) ||
         events.serial || !install(ELARIS_EXTENSION_ANSWER_ACCEPT) || events.serial ||
+        !wait(events.installed_icon, "installed icon while the web tab is hidden") ||
         !check(elaris_ladybird_set_visible(tab, 1), "show tab") || !wait(events.icon, "toolbar icon"))
         return false;
     // An install that nobody answers is declined, so the web can't install one, and a bad package is a notice.
@@ -418,13 +447,46 @@ bool extension_lifecycle(ElarisLadybird*& bridge, Events& events, char const* pa
     elaris_ladybird_destroy(bridge);
     bridge = nullptr;
     events = {};
+    // Keep the installed package and UUID, but restore the legacy list without package approval.
+    namespace fs = std::filesystem;
+    auto directory = fs::path(profile) / "data" / "Extensions";
+    auto packages = fs::directory_iterator(directory / "Installed");
+    if (packages == fs::directory_iterator{})
+        return false;
+    auto uuid = packages->path().stem().string();
+    std::ofstream legacy(directory / "InstalledExtensions.json");
+    legacy << R"({"extensions":[{"id":"toolbar@example.com","name":"Elaris fixture","version":"1","uuid":")" << uuid
+           << R"(","enabled":true}]})";
+    legacy.close();
+    if (!legacy || !check(elaris_ladybird_create(resources, profile.c_str(), on_event, &events, &bridge), "upgrade") ||
+        !check(elaris_ladybird_create_view(bridge, 2, &tab), "tab after upgrade"))
+        return false;
+    auto blocked = [](std::string const& json) {
+        return json.find("\"can_review\":true") != std::string::npos &&
+               json.find("\"loaded\":false") != std::string::npos &&
+               json.find("\"load_error\":\"Review this extension before it can run.") != std::string::npos;
+    };
+    auto review = [&] { return request_of(manage(ELARIS_EXTENSION_REVIEW, "toolbar@example.com", 0)); };
+    if (!blocked(manage(ELARIS_EXTENSION_LIST, nullptr, 0)) || events.serial)
+        return false;
+    auto declined = review();
+    if (!declined || !blocked(manage(ELARIS_EXTENSION_ANSWER_DECLINE, nullptr, declined)) || events.serial)
+        return false;
+    auto accepted = review();
+    if (!accepted || events.serial ||
+        manage(ELARIS_EXTENSION_ANSWER_ACCEPT, nullptr, accepted).find("\"loaded\":true") == std::string::npos ||
+        !wait(events.icon, "reviewed icon"))
+        return false;
+    elaris_ladybird_destroy_view(tab);
+    elaris_ladybird_destroy(bridge);
+    bridge = nullptr;
+    events = {};
     if (!check(elaris_ladybird_create(resources, profile.c_str(), on_event, &events, &bridge), "restart") ||
         !check(elaris_ladybird_create_view(bridge, 2, &tab), "new tab after restart") ||
         !wait(events.icon, "restored icon"))
         return false;
 
     // The same load serial gives neither a private view nor a different persistent session an action.
-    namespace fs = std::filesystem;
     auto root = fs::path(profile) / "other";
     fs::create_directories(root);
     fs::permissions(root, fs::perms::owner_all);
@@ -440,6 +502,16 @@ bool extension_lifecycle(ElarisLadybird*& bridge, Events& events, char const* pa
         elaris_ladybird_extension(other, ELARIS_EXTENSION_REMOVE, events.serial) == 0)
         return false;
     elaris_ladybird_destroy_view(private_tab);
+    ElarisLadybirdView* sidebar{};
+    if (!check(elaris_ladybird_set_focus(tab, 1), "focus sidebar owner") ||
+        !check(elaris_ladybird_extension_command(tab, "Alt+Shift+Y"), "open sidebar") || !events.sidebar ||
+        !check(elaris_ladybird_adopt_extension_sidebar(bridge, 2, events.sidebar, 7, &sidebar), "adopt sidebar") ||
+        !sidebar || !check(elaris_ladybird_resize(sidebar, 360, 400, 1), "resize sidebar") ||
+        !wait(events.sidebar_loaded, "sidebar content") ||
+        !check(elaris_ladybird_extension_command(tab, "Alt+Shift+Y"), "close sidebar") ||
+        !wait(events.sidebar_closed, "sidebar closed"))
+        return false;
+    elaris_ladybird_destroy_view(sidebar);
     elaris_ladybird_destroy_view(other);
 
     ElarisLadybirdView* popup{};
@@ -460,7 +532,8 @@ bool extension_lifecycle(ElarisLadybird*& bridge, Events& events, char const* pa
     release.buttons = 0;
     if (!check(elaris_ladybird_set_focus(popup, 1), "focus popup") ||
         !check(elaris_ladybird_mouse_event(popup, &press), "press") ||
-        !check(elaris_ladybird_mouse_event(popup, &release), "release") || !wait(events.expanded, "resize after click"))
+        !check(elaris_ladybird_mouse_event(popup, &release), "release") ||
+        !wait(events.expanded, "resize after click") || !wait(events.popup_copied, "extension popup clipboard write"))
         return false;
     // A background page has no related view. Focus is still on the popup.
     auto& app = WebView::Application::the();
@@ -481,6 +554,32 @@ bool extension_lifecycle(ElarisLadybird*& bridge, Events& events, char const* pa
         events.notice == first || elaris_ladybird_extension(tab, ELARIS_EXTENSION_DISMISS, events.notice))
         return false;
     elaris_ladybird_destroy_view(popup);
+    auto login = fs::path(profile) / "login.html";
+    std::ofstream(login) << R"(<form><input name="username"><input name="password" type="password"></form>
+        <script>
+            const values = {};
+            document.addEventListener("input", ({target}) => values[target.name] = target.value);
+            document.addEventListener("change", () => {
+                if (values.username === "example" && values.password === "fixture")
+                    document.title = "Login filled";
+            });
+            document.addEventListener("click", async () => {
+                await navigator.clipboard.writeText("web page");
+                document.title = "Page wrote";
+            });
+        </script>)";
+    if (!check(elaris_ladybird_set_focus(tab, 1), "focus login tab") ||
+        !check(elaris_ladybird_resize(tab, 400, 300, 1), "resize login tab") ||
+        !check(elaris_ladybird_load(tab, ("file://" + login.string()).c_str()), "load login") ||
+        !wait(events.picker_ready, "inline login picker") ||
+        !check(elaris_ladybird_mouse_event(tab, &press), "press login") ||
+        !check(elaris_ladybird_mouse_event(tab, &release), "choose login") ||
+        !wait(events.picker_copied, "inline extension clipboard write") ||
+        !wait(events.login_filled, "fill username and password") ||
+        !check(elaris_ladybird_mouse_event(tab, &press), "press page") ||
+        !check(elaris_ladybird_mouse_event(tab, &release), "click page") ||
+        !wait(events.page_wrote, "ordinary page clipboard write") || !events.picker_copied)
+        return false;
     if (!extension_frame_is_transparent(bridge, tab) || !shift_click_peeks_without_following(bridge, events, tab))
         return false;
     auto removed = check(elaris_ladybird_extension(tab, ELARIS_EXTENSION_REMOVE, events.serial), "remove extension") &&

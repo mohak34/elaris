@@ -6,6 +6,7 @@ use super::editor::{editor, leading};
 use super::results::results;
 use crate::app::{self, AppState};
 use crate::omnibox::Suggestion;
+use crate::ui::components::controls::CommandHint;
 use crate::ui::theme::{self, Theme};
 use crate::ui::{bookmarks, loading_bar, permission_prompt, sidebar, translate, viewport};
 use elaris_core::settings::ToolbarItem;
@@ -28,6 +29,7 @@ pub(in crate::ui) fn address_bar(
     overlays: &mut Vec<El>,
 ) -> El {
     let editing = editing(state);
+    let blurred = cfg!(target_os = "macos") && !cx.system_reduced_transparency();
     let mut bar = row()
         .key("toolbar-address-bar")
         .no_window_drag()
@@ -67,10 +69,6 @@ pub(in crate::ui) fn address_bar(
         let page_theme =
             page_background.map(|background| theme::toolbar_theme(&state.look(), background));
         let theme = page_theme.as_ref().unwrap_or(theme);
-        #[cfg(target_os = "macos")]
-        let blurred = theme::glass(&state.look()) && !cx.system_reduced_transparency();
-        #[cfg(not(target_os = "macos"))]
-        let blurred = false;
         // Over the page, a field that does not blur it is opaque, so the page cannot show through.
         let field = match page_background {
             Some(background) if floating && !blurred => {
@@ -106,11 +104,7 @@ pub(in crate::ui) fn address_bar(
         };
         #[cfg(target_os = "macos")]
         if blurred {
-            let scheme = if theme.dark {
-                elaris_ui::ColorScheme::Dark
-            } else {
-                elaris_ui::ColorScheme::Light
-            };
+            let scheme = theme.glass_scheme();
             let radius = radius.round() as u32;
             let key = "toolbar-address-bar";
             return if floating {
@@ -121,7 +115,21 @@ pub(in crate::ui) fn address_bar(
         }
         return bar;
     }
+    let radius = theme::TOOLBAR_FIELD_RADIUS;
     if !editing {
+        #[cfg(target_os = "macos")]
+        if blurred {
+            if !theme::glass(&state.look()) {
+                return theme.native_glass_panel(
+                    cx,
+                    true,
+                    "toolbar-address-bar",
+                    radius,
+                    launcher(bar, state, theme, reduced, overlays),
+                );
+            }
+            bar = bar.system_material(elaris_ui::SystemMaterial::Glass);
+        }
         return launcher(bar, state, theme, reduced, overlays);
     }
 
@@ -131,7 +139,6 @@ pub(in crate::ui) fn address_bar(
     let suggestions = state.suggestions();
     let bounds = cx.window_layout("toolbar-address-bar");
     let hangs = bounds.is_some() && (!suggestions.is_empty() || state.address_error.is_some());
-    let radius = theme::TOOLBAR_FIELD_RADIUS;
     bar = bar
         .px(theme::TOOLBAR_EDIT_PADDING)
         .fill(theme.overlay_panel)
@@ -164,8 +171,8 @@ fn launcher(bar: El, state: &AppState, theme: &Theme, reduced: bool, overlays: &
     let tab = state.browser.active_tab();
     let address = tab.and_then(crate::tab::Tab::display_address);
     let label = address
-        .map(elaris_core::address::compact_address)
-        .unwrap_or("Search or type a URL");
+        .map(crate::omnibox::compact_address)
+        .unwrap_or("Search or type a URL".into());
     let zoom = sidebar::header::zoom_indicator(state, theme, overlays);
     let activity = tab
         .map(|tab| permission_prompt::address_indicators(tab, theme))
@@ -176,12 +183,13 @@ fn launcher(bar: El, state: &AppState, theme: &Theme, reduced: bool, overlays: &
         .min_w(0.0)
         .grow(1.0)
         .h_full()
-        .center_y()
+        .center_y();
+    let bar = bar
         .role("button")
         .label("Search or type a URL")
         .help(state.status().or(address).unwrap_or("Search or type a URL"))
         .focusable(true)
-        .shortcut_hint("cmd+l")
+        .command_hint(crate::shortcuts::Shortcut::FocusOmnibox)
         .press_scale(if reduced { 1.0 } else { theme::PRESS_SCALE })
         .on_press_tx(app::open_from_launcher);
     let title = text(label)
@@ -236,7 +244,7 @@ fn launcher(bar: El, state: &AppState, theme: &Theme, reduced: bool, overlays: &
             controls("toolbar-actions")
                 .children(translate::button(state, theme, overlays))
                 .children(zoom.map(|chip| chip.mx(theme::NAV_GAP)))
-                .children(actions)
+                .children(actions.map(El::ride_trailing))
                 .child(nav(ToolbarItem::Reload)),
         )
     } else {
@@ -253,6 +261,7 @@ fn launcher(bar: El, state: &AppState, theme: &Theme, reduced: bool, overlays: &
                 .children(activity)
                 .children(translate)
                 .children(star)
+                .children(crate::ui::toolbar::address_pins(state, theme))
                 .children(copy_link)
                 .children(zoom.map(|chip| chip.ml(theme::NAV_GAP))),
         )

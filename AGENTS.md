@@ -18,10 +18,14 @@ Example: “Fix keyboard focus after closing the active tab. Include a regressio
 
 ## Limit commits, pushes and pull requests
 
-- Work on one requested task at a time. Leave unrelated changes alone. If you find more issues, summarize them instead of fixing, committing, pushing or opening PRs for them without a separate request.
 - Prefer one commit per focused change. Use a small set of logical commits only when needed for review. Don't commit every edit or experiment, and don't push or open a PR unless asked.
 - Follow the [contributing guidelines](CONTRIBUTING.md#pull-request-volume-and-ai-assisted-work). Check for existing issues and PRs first. Never open duplicate PRs or split one fix into many PRs.
-- Open at most one focused PR at a time unless an upstream maintainer with write access explicitly approves a batch. If you cannot verify that authority, stop after one PR and wait for feedback. Write access to a fork does not count. This limit applies to the whole task, including any agents you delegate to.
+
+## Commit attribution
+
+- Do not add AI agents, tools or bot accounts as authors, committers or `Co-authored-by` trailers. Preserve genuine human co-authors and any required attribution.
+- When explicitly authorized to commit, use the checkout’s configured Git identity without overriding it. If it is missing or is a bot identity, hand back the diff and let the maintainer commit it.
+- Before pushing or squash-merging, check the affected commit messages and remove agent-generated attribution from new commits or the proposed squash message. Do not rewrite published history.
 
 ## Acceptance and delivery
 

@@ -29,6 +29,7 @@ CODE_BUNDLE_SUFFIXES = {".app", ".appex", ".bundle", ".framework", ".plugin", ".
 # FIXME(passkeys): iCloud Keychain passkeys need com.apple.developer.web-browser.public-key-credential on the main
 # app binary only. Allow it deliberately here when that backend lands; see docs/passkeys.md.
 ENTITLEMENTS_ALLOWED = {"com.apple.security.cs.allow-jit"}
+APPLE_EVENTS = "com.apple.security.automation.apple-events"
 WEB_CONTENT_HELPER = "ladybird-render"
 
 
@@ -286,7 +287,7 @@ def _code_bundles(app: Path, macho_files: Sequence[Path]) -> list[tuple[Path, Pa
 
 
 def _entitlement_for(
-    name: str, directory: Path | None, *, required: bool, grant: DeviceGrant | None = None,
+    name: str, directory: Path | None, *, required: bool, grant: DeviceGrant | None = None, main: bool = False,
 ) -> Path | None:
     if directory is None:
         if required:
@@ -308,6 +309,8 @@ def _entitlement_for(
         ) if entitlements.get(key) is True
     ]
     unexpected = set(entitlements) - ENTITLEMENTS_ALLOWED
+    if main and name == "elaris" and entitlements.get(APPLE_EVENTS) is True:
+        unexpected.discard(APPLE_EVENTS)
     if grant:
         unexpected.discard(grant.entitlement)
     if disallowed or unexpected:
@@ -353,7 +356,7 @@ def signing_plan(app: Path, entitlements_dir: Path | None = None) -> list[Signin
         helper = bundle.parent == app / "Contents" / "MacOS"
         entitlement = _entitlement_for(executable.name, entitlements_dir, required=helper)
         bundle_targets.append(SigningTarget(bundle, entitlement, is_bundle=True))
-    main_entitlements = _entitlement_for(executable_name, entitlements_dir, required=False)
+    main_entitlements = _entitlement_for(executable_name, entitlements_dir, required=False, main=True)
     return [*inner_targets, *bundle_targets, SigningTarget(app, main_entitlements, is_bundle=True)]
 
 
@@ -470,9 +473,18 @@ def _verify_dependencies(app: Path, macho_files: Sequence[Path]) -> None:
 
     for binary in macho_files:
         result = _run(["otool", "-L", binary])
-        lines = result.stdout.splitlines()[1:]
-        for line in lines:
+        ids = _run(["otool", "-D", binary]).stdout.splitlines()
+        install_names = dict(zip(ids[::2], ids[1::2]))
+        install_name = None
+        for line in result.stdout.splitlines():
+            if line == f"{binary}:" or line.startswith(f"{binary} (architecture "):
+                install_name = install_names.get(line)
+                continue
             dependency = line.strip().split(" (compatibility version", 1)[0]
+            is_install_name = dependency == install_name
+            install_name = None
+            if is_install_name:
+                continue
             if dependency.startswith(("/System/Library/", "/usr/lib/")):
                 continue
             if dependency.startswith("@rpath/"):
@@ -506,6 +518,9 @@ def _verify_dependencies(app: Path, macho_files: Sequence[Path]) -> None:
                     raise SigningError(f"{binary} has an unresolved executable-relative dependency: {dependency}")
                 continue
             if dependency.startswith("/"):
+                resolved = Path(dependency).resolve()
+                if resolved == binary.resolve() or resolved.is_relative_to(contents):
+                    continue
                 raise SigningError(f"{binary} links to an external non-system library: {dependency}")
             raise SigningError(f"{binary} has an unsupported library reference: {dependency}")
 
@@ -706,6 +721,7 @@ def stage_release_entitlements(services_dir: Path, destination: Path) -> None:
         name = source.name.removesuffix(".release.entitlements")
         target = destination / f"{name}.entitlements"
         shutil.copyfile(source, target)
+    (destination / "elaris.entitlements").write_bytes(plistlib.dumps({APPLE_EVENTS: True}))
 
 
 def prepare(app: Path, entitlements_dir: Path) -> list[SigningTarget]:

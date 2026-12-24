@@ -66,6 +66,7 @@ impl RuntimeCore {
         let (mut next_id, mut scrolls, mut virtuals) = (0u64, HashMap::default(), HashMap::default());
         let mut virtual_items = virtual_items::VirtualItemsState::default();
         let scroll_requests = scroll::requests::Requests::default();
+        let mut touch_scroll = None;
         let (mut virtual_culled, mut virtual_inputs, mut stats, mut key_warnings) = (HashSet::default(), HashMap::default(), FrameStats::default(), None);
         let mut panic = panic_recovery::PanicRecovery::default();
         panic.set_enabled(self.commit.panic.enabled());
@@ -77,6 +78,7 @@ impl RuntimeCore {
             content_sizing: crate::ContentSizing::Fixed,
             content_limits: (None, None),
             system_reduced_motion: self.host.system_reduced_motion,
+            system_screen_reader: self.host.system_screen_reader,
             pointer_locked: self.pointer_locked(),
             pointer_mode: self.pointer_mode(),
             titlebar_inset: self.host.titlebar_inset / self.host.zoom.k,
@@ -126,6 +128,7 @@ impl RuntimeCore {
             next_id: &mut next_id,
             scrolls: &mut scrolls,
             scroll_requests: &scroll_requests,
+            touch_scroll: &mut touch_scroll,
             virtuals: &mut virtuals,
             virtual_items: &mut virtual_items,
             virtual_culled: &mut virtual_culled,

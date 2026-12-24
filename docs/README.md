@@ -2,7 +2,8 @@
 
 | I want to… | Start here |
 | --- | --- |
-| Install a build | [Install Elaris](install.md) |
+| Try the public beta | [Download Elaris](https://github.com/obliqueco/elaris/releases) · [Installation instructions](install.md) |
+| Switch from another browser | [Import tabs, bookmarks and history](browser-import.md) |
 | Change settings or shortcuts | [Configuration](configuration.md) |
 | Add filters or check supported rule syntax | [Content blocking](content-blocking.md) |
 | Build or run from source | [Development setup](../SETUP.md) |
@@ -10,11 +11,12 @@
 | Review project policies | [Code of conduct](../.github/CODE_OF_CONDUCT.md), [trademarks](TRADEMARKS.md) |
 | Build or test the native engine | [Ladybird bridge](../bridge/README.md) |
 | Package or publish a release | [Release procedure](release.md), [macOS signing](macos-signing.md), [update publication setup](update-publication.md) |
-| Check public beta gates | [Public beta readiness](public-beta-readiness.md) |
+| Review beta testing and outstanding risks | [Public beta readiness](public-beta-readiness.md) |
 
 ## How Elaris works
 
 - [Architecture](architecture.md): code map, browser threads, and local storage.
+- [Repository layout](repository-layout.md): where source, tooling, benchmarks, assets, and documentation belong.
 - [UI design and checks](ui-design.md): layout, controls, and graphical verification.
 - [Accessibility](accessibility.md): how the chrome and pages reach assistive technology, what is verified, what is not, and how to build accessible UI.
 - [Private browsing](private-browsing.md) and [downloads](downloads.md): behavior, boundaries, and tests.
@@ -31,4 +33,4 @@
 - [Completed animation plans](archive/animation/README.md).
 - [Ladybird embedding research](ladybird-embedding.md): initial design and investigation, not the current build guide.
 - [Quality audit](quality-audit.md): earlier findings and verification results.
-- [0.1.0-alpha.7](release-notes/0.1.0-alpha.7.md), [0.1.0-alpha.2](release-notes/0.1.0-alpha.2.md), [0.1.0-alpha.1](release-notes/0.1.0-alpha.1.md): release-specific notes. See [Install Elaris](install.md) for current package instructions.
+- [0.2.0](release-notes/0.2.0.md), [0.1.1](release-notes/0.1.1.md), [0.1.0-alpha.7](release-notes/0.1.0-alpha.7.md), [0.1.0-alpha.2](release-notes/0.1.0-alpha.2.md), [0.1.0-alpha.1](release-notes/0.1.0-alpha.1.md): release-specific notes. See [Install Elaris](install.md) for current package instructions.

@@ -203,7 +203,7 @@ pub use el::PillStyle;
 pub use el::PointerEvent;
 pub use el::PointerPress;
 pub use el::RadialRadius;
-pub use el::ScrollFade;
+pub use el::{OverscrollBehavior, ScrollFade};
 pub use el::ScrollSpec;
 pub use el::SelectionStyle;
 pub use el::ShaderSpec;
@@ -608,6 +608,8 @@ pub use system_material::MaterialDraw;
 pub use system_material::MaterialFrame;
 pub use system_material::MaterialParams;
 pub use system_material::SystemMaterial;
+#[cfg(target_os = "macos")]
+pub use elaris_ui_glass::GlassStyle;
 pub use taskbar::Taskbar;
 pub use taskbar::TaskbarProgress;
 pub use text::FontSmoothing;

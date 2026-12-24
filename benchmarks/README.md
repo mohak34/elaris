@@ -14,7 +14,7 @@ For memory and CPU with dozens of real sites open, see the [many-tabs benchmark]
 Pages for measuring how smoothly Elaris shows web content. Run one with timing on:
 
 ```sh
-ELARIS_PERF=1 ./elaris run "file://$PWD/benchmarks/scroll.html"
+ELARIS_PERF=1 ./elaris run "file://$PWD/benchmarks/pages/scroll.html"
 ```
 
 Every 5 seconds Elaris prints timings to the terminal, separately for the UI thread (`main`) and
@@ -34,7 +34,7 @@ Passkeys need a secure context, so serve `passkeys.html` instead of opening it a
 
 ```sh
 python3 -m http.server 8123 --directory benchmarks
-./elaris run http://localhost:8123/passkeys.html
+./elaris run http://localhost:8123/pages/passkeys.html
 ```
 
 Real sites are worth checking too, by scrolling them with a touchpad. `https://slaterlabs.dev` (a
@@ -49,7 +49,7 @@ Run with an isolated data directory so restored tabs and browsing data do not af
 ```sh
 audit_dir=$(mktemp -d)
 ELARIS_DATA_DIR="$audit_dir/profile" ELARIS_PERF=1 \
-  ./elaris run "file://$PWD/benchmarks/idle.html" 2>"$audit_dir/perf.log"
+  ./elaris run "file://$PWD/benchmarks/pages/idle.html" 2>"$audit_dir/perf.log"
 ```
 
 In a second terminal, find the actual Elaris PID with `ps -ax -o pid,ppid,comm`.
@@ -57,7 +57,7 @@ Use the PID of the Elaris binary, excluding the launcher and Cargo. Set `audit_d
 to the path created above and `elaris_pid` to that PID. Sample each phase into its own CSV.
 
 ```sh
-python3 benchmarks/sample-processes.py "$elaris_pid" idle_1 \
+python3 benchmarks/scripts/sample-processes.py "$elaris_pid" idle_1 \
   >"$audit_dir/idle_1.csv"
 ```
 
@@ -101,19 +101,24 @@ of their latest Rune frames. They appear on view lifecycle and visibility comman
 when frame dimensions change. Counts cover live engine views, including Peek views,
 and exclude lazy tabs that have yet to open a view. Payload bytes exclude thumbnail
 cache, allocator overhead, Rune atlases, GPU textures and Ladybird-owned buffers.
+`spare_rgba_bytes` separately reports the capacity of the engine's single reusable bitmap
+buffer at the time of the sample, not an additional frame per view.
 Compare these counters with the corresponding RSS samples to investigate which
 memory changes track frame retention.
 
 ### Hidden-frame eviction
 
-Elaris keeps the two most recently hidden full-resolution frames. Older hidden views
+For bitmap frames and macOS GPU copies without remote layers, Elaris keeps the two most
+recently hidden full-resolution frames. Older hidden views
 keep a full-page fallback with a maximum side of 160 pixels, and switching back shows
 the page's current frame again at once. In a development build, set
 `ELARIS_EVICT_HIDDEN_FRAMES=0` for a baseline run with eviction disabled.
 
 Run the same sequence in both modes with fresh profiles and `ELARIS_PERF=1`. Confirm the
 number of live views in the log before comparing RSS. Add `fallback_rgba_bytes` to
-the full-resolution payload when accounting for all Rune page images. With eviction
+the full-resolution payload when accounting for bitmap images. These RGBA counters do
+not include IOSurfaces. For GPU copies on macOS, compare physical footprint and the
+resident `IOSurface` row of `vmmap -summary <browser-pid>` at the same tab counts. With eviction
 enabled, `EvictFrame` measures copying and downsampling a hidden frame and
 `RestoreFrame` measures the engine's attempt to restore it on activation. Neither
 timing includes UI input dispatch or presentation. Use contrasting pages during rapid

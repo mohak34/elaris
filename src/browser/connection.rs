@@ -112,7 +112,8 @@ impl Browser {
                 .tabs
                 .iter()
                 .filter(|tab| tab.engine.opened)
-                .chain(self.peek.as_ref().map(|peek| &peek.page))
+                .chain(self.peek.as_ref().map(|peek| peek.page.as_ref()))
+                .chain(self.sidebar_pages())
             {
                 by_profile.entry(tab.profile()).or_default().push(tab.id());
             }
@@ -134,6 +135,8 @@ impl Browser {
     pub(crate) fn connect(&mut self, engine: Engine) {
         // Whether its views are private is the browser's own, whichever handle it was given.
         let engine = engine.in_mode(self.private);
+        self.engine_error = None;
+        self.engine_failure_revision = 0;
         self.engine_restarts = engine.restarts();
         self.engines = if self.private {
             std::collections::HashMap::from([(ProfileId::DEFAULT, engine.clone())])
@@ -236,6 +239,7 @@ impl Browser {
                     .peek
                     .as_ref()
                     .is_some_and(|peek| peek.page.profile() == profile)
+                || self.sidebar_pages().any(|page| page.profile() == profile)
                 || self.fetches.iter().any(|fetch| fetch.profile() == profile)
                 || self
                     .downloads_of(profile)
@@ -291,20 +295,31 @@ impl Browser {
         self.active_space = self.spaces.first();
     }
 
+    pub(crate) fn engine_error(&self) -> Option<&str> {
+        self.engine_error.as_deref()
+    }
+
     /// Records that the engine cannot run, which every tab shows.
     pub(crate) fn fail(&mut self, error: String) {
+        self.close_all_sidebars();
         for tab in &mut self.tabs {
             tab.error = Some(error.clone());
             tab.awaiting_close = false;
             tab.page_dialog = None;
+            tab.authentication = None;
+            tab.page_covered = false;
+            tab.extension_prompt = None;
+            tab.extension_review = None;
             tab.permission_prompt = None;
             tab.external_url = None;
             tab.passkey = None;
             tab.permissions_in_use.fill(false);
-            tab.web_fullscreen = false;
+            tab.leave_fullscreen();
         }
         if let Some(peek) = &mut self.peek {
             peek.page.error = Some(error.clone());
+            peek.page.authentication = None;
+            peek.page.page_covered = false;
             peek.page.permission_prompt = None;
             peek.page.passkey = None;
         }

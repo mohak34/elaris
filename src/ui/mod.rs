@@ -7,6 +7,7 @@ mod bookmarks;
 pub(crate) mod components;
 pub(crate) mod customize;
 mod downloads;
+pub(crate) mod extension_sidebar;
 pub(crate) mod extensions;
 mod feedback;
 mod find;
@@ -55,14 +56,16 @@ pub(crate) mod viewport;
 pub(crate) use viewport::menu::PageMenuState;
 
 pub(crate) use downloads::{
-    Shelf as DownloadsShelf, settle_shelf as settle_downloads_shelf, toggle as toggle_downloads,
+    Shelf as DownloadsShelf, reconcile as reconcile_downloads_panel,
+    settle_shelf as settle_downloads_shelf, toggle as toggle_downloads,
 };
 pub(crate) use shortcuts_panel::toggle as toggle_shortcut_cheatsheet;
 pub(crate) use sidebar::drag::{
     DragVisual, MoveResult as TabDragMoveResult, TabDragState, TabDropTarget,
 };
-pub(crate) use sidebar::header::settle_zoom_chip;
+pub(crate) use sidebar::header::{ZoomAnchor, settle_zoom_chip};
 pub(crate) use sidebar::resize::{settle as settle_sidebar, widen as widen_sidebar};
+pub(crate) use sidebar::tabs::{reveal_folder, reveal_tab};
 pub(crate) use sidebar::{SidebarState, flip as flip_sidebar, toggle as toggle_sidebar};
 pub(crate) use sidebar::{settle_copy_link, settle_peek as settle_sidebar_peek};
 pub(crate) use site_permissions::settle_site_action;
@@ -87,3 +90,4 @@ pub(crate) use sidebar::tabs::floating_drag_preview;
 #[cfg(test)]
 pub(crate) use sidebar::tabs::folder_icon_open;
 pub(crate) use theme::FIND_MOTION;
+mod onboarding;

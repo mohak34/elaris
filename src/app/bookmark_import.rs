@@ -1,29 +1,32 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
-//! Bringing bookmarks in from other browsers, and writing them out for them. Reading happens off
-//! the UI thread; the result is merged into the shared list when it lands.
+mod files;
+mod load;
+mod report;
 
-use std::cell::OnceCell;
-use std::path::PathBuf;
+#[cfg(test)]
+mod message_tests;
+#[cfg(test)]
+use report::imported_message;
 
-use elaris_bookmark_import::{Error, Import, Source};
+use elaris_bookmark_import::{Error, OpenTab, Source, TabKind};
 use elaris_core::context::ProfileId;
-use elaris_ui::{FileDialogOptions, Latest, Tx};
+use elaris_ui::{Latest, Tx};
+use std::cell::OnceCell;
+use std::collections::{HashMap, HashSet};
 
 use super::AppState;
-
-/// The file types an import accepts and an export writes.
-const IMPORT_TYPES: [&str; 5] = ["html", "htm", "json", "plist", ""];
-const EXPORT_NAME: &str = "Elaris Bookmarks.html";
-
-/// A read that finished: what was read, and the name its folder takes.
-type Loaded = Result<(String, Import), Error>;
+use crate::browser::folders::IncomingTab;
+use crate::tab::TabSection;
+use load::Loaded;
 
 #[derive(Default)]
 pub(crate) struct BookmarkImport {
-    work: Latest<Loaded>,
-    /// The profile whose bookmarks the read in flight goes into, chosen when it was asked for.
+    work: Latest<Result<Loaded, Error>>,
+    /// The profile whose data the read in flight goes into, chosen when it was asked for.
     profile: Option<ProfileId>,
+    pub(crate) skip_tabs: bool,
+    pub(crate) include_history: bool,
     /// What the read in flight is from, which the page shows while it runs.
     pub(crate) running: Option<String>,
     /// Whether the read in flight, or last finished, was a picked file rather than a browser.
@@ -41,10 +44,12 @@ pub(crate) struct Status {
     pub(crate) failed: bool,
     /// The system is hiding the file; Full Disk Access would let Elaris read it.
     pub(crate) needs_disk_access: bool,
+    pub(crate) dia_export: bool,
+    pub(crate) partial: bool,
 }
 
 impl BookmarkImport {
-    /// Whether `source` has bookmarks on this device.
+    /// Whether `source` has importable data on this device.
     pub(crate) fn is_available(&self, source: Source) -> bool {
         self.available
             .get_or_init(|| {
@@ -56,162 +61,170 @@ impl BookmarkImport {
             .contains(&source)
     }
 
-    fn finish(&mut self, message: String, failed: bool) {
+    /// Reads into `profile`, unless another read is running.
+    fn start(
+        &mut self,
+        name: &str,
+        from_file: bool,
+        profile: ProfileId,
+        read: impl FnOnce() -> Result<Loaded, Error> + Send + 'static,
+    ) {
+        if self.running.is_some() {
+            return;
+        }
+        self.running = Some(name.to_owned());
+        self.from_file = from_file;
+        self.profile = Some(profile);
+        self.status = None;
+        self.work.request((), move |()| read());
+    }
+
+    fn fail(&mut self, message: String, denied: bool) {
         self.running = None;
         self.status = Some(Status {
             from_file: self.from_file,
             message,
-            failed,
-            needs_disk_access: false,
+            failed: true,
+            needs_disk_access: denied,
+            dia_export: false,
+            partial: false,
         });
-    }
-
-    fn fail(&mut self, error: &Error) {
-        self.finish(error.to_string(), true);
-        if let Some(status) = &mut self.status {
-            status.needs_disk_access = matches!(error, Error::Denied(_));
-        }
     }
 }
 
 impl AppState {
-    /// Imports `source`'s bookmarks in one step.
     pub(crate) fn import_bookmarks_from(&mut self, source: Source) {
-        if self.bookmark_import.running.is_some() {
-            return;
+        if self.bookmark_import.running.is_none() {
+            let history = std::mem::take(&mut self.bookmark_import.include_history);
+            self.import_browser_data(source, history);
         }
-        self.bookmark_import.status = None;
-        self.bookmark_import.from_file = false;
-        self.bookmark_import.running = Some(source.label().to_owned());
-        self.bookmark_import.profile = Some(self.window_profile());
-        self.bookmark_import.work.request((), move |()| {
-            let import = source.load()?;
-            Ok((source.label().to_owned(), import))
-        });
     }
 
-    /// Asks for a bookmarks file, then imports it.
-    pub(crate) fn import_bookmarks_from_file(&mut self, tx: &mut Tx) {
-        if self.bookmark_import.running.is_some() {
-            return;
-        }
-        let options = FileDialogOptions {
-            title: "Import Bookmarks".to_owned(),
-            ..Default::default()
-        }
-        .filter("Bookmarks", &IMPORT_TYPES);
+    pub(super) fn import_browser_data(&mut self, source: Source, include_history: bool) {
+        let storage = self.storage.clone();
+        let tabs = !self.bookmark_import.skip_tabs;
         let profile = self.window_profile();
-        tx.open_file(
-            options,
-            move |state: &mut AppState, result, _| match result {
-                Ok(Some(path)) => state.import_bookmark_file(path, profile),
-                Ok(None) => {}
-                Err(error) => {
-                    state.bookmark_import.from_file = true;
-                    state.bookmark_import.finish(error.to_string(), true);
-                }
-            },
-        );
+        self.bookmark_import
+            .start(source.label(), false, profile, move || {
+                Loaded::browser(source, tabs, include_history, storage.as_deref())
+            });
     }
 
-    pub(super) fn import_bookmark_file(&mut self, path: PathBuf, profile: ProfileId) {
-        let name = path.file_name().map_or_else(
-            || "file".to_owned(),
-            |name| name.to_string_lossy().into_owned(),
-        );
-        self.bookmark_import.status = None;
-        self.bookmark_import.from_file = true;
-        self.bookmark_import.running = Some(name.clone());
-        self.bookmark_import.profile = Some(profile);
-        self.bookmark_import.work.request((), move |()| {
-            let (label, import) = elaris_bookmark_import::read_file_labeled(&path)?;
-            Ok((label.map_or(name, str::to_owned), import))
-        });
-    }
-
-    /// Asks where to save the bookmarks, then writes them in the format other browsers import.
-    pub(crate) fn export_bookmarks(&mut self, tx: &mut Tx) {
-        let options = FileDialogOptions {
-            title: "Export Bookmarks".to_owned(),
-            file_name: Some(EXPORT_NAME.to_owned()),
-            ..Default::default()
-        }
-        .filter("Bookmarks HTML", &["html"]);
-        tx.save_file(options, |state: &mut AppState, result, tx| match result {
-            Ok(Some(path)) => {
-                let html = elaris_bookmark_import::export_html(&state.bookmarks());
-                match std::fs::write(&path, html) {
-                    Ok(()) => {
-                        state.bookmark_import.status = None;
-                        state.toasts.show(tx, "Bookmarks exported");
-                    }
-                    Err(error) => {
-                        state.bookmark_import.from_file = true;
-                        state
-                            .bookmark_import
-                            .finish(format!("Couldn't save the file: {error}"), true);
-                    }
-                }
-            }
-            Ok(None) => {}
-            Err(error) => state.bookmark_import.finish(error.to_string(), true),
-        });
-    }
-
-    /// Merges a finished read into the bookmarks. Returns whether anything changed on screen.
     pub(super) fn poll_bookmark_import(&mut self, tx: &mut Tx) -> bool {
-        let Some(loaded) = self.bookmark_import.work.take() else {
+        let Some(result) = self.bookmark_import.work.take() else {
             return false;
         };
-        let (name, import) = match loaded {
-            Ok(loaded) => loaded,
-            Err(error) => {
-                self.bookmark_import.fail(&error);
-                // The attempt has just listed Elaris under Full Disk Access, so take them there.
-                if matches!(error, Error::Denied(_)) {
-                    self.open_disk_access_settings();
-                }
-                return true;
-            }
-        };
-        if self.bookmark_import.profile.take() != Some(self.window_profile()) {
-            self.bookmark_import.finish(
+        if self.bookmark_import.profile != Some(self.window_profile()) {
+            self.bookmark_import.fail(
                 "The space on screen changed profile before the import finished. Import again."
                     .to_owned(),
-                true,
+                false,
             );
             return true;
         }
-        let now = super::bookmarks::now();
-        let merged = self.change_bookmarks(|bookmarks| {
-            elaris_bookmark_import::merge(bookmarks, import, &name, now)
-        });
-        match merged {
-            Some(summary) => {
-                self.bookmark_import.status = None;
-                self.bookmark_import.running = None;
-                let noun = if summary.added == 1 {
-                    "bookmark"
-                } else {
-                    "bookmarks"
-                };
-                let mut toast = crate::toast::Toast::new(format!(
-                    "Imported {} {noun} from {name}",
-                    summary.added
-                ))
-                .icon(&crate::ui::icons::STAR);
-                if summary.skipped > 0 {
-                    toast = toast.detail(format!("{} already in Elaris", summary.skipped));
+        match result {
+            Err(error) => {
+                let denied = matches!(error, Error::Denied(_));
+                self.bookmark_import.fail(error.to_string(), denied);
+                if denied {
+                    self.open_disk_access_settings();
                 }
-                self.toasts.show(tx, toast);
             }
-            None => {
-                let reason = self.bookmarks.error.take().unwrap_or_default();
-                self.bookmark_import
-                    .finish(format!("Couldn't import bookmarks. {reason}"), true);
+            #[cfg(target_os = "macos")]
+            Ok(mut data) if data.try_dia && Source::Dia.app().is_some() => {
+                use crate::platform::macos::dia;
+                if dia::confirm() {
+                    self.bookmark_import.work.request(data, |mut data| {
+                        data.dia_response(dia::open_tabs());
+                        Ok(data)
+                    });
+                } else {
+                    data.report.dia_export = true;
+                    self.apply_import(data, tx);
+                }
+            }
+            Ok(mut data) => {
+                if data.try_dia {
+                    data.dia_response(None);
+                }
+                self.apply_import(data, tx);
             }
         }
         true
+    }
+
+    fn apply_import(&mut self, data: Loaded, tx: &mut Tx) {
+        let mut report = data.report;
+        if data.bookmarks.link_count() > 0 {
+            let now = super::bookmarks::now();
+            if let Some(summary) = self.change_bookmarks(|bookmarks| {
+                elaris_bookmark_import::merge(bookmarks, data.bookmarks, &data.name, now)
+            }) {
+                report.bookmarks = summary.added;
+                report.skipped += summary.skipped;
+            } else {
+                let reason = self.bookmarks.error.take().unwrap_or_default();
+                report
+                    .warnings
+                    .push(format!("Couldn't import bookmarks. {reason}"));
+            }
+        }
+        let (tabs, skipped) = self.restore_imported_tabs(data.tabs);
+        report.tabs = tabs;
+        report.skipped += skipped;
+        let status = report.status(&data.name, self.bookmark_import.from_file);
+        if self.setup.is_none() {
+            self.toasts.show(tx, status.message.clone());
+        }
+        self.bookmark_import.running = None;
+        self.bookmark_import.status = Some(status);
+    }
+
+    fn restore_imported_tabs(&mut self, tabs: Vec<OpenTab>) -> (usize, usize) {
+        if tabs.is_empty() {
+            return (0, 0);
+        }
+        // Counted by address, apart for tabs that are pinned: an ordinary tab on the same page
+        // doesn't stand in for a pin. A pin counts as where it was pinned, not where it is now.
+        let mut existing: HashMap<(bool, String), usize> = HashMap::new();
+        for tab in self.browser.space_tabs() {
+            let home = tab.pinned_page().map_or(&tab.url, |page| &page.url);
+            let key = (tab.section() != TabSection::Regular, home.clone());
+            *existing.entry(key).or_default() += 1;
+        }
+        let pins: HashSet<String> = existing
+            .keys()
+            .filter(|(pinned, _)| *pinned)
+            .map(|(_, home)| home.clone())
+            .collect();
+        let mut take = |pinned: bool, url: &str| match existing.get_mut(&(pinned, url.to_owned())) {
+            Some(count) if *count > 0 => {
+                *count -= 1;
+                true
+            }
+            _ => false,
+        };
+        let mut pages = Vec::with_capacity(tabs.len());
+        let mut skipped = 0;
+        for page in tabs {
+            let section = match page.kind {
+                TabKind::Favourite => TabSection::Favourite,
+                TabKind::Pinned => TabSection::Pinned,
+                TabKind::Regular => TabSection::Regular,
+            };
+            let home = page.pinned_url.as_ref().unwrap_or(&page.url);
+            let pinned = section != TabSection::Regular;
+            // An ordinary tab isn't needed where its page is pinned, and leaves that pin to match
+            // the pin it came from.
+            if take(pinned, home) || !pinned && pins.contains(home) {
+                skipped += 1;
+                continue;
+            }
+            pages.push(IncomingTab { section, page });
+        }
+        let added = pages.len();
+        self.browser.append_deferred_tabs(pages);
+        (added, skipped)
     }
 
     /// Opens the system's Full Disk Access list, where Elaris can be switched on. macOS offers no

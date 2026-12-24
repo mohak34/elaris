@@ -16,12 +16,12 @@ function(elaris_add_ladybird_bridge)
         Libraries/LibWebView/WorkerAgentManager.cpp
         Libraries/LibWebView/WorkerAgentManager.h
         Libraries/LibWebView/WebWorkerClient.cpp
-        THEN passkey-ceremony-succeeded session-broadcast view-session-header download-session session-policies-network extension-resources extension-sandboxed-resources)
+        THEN passkey-ceremony-succeeded session-broadcast view-session-header download-session session-policies-network extension-resources)
     # Only the default session owns the profile's extension registry.
     elaris_patch_ladybird(extension-sessions
+        Libraries/LibWebView/Extension.cpp
         Libraries/LibWebView/ExtensionContentScripts.cpp
         Libraries/LibWebView/ExtensionTabs.cpp
-        Libraries/LibWebView/ExtensionWebNavigation.cpp
         Libraries/LibWebView/ExtensionWebRequests.cpp
         Libraries/LibWebView/WebUI/ExtensionsUI.cpp)
     # A frame of an extension stays transparent over a page of another color scheme, as its prompts and icons expect.
@@ -59,11 +59,8 @@ function(elaris_add_ladybird_bridge)
         Libraries/LibWebView/BrowsingSession.h
         Libraries/LibWebView/FileDownloader.cpp
         Libraries/LibWebView/FileDownloader.h
-        THEN renderer-session persistent-session session-permissions session-downloader session-policies extension-registry)
-    elaris_patch_ladybird_ipc(accessibility-text-selection-ipc Services/WebContent/WebContentServer.ipc)
-    elaris_patch_ladybird(accessibility-text-selection
-        Services/WebContent/ConnectionFromClient.cpp
-        Services/WebContent/ConnectionFromClient.h)
+        THEN renderer-session persistent-session session-permissions session-downloader session-policies extension-registry application-restart)
+    elaris_patch_ladybird(accessibility-text-selection Services/WebContent/ConnectionFromClient.cpp)
     if(TARGET harfbuzz AND ELARIS_VCPKG_PREFIX)
         # The installed vcpkg config incorrectly publishes `//include/harfbuzz`.
         set_property(TARGET harfbuzz PROPERTY INTERFACE_INCLUDE_DIRECTORIES
@@ -209,11 +206,18 @@ function(elaris_add_ladybird_bridge)
                 "${ELARIS_BRIDGE_DIR}/tests/smoke.html"
                 --form-pickers
         )
+        add_test(NAME elaris_ladybird_fullscreen
+            COMMAND elaris_ladybird_smoke
+                "${LADYBIRD_SOURCE_DIR}/Base/res"
+                "${CMAKE_BINARY_DIR}/elaris-fullscreen-smoke-profile"
+                "${ELARIS_BRIDGE_DIR}/tests/smoke.html"
+                --fullscreen
+        )
         if(APPLE)
-            set_tests_properties(elaris_ladybird_smoke elaris_ladybird_form_pickers PROPERTIES
+            set_tests_properties(elaris_ladybird_smoke elaris_ladybird_form_pickers elaris_ladybird_fullscreen PROPERTIES
                 ENVIRONMENT "DYLD_LIBRARY_PATH=${CMAKE_BINARY_DIR}/lib:${ELARIS_VCPKG_PREFIX}/lib")
         elseif(UNIX)
-            set_tests_properties(elaris_ladybird_smoke elaris_ladybird_form_pickers PROPERTIES
+            set_tests_properties(elaris_ladybird_smoke elaris_ladybird_form_pickers elaris_ladybird_fullscreen PROPERTIES
                 ENVIRONMENT "LD_LIBRARY_PATH=${CMAKE_BINARY_DIR}/lib:${ELARIS_VCPKG_PREFIX}/lib")
         endif()
 
@@ -297,8 +301,12 @@ function(elaris_add_ladybird_bridge)
             target_link_options(elaris_ladybird_engine_features PRIVATE "-Wl,-rpath,${ELARIS_VCPKG_PREFIX}/lib")
         endif()
         set(extension_fixture "${CMAKE_BINARY_DIR}/elaris-fixture.xpi")
+        set(extension_files manifest.json sidebar.html popup.html popup.js frame.html frame.js inner.html inner.js icon.png background.js login.js)
+        foreach(file IN LISTS extension_files)
+            set_property(TARGET elaris_ladybird_engine_features APPEND PROPERTY LINK_DEPENDS "${ELARIS_BRIDGE_DIR}/tests/extension/${file}")
+        endforeach()
         add_custom_command(TARGET elaris_ladybird_engine_features POST_BUILD
-            COMMAND "${CMAKE_COMMAND}" -E tar cf "${extension_fixture}" --format=zip manifest.json popup.html popup.js frame.html frame.js inner.html inner.js icon.png
+            COMMAND "${CMAKE_COMMAND}" -E tar cf "${extension_fixture}" --format=zip ${extension_files}
             WORKING_DIRECTORY "${ELARIS_BRIDGE_DIR}/tests/extension")
         add_test(NAME elaris_ladybird_engine_features
             COMMAND elaris_ladybird_engine_features

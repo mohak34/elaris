@@ -15,6 +15,10 @@ pub(crate) use poll::poll;
 /// Connect worker notifications once Rune can schedule a poll.
 pub(crate) fn start_workers(state: &mut AppState, waker: elaris_ui::Waker) {
     crate::engine::register_window_waker(state.window_id, waker.clone());
+    #[cfg(target_os = "linux")]
+    if !elaris_ui::is_headless() {
+        crate::platform::linux::appearance::start();
+    }
     #[cfg(all(feature = "update-preview", debug_assertions))]
     crate::ui::updates::start_preview();
     #[cfg(all(
@@ -50,7 +54,9 @@ pub(crate) fn start_workers(state: &mut AppState, waker: elaris_ui::Waker) {
     state.images = elaris_ui::ImageCache::new(waker.clone());
     state.filter_file_import.set_waker(waker.clone());
     state.feedback.set_waker(waker.clone());
+    state.extensions_page.catalog.set_waker(waker.clone());
     state.custom_filter_validation.set_waker(waker.clone());
+    state.default_browser_work.set_waker(waker.clone());
     // Rune's real-time replays call both the headless setup and the native ready hook.
     if std::mem::replace(&mut state.workers_started, true) {
         return;
@@ -81,6 +87,7 @@ fn start_engine(state: &mut AppState) {
         std::sync::Arc::new(crate::engine::wake_all_windows),
         profile_dir,
         state.engine_download_directory(),
+        state.restored_session_tabs,
     ) {
         Ok(engine) => {
             // The window's views belong to its profile and browsing mode, whichever others share
@@ -100,6 +107,7 @@ fn start_engine(state: &mut AppState) {
             // Custom filters hold for every profile, so they go once, from the default profile.
             state.sync_custom_filters();
             crate::startup_perf::mark_once("browser_connected_to_engine");
+            state.sync_engine_spare_renderer();
         }
         Err(error) => state.browser.fail(error),
     }
@@ -127,12 +135,7 @@ pub(crate) fn submit_omnibox(state: &mut AppState, tx: &mut Tx) {
         state.submit_omnibox();
         if state.address_error.is_none() {
             state.omnibox.close();
-            let key = if state.has_split_picker() {
-                crate::ui::viewport::PICKER
-            } else {
-                focus_key(&state.browser)
-            };
-            tx.focus(key, false);
+            state.focus_after_navigation(tx);
         }
     }
 }
@@ -144,9 +147,13 @@ pub(crate) fn open_from_launcher(state: &mut AppState, tx: &mut Tx) {
     tx.focus("omnibox-input", false);
 }
 
-/// Opens the new-tab omnibox over the current page without creating a tab yet.
+/// An extension's New Tab page needs a tab immediately; the native omnibox can wait.
 pub(crate) fn open_new_tab_omnibox(state: &mut AppState, tx: &mut Tx) {
     if state.mini {
+        return;
+    }
+    if state.browser.extension_new_tab().is_some() {
+        new_tab(state, tx);
         return;
     }
     state.open_omnibox(omnibox::Mode::New);
@@ -158,8 +165,7 @@ pub(crate) fn search_bookmarks(state: &mut AppState, tx: &mut Tx) {
     tx.focus("omnibox-input", false);
 }
 
-/// A new tab starts on Elaris's native blank page, with the omnibox ready to type, browsing with
-/// the profile of the space on screen.
+/// Opens the configured New Tab page, browsing with the profile of the space on screen.
 pub(crate) fn new_tab(state: &mut AppState, tx: &mut Tx) {
     new_tab_as(state, None, tx);
 }
@@ -213,7 +219,11 @@ pub(crate) fn new_tab_as(state: &mut AppState, profile: Option<ProfileId>, tx: &
     tx.animated();
     // The New Tab carries the omnibox with it, so it shows in this very call.
     state.sync_omnibox_tab();
-    tx.focus("omnibox-input", false);
+    if state.omnibox.open {
+        tx.focus("omnibox-input", false);
+    } else {
+        tx.focus(focus_key(&state.browser), false);
+    }
 }
 
 /// Opens the existing settings tab, or creates it once, and returns focus to the native page.
@@ -339,14 +349,20 @@ pub(crate) fn omnibox_input_key(state: &mut AppState, event: &KeyEvent, tx: &mut
 }
 
 pub(crate) fn on_window_focus(state: &mut AppState, focused: bool, tx: &mut Tx) {
-    if focused {
-        super::activate_window(state.window_id);
-    }
     #[cfg(target_os = "macos")]
     crate::platform::macos::menu::set_active_window(state.window_id, focused);
     state.browser.set_window_focus(focused);
     state.poll_idle(tx);
     if !focused {
+        #[cfg(elaris_ui = "macos")]
+        if let Some(setup) = &mut state.setup
+            && setup.launch.as_ref().is_some_and(|launch| launch.showing())
+        {
+            setup.launch = None;
+            if setup.intro() {
+                setup.progress = 1.;
+            }
+        }
         state.spaces_ui.cancel_swipe();
         crate::ui::dismiss_tab_preview(state);
         crate::ui::tab_switcher::finish(state, None, tx);
@@ -438,6 +454,10 @@ pub(crate) fn window_closed(state: &mut AppState, _: &mut Tx) {
         return;
     }
     state.filter_file_import.cancel();
+    #[cfg(elaris_ui = "macos")]
+    if let Some(setup) = &mut state.setup {
+        setup.launch = None;
+    }
     #[cfg(target_os = "macos")]
     crate::platform::macos::drag_overlay::hide(state.window_id);
     super::detach::closing(state);
@@ -473,10 +493,16 @@ pub(crate) fn window_closed(state: &mut AppState, _: &mut Tx) {
         && let Some(storage) = state.session_storage()
     {
         let shared = state.session_shared();
-        if super::open_ordinary_windows() > 0 {
-            super::remove_window_session(&shared, state.window_id, &storage);
-        } else {
+        // A profile switch that closed this window keeps its tabs for the next launch.
+        let kept = state.replaced_by_window
+            && state
+                .last_saved_session
+                .as_ref()
+                .is_some_and(elaris_session::Session::has_restorable_tabs);
+        if super::open_ordinary_windows() == 0 {
             super::save_closed_final_session(&shared, state.window_id, &storage);
+        } else if !kept {
+            super::remove_window_session(&shared, state.window_id, &storage);
         }
     }
     state.window_was_closed = true;

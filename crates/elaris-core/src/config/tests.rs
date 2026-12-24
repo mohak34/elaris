@@ -12,8 +12,8 @@ use crate::keybindings::Chord;
 use crate::permissions::{AutoplayPolicy, PermissionKind, PermissionState, PermissionStore};
 use crate::settings::{
     AddressBarPosition, CompactToolbarStyle, ContentBlockList, DownloadDirectory, NewTabPosition,
-    PageStyle, PinnedClose, Settings, SettingsChange, SidebarSide, SiteForceDark, StartupMode,
-    Toolbar, ToolbarArea, ToolbarItem, WindowDecorations,
+    PageStyle, PinnedClose, ProfileSwitchMode, Settings, SettingsChange, SidebarSide,
+    SiteForceDark, StartupMode, Toolbar, ToolbarArea, ToolbarItem, WindowDecorations,
 };
 
 use super::write::NEXT_TEMP_FILE;
@@ -214,6 +214,22 @@ fn page_style_defaults_to_card_and_round_trips() {
     assert_eq!(invalid.settings.page_style, PageStyle::Card);
     assert_eq!(invalid.issues.len(), 1);
     fs::remove_dir_all(directory).unwrap();
+}
+
+#[test]
+fn spare_renderer_is_opt_in_and_round_trips_as_a_boolean() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("config.toml");
+    assert!(!parse("").unwrap().settings.keep_spare_renderer);
+    for enabled in [true, false] {
+        write_change(&path, &SettingsChange::KeepSpareRenderer(enabled)).unwrap();
+        let loaded = parse(&fs::read_to_string(&path).unwrap()).unwrap();
+        assert!(loaded.issues.is_empty());
+        assert_eq!(loaded.settings.keep_spare_renderer, enabled);
+    }
+    let invalid = parse("[performance]\nkeep_spare_renderer = 'true'").unwrap();
+    assert!(!invalid.settings.keep_spare_renderer);
+    assert_eq!(invalid.issues.len(), 1);
 }
 
 #[test]
@@ -461,6 +477,31 @@ fn sidebar_width_and_collapsed_round_trip() {
 }
 
 #[test]
+fn archive_interval_and_ordered_link_rules_round_trip() {
+    let directory = std::env::temp_dir().join(format!("elaris-routes-{}", std::process::id()));
+    fs::create_dir_all(&directory).unwrap();
+    let path = directory.join("config.toml");
+    let routes = vec![
+        ("github.com".into(), "Work".into()),
+        ("*".into(), String::new()),
+    ];
+    write_change(&path, &SettingsChange::ArchiveHours(72)).unwrap();
+    write_change(&path, &SettingsChange::LinkRoutes(routes.clone())).unwrap();
+    let result = parse(&fs::read_to_string(&path).unwrap()).unwrap();
+    assert!(result.issues.is_empty(), "{:?}", result.issues);
+    assert_eq!(result.settings.archive_hours, 72);
+    assert_eq!(result.settings.link_routes, routes);
+    assert_eq!(
+        parse("[tabs]\narchive_hours = -1")
+            .unwrap()
+            .settings
+            .archive_hours,
+        0
+    );
+    fs::remove_dir_all(directory).unwrap();
+}
+
+#[test]
 fn pinned_tab_settings_default_like_zen_and_round_trip() {
     let directory = std::env::temp_dir().join(format!(
         "elaris-config-pinned-{}-{}",
@@ -490,6 +531,46 @@ fn pinned_tab_settings_default_like_zen_and_round_trip() {
     let invalid = parse("[pinned_tabs]\nclose = 'archive'").unwrap();
     assert_eq!(invalid.settings.pinned_close, PinnedClose::ResetSleepSwitch);
     assert_eq!(invalid.issues.len(), 1);
+    fs::remove_dir_all(directory).unwrap();
+}
+
+#[test]
+fn profile_switching_defaults_to_same_window_and_round_trips() {
+    let directory = std::env::temp_dir().join(format!(
+        "elaris-config-profile-switch-{}-{}",
+        std::process::id(),
+        NEXT_TEMP_FILE.fetch_add(1, Ordering::Relaxed)
+    ));
+    let path = directory.join("config.toml");
+    assert!(!parse("").unwrap().settings.close_previous_window);
+    assert!(
+        !parse(DEFAULT_CONFIG)
+            .unwrap()
+            .settings
+            .close_previous_window
+    );
+    for close in [true, false] {
+        write_change(&path, &SettingsChange::ClosePreviousWindow(close)).unwrap();
+        let parsed = parse(&fs::read_to_string(&path).unwrap()).unwrap();
+        assert!(parsed.issues.is_empty());
+        assert_eq!(parsed.settings.close_previous_window, close);
+    }
+    assert_eq!(
+        parse(DEFAULT_CONFIG).unwrap().settings.profile_switch_mode,
+        ProfileSwitchMode::SameWindow
+    );
+    write_change(
+        &path,
+        &SettingsChange::ProfileSwitchMode(ProfileSwitchMode::NewWindow),
+    )
+    .unwrap();
+    assert_eq!(
+        parse(&fs::read_to_string(&path).unwrap())
+            .unwrap()
+            .settings
+            .profile_switch_mode,
+        ProfileSwitchMode::NewWindow
+    );
     fs::remove_dir_all(directory).unwrap();
 }
 
@@ -1453,4 +1534,44 @@ fn space_heading_defaults_on_and_can_be_hidden_across_launches() {
         );
     }
     fs::remove_file(path).unwrap();
+}
+
+#[test]
+fn pinned_extensions_round_trip_in_order_and_skip_invalid_pins() {
+    use crate::pinned_extensions::{PinnedExtension, PinnedExtensions};
+    let directory = std::env::temp_dir().join(format!(
+        "elaris-config-pinned-extensions-{}-{}",
+        std::process::id(),
+        NEXT_TEMP_FILE.fetch_add(1, Ordering::Relaxed)
+    ));
+    let path = directory.join("config.toml");
+    assert!(parse("").unwrap().settings.pinned_extensions.is_empty());
+    let pin = |id: &str, name: &str| PinnedExtension {
+        id: id.into(),
+        name: name.into(),
+        address_bar: false,
+    };
+    for pinned in [
+        PinnedExtensions::new([PinnedExtension {
+            address_bar: true,
+            ..pin("a", "Alpha")
+        }]),
+        PinnedExtensions::new([pin("b@x", "Bravo"), pin("a@x", "Alpha")]),
+        PinnedExtensions::default(),
+    ] {
+        write_change(&path, &SettingsChange::PinnedExtensions(pinned.clone())).unwrap();
+        let contents = fs::read_to_string(&path).unwrap();
+        assert_eq!(parse(&contents).unwrap().settings.pinned_extensions, pinned);
+    }
+    let mixed = parse(
+        "[extensions]\npinned = [{ id = \"a\", name = \"A\" }, { id = \"a\", name = \"Again\" }, { id = \"\", name = \"No id\" }, \"b\"]\n",
+    )
+    .unwrap();
+    assert_eq!(
+        mixed.settings.pinned_extensions,
+        PinnedExtensions::new([pin("a", "A")])
+    );
+    assert_eq!(mixed.issues.len(), 2);
+    assert_eq!(parse("[extensions]\npinned = 3\n").unwrap().issues.len(), 1);
+    fs::remove_dir_all(directory).unwrap();
 }

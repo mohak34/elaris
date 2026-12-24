@@ -169,13 +169,26 @@ impl AppState {
             send_preferences(&engine, &self.settings, &self.permission_store);
             return;
         }
+        // Restored tabs need the session cookies their profile saved, before any view opens.
+        let restore_cookies = |engine: &Engine| {
+            if self.restored_session_tabs
+                && let Some(scope) = engine.session_scope()
+            {
+                engine.send(Command::InSession(
+                    scope,
+                    crate::engine::SessionCommand::RestoreSessionCookies,
+                ));
+            }
+        };
         let window_profile = self.window_profile();
         for profile in self.browser.profiles() {
             if profile == window_profile {
+                restore_cookies(&engine);
                 send_preferences(&engine, &self.settings, &self.permission_store);
             } else if let Some(services) = self.represented.get(&profile) {
                 let (settings, permissions) = preferences(services);
                 let handle = engine.for_profile(profile, Some(services.lease()));
+                restore_cookies(&handle);
                 send_preferences(&handle, &settings, &permissions);
             }
         }

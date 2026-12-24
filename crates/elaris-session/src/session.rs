@@ -317,8 +317,7 @@ impl Session {
     /// An automatic blank tab alone should not replace the last closed window. Keep persistent
     /// tabs even when their current page is blank, and folders, even empty ones.
     pub fn has_restorable_tabs(&self) -> bool {
-        !self.favourites.is_empty()
-            || !self.pinned.is_empty()
+        self.has_pins()
             || !self.folders.is_empty()
             || self.has_configured_spaces()
             || self.tabs.iter().any(|tab| {
@@ -326,6 +325,11 @@ impl Session {
                     && tab.url != "about:blank"
                     && tab.url != InternalPage::NewTab.address()
             })
+    }
+
+    /// Holds a favourite or pinned tab, which come back whatever the startup setting.
+    pub fn has_pins(&self) -> bool {
+        !self.favourites.is_empty() || !self.pinned.is_empty()
     }
 
     /// Holds no tab, no folder and no space the user set up, as a window whose last tab moved
@@ -343,6 +347,7 @@ impl Session {
                     || space.color.is_some()
                     || space.icon.is_some()
                     || space.search_engine.is_some()
+                    || space.theme.is_some()
                     || space
                         .profile
                         .is_some_and(|profile| profile != crate::spaces::DEFAULT_PROFILE)
@@ -407,11 +412,22 @@ impl Session {
                 search_engine: space.search_engine.clone(),
                 profile: Some(space.profile),
                 theme: space.theme.clone(),
-                tabs: (0..self.tabs.len())
-                    .filter(|&index| tab_space(index) == Some(space.id))
-                    .collect(),
+                tabs: Vec::new(),
             })
             .collect();
+        // Tabs normally arrive grouped by space. Resolve a space's position
+        // once per run and read each tab assignment only once.
+        let mut position = 0;
+        for index in 0..self.tabs.len() {
+            let Some(id) = tab_space(index) else { continue };
+            if self.spaces[position].id != id {
+                let Some(next) = spaces.index_of(id) else {
+                    continue;
+                };
+                position = next;
+            }
+            self.spaces[position].tabs.push(index);
+        }
         self.active_space = (active != spaces.first()).then_some(active);
         self.favourite_profiles = self.favourites.iter().map(|&i| tab_profile(i)).collect();
         self.identity = None;
@@ -1316,6 +1332,42 @@ mod tests {
         assert!(!read(legacy.as_bytes()).unwrap().merged);
         let single = format!(r#"{{"version":5,"tabs":[{}],"active_tab":0}}"#, page("a"));
         assert!(!read(single.as_bytes()).unwrap().merged);
+    }
+
+    #[test]
+    fn saving_spaces_reads_each_assignment_once_and_skips_missing_spaces() {
+        let mut spaces = Spaces::default();
+        let removed = spaces.create("Gone", None, None, 1).unwrap();
+        let work = spaces.create("Work", None, None, 1).unwrap();
+        spaces.remove(removed);
+        let assignments = [
+            Some(work),
+            None,
+            Some(spaces.first()),
+            Some(removed),
+            Some(work),
+        ];
+        let tab = SessionTab {
+            url: "https://example.org/".into(),
+            title: String::new(),
+            favicon: None,
+            pinned_page: None,
+            custom_title: None,
+        };
+        let mut session = Session::new(vec![tab; assignments.len()], 0);
+        let reads = std::cell::Cell::new(0);
+        session.set_spaces(
+            &spaces,
+            work,
+            |index| {
+                reads.set(reads.get() + 1);
+                assignments[index]
+            },
+            |_| 1,
+        );
+        assert_eq!(reads.get(), assignments.len());
+        assert_eq!(session.spaces[0].tabs, [2]);
+        assert_eq!(session.spaces[1].tabs, [0, 4]);
     }
 
     #[test]
