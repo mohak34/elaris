@@ -64,6 +64,11 @@ pub struct Session {
     /// older sessions' favourites belong to the identity.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     favourite_profiles: Vec<u64>,
+    /// The space each favourite is kept in while favourites are separate, matching `favourites`
+    /// by position. Left out until one has a space, so such sessions stay readable by older
+    /// builds. A space that is gone or has another profile counts as none.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    favourite_spaces: Vec<Option<SpaceId>>,
     /// The profile of each other tab whose profile is not its space's, by position in `tabs`.
     /// Version 7 and later.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
@@ -387,6 +392,7 @@ impl Session {
             spaces: Vec::new(),
             active_space: None,
             favourite_profiles: Vec::new(),
+            favourite_spaces: Vec::new(),
             tab_profiles: BTreeMap::new(),
             launched: None,
         }
@@ -483,6 +489,22 @@ impl Session {
             .unwrap_or_else(|| self.space_profile_of(index))
     }
 
+    /// Records the space each favourite is kept in, `space` naming it by position in `tabs`.
+    pub fn set_favourite_spaces(&mut self, space: impl Fn(usize) -> Option<SpaceId>) {
+        let spaces: Vec<_> = self.favourites.iter().map(|&index| space(index)).collect();
+        self.favourite_spaces = if spaces.iter().any(Option::is_some) {
+            spaces
+        } else {
+            Vec::new()
+        };
+    }
+
+    /// The space the favourite at `index` is kept in while favourites are separate.
+    pub fn favourite_space_of(&self, index: usize) -> Option<SpaceId> {
+        let position = self.favourites.iter().position(|&i| i == index)?;
+        self.favourite_spaces.get(position).copied().flatten()
+    }
+
     /// The default profile of the space listing the saved tab at `index`, or of the first.
     fn space_profile_of(&self, index: usize) -> u64 {
         let owner = self.identity().profile;
@@ -551,6 +573,11 @@ impl Session {
             }
         }
         let map = |index: &usize| position.get(*index).copied().flatten();
+        let kept_spaces: BTreeMap<usize, SpaceId> = self
+            .favourites
+            .iter()
+            .filter_map(|index| Some((map(index)?, self.favourite_space_of(*index)?)))
+            .collect();
         let mut kept_favourites = Vec::new();
         let mut kept_owners = Vec::new();
         for (index, owner) in self.favourites.iter().zip(&self.favourite_profiles) {
@@ -561,6 +588,7 @@ impl Session {
         }
         self.favourites = kept_favourites;
         self.favourite_profiles = kept_owners;
+        self.set_favourite_spaces(|index| kept_spaces.get(&index).copied());
         self.tab_profiles = self
             .tab_profiles
             .iter()
@@ -709,12 +737,21 @@ impl Session {
                 .map(|(_, new)| *new)
         };
         let other_first = other.spaces[0].id;
+        let favourite_spaces: BTreeMap<usize, SpaceId> = self
+            .favourites
+            .iter()
+            .filter_map(|&index| Some((index, self.favourite_space_of(index)?)))
+            .chain(other.favourites.iter().filter_map(|index| {
+                Some((shift(index), mapped(other.favourite_space_of(*index)?)?))
+            }))
+            .collect();
         let mut tabs = (*self.tabs).clone();
         tabs.extend(other.tabs.iter().cloned());
         self.tabs = Arc::new(tabs);
         self.favourites.extend(other.favourites.iter().map(shift));
         self.favourite_profiles
             .extend(std::iter::repeat_n(profile, other.favourites.len()));
+        self.set_favourite_spaces(|index| favourite_spaces.get(&index).copied());
         self.pinned.extend(other.pinned.iter().map(shift));
         let shift_split = |split: &SessionSplit| SessionSplit {
             left: shift(&split.left),
@@ -765,6 +802,7 @@ impl Session {
                 self.has_valid_owners()
             } else {
                 self.favourite_profiles.is_empty()
+                    && self.favourite_spaces.is_empty()
                     && self.tab_profiles.is_empty()
                     && self.spaces.iter().all(|space| space.profile.is_none())
             }
@@ -798,7 +836,8 @@ impl Session {
 
 impl Session {
     /// A version 7 session names a profile for every space and favourite, lists each favourite
-    /// once and every other tab in exactly one space, names other tabs' own profiles only for
+    /// once and every other tab in exactly one space, keeps either no favourite or each one's
+    /// entry in `favourite_spaces`, names other tabs' own profiles only for
     /// tabs it has, and puts folders in its spaces. More spaces than a window holds would leave
     /// some tabs in the wrong space.
     fn has_valid_owners(&self) -> bool {
@@ -819,6 +858,8 @@ impl Session {
         if !spaces_valid
             || self.favourite_profiles.len() != self.favourites.len()
             || self.favourite_profiles.contains(&0)
+            || !(self.favourite_spaces.is_empty()
+                || self.favourite_spaces.len() == self.favourites.len())
             || self.tab_profiles.iter().any(|(index, profile)| {
                 *profile == 0 || *index >= self.tabs.len() || self.favourites.contains(index)
             })
@@ -1232,6 +1273,7 @@ mod tests {
             r#""spaces":[{"id":1,"name":"A","profile":1,"tabs":[0,1]},{"id":1,"name":"B","profile":2}]"#,
             r#""spaces":[{"id":1,"name":"A","profile":1,"tabs":[0,1]}],"favourites":[1]"#,
             r#""spaces":[{"id":1,"name":"A","profile":1,"tabs":[0]}],"favourites":[1],"favourite_profiles":[1,2]"#,
+            r#""spaces":[{"id":1,"name":"A","profile":1,"tabs":[0]}],"favourites":[1],"favourite_profiles":[1],"favourite_spaces":[1,1]"#,
             r#""spaces":[{"id":1,"name":"A","profile":1,"tabs":[0,1]}],"identity":{"profile":2,"container":1}"#,
             r#""spaces":[{"id":1,"name":"A","profile":1,"tabs":[0,1]}],"tab_profiles":{"2":2}"#,
             r#""spaces":[{"id":1,"name":"A","profile":1,"tabs":[0,1]}],"tab_profiles":{"1":0}"#,
@@ -1250,6 +1292,7 @@ mod tests {
         for older in [
             r#"{"version":6,"tabs":[],"active_tab":0,"spaces":[{"id":1,"name":"A","profile":2}]}"#,
             r#"{"version":6,"tabs":[{"url":"a","title":""}],"active_tab":0,"tab_profiles":{"0":2}}"#,
+            r#"{"version":6,"tabs":[{"url":"a","title":""}],"active_tab":0,"favourites":[0],"favourite_spaces":[1]}"#,
         ] {
             assert!(decode(older.as_bytes()).is_err(), "profiles need version 7");
         }
@@ -1278,6 +1321,64 @@ mod tests {
             owner
         );
         assert_eq!(loaded.profiles(), [1, 2, 3]);
+    }
+
+    /// A version 7 session of `tabs` blank favourites in the first space's profile.
+    fn favourites(tabs: usize, spaces: &Spaces) -> Session {
+        let mut session = Session::new(vec![blank_tab(); tabs], 0);
+        session.favourites = (0..tabs).collect();
+        session.set_spaces(spaces, spaces.first(), |_| None, |_| 1);
+        session
+    }
+
+    #[test]
+    fn favourites_keep_their_spaces_through_a_save_and_dropped_tabs() {
+        let mut spaces = Spaces::default();
+        let first = spaces.first();
+        let work = spaces.create("Work", None, None, 1).unwrap();
+        let mut session = favourites(4, &spaces);
+        let bytes = encode(std::slice::from_ref(&session), true).unwrap();
+        let text = String::from_utf8(bytes).unwrap();
+        assert!(!text.contains("favourite_spaces"), "{text}");
+
+        let kept = [Some(first), Some(work), None, Some(work)];
+        session.set_favourite_spaces(|index| kept[index]);
+        let bytes = encode(&[session], true).unwrap();
+        let mut loaded = decode(&bytes).unwrap().unwrap().remove(0);
+        let read = |session: &Session| {
+            (0..session.tabs.len())
+                .map(|index| session.favourite_space_of(index))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(read(&loaded), kept);
+        loaded.retain_tabs(|index, _| index != 1);
+        assert_eq!(read(&loaded), [Some(first), None, Some(work)]);
+        assert!(loaded.is_supported());
+        loaded.retain_tabs(|index, _| index == 1);
+        assert_eq!(read(&loaded), [None]);
+        assert!(loaded.favourite_spaces.is_empty() && loaded.is_supported());
+    }
+
+    #[test]
+    fn absorbed_favourites_follow_their_spaces_to_new_ids() {
+        let mut spaces = Spaces::default();
+        let first = spaces.first();
+        let work = spaces.create("Work", None, None, 1).unwrap();
+        let mut main = favourites(1, &spaces);
+        let mut other = favourites(2, &spaces);
+        other.set_favourite_spaces(|index| (index == 1).then_some(work));
+        assert!(main.absorb(&other, 2, "Other"));
+        assert_eq!(main.favourite_space_of(0), None);
+        assert_eq!(main.favourite_space_of(1), None);
+        assert_eq!(main.favourite_space_of(2), Some(main.spaces[3].id));
+        assert!(main.is_supported());
+
+        let mut main = favourites(1, &spaces);
+        main.set_favourite_spaces(|_| Some(first));
+        assert!(main.absorb(&favourites(1, &spaces), 2, "Other"));
+        assert_eq!(main.favourite_space_of(0), Some(first));
+        assert_eq!(main.favourite_space_of(1), None);
+        assert!(main.is_supported());
     }
 
     #[test]
