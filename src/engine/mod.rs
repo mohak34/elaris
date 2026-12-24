@@ -432,6 +432,7 @@ impl Engine {
                 download_directory,
                 restore_session_cookies,
                 cookie_sessions: Default::default(),
+                interrupted: Default::default(),
             },
         );
         #[cfg(not(feature = "ladybird-bridge"))]

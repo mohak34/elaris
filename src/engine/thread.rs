@@ -10,7 +10,7 @@ use std::sync::{Arc, Mutex, Once};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
-use super::backend::Backend;
+use super::backend::{Backend, Interrupted};
 use super::{
     Command, Engine, Notify, SessionCommand, SharedUpdates, Update, Wake, drain, drain_for_runtime,
 };
@@ -211,7 +211,7 @@ fn run<B: Backend>(
         };
         // A failed launch counts too: what was queued for it is dropped while waiting to try again.
         restarting = true;
-        transfers.fail(&report);
+        transfers.fail(&startup.interrupted, &report);
         if started.elapsed() >= HEALTHY_RUN {
             failures = 0;
         }
@@ -262,11 +262,13 @@ impl Transfers {
         }
     }
 
-    /// Fails what the engine that has just gone left unfinished, which nothing else reports.
-    fn fail(&self, report: &impl Fn(Update)) {
+    /// Fails what the engine that has just gone left unfinished, which nothing else reports, and
+    /// notes in `interrupted` what the next one may resume.
+    fn fail(&self, interrupted: &Interrupted, report: &impl Fn(Update)) {
         for (id, (key, last)) in self.0.take() {
             report(match last {
                 Some(last) => {
+                    interrupted.insert(key, id, &last);
                     let failed = DownloadUpdate {
                         status: Status::Failed,
                         error: Some(ENGINE_LOST.to_owned()),
@@ -537,6 +539,7 @@ mod tests {
             download_directory: None,
             restore_session_cookies: false,
             cookie_sessions: Default::default(),
+            interrupted: Default::default(),
         };
         let (updates, received) = channel();
         run::<Flaky>(
@@ -598,7 +601,7 @@ mod tests {
         assert!(!transfers.0.borrow().contains_key(&ids[0]));
 
         let told = RefCell::new(Vec::new());
-        transfers.fail(&|update| told.borrow_mut().push(update));
+        transfers.fail(&Interrupted::default(), &|update| told.borrow_mut().push(update));
         let failed: Vec<_> = told
             .borrow()
             .iter()
@@ -608,6 +611,69 @@ mod tests {
             })
             .collect();
         assert_eq!(failed, [(ids[1], keys[1]), (ids[2], keys[2])]);
+    }
+
+    /// Only the transfer that ended with the engine gets its identifier back: its session, number,
+    /// address and file all have to match, and it is given back once.
+    #[test]
+    fn a_transfer_the_engine_restores_keeps_its_identifier() {
+        use elaris_core::context::{ContainerId, ProfileId};
+
+        let work =
+            ContextKey::Persistent(crate::profiles::other_profile_id(), ContainerId::DEFAULT);
+        let private = ContextKey::Private(ProfileId::DEFAULT);
+        let numbered = |native_id| DownloadUpdate {
+            native_id,
+            ..transfer(Status::Downloading)
+        };
+        let restored = |native_id| DownloadUpdate {
+            status: Status::Paused,
+            ..numbered(native_id)
+        };
+        let ids = [(); 6].map(|()| DownloadId::next().unwrap());
+        let transfers = Transfers::default();
+        for (id, update, key) in [
+            (ids[0], numbered(1), ContextKey::DEFAULT),
+            (ids[1], numbered(1), work),
+            (ids[2], numbered(2), ContextKey::DEFAULT),
+            (ids[3], numbered(3), ContextKey::DEFAULT),
+            (
+                ids[4],
+                DownloadUpdate {
+                    private: true,
+                    ..numbered(4)
+                },
+                private,
+            ),
+            (
+                ids[5],
+                DownloadUpdate {
+                    can_resume: false,
+                    ..numbered(5)
+                },
+                ContextKey::DEFAULT,
+            ),
+        ] {
+            transfers.reported(&Update::Download(id, update, key));
+        }
+        let interrupted = Interrupted::default();
+        transfers.fail(&interrupted, &|_| {});
+
+        let take = |key, update: DownloadUpdate| interrupted.take(key, &update);
+        assert_eq!(take(work, restored(1)), Some(ids[1]));
+        assert_eq!(take(ContextKey::DEFAULT, restored(1)), Some(ids[0]));
+        assert_eq!(take(ContextKey::DEFAULT, restored(1)), None);
+        // A number given to another transfer is not waited for any more.
+        let other = DownloadUpdate {
+            source_url: "https://example.com/other.iso".into(),
+            ..restored(2)
+        };
+        assert_eq!(take(ContextKey::DEFAULT, other), None);
+        assert_eq!(take(ContextKey::DEFAULT, restored(2)), None);
+        interrupted.forget(ContextKey::DEFAULT, 3);
+        assert_eq!(take(ContextKey::DEFAULT, restored(3)), None);
+        assert_eq!(take(private, restored(4)), None);
+        assert_eq!(take(ContextKey::DEFAULT, restored(5)), None);
     }
 
     #[test]

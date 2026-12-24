@@ -98,6 +98,7 @@ pub(super) struct Runtime {
     /// Where each session's downloads are saved, as its profile set it.
     download_dirs: HashMap<ContextKey, PathBuf>,
     cookie_sessions: super::backend::CookieSessions,
+    interrupted: super::backend::Interrupted,
     /// What each profile chose for its own session, applied whenever that session opens.
     session_settings: HashMap<ContextKey, session_settings::SessionSettings>,
     downloads: HashMap<DownloadId, Download>,
@@ -174,6 +175,7 @@ impl Backend for Runtime {
             download_directory,
             restore_session_cookies,
             cookie_sessions,
+            interrupted,
         } = startup;
         // Ladybird finds its resources beside its helper processes unless a path overrides them.
         let resources = std::env::var_os("ELARIS_LADYBIRD_RESOURCE_DIR").map(PathBuf::from);
@@ -213,6 +215,7 @@ impl Backend for Runtime {
                 native_ids_by_download: HashMap::new(),
                 download_dirs: HashMap::new(),
                 cookie_sessions: cookie_sessions.clone(),
+                interrupted: interrupted.clone(),
                 session_settings: HashMap::new(),
                 downloads: HashMap::new(),
                 private_owner: None,

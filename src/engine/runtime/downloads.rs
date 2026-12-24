@@ -34,6 +34,8 @@ impl Runtime {
                 request.suggested_filename.as_deref(),
             ),
         }?;
+        self.interrupted
+            .forget(session.unwrap_or(ContextKey::DEFAULT), started);
         self.native_download_ids.insert((session, started), id);
         self.native_ids_by_download.insert(id, (session, started));
         Ok(())
@@ -189,7 +191,8 @@ impl Runtime {
     }
 
     /// A transfer of a session other than the engine's own, under the browser identifier it was
-    /// started with. One this runtime did not start, such as one Ladybird restored, is new.
+    /// started with. One Ladybird restored after the engine failed keeps the identifier it had;
+    /// any other this runtime did not start is new.
     pub(super) fn session_download_update(
         &mut self,
         session: NativeSessionId,
@@ -264,7 +267,12 @@ impl Runtime {
         let native = (session, update.native_id());
         let id = match self.native_download_ids.get(&native) {
             Some(id) => *id,
-            None if update.announced || update.status.is_active() => DownloadId::next().ok()?,
+            None if update.announced || update.status.is_active() => {
+                match self.interrupted.take(origin, &update) {
+                    Some(id) => id,
+                    None => DownloadId::next().ok()?,
+                }
+            }
             None => return None,
         };
         if update.status.is_active() {

@@ -3,11 +3,12 @@
 //! Owner-thread contract. Commands describe browser intent, updates report observed
 //! state. The renderer publishes directly into the target supplied with each view.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, PoisonError};
 
 use elaris_core::context::ContextKey;
+use elaris_core::downloads::{DownloadId, Status, Update as DownloadUpdate};
 
 use super::{Command, Update};
 
@@ -17,6 +18,7 @@ pub(super) struct Startup {
     /// For the engine's own session. Every other one goes by `cookie_sessions`.
     pub restore_session_cookies: bool,
     pub cookie_sessions: CookieSessions,
+    pub interrupted: Interrupted,
 }
 
 /// The sessions that open with the cookies their profile saved: those a window restored tabs
@@ -41,6 +43,46 @@ impl CookieSessions {
     }
 }
 
+/// The transfers that ended with an engine and that the next one can resume from the records their
+/// session saved, by that session and Ladybird's number. Shared by every backend of a run, so a
+/// resumed transfer keeps the identifier its row already has.
+#[derive(Clone, Default)]
+pub(super) struct Interrupted(Arc<Mutex<HashMap<(ContextKey, u64), (DownloadId, DownloadUpdate)>>>);
+
+impl Interrupted {
+    /// Notes the last report of a transfer that ended with its engine. Private ones are not saved.
+    pub fn insert(&self, key: ContextKey, id: DownloadId, last: &DownloadUpdate) {
+        if !last.private && last.can_resume {
+            self.0
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .insert((key, last.native_id()), (id, last.clone()));
+        }
+    }
+
+    /// The identifier of the transfer that `restored` carries on, once. Ladybird reuses the number
+    /// of a transfer it never saved, so anything else using the number ends the wait for it.
+    pub fn take(&self, key: ContextKey, restored: &DownloadUpdate) -> Option<DownloadId> {
+        let (id, last) = self
+            .0
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .remove(&(key, restored.native_id()))?;
+        (restored.status == Status::Paused
+            && restored.source_url == last.source_url
+            && restored.destination == last.destination)
+            .then_some(id)
+    }
+
+    /// Ends the wait for the transfer that had a number a new one has been given.
+    pub fn forget(&self, key: ContextKey, native: u64) {
+        self.0
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .remove(&(key, native));
+    }
+}
+
 pub(super) trait Backend: Sized {
     /// The only backend handle used across threads. Replaced on restart.
     type Waker: Send + 'static;
@@ -58,6 +100,7 @@ pub(super) trait Backend: Sized {
             download_directory,
             restore_session_cookies: false,
             cookie_sessions: CookieSessions::default(),
+            interrupted: Interrupted::default(),
         })
     }
     fn waker(&mut self) -> Result<Self::Waker, String>;
