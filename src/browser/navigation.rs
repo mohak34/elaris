@@ -434,7 +434,8 @@ impl Browser {
 
     fn link_source(&self, tab: &crate::tab::Tab) -> Option<TabId> {
         let source = self.tab(tab.link_source?)?;
-        (!tab.is_internal() && !tab.can_go_back && source.in_space(tab.space()))
+        let shown = source.in_space(tab.space(), self.space_profile(tab.space()));
+        (!tab.is_internal() && !tab.can_go_back && shown)
             .then_some(source.id())
     }
 
