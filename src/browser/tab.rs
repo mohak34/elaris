@@ -121,6 +121,19 @@ impl Default for ExtensionReview {
     }
 }
 
+/// What a New Tab opened before its window knew of an extension's page waits for.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) enum ExtensionPageWait {
+    #[default]
+    None,
+    /// The first answer the engine gives. If it names no page, the tab keeps its own, even when
+    /// an extension with one is installed before the tab is shown.
+    FirstAnswer,
+    /// The page the engine had already named when the window connected.
+    #[cfg_attr(not(any(feature = "ladybird-bridge", test)), allow(dead_code))]
+    Named,
+}
+
 pub(crate) struct Tab {
     id: TabId,
     section: TabSection,
@@ -221,8 +234,8 @@ pub(crate) struct Tab {
     /// tab with no address to edit keeps it; a New Tab starts with it showing.
     pub(crate) omnibox_open: bool,
     pub(crate) zoom_override: Option<u16>,
-    /// A New Tab opened before the engine named an extension's page, which replaces it once shown.
-    pub(crate) awaits_extension_page: bool,
+    /// Whether an extension's page may replace this New Tab once it is shown.
+    pub(crate) extension_page_wait: ExtensionPageWait,
     pub(crate) navigation_items: Vec<elaris::engine_api::NavigationItem>,
     pub(crate) navigation_request: u64,
     pub(crate) can_go_back: bool,
@@ -475,7 +488,7 @@ impl Tab {
             internal_trail: Trail::default(),
             web_history: (false, false),
             zoom_override: None,
-            awaits_extension_page: false,
+            extension_page_wait: ExtensionPageWait::None,
             navigation_items: Vec::new(),
             navigation_request: 0,
             can_go_back: false,

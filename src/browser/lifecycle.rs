@@ -5,8 +5,8 @@
 use super::Browser;
 use super::Error;
 
-use crate::engine::{Command, ViewCommand};
-use crate::tab::{Tab, TabId, TabSection};
+use crate::engine::{Command, Engine, ViewCommand};
+use crate::tab::{ExtensionPageWait, Tab, TabId, TabSection};
 use elaris_core::address::url_for_address;
 use elaris_core::context::ProfileId;
 use elaris_session::internal::{InternalPage, InternalRoute};
@@ -63,7 +63,7 @@ impl Browser {
             .extension_new_tab()
     }
 
-    /// Replaces the New Tab on screen with the extension's page.
+    /// Replaces the waiting New Tab on screen with the extension's page, if its wait led to one.
     pub(crate) fn finish_initial_new_tab(&mut self) -> bool {
         let Some(url) = self.extension_new_tab_of(ProfileId::DEFAULT) else {
             return false;
@@ -74,6 +74,14 @@ impl Browser {
         else {
             return false;
         };
+        if tab.extension_page_wait == ExtensionPageWait::FirstAnswer
+            && !self
+                .engines
+                .get(&ProfileId::DEFAULT)
+                .is_some_and(Engine::first_bindings_had_new_tab)
+        {
+            return false;
+        }
         let id = tab.id();
         self.decline_pending_install(tab);
         let mut page = Tab::new(id, url);

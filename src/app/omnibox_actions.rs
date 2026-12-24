@@ -738,7 +738,7 @@ impl super::AppState {
             && self.browser.awaiting_extension_bindings(page.profile())
             && let Some(page) = self.browser.tab_mut(tab)
         {
-            page.awaits_extension_page = true;
+            page.extension_page_wait = crate::tab::ExtensionPageWait::FirstAnswer;
         }
         self.browser.activate_tab(tab);
         self.sync_downloads_filter();

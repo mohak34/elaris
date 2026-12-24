@@ -1645,6 +1645,50 @@ fn a_waiting_new_tab_opens_the_extension_page_after_a_move_or_its_rollback() {
         let shown = owner.browser.active_tab().unwrap();
         assert_eq!((shown.id(), shown.url.as_str()), (tab, PAGE));
         assert_eq!(shown.custom_title(), Some("Mine"));
-        assert!(!shown.awaits_extension_page);
+        assert_eq!(
+            shown.extension_page_wait,
+            crate::tab::ExtensionPageWait::None
+        );
     }
+}
+
+/// An engine that first named no New Tab page settles the wait of a tab on its way too.
+#[test]
+fn a_moved_new_tab_ignores_an_extension_installed_after_the_first_answer() {
+    let bindings = |page: Option<&str>| {
+        crate::engine::Update::ExtensionBindings(elaris::ladybird::ExtensionBindings {
+            new_tab: page.map(Into::into),
+            ..Default::default()
+        })
+    };
+    let (engine, fake) = crate::engine::Engine::fake();
+    let mut source = AppState::new(Some("keep.example"));
+    let mut destination = AppState::new(Some("two.example"));
+    destination.workers_started = true;
+    source.browser.connect(engine.clone());
+    destination.browser.connect(engine);
+    let address = elaris_session::internal::InternalPage::NewTab.address();
+    let tab = source.open_tab_in_front(address).unwrap();
+    request(&source, &destination, &[tab], 0);
+    let tx = &mut Tx::default();
+    assert!(destination.advance_tab_transfer(tx));
+    assert!(source.advance_tab_transfer(tx));
+
+    fake.updates.send(bindings(None)).unwrap();
+    source.browser.poll();
+    fake.updates
+        .send(bindings(Some("moz-extension://sample/newtab.html")))
+        .unwrap();
+    source.browser.poll();
+    assert!(destination.advance_tab_transfer(tx));
+    assert!(source.advance_tab_transfer(tx));
+
+    destination.browser.activate_tab(tab);
+    assert!(!destination.finish_pending_new_tab());
+    let shown = destination.browser.tab(tab).unwrap();
+    assert!(shown.is_internal());
+    assert_eq!(
+        shown.extension_page_wait,
+        crate::tab::ExtensionPageWait::None
+    );
 }

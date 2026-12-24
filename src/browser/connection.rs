@@ -5,6 +5,8 @@
 use super::Browser;
 use crate::engine::Engine;
 use crate::engine::{Command, ViewCommand};
+#[cfg(any(feature = "ladybird-bridge", test))]
+use crate::tab::ExtensionPageWait;
 use crate::tab::{Tab, TabId};
 use elaris_core::context::ProfileId;
 use elaris_core::profiles::ProfileLease;
@@ -146,6 +148,7 @@ impl Browser {
             .map(|(profile, lease)| (*profile, engine.for_profile(*profile, lease.clone())))
             .collect();
         self.engine = self.engines.get(&active).cloned();
+        self.settle_extension_page_waits();
         // Ladybird creates each view with its current global appearance. Set it before creating
         // any views, so their initial surface uses the interface's scheme too.
         self.send_color_scheme();
@@ -174,6 +177,25 @@ impl Browser {
                     request_id,
                 },
             ));
+        }
+    }
+
+    /// The engine may have named its extension pages before this window connected, so tabs opened
+    /// until then take what it names now instead of its first answer.
+    #[cfg(any(feature = "ladybird-bridge", test))]
+    fn settle_extension_page_waits(&mut self) {
+        if self.awaiting_extension_bindings(ProfileId::DEFAULT) {
+            return;
+        }
+        let wait = if self.extension_new_tab_of(ProfileId::DEFAULT).is_some() {
+            ExtensionPageWait::Named
+        } else {
+            ExtensionPageWait::None
+        };
+        for tab in &mut self.tabs {
+            if tab.extension_page_wait != ExtensionPageWait::None {
+                tab.extension_page_wait = wait;
+            }
         }
     }
 

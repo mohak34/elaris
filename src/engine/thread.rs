@@ -101,6 +101,7 @@ pub(super) fn start<B: Backend>(
     let updates = Arc::new(SharedUpdates {
         extension_icons: Mutex::default(),
         extension_bindings: Mutex::default(),
+        first_new_tab: std::sync::OnceLock::new(),
         receiver: Mutex::new(updates),
         pending: Mutex::new(VecDeque::new()),
         restarts: Mutex::default(),

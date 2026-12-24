@@ -377,6 +377,8 @@ pub(crate) type ExtensionIcons = Arc<HashMap<String, Pixels>>;
 struct SharedUpdates {
     extension_icons: Mutex<ExtensionIcons>,
     extension_bindings: Mutex<Option<elaris::ladybird::ExtensionBindings>>,
+    /// Whether the first bindings of this run named a New Tab page.
+    first_new_tab: OnceLock<bool>,
     receiver: Mutex<Receiver<Update>>,
     pending: Mutex<VecDeque<Update>>,
     /// How many times the engine has been restarted after failing. Every window compares it with
@@ -664,6 +666,10 @@ impl Engine {
             .is_some()
     }
 
+    pub(crate) fn first_bindings_had_new_tab(&self) -> bool {
+        self.updates.first_new_tab.get() == Some(&true)
+    }
+
     pub(crate) fn extension_new_tab(&self) -> Option<String> {
         if !self.owner.default_session() {
             return None;
@@ -806,6 +812,9 @@ impl Engine {
                 continue;
             }
             if let Update::ExtensionBindings(bindings) = update {
+                self.updates
+                    .first_new_tab
+                    .get_or_init(|| bindings.new_tab.is_some());
                 *self
                     .updates
                     .extension_bindings
@@ -1075,6 +1084,7 @@ impl Engine {
             updates: Arc::new(SharedUpdates {
                 extension_icons: Mutex::default(),
                 extension_bindings: Mutex::default(),
+                first_new_tab: OnceLock::new(),
                 receiver: Mutex::new(updates),
                 pending: Mutex::new(VecDeque::new()),
                 restarts: Mutex::default(),

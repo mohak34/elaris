@@ -19,7 +19,7 @@ use elaris_ui::Tx;
 
 use super::AppState;
 use crate::browser::Polled;
-use crate::tab::TabId;
+use crate::tab::{ExtensionPageWait, TabId};
 
 #[derive(Default)]
 pub(crate) struct ExtensionsPage {
@@ -46,7 +46,7 @@ impl AppState {
         let Some(tab) = self
             .browser
             .active_tab()
-            .filter(|tab| tab.awaits_extension_page)
+            .filter(|tab| tab.extension_page_wait != ExtensionPageWait::None)
         else {
             return false;
         };
@@ -63,7 +63,7 @@ impl AppState {
             }
         }
         if let Some(tab) = self.browser.tab_mut(id) {
-            tab.awaits_extension_page = false;
+            tab.extension_page_wait = ExtensionPageWait::None;
         }
         false
     }

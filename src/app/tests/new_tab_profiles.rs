@@ -396,7 +396,7 @@ fn awaiting(state: &AppState) -> Vec<crate::tab::TabId> {
         .browser
         .tabs()
         .iter()
-        .filter(|tab| tab.awaits_extension_page)
+        .filter(|tab| tab.extension_page_wait != crate::tab::ExtensionPageWait::None)
         .map(crate::tab::Tab::id)
         .collect()
 }
@@ -520,6 +520,52 @@ fn new_tabs_left_waiting_open_the_extension_page_once_shown() {
     assert_eq!(named.custom_title(), Some("Mine"));
     assert_eq!(state.browser.tab(second).unwrap().custom_title(), None);
     assert!(awaiting(state).is_empty());
+}
+
+/// Once the engine first names no page, an extension installed later never takes over a New Tab
+/// that was off screen then.
+#[test]
+fn a_hidden_new_tab_ignores_an_extension_installed_after_the_first_answer() {
+    let (mut runtime, _) = window();
+    let (engine, fake) = crate::engine::Engine::fake();
+    let state = &mut runtime.state;
+    let hidden = startup_tab(state);
+    state.browser.connect(engine);
+    let mut tx = Tx::default();
+    state.new_tab_in_profile(ProfileId::DEFAULT, &mut tx);
+    let first = crate::engine::Update::ExtensionBindings(Default::default());
+    fake.updates.send(first).unwrap();
+    crate::app::poll(state, 0.0, &mut tx);
+    assert_eq!(awaiting(state), [hidden]);
+
+    fake.updates.send(new_tab_bindings()).unwrap();
+    crate::app::poll(state, 0.0, &mut tx);
+    state.browser.activate_tab(hidden);
+    crate::app::poll(state, 0.0, &mut tx);
+    assert!(state.browser.tab(hidden).unwrap().is_internal());
+    assert!(awaiting(state).is_empty());
+}
+
+/// A window opened after an extension was installed still starts on its page.
+#[test]
+fn a_window_opened_after_an_installation_starts_on_the_extension_page() {
+    let (engine, fake) = crate::engine::Engine::fake();
+    let (mut earlier, _) = window();
+    earlier.state.browser.connect(engine.clone());
+    for bindings in [
+        crate::engine::Update::ExtensionBindings(Default::default()),
+        new_tab_bindings(),
+    ] {
+        fake.updates.send(bindings).unwrap();
+        earlier.state.browser.poll();
+    }
+
+    let (mut runtime, _) = window();
+    let state = &mut runtime.state;
+    let startup = startup_tab(state);
+    state.browser.connect(engine);
+    crate::app::poll(state, 0.0, &mut Tx::default());
+    assert_eq!(state.browser.tab(startup).unwrap().url, EXTENSION_PAGE);
 }
 
 #[test]
