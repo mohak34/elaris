@@ -10,7 +10,7 @@ use elaris_ui::{TextEdit, Tx};
 
 use super::AppState;
 use crate::storage::{HistoryEvent, HistoryMutation};
-use crate::tab::{Tab, TabId, TabSection};
+use crate::tab::{Tab, TabId};
 use elaris_session::internal::{InternalPage, InternalRoute};
 
 /// The destructive action awaiting confirmation in a modal.
@@ -247,14 +247,8 @@ impl AppState {
 
     /// Opens a page behind the active one, in the profile whose history lists it.
     fn open_from_history(&mut self, url: &str, owner: ProfileId) -> Result<TabId, String> {
-        let opened = if owner == self.browser.active_profile() {
-            self.browser.open_tab(url)
-        } else {
-            let space = self.browser.active_space();
-            self.browser
-                .restore_tab_into(url, "", false, TabSection::Regular, space, owner)
-        };
-        opened.map_err(|error| error.to_string())
+        self.open_tab_as(url, owner)
+            .map_err(|error| error.to_string())
     }
 
     pub(crate) fn open_history_entry(&mut self, url: &str, background: bool, tx: &mut Tx) {

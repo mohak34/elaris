@@ -21,7 +21,7 @@ use super::AppState;
 use crate::engine::{Command, Engine};
 use crate::profiles::{ProfileServices, ProfileShared};
 use crate::storage::Storage;
-use crate::tab::Tab;
+use crate::tab::{Tab, TabId, TabSection};
 
 impl AppState {
     /// Opens the New Tab button's list of profiles where `point` was pressed.
@@ -212,6 +212,34 @@ impl AppState {
             Ok(Some(owner)) => Cow::Owned(preferences(&owner).0),
             Err(()) => Cow::Owned(Settings::default()),
         }
+    }
+
+    /// After how many hours the idle tabs of `profile` are archived, by its own settings. 0 for
+    /// never, and for a profile that is not open here.
+    pub(super) fn archive_hours_of(&self, profile: ProfileId) -> u16 {
+        match self.other_services(profile) {
+            Ok(None) => self.settings.archive_hours,
+            Ok(Some(owner)) => owner
+                .shared()
+                .archive_hours()
+                .unwrap_or_else(|| preferences(&owner).0.archive_hours),
+            Err(()) => 0,
+        }
+    }
+
+    /// Opens `url` in a tab behind the active one, in the space on screen, browsing with `owner`.
+    /// A private window has one profile, whatever `owner` says.
+    pub(super) fn open_tab_as(
+        &mut self,
+        url: &str,
+        owner: ProfileId,
+    ) -> Result<TabId, crate::browser::Error> {
+        if self.browser.private || owner == self.browser.active_profile() {
+            return self.browser.open_tab(url);
+        }
+        let space = self.browser.active_space();
+        self.browser
+            .restore_tab_into(url, "", false, TabSection::Regular, space, owner)
     }
 
     /// The storage whose history a page of `profile` reads and changes in this window. None when

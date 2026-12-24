@@ -593,3 +593,176 @@ fn pages_open_in_the_profile_whose_history_lists_them() {
     assert_eq!(state.browser.active_space(), home);
     assert_ne!(home, same_name);
 }
+
+/// A window with an idle tab of its own profile and one of Work's, behind an active third. Neither
+/// profile archives yet.
+fn with_idle_tabs_of_two_profiles(
+    dir: &tempfile::TempDir,
+) -> (
+    AppState,
+    TabId,
+    TabId,
+    Arc<crate::profiles::ProfileServices>,
+) {
+    let (mut state, work_tab, work) = super::bookmarks::with_a_work_tab(dir);
+    state.storage = Some(Arc::clone(state._profile.as_ref().unwrap().storage()));
+    let home_tab = state
+        .browser
+        .tabs()
+        .iter()
+        .find(|tab| tab.url == "https://home.example/")
+        .unwrap()
+        .id();
+    let active = state.browser.open_tab("https://active.example/").unwrap();
+    state.activate(active);
+    for id in [home_tab, work_tab] {
+        let tab = state.browser.tab_mut(id).unwrap();
+        tab.loading = false;
+        tab.last_seen = std::time::Instant::now() - std::time::Duration::from_secs(90000);
+    }
+    (state, home_tab, work_tab, work)
+}
+
+fn archive_after(profile: &crate::profiles::ProfileServices, hours: u16) {
+    profile
+        .shared()
+        .publish_settings(&elaris_core::settings::Settings {
+            archive_hours: hours,
+            ..Default::default()
+        });
+}
+
+/// Every address in the archive of `profile`, once its pending writes are done.
+fn archived(profile: &crate::profiles::ProfileServices) -> Vec<String> {
+    profile.storage().flush_on_close().unwrap();
+    elaris_core::history::History::open(&profile.paths().history_file)
+        .unwrap()
+        .list_page("", None, true)
+        .unwrap()
+        .entries
+        .into_iter()
+        .map(|row| row.entry.url)
+        .collect()
+}
+
+/// Queues the idle tabs, waits for every profile's storage to answer, then acts on the answers.
+fn archive_idle(state: &mut AppState) {
+    state.poll_archive(&mut Tx::default());
+    for (_, storage) in state.history_storages() {
+        storage.flush_on_close().unwrap();
+    }
+    state.poll_archive(&mut Tx::default());
+}
+
+#[test]
+fn tabs_closed_together_are_archived_by_their_own_profiles() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut state, home_tab, work_tab, work) = with_idle_tabs_of_two_profiles(&dir);
+    let home = state._profile.clone().unwrap();
+    state.begin_close(
+        vec![home_tab, work_tab],
+        crate::app::tabs::CloseAction::Tabs { keep: None },
+    );
+    assert!(state.browser.tab(home_tab).is_none());
+    assert!(state.browser.tab(work_tab).is_none());
+    assert_eq!(archived(&home), ["https://home.example/"]);
+    assert_eq!(archived(&work), ["https://work.example/"]);
+}
+
+#[test]
+fn idle_tabs_are_archived_by_the_hours_and_storage_of_their_own_profile() {
+    for (home_hours, work_hours) in [(0, 24), (24, 0), (24, 720), (24, 24)] {
+        let dir = tempfile::tempdir().unwrap();
+        let (mut state, home_tab, work_tab, work) = with_idle_tabs_of_two_profiles(&dir);
+        let home = state._profile.clone().unwrap();
+        state.settings.archive_hours = home_hours;
+        archive_after(&work, work_hours);
+
+        state.poll_archive(&mut Tx::default());
+        assert!(state.browser.tab(home_tab).is_some(), "not saved yet");
+        assert!(state.browser.tab(work_tab).is_some(), "not saved yet");
+        archive_idle(&mut state);
+
+        let (home_goes, work_goes) = (home_hours == 24, work_hours == 24);
+        assert_eq!(state.browser.tab(home_tab).is_none(), home_goes);
+        assert_eq!(state.browser.tab(work_tab).is_none(), work_goes);
+        let saved = |goes: bool, url: &str| goes.then(|| url.to_owned()).into_iter().collect();
+        let (home_saved, work_saved): (Vec<_>, Vec<_>) = (
+            saved(home_goes, "https://home.example/"),
+            saved(work_goes, "https://work.example/"),
+        );
+        assert_eq!(archived(&home), home_saved);
+        assert_eq!(archived(&work), work_saved);
+    }
+}
+
+#[test]
+fn a_failed_archive_keeps_only_that_profiles_tabs_open() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut state, home_tab, work_tab, work) = with_idle_tabs_of_two_profiles(&dir);
+    // A directory where the database belongs keeps it from opening.
+    let broken = tempfile::tempdir().unwrap();
+    let paths = storage::Paths::for_profile_root(broken.path());
+    std::fs::create_dir_all(&paths.history_file).unwrap();
+    state.storage = Some(Arc::new(Storage::open(paths).unwrap()));
+    state.settings.archive_hours = 24;
+    archive_after(&work, 24);
+
+    archive_idle(&mut state);
+    assert!(state.browser.tab(home_tab).is_some());
+    assert!(state.browser.tab(work_tab).is_none());
+    assert_eq!(archived(&work), ["https://work.example/"]);
+}
+
+#[test]
+fn an_idle_tab_whose_profile_has_no_storage_here_stays_open() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut state, home_tab, work_tab, work) = with_idle_tabs_of_two_profiles(&dir);
+    let home = state._profile.clone().unwrap();
+    state.settings.archive_hours = 24;
+    archive_after(&work, 24);
+    state.represented.remove(&work.id());
+
+    archive_idle(&mut state);
+    assert!(state.browser.tab(home_tab).is_none());
+    assert!(state.browser.tab(work_tab).is_some());
+    assert_eq!(archived(&home), ["https://home.example/"]);
+    assert!(archived(&work).is_empty());
+}
+
+#[test]
+fn a_private_window_archives_nothing_in_any_profile() {
+    let dir = tempfile::tempdir().unwrap();
+    let (other, _, _, work) = with_idle_tabs_of_two_profiles(&dir);
+    let home = other._profile.clone().unwrap();
+    archive_after(&work, 24);
+    let mut state = AppState::new_private_window_with_url("https://secret.example/");
+    state.storage = Some(Arc::clone(home.storage()));
+    state.represented.insert(work.id(), Arc::clone(&work));
+    state.settings.archive_hours = 24;
+    let secret = state.browser.active_tab().unwrap().id();
+    let front = state.browser.open_tab("https://front.example/").unwrap();
+    state.activate(front);
+    let tab = state.browser.tab_mut(secret).unwrap();
+    tab.loading = false;
+    tab.last_seen = std::time::Instant::now() - std::time::Duration::from_secs(90000);
+
+    archive_idle(&mut state);
+    assert!(state.browser.tab(secret).is_some());
+    state.close_now(secret);
+    assert!(state.browser.tab(secret).is_none());
+    assert!(archived(&home).is_empty());
+    assert!(archived(&work).is_empty());
+}
+
+#[test]
+fn view_archive_shows_the_archive_the_tab_went_to() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut state, _, _, work) = with_idle_tabs_of_two_profiles(&dir);
+    archive_after(&work, 24);
+    archive_idle(&mut state);
+    state.view_archive(&[work.id()], &mut Tx::default());
+    settle(&mut state);
+    assert_eq!(state.browser.active_tab().unwrap().profile(), work.id());
+    assert_eq!(listed(&state), ["https://work.example/"]);
+}

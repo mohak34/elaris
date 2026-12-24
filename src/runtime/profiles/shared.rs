@@ -74,6 +74,13 @@ impl ProfileShared {
         Some(settings.separate_favourites)
     }
 
+    /// After how many hours idle tabs are archived, 0 for never. None before anything read this
+    /// profile's settings.
+    pub(crate) fn archive_hours(&self) -> Option<u16> {
+        let settings = self.settings.get()?.read().ok()?;
+        Some(settings.archive_hours)
+    }
+
     pub(crate) fn publish_settings(&self, settings: &Settings) {
         let mut shared = self
             .settings
