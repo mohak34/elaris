@@ -321,3 +321,72 @@ fn a_reopened_or_duplicated_tab_keeps_its_profile() {
     assert_eq!(state.browser.tab(reopened).unwrap().profile(), work);
     assert_eq!(state.browser.tab(reopened).unwrap().space(), space);
 }
+
+const EXTENSION_PAGE: &str = "moz-extension://00000000-0000-4000-8000-000000000001/tab.html";
+
+fn new_tab_bindings() -> crate::engine::Update {
+    crate::engine::Update::ExtensionBindings(elaris::ladybird::ExtensionBindings {
+        new_tab: Some(EXTENSION_PAGE.into()),
+        ..Default::default()
+    })
+}
+
+/// The default profile's New Tab opens on the extension's page wherever it is picked, and no other
+/// profile's does.
+#[test]
+fn a_picked_default_profile_opens_the_extension_new_tab_in_any_space() {
+    let (mut runtime, work) = window();
+    let (engine, fake) = crate::engine::Engine::fake();
+    let state = &mut runtime.state;
+    state.browser.connect(engine);
+    fake.updates.send(new_tab_bindings()).unwrap();
+    state.browser.poll();
+    let space = state.browser.active_space();
+    state.extensions_page.pending_new_tab = None;
+    let mut tx = Tx::default();
+    for space_profile in [ProfileId::DEFAULT, work] {
+        state.browser.set_space_profile(space, space_profile);
+
+        state.new_tab_in_profile(ProfileId::DEFAULT, &mut tx);
+        assert_eq!(state.browser.active_tab().unwrap().url, EXTENSION_PAGE);
+        assert_eq!(active_owner(state), (space, ProfileId::DEFAULT));
+        assert!(!state.omnibox.open);
+
+        state.new_tab_in_profile(work, &mut tx);
+        assert!(state.browser.active_tab().unwrap().is_internal());
+        assert_eq!(active_owner(state), (space, work));
+        assert_eq!(state.extensions_page.pending_new_tab, None);
+    }
+}
+
+#[test]
+fn a_picked_default_profile_waits_for_the_extension_new_tab_in_any_space() {
+    for foreign in [false, true] {
+        let (mut runtime, work) = window();
+        let (engine, fake) = crate::engine::Engine::fake();
+        let state = &mut runtime.state;
+        state.browser.connect(engine);
+        let space = state.browser.active_space();
+        if foreign {
+            state.browser.set_space_profile(space, work);
+        }
+        let mut tx = Tx::default();
+        state.extensions_page.pending_new_tab = None;
+        state.new_tab_in_profile(work, &mut tx);
+        assert_eq!(state.extensions_page.pending_new_tab, None);
+
+        state.new_tab_in_profile(ProfileId::DEFAULT, &mut tx);
+        let tab = state.browser.active_tab().unwrap();
+        let id = tab.id();
+        assert!(tab.is_internal());
+        crate::app::poll(state, 0.0, &mut tx);
+        assert!(state.browser.active_tab().unwrap().is_internal());
+
+        fake.updates.send(new_tab_bindings()).unwrap();
+        crate::app::poll(state, 0.0, &mut tx);
+        let tab = state.browser.active_tab().unwrap();
+        assert_eq!((tab.id(), tab.url.as_str()), (id, EXTENSION_PAGE));
+        assert_eq!(active_owner(state), (space, ProfileId::DEFAULT));
+        assert!(!state.omnibox.open);
+    }
+}

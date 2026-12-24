@@ -15,7 +15,8 @@ window switches profiles by focusing or opening an ordinary window.
 
 A Space sets the default profile for new tabs. Changing that default leaves existing tabs
 with their original owners. The New Tab menu can also select a different profile for one
-tab. The sidebar marks tabs that differ from their Space. History writes, popups, page
+tab; one for the default profile opens on an extension's New Tab page, when it has one, in
+any Space. The sidebar marks tabs that differ from their Space. History writes, popups, page
 downloads, searches for selected text and links opened in another window or in split view
 follow the originating tab, even after a switch. Windows using the same profile share its
 settings, site permissions and download records. The splits of a Space keep to the

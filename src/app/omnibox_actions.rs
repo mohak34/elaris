@@ -709,11 +709,6 @@ impl super::AppState {
     pub(crate) fn open_tab_in_front(&mut self, url: &str) -> Result<TabId, crate::browser::Error> {
         let count = self.browser.tabs().len();
         let tab = self.browser.open_tab(url)?;
-        if url == elaris_session::internal::InternalPage::NewTab.address()
-            && self.browser.awaiting_extension_bindings()
-        {
-            self.extensions_page.pending_new_tab = Some(tab);
-        }
         let added = self.browser.tabs().len() > count;
         self.bring_to_front(tab, added)
     }
@@ -724,17 +719,21 @@ impl super::AppState {
         url: &str,
         profile: elaris_core::context::ProfileId,
     ) -> Result<TabId, crate::browser::Error> {
-        let space = self.browser.active_space();
-        let tab =
-            self.browser
-                .restore_tab_into(url, "", false, TabSection::Regular, space, profile)?;
+        let tab = self.browser.open_tab_as(url, profile)?;
         self.bring_to_front(tab, true)
     }
 
-    /// Shows `tab`, moved to the top first when it was `added` and new tabs go there.
+    /// Shows `tab`, moved to the top first when it was `added` and new tabs go there. A New Tab
+    /// opened before the engine named the extension page for it waits to be replaced by that page.
     fn bring_to_front(&mut self, tab: TabId, added: bool) -> Result<TabId, crate::browser::Error> {
         if added && self.settings.new_tab_position == NewTabPosition::Top {
             self.browser.move_tab_to(tab, TabSection::Regular, 0)?;
+        }
+        if let Some(page) = self.browser.tab(tab)
+            && page.internal.as_ref().is_some_and(InternalRoute::is_new_tab)
+            && self.browser.awaiting_extension_bindings(page.profile())
+        {
+            self.extensions_page.pending_new_tab = Some(tab);
         }
         self.browser.activate_tab(tab);
         self.sync_downloads_filter();

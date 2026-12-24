@@ -5,6 +5,7 @@ use elaris_ui::Tx;
 use super::super::{APP_NAME, AppState};
 use crate::storage;
 use crate::tab::{Tab, TabId, TabSection};
+use elaris_core::context::ProfileId;
 use elaris_session::internal::{InternalPage, InternalRoute};
 
 /// Rune's per-frame hook: forwards UI changes to the browser and shows what it reported.
@@ -156,7 +157,9 @@ pub(crate) fn poll(state: &mut AppState, clock: f64, tx: &mut Tx) -> bool {
     // A prepared foreground link can activate its opener's space inside poll.
     state.follow_space_profile();
     if state.extensions_page.pending_new_tab.is_some()
-        && !state.browser.awaiting_extension_bindings()
+        && !state
+            .browser
+            .awaiting_extension_bindings(ProfileId::DEFAULT)
         && let Some(id) = state.extensions_page.pending_new_tab.take()
         && state.omnibox.input.text.is_empty()
         && state.browser.finish_initial_new_tab(id)
@@ -845,7 +848,7 @@ mod tests {
                 .unwrap();
         let work = profiles.registry().create("Work").unwrap();
         let home = profiles
-            .services(elaris_core::context::ProfileId::DEFAULT)
+            .services(ProfileId::DEFAULT)
             .unwrap();
         let away = profiles.services(work).unwrap();
         let mut state = AppState::new_in(home.shared(), Some("https://home.example/"));

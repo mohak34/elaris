@@ -38,25 +38,32 @@ pub(crate) fn restores_web_page(session: &Session, profile: ProfileId, restore_h
 }
 
 impl Browser {
-    pub(crate) fn awaiting_extension_bindings(&self) -> bool {
+    /// Whether an extension may still give `profile` its New Tab page. Only the default profile
+    /// has one, whichever space it is used in.
+    pub(crate) fn awaiting_extension_bindings(&self, profile: ProfileId) -> bool {
         !self.private
-            && self.active_profile() == ProfileId::DEFAULT
+            && profile == ProfileId::DEFAULT
             && self.engine_error.is_none()
             && self
-                .engine
-                .as_ref()
+                .engines
+                .get(&profile)
                 .is_none_or(|engine| !engine.extension_bindings_ready())
     }
 
+    /// The extension page a New Tab of the active space opens on.
     pub(crate) fn extension_new_tab(&self) -> Option<String> {
-        self.engine
-            .as_ref()
+        self.extension_new_tab_of(self.active_profile())
+    }
+
+    fn extension_new_tab_of(&self, profile: ProfileId) -> Option<String> {
+        self.engines
+            .get(&profile)
             .filter(|_| !self.private && self.engine_error.is_none())?
             .extension_new_tab()
     }
 
     pub(crate) fn finish_initial_new_tab(&mut self, id: TabId) -> bool {
-        let Some(url) = self.extension_new_tab() else {
+        let Some(url) = self.extension_new_tab_of(ProfileId::DEFAULT) else {
             return false;
         };
         let Some(tab) = self.active_tab().filter(|tab| {
@@ -82,23 +89,29 @@ impl Browser {
 
     /// Opens a tab at the end of the list loading `address`, and makes it active if no tab is.
     pub(crate) fn open_tab(&mut self, address: &str) -> Result<TabId, Error> {
-        if address == InternalPage::NewTab.address()
-            && let Some(url) = self.extension_new_tab()
-        {
-            return Ok(self.insert_tab(url));
-        }
         if let Some(route) = InternalRoute::parse(address)
             && let Some(id) = self.settings_for_route(&route)
         {
             self.navigate_internal(id, route)?;
             return Ok(id);
         }
-        self.restore_tab_in_section(address, "", false, TabSection::Regular)
+        self.open_tab_as(address, self.active_profile())
     }
 
-    pub(super) fn insert_tab(&mut self, url: String) -> TabId {
-        let owner = self.active_owner();
-        self.insert_tab_in(url, String::new(), false, TabSection::Regular, owner, None)
+    /// Opens `address` in a new tab of the active space, browsing with `profile`.
+    pub(crate) fn open_tab_as(
+        &mut self,
+        address: &str,
+        profile: ProfileId,
+    ) -> Result<TabId, Error> {
+        let (space, section) = (self.active_space, TabSection::Regular);
+        if address == InternalPage::NewTab.address()
+            && let Some(url) = self.extension_new_tab_of(profile)
+        {
+            let owner = (space, profile);
+            return Ok(self.insert_tab_in(url, String::new(), false, section, owner, None));
+        }
+        self.restore_tab_into(address, "", false, section, space, profile)
     }
 
     /// Restores a tab without starting a background page until it becomes active.
@@ -112,6 +125,8 @@ impl Browser {
         self.restore_tab_in_section(address, title, deferred_load, TabSection::Regular)
     }
 
+    /// Restores a tab into the active space, in its profile.
+    #[cfg(test)]
     pub(crate) fn restore_tab_in_section(
         &mut self,
         address: &str,
@@ -119,13 +134,8 @@ impl Browser {
         deferred_load: bool,
         section: TabSection,
     ) -> Result<TabId, Error> {
-        let (space, profile) = self.active_owner();
+        let (space, profile) = (self.active_space, self.active_profile());
         self.restore_tab_into(address, title, deferred_load, section, space, profile)
-    }
-
-    /// Where a page opened without a source goes: the active space, in its profile.
-    fn active_owner(&self) -> (SpaceId, ProfileId) {
-        (self.active_space, self.active_profile())
     }
 
     /// Append in session order so duplicate Settings pages see earlier tabs. Rebuild
