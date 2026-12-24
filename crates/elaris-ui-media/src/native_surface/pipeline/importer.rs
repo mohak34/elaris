@@ -225,8 +225,7 @@ impl SurfaceImporter {
     /// plain `Queue::submit` is also safe.
     #[cfg(target_arch = "wasm32")]
     pub fn submit(&self, queue: &wgpu::Queue, encoder: wgpu::CommandEncoder) -> wgpu::SubmissionIndex {
-        self.advance_gen();
-        queue.submit([encoder.finish()])
+        self.submit_leased(queue, encoder, Vec::new())
     }
 
     /// Submits `encoder` on `queue`, retaining any pooled copy leases until GPU completion,
@@ -430,7 +429,24 @@ impl SurfaceImporter {
         signal_errors
     }
 
-    #[cfg(not(target_arch = "wasm32"))]
+    /// Submits `encoder`, keeping the pooled textures behind `leases` and direct imports reserved
+    /// until the GPU is done with them. Only leases move into the callback, which must be `Send`:
+    /// a wasm `Imported` may hold a `<video>` element, which isn't.
+    #[cfg(any(test, target_arch = "wasm32"))]
+    pub(super) fn submit_leased(
+        &self,
+        queue: &wgpu::Queue,
+        encoder: wgpu::CommandEncoder,
+        mut leases: Vec<Arc<()>>,
+    ) -> wgpu::SubmissionIndex {
+        leases.extend(self.take_pending_submit().iter().filter_map(|imported| imported._lease.clone()));
+        if !leases.is_empty() {
+            encoder.on_submitted_work_done(move || drop(leases));
+        }
+        self.advance_gen();
+        queue.submit([encoder.finish()])
+    }
+
     pub(super) fn take_pending_submit(&self) -> Vec<Arc<Imported>> {
         std::mem::take(&mut *self.pending_submit.lock().unwrap_or_else(|e| e.into_inner()))
     }
@@ -783,4 +799,45 @@ fn write_plane(queue: &wgpu::Queue, texture: &wgpu::Texture, bytes: &[u8]) {
         },
         texture.size(),
     );
+}
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod tests {
+    use super::super::super::gpu_tests::Gpu;
+    use super::*;
+
+    #[test]
+    fn a_leased_submission_reserves_its_textures_until_the_gpu_is_done() {
+        let Some(gpu) = Gpu::headless_wgpu() else { return };
+        for sampled_directly in [false, true] {
+            let mut importer = SurfaceImporter::new(&gpu.device);
+            let surface = NativeSurface::new();
+            let pixels = ByteFrame {
+                width: 4,
+                height: 4,
+                format: Format::Bgra,
+                color: ColorInfo::default(),
+                planes: [vec![255; 64], Vec::new()],
+            };
+            surface.push_bytes(pixels, 1).unwrap();
+            let (frame, ..) = surface.latest_snapshot().unwrap();
+            let drawn = importer.import_for_draw(&gpu.queue, &surface, frame).unwrap();
+            let mut leases = Vec::new();
+            if sampled_directly {
+                importer.import(&gpu.queue, &surface).unwrap().unwrap();
+                assert!(importer.has_pending_submit());
+            } else {
+                leases.extend(drawn._lease.clone());
+            }
+            drop(drawn);
+            importer.submit_leased(&gpu.queue, gpu.device.create_command_encoder(&Default::default()), leases);
+            assert!(!importer.has_pending_submit());
+
+            importer.cache.clear();
+            let slot = importer.byte_pools[&surface.key()].slots[0].in_use.clone();
+            assert_eq!(slot.strong_count(), 1, "the submission still reads the texture");
+            gpu.device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
+            assert_eq!(slot.strong_count(), 0, "the texture can be written again");
+        }
+    }
 }

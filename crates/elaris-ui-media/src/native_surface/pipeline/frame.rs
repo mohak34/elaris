@@ -448,10 +448,9 @@ impl SurfaceRenderer {
     #[cfg(target_arch = "wasm32")]
     pub fn submit(&self, queue: &wgpu::Queue, encoder: wgpu::CommandEncoder) -> wgpu::SubmissionIndex {
         let submitted_at = elaris_ui_core::time::now();
-        let frames: Vec<_> = self
-            .draws
-            .iter()
-            .filter(|p| p.drawn.load(std::sync::atomic::Ordering::Relaxed))
+        let drawn = || self.draws.iter().filter(|p| p.drawn.load(std::sync::atomic::Ordering::Relaxed));
+        let leases = drawn().filter_map(|p| p.imported._lease.clone()).collect();
+        let frames: Vec<_> = drawn()
             .map(|p| {
                 (
                     p.surface.clone(),
@@ -477,8 +476,7 @@ impl SurfaceRenderer {
                 }
             });
         }
-        self.importer.advance_gen();
-        queue.submit([encoder.finish()])
+        self.importer.submit_leased(queue, encoder, leases)
     }
 
     #[cfg(not(target_arch = "wasm32"))]
