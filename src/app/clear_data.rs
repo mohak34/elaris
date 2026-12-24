@@ -235,16 +235,25 @@ impl super::AppState {
             profile: self.window_profile(),
             ..Default::default()
         });
-        self.clear_data_status = None;
+        self.clear_data_failures.remove(&self.window_profile());
     }
 
-    /// Closes the dialog and forgets its request and result, which belong to the profile the
-    /// window is leaving.
-    pub(super) fn reset_clear_data(&mut self) {
-        self.clear_data = None;
-        self.clear_data_status = None;
-        self.clear_data_pending = false;
-        self.clear_data_answers.clear();
+    /// What went wrong with the last clear of the window's profile.
+    pub(crate) fn clear_data_failure(&self) -> Option<&str> {
+        self.clear_data_failures
+            .get(&self.window_profile())
+            .map(String::as_str)
+    }
+
+    /// Keeps why a clear of `profile` failed for when the window shows that profile, and announces
+    /// it now if it does not.
+    pub(super) fn fail_clear_data(&mut self, tx: &mut Tx, profile: ProfileId, message: &str) {
+        if profile != self.window_profile() {
+            self.toasts.show(tx, message);
+        }
+        self.clear_data_failures
+            .entry(profile)
+            .or_insert_with(|| message.to_owned());
     }
 
     pub(crate) fn update_clear_data(&mut self, update: impl FnOnce(&mut ClearDataDialog)) {
@@ -264,7 +273,8 @@ impl super::AppState {
         // Everything here is saved data, which isn't a private window's to clear. The
         // engine refuses its part, so clearing the rest would only look complete.
         if self.browser.private {
-            self.clear_data_status = Some(
+            self.clear_data_failures.insert(
+                dialog.profile,
                 "Nothing was cleared. Private browsing data is cleared when the last private window closes. To clear saved data, use a regular window.".into(),
             );
             return;
@@ -273,37 +283,44 @@ impl super::AppState {
         if [self.window_profile(), self.browser.active_profile()] != [dialog.profile; 2] {
             return;
         }
+        let profile = dialog.profile;
+        self.clear_data_failures.remove(&profile);
         let since = dialog.range.since(SystemTime::now());
         if dialog.engine.download_history
             && let Some(storage) = &self.storage
         {
             storage.clear_download_history(since);
         }
-        let failed = if dialog.history {
+        if dialog.history {
             let mutation = since.map_or(HistoryMutation::Clear, |since| {
                 HistoryMutation::ClearSince(unix_micros(since))
             });
             let queued = (since.is_some()
-                || self.clear_saved_history(self.window_profile()).is_ok())
+                || self.clear_saved_history(profile).is_ok())
                 && self.storage.as_ref().is_some_and(|storage| {
                     storage.history().mutate(self.window_id, mutation).is_ok()
                 });
-            self.clear_data_pending = queued;
-            !queued
-        } else {
-            false
-        };
+            if queued {
+                self.clear_data_pending.insert(profile);
+            } else {
+                self.fail_clear_data(tx, profile, "Could not clear browsing history.");
+            }
+        }
         let answer = self.browser.clear_browsing_data(since, dialog.engine);
-        self.clear_data_answers.extend(answer);
-        self.clear_data_status = failed.then(|| "Could not clear browsing history.".into());
-        self.finish_clear_data(tx);
+        self.clear_data_answers
+            .extend(answer.into_iter().map(|answer| (profile, answer)));
+        self.finish_clear_data(tx, profile);
     }
 
-    /// Says the data was cleared once the history store and the engine have both confirmed it.
-    pub(super) fn finish_clear_data(&mut self, tx: &mut Tx) {
-        if !self.clear_data_pending
-            && self.clear_data_answers.is_empty()
-            && self.clear_data_status.is_none()
+    /// Says `profile`'s data was cleared once the history store and the engine have both confirmed
+    /// it.
+    pub(super) fn finish_clear_data(&mut self, tx: &mut Tx, profile: ProfileId) {
+        if !self.clear_data_pending.contains(&profile)
+            && !self
+                .clear_data_answers
+                .iter()
+                .any(|(owner, _)| *owner == profile)
+            && !self.clear_data_failures.contains_key(&profile)
         {
             self.toasts.show(tx, "Browsing data cleared");
         }
@@ -321,21 +338,21 @@ impl super::AppState {
             self.toasts.show(tx, message);
             answered = true;
         }
-        let mut failed = false;
-        let waiting = self.clear_data_answers.len();
-        self.clear_data_answers.retain(|answer| {
+        let mut results = Vec::new();
+        self.clear_data_answers.retain(|(profile, answer)| {
             let result = clear_result(answer);
-            failed |= matches!(result, Some(Err(_)));
+            results.extend(result.iter().map(|result| (*profile, result.is_ok())));
             result.is_none()
         });
-        if self.clear_data_answers.len() == waiting {
-            return answered;
+        for (profile, cleared) in results {
+            if !cleared {
+                let message = "Could not clear all browsing data. Try again.";
+                self.fail_clear_data(tx, profile, message);
+            }
+            self.finish_clear_data(tx, profile);
+            answered = true;
         }
-        if failed && self.clear_data_status.is_none() {
-            self.clear_data_status = Some("Could not clear all browsing data. Try again.".into());
-        }
-        self.finish_clear_data(tx);
-        true
+        answered
     }
 }
 

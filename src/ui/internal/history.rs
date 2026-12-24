@@ -59,8 +59,7 @@ pub(super) fn view(cx: &mut PageContext) -> PageLayout {
                 &icons::HISTORY,
                 "Private windows don’t save history",
                 state
-                    .clear_data_status
-                    .as_deref()
+                    .clear_data_failure()
                     .unwrap_or("To see your saved history, open a regular window."),
                 cx,
             )
@@ -140,7 +139,7 @@ pub(super) fn view(cx: &mut PageContext) -> PageLayout {
                 .role("alert"),
         );
     }
-    if let Some(status) = &state.clear_data_status
+    if let Some(status) = state.clear_data_failure()
         && state.history_page_is_own()
     {
         results = results.child(

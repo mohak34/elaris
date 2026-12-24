@@ -120,26 +120,41 @@ fn clearing_data_stays_with_the_profile_the_dialog_opened_for() {
     cleared();
     state.confirm_clear_data(&mut tx);
     assert!(state.clear_data.is_none());
-    assert!(!state.clear_data_pending);
+    assert!(state.clear_data_pending.is_empty());
     assert!(!cleared());
 
-    // Following it closes the dialog and drops what the last request left behind.
     state.browser.focus_space(personal);
     state.open_clear_data();
-    state.clear_data_status = Some("Could not clear browsing history.".into());
-    state.clear_data_pending = true;
+    state.confirm_clear_data(&mut tx);
+    let reply = fake
+        .commands
+        .try_iter()
+        .find_map(|command| match command {
+            Command::ClearBrowsingData(_, _, reply) => Some(reply),
+            _ => None,
+        })
+        .unwrap();
+
+    // Following it closes the dialog. How the last request goes stays its own profile's.
+    state.open_clear_data();
     state.browser.focus_space(office);
     state.follow_space_profile();
     assert_eq!(state.window_profile(), work);
     assert!(state.clear_data.is_none());
-    assert!(state.clear_data_status.is_none());
-    assert!(!state.clear_data_pending);
+    reply.answer(Err("the site data is locked".into()));
+    let toasts = state.toasts.shown.len();
+    assert!(state.poll_clear_data(&mut tx));
+    assert_eq!(state.toasts.shown.len(), toasts + 1);
+    assert!(state.clear_data_failure().is_none());
 
     state.browser.focus_space(personal);
     state.follow_space_profile();
     assert_eq!(state.window_profile(), ProfileId::DEFAULT);
-    cleared();
+    assert!(state.clear_data_failure().is_some());
+    // Another request starts over.
     state.open_clear_data();
+    assert!(state.clear_data_failure().is_none());
+    cleared();
     state.confirm_clear_data(&mut tx);
     assert!(cleared());
     crate::app::unregister_window(state.window_id);

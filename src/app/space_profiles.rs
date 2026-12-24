@@ -626,7 +626,7 @@ impl AppState {
             super::passport::PassportState::with_shared(self.shared.passport(has_storage));
         self.browser
             .share_downloads(self.window_profile(), self.shared.downloads());
-        self.reset_clear_data();
+        self.clear_data = None;
         self.history_page.bind(self.window_profile());
         self.bind_history_page();
         self.history_revision = 0;

@@ -23,7 +23,7 @@ use elaris_core::settings::Settings;
 use elaris_session::Session;
 use elaris_ui::{PointerPress, TextEdit};
 use std::cell::{Cell, RefCell};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::mpsc::Receiver;
@@ -141,12 +141,12 @@ pub(crate) struct AppState {
     pub(crate) suggestion_cache: RefCell<Option<(SuggestionCacheKey, Rc<[omnibox::Suggestion]>)>>,
     /// The open Clear Browsing Data dialog.
     pub(crate) clear_data: Option<clear_data::ClearDataDialog>,
-    /// The result of the last Clear Browsing Data request.
-    pub(crate) clear_data_status: Option<String>,
-    /// Whether the history store still needs to confirm a Clear Browsing Data request.
-    pub(crate) clear_data_pending: bool,
-    /// Where the engine tells how its part of each Clear Browsing Data request went.
-    pub(super) clear_data_answers: Vec<Receiver<Result<(), String>>>,
+    /// Why the last Clear Browsing Data request of a profile failed.
+    pub(super) clear_data_failures: HashMap<ProfileId, String>,
+    /// The profiles whose history store still needs to confirm a Clear Browsing Data request.
+    pub(super) clear_data_pending: HashSet<ProfileId>,
+    /// Where the engine tells how its part of each profile's Clear Browsing Data request went.
+    pub(super) clear_data_answers: Vec<(ProfileId, Receiver<Result<(), String>>)>,
     /// Where the engine tells how the last request to clear a site page's cache went.
     pub(crate) cache_clear_answer: Option<Receiver<Result<(), String>>>,
     /// The content-blocking dialog currently open in Settings.

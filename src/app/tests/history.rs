@@ -150,7 +150,7 @@ fn clearing_browsing_data_in_a_private_window_keeps_saved_data() {
         (
             visits,
             downloads.contains("saved.bin"),
-            state.clear_data_status.is_some(),
+            state.clear_data_failure().is_some(),
         )
     };
     assert_eq!(clear(true), (1, true, true));
@@ -183,13 +183,13 @@ fn clearing_browsing_data_waits_for_the_engines_answer() {
     };
     drop(clear(&mut state));
     assert!(state.poll_clear_data(&mut Tx::default()));
-    assert!(state.clear_data_status.is_some());
+    assert!(state.clear_data_failure().is_some());
     assert!(state.toasts.shown.is_empty());
 
     let reply = clear(&mut state);
     reply.answer(Ok(()));
     assert!(state.poll_clear_data(&mut Tx::default()));
-    assert!(state.clear_data_status.is_none());
+    assert!(state.clear_data_failure().is_none());
     assert_eq!(state.toasts.shown[0].toast.message, "Browsing data cleared");
 }
 

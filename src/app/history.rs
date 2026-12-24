@@ -344,7 +344,6 @@ impl AppState {
         for (profile, event) in events {
             // A result for a profile the page no longer shows is announced, never shown there.
             let shown = self.browser.private || profile == self.history_page.owner;
-            let clearing = self.clear_data_pending && profile == self.window_profile();
             match event {
                 HistoryEvent::Mutation(_, result) => {
                     changed = true;
@@ -360,9 +359,8 @@ impl AppState {
                                 self.request_history_page();
                                 tx.scroll_to_instant(crate::ui::HISTORY_SCROLL, 0.0, 0.0);
                             }
-                            if clearing {
-                                self.clear_data_pending = false;
-                                self.finish_clear_data(tx);
+                            if self.clear_data_pending.remove(&profile) {
+                                self.finish_clear_data(tx, profile);
                             } else {
                                 self.toasts.show(tx, "Browsing history cleared");
                             }
@@ -391,10 +389,9 @@ impl AppState {
                             self.toasts.show(tx, message);
                         }
                         Err(error) => {
-                            if clearing {
-                                self.clear_data_pending = false;
-                                self.clear_data_status =
-                                    Some("Could not clear browsing history.".into());
+                            if self.clear_data_pending.remove(&profile) {
+                                let message = "Could not clear browsing history.";
+                                self.fail_clear_data(tx, profile, message);
                             } else if !shown {
                                 self.toasts
                                     .show(tx, "Could not save changes to browsing history.");

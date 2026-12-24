@@ -82,8 +82,7 @@ fn browsing_data(cx: &mut PageContext) -> El {
         .key("settings-clear-data");
     let description = cx
         .state
-        .clear_data_status
-        .as_deref()
+        .clear_data_failure()
         .unwrap_or(CLEAR_DATA.description);
     let usage = cx
         .state
