@@ -698,6 +698,7 @@ fn action_matches(query: &str, fields: &[&str]) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use elaris_core::context::ProfileId;
 
     fn tab(id: u64, title: &str, url: &str) -> Tab {
         let mut tab = Tab::new(TabId::from_raw(id), url.to_owned());
@@ -959,7 +960,7 @@ mod tests {
 
     #[test]
     fn keyboard_selection_wraps_and_opening_selects_the_address() {
-        let mut state = State::default();
+        let mut state = State::new(ProfileId::DEFAULT);
         state.open("https://example.com", true);
         assert!(state.open);
         assert_eq!(state.input.anchor, 0);
@@ -1079,7 +1080,7 @@ mod tests {
     #[test]
     fn an_accepted_completion_is_typed_text_and_deleting_from_it_never_refills() {
         let history = youtube_history();
-        let mut state = State::default();
+        let mut state = State::new(ProfileId::DEFAULT);
         state.open("", false);
         state.input.insert("yo");
         assert!(state.note_edit());
@@ -1114,7 +1115,7 @@ mod tests {
 
     /// "dis" typed, completed with `first` while the history search may still change it.
     fn completing_dis(first: Option<Completion>, pending: bool) -> State {
-        let mut state = State::default();
+        let mut state = State::new(ProfileId::DEFAULT);
         state.open("", false);
         state.input.insert("dis");
         assert!(state.note_edit());
@@ -1163,7 +1164,7 @@ mod tests {
     #[test]
     fn an_accepted_completion_keeps_its_site_until_the_text_changes() {
         let history = [visit("Router", "http://router.example/", 5)];
-        let mut state = State::default();
+        let mut state = State::new(ProfileId::DEFAULT);
         state.open("", false);
         state.input.insert("rou");
         assert!(state.note_edit());
@@ -1198,7 +1199,7 @@ mod tests {
     #[test]
     fn typing_through_a_completion_keeps_it_and_deleting_removes_it() {
         let history = youtube_history();
-        let mut state = State::default();
+        let mut state = State::new(ProfileId::DEFAULT);
         state.open("", false);
         let type_text = |state: &mut State, text: &str| {
             state.input.insert(text);
