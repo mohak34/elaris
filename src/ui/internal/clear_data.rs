@@ -53,11 +53,15 @@ pub(super) fn dialog(dialog: ClearDataDialog, cx: &mut super::PageContext) {
                 .autofocus(),
         )
         .child(
-            Button::new(if clearing { "Clearing…" } else { "Clear Data" })
-                .variant(ButtonVariant::Danger)
-                .disabled(clearing || !dialog.has_selection())
-                .on_press_tx(AppState::confirm_clear_data)
-                .build(&kit),
+            Button::new(if clearing {
+                "Clearing…"
+            } else {
+                "Clear Data"
+            })
+            .variant(ButtonVariant::Danger)
+            .disabled(clearing || !dialog.has_selection())
+            .on_press_tx(AppState::confirm_clear_data)
+            .build(&kit),
         );
     Dialog::new("clear-data", "Clear browsing data")
         .open(true)

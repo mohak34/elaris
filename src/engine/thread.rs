@@ -601,7 +601,9 @@ mod tests {
         assert!(!transfers.0.borrow().contains_key(&ids[0]));
 
         let told = RefCell::new(Vec::new());
-        transfers.fail(&Interrupted::default(), &|update| told.borrow_mut().push(update));
+        transfers.fail(&Interrupted::default(), &|update| {
+            told.borrow_mut().push(update)
+        });
         let failed: Vec<_> = told
             .borrow()
             .iter()
