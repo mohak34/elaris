@@ -398,14 +398,20 @@ impl AppState {
 
     /// A setting that holds for the whole app, read from the default profile's settings whichever
     /// profile is on screen. Before profiles open, as in tests, the window's own settings stand in.
+    /// Rendering asks for these, so it copies only what `read` returns once they are loaded.
     pub(crate) fn app_setting<T>(&self, read: impl FnOnce(&Settings) -> T) -> T {
         if self.window_profile() == ProfileId::DEFAULT {
             return read(&self.settings);
         }
-        match self.home() {
-            Some(home) => read(&preferences(&home).0),
-            None => read(&Settings::default()),
+        let Some(home) = self.home() else {
+            return read(&Settings::default());
+        };
+        if home.shared().read_settings(|_| ()).is_none() {
+            preferences(&home);
         }
+        home.shared()
+            .read_settings(read)
+            .expect("the default profile's settings are loaded")
     }
 
     /// Saves an app-wide setting to the default profile, whichever profile is on screen.

@@ -60,6 +60,13 @@ impl ProfileShared {
             .expect("shared settings poisoned")
     }
 
+    /// Reads this profile's settings without copying them. `read` runs with them locked, so it must
+    /// not reach for them again. None before anything loaded them.
+    pub(crate) fn read_settings<T>(&self, read: impl FnOnce(&Settings) -> T) -> Option<T> {
+        let settings = self.settings.get()?;
+        Some(read(&settings.read().expect("shared settings poisoned")))
+    }
+
     #[cfg(target_os = "macos")]
     pub(crate) fn confirm_quit(&self) -> bool {
         self.settings

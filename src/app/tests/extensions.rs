@@ -911,6 +911,20 @@ fn pins_are_the_default_profiles_in_a_space_of_another() {
     crate::app::unregister_window(state.window_id);
 }
 
+/// Every render asks for app-wide settings, and the default profile's can hold megabytes of rules.
+#[test]
+fn app_settings_are_read_in_place_from_a_space_of_another_profile() {
+    use elaris_core::context::ProfileId;
+    use elaris_core::settings::Settings;
+    let root = tempfile::tempdir().unwrap();
+    let (state, host, _work) = default_page_in_a_work_space(root.path());
+    let read = state.app_setting(std::ptr::from_ref::<Settings>);
+    let home = host.services(ProfileId::DEFAULT).unwrap();
+    let shared = home.shared().read_settings(std::ptr::from_ref::<Settings>);
+    assert_eq!(Some(read), shared);
+    crate::app::unregister_window(state.window_id);
+}
+
 #[test]
 fn managing_extensions_from_a_default_page_opens_its_own_tab_in_a_space_of_another() {
     use elaris_core::context::ProfileId;
