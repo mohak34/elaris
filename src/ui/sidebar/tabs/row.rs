@@ -409,12 +409,7 @@ pub(super) struct TabLook<'a> {
 }
 
 impl<'a> TabLook<'a> {
-    pub(super) fn of(
-        state: &'a AppState,
-        tab: &'a Tab,
-        section: TabSection,
-        active: bool,
-    ) -> Self {
+    pub(super) fn of(state: &'a AppState, tab: &'a Tab, section: TabSection, active: bool) -> Self {
         let id = tab.id();
         let owner = foreign_owner(state, tab);
         Self {

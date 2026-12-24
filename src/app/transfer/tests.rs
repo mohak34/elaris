@@ -1761,7 +1761,11 @@ fn a_move_from_or_to_a_mini_window_saves_only_the_ordinary_one() {
             let both = vec!["https://moved.example/", "https://two.example/"];
             (&source, &destination, both)
         };
-        ordinary.session_storage().unwrap().flush_on_close().unwrap();
+        ordinary
+            .session_storage()
+            .unwrap()
+            .flush_on_close()
+            .unwrap();
         let shared = ordinary.session_shared();
         let sessions = shared.sessions();
         assert!(sessions.get(mini.window_id).is_none(), "{to_mini}");
