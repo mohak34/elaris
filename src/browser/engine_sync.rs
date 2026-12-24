@@ -436,7 +436,7 @@ impl Browser {
                     polled.changed = true;
                 }
                 Update::DownloadDirectoryFailed(error, _) => {
-                    polled.download_directory_error = Some(error);
+                    polled.download_directory_errors.push((profile, error));
                     polled.changed = true;
                 }
                 Update::ContentBlockerLists(update) => {

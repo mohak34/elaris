@@ -21,8 +21,8 @@ fn download_directory_updates_are_engine_commands_and_report_without_failing_the
     let polled = browser.poll();
     assert!(polled.changed);
     assert_eq!(
-        polled.download_directory_error.as_deref(),
-        Some("directory is read-only")
+        polled.download_directory_errors,
+        [(ProfileId::DEFAULT, "directory is read-only".to_owned())]
     );
     assert!(browser.engine_error.is_none());
 

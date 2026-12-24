@@ -48,8 +48,9 @@ pub(crate) struct Polled {
     pub(crate) titles: Vec<(elaris_core::context::ProfileId, String, String)>,
     /// Asynchronously returned webpage selections requested by the open find bar.
     pub(crate) find_selections: Vec<(TabId, u64, String)>,
-    /// The engine could not apply the selected download directory.
-    pub(crate) download_directory_error: Option<String>,
+    /// Download directories the engine could not apply, with the profile that chose each. The
+    /// error names the directory, so only that profile's windows may show it.
+    pub(crate) download_directory_errors: Vec<(ProfileId, String)>,
     /// Custom content-blocker list snapshots returned for this window.
     pub(crate) content_blocker_lists: Vec<crate::engine::CustomContentBlockerListsUpdate>,
     /// User rules rejected by Ladybird's parser.

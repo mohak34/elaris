@@ -629,14 +629,19 @@ fn update_configuration(
     polled: &crate::browser::Polled,
     tx: &mut Tx,
 ) -> bool {
-    if let Some(error) = &polled.download_directory_error {
+    let window = state.window_profile();
+    let directory_error = polled
+        .download_directory_errors
+        .iter()
+        .rfind(|(profile, _)| *profile == window);
+    if let Some((_, error)) = directory_error {
         state.configuration_issue = Some(error.clone());
     }
     let events = state
         .storage
         .as_ref()
         .map_or_else(Vec::new, |storage| storage.take_config_events());
-    let mut changed = polled.download_directory_error.is_some();
+    let mut changed = directory_error.is_some();
     for event in events {
         match event {
             storage::ConfigEvent::Saved(Ok(())) => {}

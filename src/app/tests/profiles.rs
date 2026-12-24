@@ -1620,6 +1620,31 @@ fn a_restarted_engine_takes_every_profiles_settings_before_its_pages_open() {
     crate::app::unregister_window(state.window_id);
 }
 
+/// The error names the folder, which windows showing another profile must not learn.
+#[test]
+fn a_download_folder_error_shows_only_while_its_profile_is_on_screen() {
+    use elaris_core::context::{ContainerId, ContextKey, ProfileId};
+    let root = tempfile::tempdir().unwrap();
+    let host =
+        crate::profiles::host(elaris_core::paths::Paths::for_profile_root(root.path())).unwrap();
+    let work = host.create("Work").unwrap();
+    let mut state = AppState::new(None);
+    let (engine, fake) = crate::engine::Engine::fake();
+    state.browser.connect(engine);
+    state.represent_profile(work.raw()).unwrap();
+    for (profile, shown) in [(work, None), (ProfileId::DEFAULT, Some("read-only"))] {
+        fake.updates
+            .send(crate::engine::Update::DownloadDirectoryFailed(
+                "read-only".into(),
+                ContextKey::Persistent(profile, ContainerId::DEFAULT),
+            ))
+            .unwrap();
+        crate::app::poll(&mut state, 0.0, &mut Tx::default());
+        assert_eq!(state.configuration_issue.as_deref(), shown);
+    }
+    crate::app::unregister_window(state.window_id);
+}
+
 #[cfg(feature = "ladybird-bridge")]
 #[test]
 fn a_private_window_gives_the_engine_its_profiles_download_folder() {
