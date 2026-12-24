@@ -687,6 +687,52 @@ fn a_closed_window_that_blocks_a_profile_deletion_can_be_reopened() {
     assert!(!error.contains("Saved windows"), "{error}");
 }
 
+/// Restore reads the closed windows as they are then, so a clear made while it was on offer counts.
+/// A window that cannot open stays saved.
+#[test]
+fn restoring_closed_windows_leaves_out_history_cleared_since_the_offer() {
+    use std::sync::Arc;
+    let root = tempfile::tempdir().unwrap();
+    let paths = elaris_core::paths::Paths::for_profile_root(root.path());
+    let host = crate::profiles::host(paths).unwrap();
+    let play = host.create("Play").unwrap();
+    let mut state = AppState::new(None);
+    let closed = |urls: &[&str], container: u64| {
+        let mut window = Session::new(urls.iter().map(|url| saved_tab(url)).collect(), 0);
+        window.set_identity(elaris_session::SessionIdentity {
+            profile: play.raw(),
+            container,
+        });
+        window
+    };
+    let own = elaris_session::SessionIdentity::DEFAULT.container;
+    let mut pinned = closed(&["https://pin.example/seen", "https://old.example/"], own);
+    pinned.pinned = vec![0];
+    let tabs = Arc::make_mut(&mut pinned.tabs);
+    Arc::make_mut(&mut tabs[0]).pinned_page = Some(elaris_session::PinnedPage {
+        url: "https://pin.example/".into(),
+        title: String::new(),
+        favicon: None,
+        landing: None,
+    });
+    let shared = state.session_shared();
+    shared.sessions().guard_skipped([pinned]);
+
+    let mut tx = Tx::default();
+    state.confirm_delete_profile(play, &mut tx);
+    let offer = &state.toasts.shown.last().unwrap().toast;
+    assert_eq!(offer.action.as_ref().unwrap().label, "Restore");
+    state.clear_saved_history(play).unwrap();
+    let foreign = closed(&["https://foreign.example/"], own + 1);
+    shared.sessions().guard_skipped([foreign.clone()]);
+
+    let windows = state.reopen_skipped_windows(play);
+    let urls: Vec<_> = windows.iter().map(tab_urls).collect();
+    assert_eq!(urls, [["https://pin.example/"]]);
+    let left: Vec<_> = shared.sessions().skipped().cloned().collect();
+    assert_eq!(left, [foreign]);
+}
+
 #[test]
 fn session_recovery_offers_readable_profiles_and_reports_the_rest() {
     let root = tempfile::tempdir().unwrap();
