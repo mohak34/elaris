@@ -6,6 +6,8 @@
 #include <csignal>
 #include <cstdlib>
 #include <cstring>
+#include <ctime>
+#include <fcntl.h>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
@@ -18,6 +20,7 @@
 #include <string>
 #include <string_view>
 #include <sys/socket.h>
+#include <sys/stat.h>
 #include <sys/time.h>
 #include <sys/wait.h>
 #include <thread>
@@ -59,6 +62,8 @@ struct Events {
     std::map<uint64_t, uint64_t> dialogs;
     std::map<uint64_t, uint64_t> popups;
     std::map<uint64_t, int> discarded;
+    /* What each clear of browsing data reported, by request. */
+    std::map<uint64_t, int> cleared;
     bool saw_unknown_length{};
 };
 
@@ -71,6 +76,8 @@ static void on_event(void* context, ElarisLadybirdEvent const* event) {
         events.popups[event->view_id] = event->request_id;
     if (event->kind == ELARIS_LADYBIRD_DISCARD)
         events.discarded[event->view_id] = event->value;
+    if (event->kind == ELARIS_LADYBIRD_BROWSING_DATA_CLEARED)
+        events.cleared[event->request_id] = event->value;
     if (event->kind == ELARIS_LADYBIRD_PAGE_DIALOG)
         events.dialogs[event->view_id] = event->request_id;
     if (event->kind == ELARIS_LADYBIRD_PERMISSION_PROMPT)
@@ -1345,6 +1352,62 @@ static bool persistent_probe(ElarisLadybird* bridge, Events& events, std::string
         ordinary.reset();
         return granted && isolated && delayed && replaced && close_session(a) && close_session(b);
     }
+    if (phase == "clear-cache" || phase == "clear-cache-control") {
+        namespace fs = std::filesystem;
+        auto cache = profile / "cache" / "Identity-1";
+        auto moved = profile / "cache" / "moved";
+        // A page keeps a request server of A alive through both clears.
+        auto view = open(a, 301);
+        if (!view || !check(elaris_ladybird_load(view.get(), (origin + "/privacy/cache").c_str()), "navigate") ||
+            !pump_until(bridge, [&] { return events.titles[301].starts_with("cache:"); }, 8s))
+            return false;
+        auto clear = [&](uint64_t request, int64_t since_ms, int expected) {
+            if (!check(elaris_ladybird_clear_session_data(bridge, a, since_ms, ELARIS_LADYBIRD_CLEAR_CACHE, request),
+                       "clear cache"))
+                return false;
+            return pump_until(bridge, [&] { return events.cleared.contains(request); }, 8s) &&
+                   events.cleared[request] == expected;
+        };
+        auto dormant = [&](char const* site, timespec used) {
+            auto directory = cache / "Sites" / site;
+            fs::create_directories(directory);
+            std::ofstream(directory / "entry") << site;
+            timespec const times[]{used, used};
+            return utimensat(AT_FDCWD, (directory / "entry").c_str(), times, 0) == 0;
+        };
+        // Two sites last used within one second, on either side of the cutoff.
+        time_t second = time(nullptr) - 100;
+        if (!dormant("older", {.tv_sec = second, .tv_nsec = 200'000'000}) ||
+            !dormant("newer", {.tv_sec = second, .tv_nsec = 800'000'000}) ||
+            !clear(1, static_cast<int64_t>(second) * 1000 + 500, 1) || !fs::exists(cache / "Sites" / "older") ||
+            fs::exists(cache / "Sites" / "newer")) {
+            std::cerr << "a clear did not tell two uses within one second apart\n";
+            return false;
+        }
+
+        // The control drops the guard, so the same clear must then reach the replacement directory.
+        bool control = phase == "clear-cache-control";
+        if (control && !check(elaris_ladybird_test_drop_storage_guard(bridge, a), "drop guard"))
+            return false;
+        fs::rename(cache, moved);
+        fs::copy(moved, cache, fs::copy_options::recursive);
+        fs::permissions(cache, fs::perms::owner_all);
+        bool ready = dormant("decoy", {.tv_sec = second, .tv_nsec = 0});
+        std::vector<fs::path> before;
+        for (auto const& entry : fs::recursive_directory_iterator(cache))
+            before.push_back(entry.path());
+        bool reported = clear(2, -1, control ? 1 : 0);
+        bool kept = std::all_of(before.begin(), before.end(), [](auto const& path) { return fs::exists(path); });
+        bool decoy = fs::exists(cache / "Sites" / "decoy");
+        view.reset();
+        bool retired = close_session(a) && close_session(b);
+        fs::remove_all(cache);
+        fs::rename(moved, cache);
+        if (!ready || !reported || (control ? decoy : !kept))
+            std::cerr << phase << " of a replaced cache root: reported=" << reported << " kept=" << kept
+                      << " decoy=" << decoy << '\n';
+        return ready && reported && (control ? !decoy : kept) && retired;
+    }
     if (phase == "replace" || phase == "replace-control") {
         namespace fs = std::filesystem;
         auto cache = profile / "cache" / "Identity-1";
@@ -1938,7 +2001,8 @@ static bool restart_probe(char** argv, std::string origin) {
     std::string profile = (std::filesystem::canonical(argv[2]) / "sessions").string();
     std::filesystem::create_directories(profile);
     for (std::string phase : {"permissions", "seed", "outside-clear", "read", "crashwrite", "recover", "interrupt",
-                              "resume", "clear", "verify", "replace", "replace-control"}) {
+                              "resume", "clear", "verify", "clear-cache", "clear-cache-control", "replace",
+                              "replace-control"}) {
         std::cerr << "Starting session phase: " << phase << '\n';
         char* args[]{argv[0], argv[1], profile.data(), origin.data(), phase.data(), nullptr};
         pid_t pid{};
@@ -2060,7 +2124,8 @@ int main(int argc, char** argv) {
         }
         if (std::string_view(argv[4]) == "tls" || std::string_view(argv[4]) == "proxy" ||
             std::string_view(argv[4]) == "replace" || std::string_view(argv[4]) == "replace-control" ||
-            std::string_view(argv[4]) == "permissions" || std::string_view(argv[4]) == "outside-clear") {
+            std::string_view(argv[4]).starts_with("clear-cache") || std::string_view(argv[4]) == "permissions" ||
+            std::string_view(argv[4]) == "outside-clear") {
             bool ok = persistent_probe(bridge, events, argv[3], argv[4], argv[2]);
             elaris_ladybird_destroy(bridge);
             return ok ? 0 : 1;

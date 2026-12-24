@@ -183,7 +183,21 @@
          m_dormant_site_caches->set(instance.cache_path(), { .last_use = UnixDateTime::now(), .size = instance.m_disk_cache_size });
  }
  
-@@ -581,31 +592,60 @@
+@@ -530,7 +541,12 @@
+ {
+     UnixDateTime last_use;
+     for_each_file_under(path, [&](struct stat const& stat) {
+-        last_use = max(last_use, UnixDateTime::from_seconds_since_epoch(stat.st_mtime));
++#ifdef AK_OS_MACOS
++        auto const& modified = stat.st_mtimespec;
++#else
++        auto const& modified = stat.st_mtim;
++#endif
++        last_use = max(last_use, UnixDateTime::from_unix_timespec(modified));
+     });
+     return last_use;
+ }
+@@ -581,31 +597,62 @@
      return estimation->promise;
  }
  
@@ -191,6 +205,10 @@
 +NonnullRefPtr<Core::Promise<Empty>> RequestServerManager::clear_cache(UnixDateTime since, BrowsingSession* session)
  {
 +    auto& target = session ? *session : Application::default_session();
++    // Nothing under a root that the host no longer owns may be removed, here or by a RequestServer still using it.
++    if (target.storage_guard && !target.storage_guard())
++        return Core::Promise<Empty>::rejected(Error::from_string_literal("Session storage is no longer owned"));
++
      struct Clearing : public RefCounted<Clearing> {
          size_t pending { 0 };
 +        bool failed { false };
@@ -203,10 +221,8 @@
 -        if (last_use_of_site_cache(path) >= since)
 -            (void)FileSystem::remove(path, FileSystem::RecursionMode::Allowed);
 +    // Dormant sites lose their whole cache if any file was used since the cutoff. A session with a cache root of its own
-+    // keeps its sites there, and nothing under a root that the host no longer owns may be removed.
-+    if (target.storage_guard && !target.storage_guard()) {
-+        clearing->failed = true;
-+    } else if (target.is_private() == IsPrivate::No) {
++    // keeps its sites there.
++    if (target.is_private() == IsPrivate::No) {
 +        auto sites = target.cache_root().is_empty() ? sites_directory() : LexicalPath::join(target.cache_root(), "Sites"sv).string();
 +        Core::DirIterator iterator(sites, Core::DirIterator::SkipParentAndBaseDir);
 +        clearing->failed = iterator.has_error() && FileSystem::exists(sites);
@@ -286,11 +302,13 @@
                  previous_session_cookies = CookieJar::PreviousSessionCookies::Ignore;
              else if (m_settings->restore_previous_session())
                  previous_session_cookies = CookieJar::PreviousSessionCookies::Restore;
-@@ -4233,20 +4235,24 @@
+@@ -4233,20 +4235,26 @@
  {
      RefPtr<Core::Promise<Empty>> promise;
      bool did_change_history = false;
 +    auto& target = options.session ? *options.session : *m_default_session;
++    if (target.storage_guard && !target.storage_guard())
++        return Core::Promise<Empty>::rejected(Error::from_string_literal("Session storage is no longer owned"));
  
      if (options.delete_cached_files == ClearBrowsingDataOptions::Delete::Yes) {
 -        promise = m_request_server_manager->clear_cache(options.since);
@@ -314,7 +332,7 @@
          if (auto result = CrashReportStore::the().remove_websites_saved_since(options.since); result.is_error())
              dbgln("Unable to remove the websites of crash reports: {}", result.error());
          CrashReportOutbox::the().reports_changed();
-@@ -4254,29 +4260,10 @@
+@@ -4254,29 +4262,10 @@
      }
  
      if (options.delete_download_history == ClearBrowsingDataOptions::Delete::Yes)
