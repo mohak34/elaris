@@ -13,6 +13,7 @@ mod session_saves;
 mod store;
 mod worker;
 
+pub(crate) use config_saves::{Preferences, UnsavedConfig};
 #[cfg(feature = "ladybird-bridge")]
 pub(crate) use elaris_core::paths::display_path;
 pub(crate) use elaris_core::paths::{Paths, default_download_directory};

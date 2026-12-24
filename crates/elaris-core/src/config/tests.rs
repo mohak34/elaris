@@ -1033,6 +1033,70 @@ fn site_permissions_round_trip_and_ask_removes_the_last_site_entry() {
 }
 
 #[test]
+fn a_site_decision_reaches_every_spelling_of_its_origin() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("config.toml");
+    let origin = "https://example.com";
+    let original = "# mine\n\
+        [permissions.\"https://EXAMPLE.com:443\"]\n\
+        camera = \"allow\"\n\
+        autoplay = \"allow\"\n\
+        later = \"x\" # unknown\n\
+        \n\
+        [permissions.\"https://example.com\"]\n\
+        camera = \"block\"\n\
+        \n\
+        [permissions.\"https://example.com/\"]\n\
+        camera = \"allow\"\n\
+        \n\
+        [permissions.\"https://example.com:8443\"]\n\
+        camera = \"allow\"\n";
+    let camera = |store: &PermissionStore| store.state(origin, PermissionKind::Camera);
+
+    for state in [PermissionState::Ask, PermissionState::Block] {
+        fs::write(&path, original).unwrap();
+        write_permission(&path, origin, PermissionKind::Camera, state).unwrap();
+        let permissions = load_or_create(&path).unwrap().permissions;
+        assert_eq!(camera(&permissions), state);
+        assert_eq!(permissions.autoplay(origin), Some(AutoplayPolicy::Allow));
+        assert_eq!(
+            permissions.state("https://example.com:8443", PermissionKind::Camera),
+            PermissionState::Allow
+        );
+        let contents = fs::read_to_string(&path).unwrap();
+        assert!(contents.starts_with("# mine\n"));
+        assert!(contents.contains("later = \"x\" # unknown"));
+        assert!(!contents.contains("[permissions.\"https://example.com/\"]"));
+
+        write_autoplay(&path, origin, None).unwrap();
+        let permissions = load_or_create(&path).unwrap().permissions;
+        assert_eq!(permissions.autoplay(origin), None);
+    }
+}
+
+#[test]
+fn a_site_decision_the_file_has_no_place_for_leaves_it_untouched() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("config.toml");
+    for original in [
+        "permissions = false\n",
+        "[permissions]\n\"https://EXAMPLE.com:443\" = false\n",
+        "[permissions.\"https://example.com\"]\ncamera = \"allow\"\n\
+         [permissions]\n\"https://EXAMPLE.com\" = false\n",
+    ] {
+        fs::write(&path, original).unwrap();
+        for state in [PermissionState::Ask, PermissionState::Block] {
+            let written =
+                write_permission(&path, "https://example.com", PermissionKind::Camera, state);
+            assert!(matches!(written, Err(WriteError::Structure(_))));
+        }
+        let written = write_autoplay(&path, "https://example.com", None);
+        assert!(matches!(written, Err(WriteError::Structure(_))));
+        assert_eq!(fs::read_to_string(&path).unwrap(), original);
+    }
+}
+
+#[test]
 fn permission_defaults_block_kinds_and_keep_site_exceptions() {
     let load = parse(
         "[permission_defaults]\nlocation = \"ask\"\nnotifications = \"block\"\ncamera = \"block\"\n\

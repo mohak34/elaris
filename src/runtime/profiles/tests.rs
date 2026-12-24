@@ -350,3 +350,57 @@ fn a_closed_profile_keeps_its_lease_until_its_writes_finish() {
     profiles.delete(work).unwrap();
     assert!(!paths.profile_dir.exists());
 }
+
+/// A decision the file could not take before the profile closed still counts when it reopens.
+#[test]
+fn a_reopened_profile_keeps_the_site_decisions_its_file_could_not_take() {
+    let dir = tempfile::tempdir().unwrap();
+    let profiles = host_in(dir.path());
+    let work = profiles.create("Work").unwrap();
+    let origin = "https://example.com";
+    let camera = PermissionKind::Camera;
+    let allowed = "[permissions.\"https://example.com\"]\ncamera = \"allow\"\n";
+    let services = profiles.services(work).unwrap();
+    let config = services.paths().config_file.clone();
+    drop(services);
+    std::fs::write(&config, allowed).unwrap();
+
+    let services = profiles.services(work).unwrap();
+    let load = services.storage().take_config_load().unwrap().unwrap();
+    let (store, _) = services.shared().permissions(load.permissions);
+    assert_eq!(store.state(origin, camera), PermissionState::Allow);
+    std::fs::write(&config, "malformed = [").unwrap();
+    services
+        .shared()
+        .decide_permissions(origin, &[camera], |store| {
+            store.set(origin, camera, PermissionState::Ask);
+        });
+    services
+        .storage()
+        .save_permission(origin.into(), camera, PermissionState::Ask)
+        .unwrap();
+    drop(services);
+
+    let services = profiles.services(work).unwrap();
+    assert!(matches!(
+        services.storage().take_config_load(),
+        Some(Err(_))
+    ));
+    let (reopened, _) = services.shared().permissions(store);
+    assert_eq!(reopened.state(origin, camera), PermissionState::Ask);
+    drop(services);
+
+    std::fs::write(&config, allowed).unwrap();
+    let services = profiles.services(work).unwrap();
+    let load = services.storage().take_config_load().unwrap().unwrap();
+    assert_eq!(load.permissions.state(origin, camera), PermissionState::Ask);
+    assert!(!std::fs::read_to_string(&config).unwrap().contains("camera"));
+
+    std::fs::write(&config, "malformed = [").unwrap();
+    services
+        .storage()
+        .save_permission(origin.into(), camera, PermissionState::Block)
+        .unwrap();
+    drop(services);
+    profiles.delete(work).unwrap();
+}

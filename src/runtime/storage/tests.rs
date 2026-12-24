@@ -1387,6 +1387,50 @@ fn failed_configuration_changes_are_saved_before_the_file_is_loaded_again() {
     assert!(loaded.issues.is_empty());
 }
 
+/// A site decision the file has no place for is kept until the file is mended, and holds no other
+/// change back.
+#[test]
+fn a_blocked_site_decision_outlasts_the_broken_permissions_of_the_file() {
+    use elaris_core::permissions::{PermissionKind, PermissionState};
+    use elaris_core::settings::SettingsChange;
+
+    let temp = TempDir::new();
+    let paths = Paths::for_profile_root(&temp.0);
+    paths.create_directories().expect("create profile");
+    let config = paths.config_file.clone();
+    let origin = "https://example.com";
+    let allowed = "[permissions.\"https://example.com\"]\ncamera = \"allow\"\n";
+    fs::write(&config, allowed).unwrap();
+    let storage = Storage::open(paths).expect("open profile storage");
+
+    fs::write(&config, "permissions = false\n").unwrap();
+    storage
+        .save_permission(origin.into(), PermissionKind::Camera, PermissionState::Ask)
+        .unwrap();
+    storage.save_setting(SettingsChange::PageZoom(90)).unwrap();
+    storage.reload_configuration().unwrap();
+    storage.flush_on_close().unwrap();
+    assert!(matches!(
+        storage.take_config_events()[..],
+        [
+            ConfigEvent::Saved(Err(_)),
+            ConfigEvent::Saved(Err(_)),
+            ConfigEvent::Reloaded(Err(_), _)
+        ]
+    ));
+    let written = elaris_core::config::load_or_create(&config).unwrap();
+    assert_eq!(written.settings.page_zoom, 90);
+
+    fs::write(&config, allowed).unwrap();
+    storage.reload_configuration().unwrap();
+    let loaded = wait_for_reload(&storage);
+    assert_eq!(
+        loaded.permissions.state(origin, PermissionKind::Camera),
+        PermissionState::Ask
+    );
+    assert!(!fs::read_to_string(&config).unwrap().contains("camera"));
+}
+
 #[test]
 fn a_configuration_reload_belongs_to_one_profile_and_survives_another_closing() {
     let temp = TempDir::new();

@@ -9,7 +9,7 @@ use std::sync::{Arc, Mutex, OnceLock, RwLock};
 
 use crate::app::bookmarks::{self, SharedBookmarks};
 use crate::app::passport::{self, SharedPassport};
-use crate::storage::Storage;
+use crate::storage::{Preferences, Storage};
 use elaris_core::permissions::{PermissionKind, PermissionStore};
 use elaris_core::settings::Settings;
 
@@ -35,6 +35,33 @@ pub(crate) struct ProfileShared {
 }
 
 impl ProfileShared {
+    /// State whose `preferences` count over what the configuration file says.
+    pub(super) fn starting_with(preferences: Preferences) -> Self {
+        let Preferences {
+            settings,
+            permissions,
+        } = preferences;
+        Self {
+            settings: settings.map_or_else(OnceLock::new, |settings| {
+                OnceLock::from(RwLock::new(settings))
+            }),
+            permissions: permissions.map_or_else(OnceLock::new, |store| {
+                OnceLock::from(RwLock::new(SharedPermissions::from(store)))
+            }),
+            ..Self::default()
+        }
+    }
+
+    /// The settings and site decisions as the windows see them now.
+    pub(super) fn preferences(&self) -> Preferences {
+        let settings = self.settings.get().and_then(|shared| shared.read().ok());
+        let permissions = self.permissions.get().and_then(|shared| shared.read().ok());
+        Preferences {
+            settings: settings.map(|settings| settings.clone()),
+            permissions: permissions.map(|shared| shared.store.clone()),
+        }
+    }
+
     /// This profile's settings as the first window sees them, with their revision.
     pub(crate) fn settings(&self, initial: Settings) -> (Settings, u64) {
         let shared = self.settings.get_or_init(|| RwLock::new(initial));

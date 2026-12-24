@@ -8,14 +8,14 @@ use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{Arc, Mutex};
 
 use elaris_core::bookmarks::Bookmarks;
-use elaris_core::config::{self, ConfigLoad};
+use elaris_core::config::ConfigLoad;
 use elaris_core::passport::{Passport, PassportId};
 use elaris_core::paths::{Paths, display_path};
 use elaris_core::permissions::{PermissionKind, PermissionState};
 use elaris_core::settings::SettingsChange;
 
 use super::bookmarks::SaveError;
-use super::config_saves::ConfigChange;
+use super::config_saves::{ConfigChange, ConfigSaves, UnsavedConfig};
 use super::history::HistoryHandle;
 use super::history_cache::{Notify, SharedHistory};
 use super::queue::QueueMetrics;
@@ -103,21 +103,27 @@ pub(crate) enum ConfigEvent {
 impl Storage {
     #[cfg(test)]
     pub(crate) fn open(paths: Paths) -> io::Result<Self> {
-        Self::open_holding(paths, ())
+        Self::open_holding(paths, Arc::default(), ())
     }
 
     /// Opens storage whose worker keeps `held` until every queued write has finished, which can be
-    /// after this handle drops.
-    pub(crate) fn open_holding(paths: Paths, held: impl Send + 'static) -> io::Result<Self> {
+    /// after this handle drops. Configuration changes in `unsaved` are saved before the file loads,
+    /// and those that fail stay there.
+    pub(crate) fn open_holding(
+        paths: Paths,
+        unsaved: Arc<UnsavedConfig>,
+        held: impl Send + 'static,
+    ) -> io::Result<Self> {
         crate::startup_perf::measure_once("profile_directory_initialization", || {
             paths.create_directories()?;
             elaris_core::context::adopt_storage(&paths, |path, bytes| {
                 session::create_private_atomic(path, bytes, "layout")
             })
         })?;
+        let mut config_saves = ConfigSaves::new(paths.config_file.clone(), unsaved);
         let config_load = Some(crate::startup_perf::measure_once(
             "configuration_load",
-            || config::load_or_create(&paths.config_file),
+            || config_saves.open(),
         ));
         let quit_cleanup_marker = paths.application_dir.join("quit-cleanup-pending");
         let previous_quit_cleanup_incomplete = quit_cleanup_marker.exists();
@@ -187,6 +193,7 @@ impl Storage {
                     worker_shared,
                     ProfileFiles {
                         paths: worker_paths,
+                        config_saves,
                         startup_data: worker_startup_data,
                         bookmarks_save_error: worker_bookmarks_save_error,
                         session_writable: worker_session_writable,

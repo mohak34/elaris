@@ -183,8 +183,10 @@ Elaris stores:
   Reloading from the settings page reads the file again without restarting the browser.
   A setting or site decision changed after the reload was asked for is kept: the file is read
   again once that change is saved. A change that could not be saved also stays in use. It is
-  written before the next change, reload or reset, and when the profile closes, and until then a
-  reload reports the error instead of applying the older file.
+  written before the next change, reload or reset, and when the profile closes or opens again, and
+  until then a reload reports the error instead of applying the older file. Such changes are kept
+  per profile for as long as Elaris runs. One the file has no place for, such as a site decision
+  while `permissions` is not a table, doesn't hold back the others.
 
 The storage worker owns the database connection. It serves recent and frequent snapshots and
 search results to the UI from memory; searches are sent to SQLite off the UI thread. The local
@@ -454,7 +456,9 @@ back, rather than menus, since a native popover can't draw outside itself. Escap
 the main page, then closes it. Private permission changes go through the engine's private
 session, not the ordinary configuration store.
 `PermissionStore` keys overrides by normalized HTTP(S) origin; Ask removes an override, while
-Allow and Block are persisted under `[permissions."https://example.com"]` in `config.toml`.
+Allow and Block are persisted under `[permissions."https://example.com"]` in `config.toml`. A
+change also updates tables that spell the same origin another way, such as
+`https://EXAMPLE.com:443`.
 `AppState::permission_decision` is the request-facing boundary and returns Prompt for Ask. Saved
 Allow and Block choices are pushed into Ladybird through the bridge, and Ladybird's permission
 prompts reach the host as `PermissionPrompt` events that the host answers with

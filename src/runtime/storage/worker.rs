@@ -121,6 +121,7 @@ extern "C" fn finish_workers_at_exit() {
 
 pub(super) struct ProfileFiles {
     pub(super) paths: Paths,
+    pub(super) config_saves: ConfigSaves,
     pub(super) startup_data: Arc<Mutex<Option<StartupData>>>,
     pub(super) bookmarks_save_error: SaveError,
     pub(super) session_writable: Arc<AtomicBool>,
@@ -137,6 +138,7 @@ pub(super) fn run_worker(
 ) {
     let ProfileFiles {
         paths,
+        mut config_saves,
         startup_data,
         bookmarks_save_error,
         session_writable,
@@ -150,7 +152,6 @@ pub(super) fn run_worker(
         history_file,
         profile_dir,
         session_file,
-        config_file,
         download_history_file,
         passport_file,
         ..
@@ -206,7 +207,6 @@ pub(super) fn run_worker(
         refresh_history(history, &shared);
     }
     let mut session_saves = SessionSaves::new(session_file, session_writable, Arc::clone(&metrics));
-    let mut config_saves = ConfigSaves::new(config_file);
     let publish_config = |event| {
         config_events
             .lock()
@@ -513,8 +513,12 @@ pub(super) fn run_worker(
     if let Err(error) = session_saves.retry() {
         elaris_core::log::error!("storage", "{error}");
     }
-    if let Err(error) = config_saves.save_unsaved() {
-        elaris_core::log::error!("storage", "{error}");
+    // The reason can quote the file, whose lines name sites and searches.
+    if config_saves.finish().is_err() {
+        elaris_core::log::error!(
+            "storage",
+            "some configuration changes are unsaved, as the configuration file cannot take them"
+        );
     }
 }
 

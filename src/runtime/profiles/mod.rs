@@ -21,7 +21,7 @@ use std::time::Duration;
 use elaris_core::context::ProfileId;
 use elaris_core::profiles::{ProfileInfo, ProfileLease, ProfileRegistry};
 
-use crate::storage::{Paths, Storage};
+use crate::storage::{Paths, Storage, UnsavedConfig};
 pub(crate) use permission_answer::PermissionAnswer;
 pub(crate) use shared::ProfileShared;
 
@@ -44,6 +44,13 @@ struct OpenProfile {
     lease: Arc<ProfileLease>,
     storage: Arc<Storage>,
     shared: Arc<ProfileShared>,
+    unsaved: Arc<UnsavedConfig>,
+}
+
+impl Drop for OpenProfile {
+    fn drop(&mut self) {
+        self.unsaved.remember(self.shared.preferences());
+    }
 }
 
 impl Drop for ProfileServices {
@@ -88,6 +95,8 @@ enum Slot {
         open: Weak<OpenProfile>,
         /// Disconnects once the storage worker has finished its writes and released its lease.
         retired: Receiver<Infallible>,
+        /// What the configuration file could not take, for the storage opened next.
+        unsaved: Arc<UnsavedConfig>,
     },
 }
 
@@ -142,6 +151,7 @@ impl Profiles {
                 services,
                 open,
                 retired,
+                ..
             }) => {
                 if let Some(services) = services.upgrade() {
                     return Ok(services);
@@ -156,16 +166,23 @@ impl Profiles {
                 }
             }
         }
+        let unsaved = match slots.get(&id) {
+            Some(Slot::Loaded { unsaved, .. }) => Arc::clone(unsaved),
+            _ => Arc::default(),
+        };
         let lease = self.registry.acquire(id)?;
         let paths = lease.paths().clone();
         let lease = Arc::new(lease);
         let (retiring, retired) = mpsc::channel();
         // Fields drop in order, so the lease is released before the slot hears of it.
-        let storage = Storage::open_holding(paths, (Arc::clone(&lease), retiring))?;
+        let held = (Arc::clone(&lease), retiring);
+        let storage = Storage::open_holding(paths, Arc::clone(&unsaved), held)?;
+        let shared = ProfileShared::starting_with(unsaved.take_last_seen());
         let services = self.handle(Arc::new(OpenProfile {
             lease,
             storage: Arc::new(storage),
-            shared: Arc::default(),
+            shared: Arc::new(shared),
+            unsaved: Arc::clone(&unsaved),
         }));
         let slot = if id == ProfileId::DEFAULT {
             Slot::Resident(Arc::clone(&services))
@@ -174,6 +191,7 @@ impl Profiles {
                 services: Arc::downgrade(&services),
                 open: Arc::downgrade(&services.open),
                 retired,
+                unsaved,
             }
         };
         slots.insert(id, slot);

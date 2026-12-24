@@ -26,6 +26,9 @@ pub(super) static NEXT_TEMP_FILE: AtomicU64 = AtomicU64::new(1);
 pub enum WriteError {
     /// The file could not be read or replaced. The same change may be saved later.
     File(String),
+    /// The change is valid, but the file holds something else where it belongs. It may be saved once
+    /// the user corrects the file. Other changes can still be saved.
+    Structure(String),
     /// The change is invalid or has no place in the file.
     Refused(String),
 }
@@ -105,6 +108,8 @@ fn read_or_default_document(path: &Path) -> Result<DocumentMut, WriteError> {
     }
 }
 
+/// Changes `key` for `origin` in every table the file loads as that site, however it spells the
+/// origin, so no other spelling keeps an older value.
 fn write_site_setting(
     path: &Path,
     origin: &str,
@@ -119,22 +124,33 @@ fn write_site_setting(
     }
     let sites = document["permissions"]
         .as_table_mut()
-        .ok_or_else(|| "[permissions] must be a TOML table".to_owned())?;
-    if let Some(value) = value {
-        if sites.get(&origin).is_none() {
-            sites.insert(&origin, Item::Table(Table::new()));
-        }
+        .ok_or_else(|| WriteError::Structure("[permissions] must be a TOML table".to_owned()))?;
+    if value.is_some() && sites.get(&origin).is_none() {
+        sites.insert(&origin, Item::Table(Table::new()));
+    }
+    let spellings: Vec<String> = sites
+        .iter()
+        .map(|(spelling, _)| spelling)
+        .filter(|spelling| PermissionStore::origin(spelling).as_ref() == Some(&origin))
+        .map(str::to_owned)
+        .collect();
+    for spelling in spellings {
         let site = sites
-            .get_mut(&origin)
+            .get_mut(&spelling)
             .and_then(Item::as_table_mut)
-            .ok_or_else(|| format!("[permissions.{origin:?}] must be a TOML table"))?;
-        site.insert(key, Value::from(value).into());
-    } else {
-        if let Some(site) = sites.get_mut(&origin).and_then(Item::as_table_mut) {
-            site.remove(key);
-            if site.is_empty() {
-                sites.remove(&origin);
+            .ok_or_else(|| {
+                WriteError::Structure(format!("[permissions.{spelling:?}] must be a TOML table"))
+            })?;
+        match value {
+            Some(value) if spelling == origin => {
+                site.insert(key, Value::from(value).into());
             }
+            _ => {
+                site.remove(key);
+            }
+        }
+        if site.is_empty() {
+            sites.remove(&spelling);
         }
     }
     if sites.is_empty() {

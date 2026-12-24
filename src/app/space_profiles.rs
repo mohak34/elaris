@@ -378,8 +378,12 @@ impl AppState {
         let cleanups = used
             .into_iter()
             .map(|services| {
-                if let Some(Err(error)) = services.storage().take_config_load() {
-                    failures.push(format!("profile {} settings: {error}", services.id().raw()));
+                // These failures are logged, and the error can quote the file.
+                if let Some(Err(_)) = services.storage().take_config_load() {
+                    failures.push(format!(
+                        "profile {} settings could not be read",
+                        services.id().raw()
+                    ));
                 }
                 QuitCleanup {
                     profile: services.id(),
