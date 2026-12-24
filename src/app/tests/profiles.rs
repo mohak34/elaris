@@ -1318,52 +1318,85 @@ fn camera_prompt() -> elaris::engine_api::PermissionPrompt {
     }
 }
 
-/// The camera decisions the engine was sent, in order.
-fn camera_decisions(fake: &crate::engine::FakeEngine) -> Vec<PermissionState> {
+/// The answers sent with the replies to a page's permission prompts, in order. The engine keeps
+/// one when the page takes the reply and otherwise drops it.
+fn sent_answers(
+    fake: &crate::engine::FakeEngine,
+) -> Vec<Option<crate::profiles::PermissionAnswer>> {
+    use crate::engine::{Command, ViewCommand};
     fake.commands
         .try_iter()
         .filter_map(|command| match command {
-            crate::engine::Command::SetPermission(origin, PermissionKind::Camera, state) => {
-                assert_eq!(origin, ORIGIN);
-                Some(state)
-            }
+            Command::View(_, ViewCommand::ReplyToPermission { answer, .. }) => Some(answer),
+            Command::SetPermission(..) => panic!("only the engine decides that an answer counts"),
             _ => None,
         })
         .collect()
+}
+
+fn sent_answer(fake: &crate::engine::FakeEngine) -> crate::profiles::PermissionAnswer {
+    let mut answers = sent_answers(fake);
+    assert_eq!(answers.len(), 1);
+    answers.remove(0).expect("a lasting answer")
+}
+
+fn camera(state: &mut AppState) -> PermissionState {
+    state.sync_shared_permissions();
+    state.permission_store.state(ORIGIN, PermissionKind::Camera)
 }
 
 #[test]
 fn a_private_window_stores_no_permission_choice() {
     let (mut private, tab, fake) = asking_for_the_camera(&ProfileShared::detached(), true);
     private.answer_permission(tab, 1, Some(true));
-    assert_eq!(
-        private
-            .permission_store
-            .state(ORIGIN, PermissionKind::Camera),
-        PermissionState::Ask
-    );
-    assert!(camera_decisions(&fake).is_empty());
+    assert!(matches!(sent_answers(&fake)[..], [None]));
+    assert_eq!(camera(&mut private), PermissionState::Ask);
 }
 
-/// The answer is the profile's as soon as it is given, so no window has to stay open to hear of it,
-/// and whatever another window decides next stands.
+/// The page can navigate or lose the frame that asked while the prompt is still on screen. The
+/// engine then refuses the reply, and the click decides nothing.
 #[test]
-fn a_prompt_answer_is_kept_at_once_and_yields_to_a_later_reset() {
+fn a_prompt_answer_the_page_no_longer_takes_is_not_saved() {
+    let shared = ProfileShared::detached();
+    let (mut asked, tab, fake) = asking_for_the_camera(&shared, false);
+    asked.answer_permission(tab, 1, Some(true));
+    let refused = sent_answer(&fake);
+    assert_eq!(camera(&mut asked), PermissionState::Ask);
+    drop(refused);
+    assert_eq!(camera(&mut asked), PermissionState::Ask);
+}
+
+/// No window has to stay open for an accepted answer to count, and whatever another window decides
+/// next stands.
+#[test]
+fn a_prompt_answer_outlives_its_window_and_yields_to_a_later_reset() {
     let shared = ProfileShared::detached();
     let (mut asked, tab, fake) = asking_for_the_camera(&shared, false);
     let mut other = AppState::new_in(&shared, None);
-    let camera = |state: &AppState| state.permission_store.state(ORIGIN, PermissionKind::Camera);
-
     asked.answer_permission(tab, 1, Some(true));
-    assert_eq!(camera_decisions(&fake), [PermissionState::Allow]);
-    assert!(other.sync_shared_permissions());
-    assert_eq!(camera(&other), PermissionState::Allow);
+    drop(asked);
 
+    assert_eq!(sent_answer(&fake).keep(), PermissionState::Allow);
+    assert_eq!(camera(&mut other), PermissionState::Allow);
     other.reset_origin_permissions(ORIGIN.into());
-    asked.browser.poll();
-    asked.sync_shared_permissions();
-    assert_eq!(camera(&asked), PermissionState::Ask);
-    assert!(camera_decisions(&fake).is_empty());
+    assert_eq!(camera(&mut other), PermissionState::Ask);
+}
+
+/// A reset made before the engine reached the answer stands too, though the site was undecided
+/// before it and is after.
+#[test]
+fn a_prompt_answer_yields_to_a_reset_made_before_the_page_took_it() {
+    let shared = ProfileShared::detached();
+    let (mut asked, tab, fake) = asking_for_the_camera(&shared, false);
+    let mut other = AppState::new_in(&shared, None);
+    asked.answer_permission(tab, 1, Some(true));
+    other.reset_origin_permissions(ORIGIN.into());
+    assert_eq!(sent_answer(&fake).keep(), PermissionState::Ask);
+    assert_eq!(camera(&mut asked), PermissionState::Ask);
+
+    // An answer given after the reset counts.
+    asked.answer_permission(tab, 1, Some(true));
+    assert_eq!(sent_answer(&fake).keep(), PermissionState::Allow);
 }
 
 /// An answer to a prompt that another window's decision, or a block by default, has settled
@@ -1375,7 +1408,7 @@ fn a_prompt_answer_does_not_replace_a_decision_made_since_the_page_asked() {
     let mut other = AppState::new_in(&shared, None);
     asked.answer_permission(tab, 2, Some(true));
     asked.answer_permission(tab, 1, None);
-    assert!(camera_decisions(&fake).is_empty());
+    assert!(matches!(sent_answers(&fake)[..], [None, None]));
 
     other.save_permission_choice(
         ORIGIN.into(),
@@ -1383,21 +1416,17 @@ fn a_prompt_answer_does_not_replace_a_decision_made_since_the_page_asked() {
         PermissionState::Block,
     );
     asked.answer_permission(tab, 1, Some(true));
-    assert_eq!(
-        asked.permission_store.state(ORIGIN, PermissionKind::Camera),
-        PermissionState::Block
-    );
+    assert_eq!(sent_answer(&fake).keep(), PermissionState::Block);
+    assert_eq!(camera(&mut asked), PermissionState::Block);
+
     other.save_permission_choice(ORIGIN.into(), PermissionKind::Camera, PermissionState::Ask);
     other
         .permission_store
         .block_by_default(PermissionKind::Camera);
     other.shared.publish_permissions(&other.permission_store);
     asked.answer_permission(tab, 1, Some(true));
-    assert_eq!(
-        asked.permission_store.state(ORIGIN, PermissionKind::Camera),
-        PermissionState::Ask
-    );
-    assert!(camera_decisions(&fake).is_empty());
+    assert_eq!(sent_answer(&fake).keep(), PermissionState::Ask);
+    assert_eq!(camera(&mut asked), PermissionState::Ask);
 }
 
 #[test]
@@ -1577,8 +1606,8 @@ fn with_a_work_page(host: &crate::profiles::Profiles) -> (AppState, crate::tab::
     (state, tab)
 }
 
-/// Only a page of a profile the window is not showing keeps its answer there, so the profile on
-/// screen has none of it.
+/// The answer to a page of a profile the window is not showing is saved in that profile, also once
+/// the window has closed, and the profile on screen has none of it.
 #[test]
 fn a_prompt_answer_goes_to_its_pages_profile() {
     let root = tempfile::tempdir().unwrap();
@@ -1586,20 +1615,27 @@ fn a_prompt_answer_goes_to_its_pages_profile() {
         crate::profiles::host(elaris_core::paths::Paths::for_profile_root(root.path())).unwrap();
     let (mut state, tab) = with_a_work_page(&host);
     let work = state.browser.tab(tab).unwrap().profile();
+    let (engine, fake) = crate::engine::Engine::fake();
+    state.browser.connect(engine);
     state.browser.tab_mut(tab).unwrap().permission_prompt = Some(camera_prompt());
+    fake.commands.try_iter().for_each(drop);
     state.answer_permission(tab, 1, Some(false));
+    let own = std::sync::Arc::clone(&state.shared);
+    crate::app::unregister_window(state.window_id);
+    drop(state);
 
+    let answer = sent_answer(&fake);
+    assert_eq!(answer.keep(), PermissionState::Block);
     let services = host.services(work).unwrap();
     let (kept, _) = services.shared().permissions_since(0).unwrap();
     assert_eq!(
         kept.state(ORIGIN, PermissionKind::Camera),
         PermissionState::Block
     );
-    assert_eq!(
-        state.permission_store.state(ORIGIN, PermissionKind::Camera),
-        PermissionState::Ask
-    );
-    crate::app::unregister_window(state.window_id);
+    services.storage().flush_on_close().unwrap();
+    let saved = std::fs::read_to_string(&services.paths().config_file).unwrap();
+    assert!(saved.contains(ORIGIN));
+    assert!(own.permissions_since(0).is_none());
 }
 
 #[test]

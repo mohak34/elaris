@@ -1327,10 +1327,11 @@ static bool persistent_probe(ElarisLadybird* bridge, Events& events, std::string
         delayed =
             delayed && pump_until(bridge, [&] { return events.prompts[301] && events.prompts[301] != stale; }, 8s);
         auto fresh = events.prompts[301];
-        delayed = delayed && check(elaris_ladybird_reply_to_permission(one.get(), stale, 1), "stale reply") &&
-                  events.prompts[301] == fresh && events.titles[301] != "allowed" &&
-                  check(elaris_ladybird_reply_to_permission(one.get(), fresh, 0), "dismiss fresh") &&
-                  pump_until(bridge, [&] { return events.titles[301] == "error:1"; }, 8s);
+        int32_t accepted = -1;
+        delayed = delayed && check(elaris_ladybird_reply_to_permission(one.get(), stale, 1, &accepted), "stale") &&
+                  !accepted && events.prompts[301] == fresh && events.titles[301] != "allowed" &&
+                  check(elaris_ladybird_reply_to_permission(one.get(), fresh, 0, &accepted), "dismiss fresh") &&
+                  !accepted && pump_until(bridge, [&] { return events.titles[301] == "error:1"; }, 8s);
         // A profile's whole list replaces what its session decided, and only its session's.
         events.titles.erase(301);
         bool replaced = check(elaris_ladybird_set_session_site_permissions(bridge, a, json.c_str()), "A list") &&
@@ -1670,10 +1671,12 @@ static bool persistent_probe(ElarisLadybird* bridge, Events& events, std::string
             }
             auto first = events.prompts[301];
             auto second = events.prompts[302];
-            if (first == second || !check(elaris_ladybird_reply_to_permission(two.get(), first, 1), "wrong view") ||
+            int32_t accepted = -1;
+            if (first == second ||
+                !check(elaris_ladybird_reply_to_permission(two.get(), first, 1, &accepted), "wrong view") || accepted ||
                 events.prompts[302] != second ||
-                !check(elaris_ladybird_reply_to_permission(two.get(), second, 2), "deny B") ||
-                !check(elaris_ladybird_reply_to_permission(one.get(), first, 1), "allow A") ||
+                !check(elaris_ladybird_reply_to_permission(two.get(), second, 2, &accepted), "deny B") || !accepted ||
+                !check(elaris_ladybird_reply_to_permission(one.get(), first, 1, &accepted), "allow A") || !accepted ||
                 !pump_until(
                     bridge, [&] { return events.titles[301] == "allowed" && events.titles[302] == "error:1"; }, 8s)) {
                 std::cerr << "Permission mismatch " << events.titles[301] << "/" << events.titles[302] << '\n';

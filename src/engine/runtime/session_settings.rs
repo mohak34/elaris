@@ -5,12 +5,14 @@
 //! another profile's or the engine's own.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::sync::{Arc, Weak};
 
 use elaris_core::context::{ContainerId, ContextKey, ProfileId};
 use elaris_core::permissions::{AutoplayPolicy, PermissionKind};
 
 use super::Runtime;
 use crate::engine::{SessionCommand, Update};
+use crate::profiles::{PermissionAnswer, ProfileShared};
 
 #[derive(Default)]
 pub(super) struct SessionSettings {
@@ -23,6 +25,9 @@ pub(super) struct SessionSettings {
     /// Whether the profile has handed over its whole list, so a decision only the session's own
     /// file still holds is one the profile no longer has.
     sites_complete: bool,
+    /// The profile's own decisions, once the engine kept a prompt's answer in them. A list a window
+    /// sent before then lacks the answer.
+    kept_in: Option<Weak<ProfileShared>>,
     /// Force dark and its host overrides, before they follow the colour scheme.
     force_dark: Option<(bool, Vec<(String, bool)>)>,
     autoplay: Option<(AutoplayPolicy, Vec<(String, AutoplayPolicy)>)>,
@@ -79,6 +84,10 @@ impl Runtime {
             SessionCommand::Permissions(store) => {
                 settings.permissions_chosen = true;
                 settings.sites_complete = true;
+                let store = match settings.kept_in.as_ref().and_then(Weak::upgrade) {
+                    Some(shared) => shared.permissions(store).0,
+                    None => store,
+                };
                 settings.sites = store
                     .entries()
                     .map(|(origin, kind, state)| {
@@ -122,6 +131,27 @@ impl Runtime {
             }
         }
         None
+    }
+
+    /// Keeps an answer the page has taken as its profile's decision. The session then follows what
+    /// the profile decided, which is something else when the site was decided since the page asked.
+    pub(super) fn keep_permission_answer(&mut self, answer: &PermissionAnswer) -> Option<Update> {
+        let state = answer.keep();
+        let (origin, kind) = answer.site();
+        let key = ContextKey::Persistent(answer.profile(), ContainerId::DEFAULT);
+        if key == ContextKey::DEFAULT {
+            return self
+                .ladybird
+                .set_permission(origin, kind.key(), state.choice())
+                .err()
+                .map(Update::Failed);
+        }
+        self.session_settings.entry(key).or_default().kept_in =
+            Some(Arc::downgrade(answer.shared()));
+        self.change_session_setting(
+            key,
+            SessionCommand::Permission(origin.to_owned(), kind, state),
+        )
     }
 
     /// Gives a session that has just opened everything its profile chose for it.

@@ -703,6 +703,20 @@ impl Runtime {
                 self.close_view(tab);
                 return Some(Update::ViewReset(tab, epoch));
             }
+            Command::View(
+                tab,
+                ViewCommand::ReplyToPermission {
+                    request_id,
+                    choice,
+                    answer,
+                },
+            ) => {
+                let view = self.views.get_mut(&tab)?;
+                match view.view.reply_to_permission(request_id, choice) {
+                    Ok(true) => return self.keep_permission_answer(&answer?),
+                    result => (tab, result.map(drop)),
+                }
+            }
             Command::View(tab, command) => {
                 // The browser waits for every screenshot it asked for, so each one answers.
                 let screenshot = matches!(command, ViewCommand::Screenshot { .. });
@@ -1616,11 +1630,11 @@ fn apply_to_view(
         ViewCommand::ReplyToPasskey { request_id, answer } => {
             web.reply_to_passkey(request_id, answer)
         }
-        ViewCommand::ReplyToPermission { request_id, choice } => {
-            web.reply_to_permission(request_id, choice)
+        ViewCommand::ReplyToPermission { .. } => {
+            unreachable!("permission replies are handled before other view commands")
         }
         ViewCommand::AllowPermissionWhileVisiting { request_id } => {
-            web.allow_permission_while_visiting(request_id)
+            web.allow_permission_while_visiting(request_id).map(drop)
         }
         ViewCommand::ReplyToDialog {
             request_id,

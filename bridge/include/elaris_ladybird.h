@@ -166,9 +166,11 @@ int32_t elaris_ladybird_manage_extensions(ElarisLadybird*, int32_t action, char 
 
 /* Permission event text is the origin and selection is the permission key.
  * Prompt value 1 is a question, 2 is an OS denial notice, and 0 clears the prompt.
- * Saved value 1 is Allow and 2 is Block. Reply choice 0 dismisses, 1 allows, 2 blocks and 3 allows while the
- * site is in use, which saves nothing. */
-int32_t elaris_ladybird_reply_to_permission(ElarisLadybirdView*, uint64_t request_id, int32_t choice);
+ * Reply choice 0 dismisses, 1 allows, 2 blocks and 3 allows while the site is in use, which saves nothing.
+ * out_accepted is 1 when choice 1, 2 or 3 answered the question, and 0 when the prompt was dismissed or its
+ * document no longer asks. Only an accepted choice 1 or 2 is a decision to save. */
+int32_t elaris_ladybird_reply_to_permission(ElarisLadybirdView*, uint64_t request_id, int32_t choice,
+                                            int32_t* out_accepted);
 /* Replace the ordinary session's site decisions with rows of [origin, key, choice]. */
 int32_t elaris_ladybird_set_permissions(ElarisLadybird*, char const* json);
 int32_t elaris_ladybird_set_permission_default(ElarisLadybird*, char const* key, int32_t blocked);

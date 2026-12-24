@@ -2328,7 +2328,7 @@ mod two_profiles {
         ));
         assert!(deliver(runtime, fake).is_empty());
         assert_eq!(decided(runtime, "notifications"), Some(true));
-        p.send(Command::SetPermissions(store));
+        p.send(Command::SetPermissions(store.clone()));
         assert!(deliver(runtime, fake).is_empty());
         assert_eq!(decided(runtime, "notifications"), None);
 
@@ -2363,6 +2363,31 @@ mod two_profiles {
             assert!(deliver(runtime, fake).is_empty());
             assert_eq!(view(runtime, hidden).unwrap(), (false, decision));
         }
+
+        // An answer the page took is the profile's decision: its private session has the block at
+        // once, and a list a window sent before the answer does not undo it.
+        let shared = crate::profiles::ProfileShared::detached();
+        shared.publish_permissions(&store);
+        let answer = crate::profiles::PermissionAnswer::new(
+            chosen,
+            (site.into(), PermissionKind::Notifications),
+            PermissionState::Block,
+            shared,
+            None,
+            None,
+        );
+        assert!(runtime.keep_permission_answer(&answer).is_none());
+        let blocked = |runtime: &Runtime| {
+            let view = &runtime.views[&hidden].view;
+            view.session_permission(site, "notifications").unwrap().1
+        };
+        assert_eq!(decided(runtime, "notifications"), Some(false));
+        assert_eq!(blocked(runtime), Some(false));
+        p.send(Command::SetPermissions(store));
+        assert!(deliver(runtime, fake).is_empty());
+        assert_eq!(decided(runtime, "notifications"), Some(false));
+        assert_eq!(blocked(runtime), Some(false));
+
         default_blocks(PermissionState::Ask);
         private.send(Command::Close(hidden));
         assert!(deliver(runtime, fake).is_empty());

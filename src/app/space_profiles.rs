@@ -11,16 +11,14 @@ use std::collections::HashSet;
 use std::sync::Arc;
 
 use elaris_core::context::ProfileId;
-#[cfg(feature = "ladybird-bridge")]
-use elaris_core::permissions::PermissionKind;
-use elaris_core::permissions::PermissionStore;
+use elaris_core::permissions::{PermissionKind, PermissionState, PermissionStore};
 use elaris_core::settings::{Settings, SettingsChange};
 use elaris_session::Session;
 
 use super::AppState;
 #[cfg(feature = "ladybird-bridge")]
 use crate::engine::{Command, Engine};
-use crate::profiles::{ProfileServices, ProfileShared};
+use crate::profiles::{PermissionAnswer, ProfileServices, ProfileShared};
 use crate::storage::Storage;
 use crate::tab::{Tab, TabId, TabSection};
 
@@ -479,28 +477,40 @@ impl AppState {
         }
     }
 
-    /// Saves the answer to a prompt of a page of `profile`, a profile not on screen. False when the
-    /// site no longer prompts or the profile is not open here.
-    pub(super) fn keep_profile_permission(
-        &mut self,
-        profile: ProfileId,
-        origin: String,
-        kind: elaris_core::permissions::PermissionKind,
-        permission: elaris_core::permissions::PermissionState,
-    ) -> bool {
-        let Some(services) = self.represented.get(&profile).cloned() else {
-            return false;
+    /// The user's lasting answer to the prompt `request_id` of the page in `id`, for the page's
+    /// profile. None when the page shows no such question, and in a private window, whose answers
+    /// stay in its private session.
+    pub(super) fn permission_answer(
+        &self,
+        id: TabId,
+        request_id: u64,
+        state: PermissionState,
+    ) -> Option<PermissionAnswer> {
+        if self.browser.private {
+            return None;
+        }
+        let page = self.browser.page(id)?;
+        let prompt = page
+            .permission_prompt
+            .as_ref()
+            .filter(|prompt| prompt.request_id == request_id && !prompt.os_denied)?;
+        let site = (
+            PermissionStore::origin(&prompt.origin)?,
+            PermissionKind::from_key(&prompt.key)?,
+        );
+        let profile = page.profile();
+        let (shared, storage, services) = if profile == self.window_profile() {
+            let services = self._profile.clone();
+            (Arc::clone(&self.shared), self.storage.clone(), services)
+        } else {
+            let services = Arc::clone(self.represented.get(&profile)?);
+            preferences(&services);
+            let storage = Some(Arc::clone(services.storage()));
+            (Arc::clone(services.shared()), storage, Some(services))
         };
-        let (_, mut permissions) = preferences(&services);
-        if !permissions.prompts(&origin, kind) {
-            return false;
-        }
-        permissions.set(&origin, kind, permission);
-        services.shared().publish_permissions(&permissions);
-        if let Err(error) = services.storage().save_permission(origin, kind, permission) {
-            self.configuration_issue = Some(error);
-        }
-        true
+        Some(PermissionAnswer::new(
+            profile, site, state, shared, storage, services,
+        ))
     }
 
     /// The services of `profile` when it is not the window's, `Ok(None)` when it is. An error when

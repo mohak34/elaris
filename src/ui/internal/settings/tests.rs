@@ -504,13 +504,13 @@ fn split_limit_switch_and_address_choices_stay_separate() {
 #[test]
 fn resetting_a_site_clears_its_permissions_zoom_and_dark_mode_only() {
     let mut state = AppState::new(None);
-    state.permission_store.set(
-        "https://example.com",
+    state.save_permission_choice(
+        "https://example.com".into(),
         PermissionKind::Camera,
         PermissionState::Allow,
     );
-    state.permission_store.set(
-        "https://other.test",
+    state.save_permission_choice(
+        "https://other.test".into(),
         PermissionKind::Camera,
         PermissionState::Block,
     );

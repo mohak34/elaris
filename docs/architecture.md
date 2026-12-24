@@ -454,7 +454,8 @@ Allow and Block are persisted under `[permissions."https://example.com"]` in `co
 `AppState::permission_decision` is the request-facing boundary and returns Prompt for Ask. Saved
 Allow and Block choices are pushed into Ladybird through the bridge, and Ladybird's permission
 prompts reach the host as `PermissionPrompt` events that the host answers with
-`reply_to_permission`. Enforcement is therefore code-wired for camera, microphone, location and
+`reply_to_permission`. It reports whether the page still asked, and only then is the choice saved.
+Enforcement is therefore code-wired for camera, microphone, location and
 notifications; it has not been exercised by a live run in this document.
 
 ### Sidebar tab hover previews

@@ -871,8 +871,9 @@ impl super::AppState {
         let Some(origin) = self.current_permission_origin() else {
             return;
         };
-        self.permission_store.set_autoplay(&origin, policy);
-        self.shared.publish_permissions(&self.permission_store);
+        self.permission_store = self
+            .shared
+            .decide_permissions(&origin, &[], |store| store.set_autoplay(&origin, policy));
         self.sync_engine_autoplay();
         if let Some(storage) = &self.storage
             && let Err(error) = storage.save_autoplay(origin, policy)
@@ -1097,9 +1098,9 @@ impl super::AppState {
             .set_split_view_limit(self.settings.split_view_limit);
         self.keep_page_focus(page_key, tx);
         self.shared.publish_settings(&self.settings);
-        self.sync_engine_permissions(&load.permissions);
+        let previous = self.shared.publish_permissions(&load.permissions);
         self.permission_store = load.permissions;
-        self.shared.publish_permissions(&self.permission_store);
+        self.sync_engine_permissions(&previous);
         self.sync_engine_autoplay();
         self.sync_engine_content_blocking();
         if self.window_profile() == elaris_core::context::ProfileId::DEFAULT {
@@ -1118,13 +1119,13 @@ impl super::AppState {
         self.configuration_issue = (!issues.is_empty()).then(|| issues.join("\n"));
     }
 
-    /// Sends the engine every site decision and default that differs in `next`.
-    fn sync_engine_permissions(&self, next: &PermissionStore) {
-        let current = &self.permission_store;
-        let changed_sites = current
+    /// Sends the engine every site decision and default that changed since `previous`.
+    fn sync_engine_permissions(&self, previous: &PermissionStore) {
+        let next = &self.permission_store;
+        let changed_sites = previous
             .entries()
             .chain(next.entries())
-            .filter(|&(origin, kind, _)| current.state(origin, kind) != next.state(origin, kind))
+            .filter(|&(origin, kind, _)| previous.state(origin, kind) != next.state(origin, kind))
             .map(|(origin, kind, _)| (origin, kind))
             .collect::<std::collections::BTreeSet<_>>();
         for (origin, kind) in changed_sites {
@@ -1133,7 +1134,7 @@ impl super::AppState {
         }
         for kind in PermissionKind::ALL {
             let blocked = next.default_blocked(kind);
-            if blocked != current.default_blocked(kind) {
+            if blocked != previous.default_blocked(kind) {
                 self.browser.set_permission_default(kind, blocked);
             }
         }
@@ -1202,48 +1203,25 @@ impl super::AppState {
     }
 
     /// Answers the permission question the page in `id` asks. A lasting answer becomes its profile's
-    /// decision for the site right away, in order with every other change to it, unless the site or
-    /// the permission's default was decided since the page asked. A private window's answer stays in
-    /// its private session.
+    /// decision for the site once the engine has given it to the page that asked, unless the site or
+    /// the permission's default was decided since. A page that moved on takes no answer.
     pub(crate) fn answer_permission(&mut self, id: TabId, request_id: u64, choice: Option<bool>) {
-        let asked = self.browser.page(id).and_then(|page| {
-            let prompt = page
-                .permission_prompt
-                .as_ref()
-                .filter(|prompt| prompt.request_id == request_id && !prompt.os_denied)?;
-            Some((
-                page.profile(),
-                PermissionStore::origin(&prompt.origin)?,
-                PermissionKind::from_key(&prompt.key)?,
-            ))
+        let answer = choice.and_then(|allow| {
+            let state = if allow {
+                PermissionState::Allow
+            } else {
+                PermissionState::Block
+            };
+            self.permission_answer(id, request_id, state)
         });
-        self.browser
-            .send(id, ViewCommand::ReplyToPermission { request_id, choice });
-        if self.browser.private {
-            return;
-        }
-        let (Some((profile, origin, kind)), Some(allow)) = (asked, choice) else {
-            return;
-        };
-        let permission = if allow {
-            PermissionState::Allow
-        } else {
-            PermissionState::Block
-        };
-        let kept = if profile == self.window_profile() {
-            self.sync_shared_permissions();
-            let undecided = self.permission_store.prompts(&origin, kind);
-            if undecided {
-                self.save_permission_choice(origin.clone(), kind, permission);
-            }
-            undecided
-        } else {
-            self.keep_profile_permission(profile, origin.clone(), kind, permission)
-        };
-        if kept {
-            self.browser
-                .set_profile_site_permission(profile, origin, kind, permission);
-        }
+        self.browser.send(
+            id,
+            ViewCommand::ReplyToPermission {
+                request_id,
+                choice,
+                answer,
+            },
+        );
     }
 
     pub(crate) fn save_permission_choice(
@@ -1252,8 +1230,9 @@ impl super::AppState {
         kind: PermissionKind,
         permission: PermissionState,
     ) {
-        self.permission_store.set(&origin, kind, permission);
-        self.shared.publish_permissions(&self.permission_store);
+        self.permission_store = self
+            .shared
+            .decide_permissions(&origin, &[kind], |store| store.set(&origin, kind, permission));
         if let Some(storage) = &self.storage
             && let Err(error) = storage.save_permission(origin, kind, permission)
         {
@@ -1276,9 +1255,12 @@ impl super::AppState {
 
     /// Returns every saved permission and the autoplay exception of `origin` to the defaults.
     pub(super) fn reset_origin_permissions(&mut self, origin: String) {
-        let had_autoplay = self.permission_store.autoplay(&origin).is_some();
-        self.permission_store.reset(&origin);
-        self.shared.publish_permissions(&self.permission_store);
+        let mut had_autoplay = false;
+        let kinds = PermissionKind::ALL;
+        self.permission_store = self.shared.decide_permissions(&origin, &kinds, |store| {
+            had_autoplay = store.autoplay(&origin).is_some();
+            store.reset(&origin);
+        });
         if had_autoplay {
             self.sync_engine_autoplay();
             if let Some(storage) = &self.storage
@@ -1287,7 +1269,7 @@ impl super::AppState {
                 self.configuration_issue = Some(error);
             }
         }
-        for kind in PermissionKind::ALL {
+        for kind in kinds {
             self.browser
                 .set_site_permission(origin.clone(), kind, PermissionState::Ask);
             if let Some(storage) = &self.storage

@@ -3,13 +3,14 @@
 //! Settings, permissions and downloads that every window of one profile reads and writes.
 //! Each profile owns its own instance, so a window reaches only its profile's state.
 
+use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, RwLock};
 
 use crate::app::bookmarks::{self, SharedBookmarks};
 use crate::app::passport::{self, SharedPassport};
 use crate::storage::Storage;
-use elaris_core::permissions::PermissionStore;
+use elaris_core::permissions::{PermissionKind, PermissionStore};
 use elaris_core::settings::Settings;
 
 #[cfg(test)]
@@ -21,7 +22,7 @@ thread_local! {
 #[derive(Default)]
 pub(crate) struct ProfileShared {
     settings: OnceLock<RwLock<Settings>>,
-    permissions: OnceLock<RwLock<PermissionStore>>,
+    permissions: OnceLock<RwLock<SharedPermissions>>,
     settings_revision: AtomicU64,
     permissions_revision: AtomicU64,
     saved_download_history: Mutex<Option<String>>,
@@ -191,10 +192,10 @@ impl ProfileShared {
     }
 
     pub(crate) fn permissions(&self, initial: PermissionStore) -> (PermissionStore, u64) {
-        let shared = self.permissions.get_or_init(|| RwLock::new(initial));
+        let shared = self.permissions.get_or_init(|| RwLock::new(initial.into()));
         let permissions = shared.read().expect("shared permissions poisoned");
         (
-            permissions.clone(),
+            permissions.store.clone(),
             self.permissions_revision.load(Ordering::Relaxed),
         )
     }
@@ -209,22 +210,80 @@ impl ProfileShared {
             .read()
             .map(|permissions| {
                 let current = self.permissions_revision.load(Ordering::Relaxed);
-                (current != revision).then(|| (permissions.clone(), current))
+                (current != revision).then(|| (permissions.store.clone(), current))
             })
             .expect("shared permissions poisoned")
     }
 
-    pub(crate) fn publish_permissions(&self, permissions: &PermissionStore) {
+    /// Replaces every decision, as a reloaded configuration does, and returns those it replaced.
+    pub(crate) fn publish_permissions(&self, permissions: &PermissionStore) -> PermissionStore {
+        self.edit_permissions(|shared| std::mem::replace(&mut shared.store, permissions.clone()))
+    }
+
+    /// Applies the user's own change of `kinds` for `origin` to the decisions as they are now, and
+    /// returns them all. A prompt's answer still on its way to the engine yields to it, even when
+    /// the change leaves the site as undecided as it was.
+    pub(crate) fn decide_permissions(
+        &self,
+        origin: &str,
+        kinds: &[PermissionKind],
+        change: impl FnOnce(&mut PermissionStore),
+    ) -> PermissionStore {
+        self.edit_permissions(|shared| {
+            for &kind in kinds {
+                *shared.changes.entry((origin.to_owned(), kind)).or_default() += 1;
+            }
+            change(&mut shared.store);
+            shared.store.clone()
+        })
+    }
+
+    /// How often the user changed `kind` for `origin` themselves.
+    pub(super) fn permission_changes(&self, origin: &str, kind: PermissionKind) -> u64 {
+        self.permissions.get().map_or(0, |shared| {
+            let shared = shared.read().expect("shared permissions poisoned");
+            shared.changes_of(origin, kind)
+        })
+    }
+
+    /// Runs `edit` on the permissions with their lock held, then tells the windows if any changed.
+    pub(super) fn edit_permissions<R>(&self, edit: impl FnOnce(&mut SharedPermissions) -> R) -> R {
         let mut shared = self
             .permissions
-            .get_or_init(|| RwLock::new(permissions.clone()))
+            .get_or_init(RwLock::default)
             .write()
             .expect("shared permissions poisoned");
-        if *shared != *permissions {
-            *shared = permissions.clone();
+        let before = shared.store.clone();
+        let result = edit(&mut shared);
+        if shared.store != before {
             self.permissions_revision.fetch_add(1, Ordering::Release);
             drop(shared);
             crate::engine::wake_all_windows();
+        }
+        result
+    }
+}
+
+/// A profile's site decisions.
+#[derive(Default)]
+pub(super) struct SharedPermissions {
+    pub(super) store: PermissionStore,
+    /// How often the user changed each decision themselves, for answers given before a change.
+    changes: BTreeMap<(String, PermissionKind), u64>,
+}
+
+impl SharedPermissions {
+    pub(super) fn changes_of(&self, origin: &str, kind: PermissionKind) -> u64 {
+        let changes = self.changes.get(&(origin.to_owned(), kind));
+        changes.copied().unwrap_or_default()
+    }
+}
+
+impl From<PermissionStore> for SharedPermissions {
+    fn from(store: PermissionStore) -> Self {
+        Self {
+            store,
+            ..Self::default()
         }
     }
 }

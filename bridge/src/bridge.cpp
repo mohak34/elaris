@@ -1877,9 +1877,11 @@ extern "C" int32_t elaris_ladybird_set_permissions(ElarisLadybird* bridge, char 
     return succeed();
 }
 
-extern "C" int32_t elaris_ladybird_reply_to_permission(ElarisLadybirdView* handle, uint64_t id, int32_t choice) {
-    if (!handle || !on_owner_thread(handle->bridge) || choice < 0 || choice > 3)
+extern "C" int32_t elaris_ladybird_reply_to_permission(ElarisLadybirdView* handle, uint64_t id, int32_t choice,
+                                                       int32_t* out_accepted) {
+    if (!handle || !on_owner_thread(handle->bridge) || choice < 0 || choice > 3 || !out_accepted)
         return fail("invalid permission response");
+    *out_accepted = 0;
     if (handle->permissions.empty() || handle->permissions.front().id != id)
         return succeed();
     auto pending = AK::move(handle->permissions.front());
@@ -1894,6 +1896,7 @@ extern "C" int32_t elaris_ladybird_reply_to_permission(ElarisLadybirdView* handl
             outcome = Outcome::Block;
         else if (choice == 3)
             outcome = Outcome::AllowOnce;
+        *out_accepted = choice != 0;
     }
     if (request.kind == WebView::PermissionPromptKind::SystemDeniedNotice)
         handle->view->did_show_permission_prompt(request);

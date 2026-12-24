@@ -8,6 +8,7 @@
 //! worker when the last handle drops. The worker finishes its queued writes first. Until it has,
 //! asking for the profile again hands back the same storage, and the profile cannot be deleted.
 
+mod permission_answer;
 mod shared;
 
 use std::collections::HashMap;
@@ -21,6 +22,7 @@ use elaris_core::context::ProfileId;
 use elaris_core::profiles::{ProfileInfo, ProfileLease, ProfileRegistry};
 
 use crate::storage::{Paths, Storage};
+pub(crate) use permission_answer::PermissionAnswer;
 pub(crate) use shared::ProfileShared;
 
 /// How long opening a profile waits for its old storage worker to exit. The worker has finished its

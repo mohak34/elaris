@@ -103,6 +103,7 @@ fn prompt_replies_stay_with_the_profile_that_owns_the_view() {
             ViewCommand::ReplyToPermission {
                 request_id: 1,
                 choice: Some(true),
+                answer: None,
             },
             ViewCommand::AllowPermissionWhileVisiting { request_id: 1 },
             ViewCommand::ReplyToDialog {

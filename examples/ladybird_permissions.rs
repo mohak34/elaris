@@ -30,7 +30,6 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         if matches!(
             event,
             Event::PermissionPrompt(_)
-                | Event::PermissionSaved { .. }
                 | Event::Title(_)
                 | Event::ExternalUrl(_)
                 | Event::BrowsingDataCleared { .. }
@@ -44,8 +43,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     view.load(&location)?;
     let request = wait_for_prompt(&mut browser, &events, &origin)?;
-    view.reply_to_permission(request.request_id, Some(true))?;
-    wait_for_choice(&mut browser, &events, &origin, true)?;
+    assert!(view.reply_to_permission(request.request_id, Some(true))?);
     wait_for_title(&mut browser, &events, "Location granted")?;
     view.reload()?;
     wait_for_title(&mut browser, &events, "Location granted")?;
@@ -53,8 +51,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     browser.set_permission(&origin, "location", None)?;
     view.reload()?;
     let request = wait_for_prompt(&mut browser, &events, &origin)?;
-    view.reply_to_permission(request.request_id, Some(false))?;
-    wait_for_choice(&mut browser, &events, &origin, false)?;
+    assert!(view.reply_to_permission(request.request_id, Some(false))?);
     wait_for_title(&mut browser, &events, "Location error 1")?;
     view.reload()?;
     wait_for_title(&mut browser, &events, "Location error 1")?;
@@ -70,13 +67,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         |event| matches!(event, Event::PermissionPrompt(None)).then_some(()),
     )?;
     wait_for_title(&mut browser, &events, "Navigated away")?;
-    view.reply_to_permission(stale.request_id, Some(true))?;
+    assert!(!view.reply_to_permission(stale.request_id, Some(true))?);
     view.load(&location)?;
     let current = wait_for_prompt(&mut browser, &events, &origin)?;
     assert_ne!(stale.request_id, current.request_id);
-    view.reply_to_permission(stale.request_id, Some(true))?;
-    view.reply_to_permission(current.request_id, Some(false))?;
-    wait_for_choice(&mut browser, &events, &origin, false)?;
+    assert!(!view.reply_to_permission(stale.request_id, Some(true))?);
+    assert!(view.reply_to_permission(current.request_id, Some(false))?);
     wait_for_title(&mut browser, &events, "Location error 1")?;
 
     let requesting_origin = origin.replace("127.0.0.1", "localhost");
@@ -88,8 +84,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     view.load(&format!("{page}?cross-origin-allowed"))?;
     let cross_origin_request = wait_for_prompt(&mut browser, &events, &origin)?;
     assert_eq!(cross_origin_request.requesting_origin, requesting_origin);
-    view.reply_to_permission(cross_origin_request.request_id, Some(false))?;
-    wait_for_choice(&mut browser, &events, &origin, false)?;
+    assert!(view.reply_to_permission(cross_origin_request.request_id, Some(false))?);
     wait_for_title(&mut browser, &events, "Cross-origin location error 1")?;
 
     browser.set_permission(&origin, "location", None)?;
@@ -110,7 +105,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             (removed && dismissed).then_some(())
         },
     )?;
-    view.reply_to_permission(frame_request.request_id, Some(true))?;
+    assert!(!view.reply_to_permission(frame_request.request_id, Some(true))?);
 
     browser.set_permission_default("location", true)?;
     view.load(&location)?;
@@ -143,14 +138,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 Event::Title(title) if title == "Microphone error NotAllowedError" => {
                     rejected = true
                 }
-                Event::PermissionSaved { .. } => {
-                    panic!("An OS denial must not record a site decision")
-                }
                 _ => {}
             }
             if rejected { notice } else { None }
         })?;
-        view.reply_to_permission(request_id, None)?;
+        assert!(!view.reply_to_permission(request_id, None)?);
         println!("Distinguished browser microphone block from OS microphone denial");
     }
 
@@ -164,23 +156,19 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         browser.set_permission(&origin, "camera", None)?;
         view.reload()?;
         let request = wait_for_prompt_of(&mut browser, &events, &origin, "camera")?;
-        view.reply_to_permission(request.request_id, Some(false))?;
-        wait_for_choice_of(&mut browser, &events, &origin, "camera", false)?;
+        assert!(view.reply_to_permission(request.request_id, Some(false))?);
         wait_for_title(&mut browser, &events, "Camera error NotAllowedError")?;
         browser.set_permission(&origin, "camera", None)?;
 
-        // Allowing while visiting saves nothing. With no camera the page may still fail afterwards.
+        // With no camera the page may still fail afterwards.
         view.reload()?;
         let request = wait_for_prompt_of(&mut browser, &events, &origin, "camera")?;
-        view.allow_permission_while_visiting(request.request_id)?;
+        assert!(view.allow_permission_while_visiting(request.request_id)?);
         wait_for(
             &mut browser,
             &events,
             "a camera result",
             |event| match event {
-                Event::PermissionSaved { .. } => {
-                    panic!("Allowing while visiting must not save a decision")
-                }
                 Event::Title(title)
                     if title == "Camera active" || title.starts_with("Camera error") =>
                 {
@@ -379,42 +367,6 @@ fn wait_for_prompt_of(
                 assert_eq!(prompt.key, key);
                 assert!(!prompt.os_denied);
                 Some(prompt)
-            }
-            _ => None,
-        },
-    )
-}
-
-fn wait_for_choice(
-    browser: &mut Ladybird,
-    events: &Events,
-    origin: &str,
-    allowed: bool,
-) -> TestResult<()> {
-    wait_for_choice_of(browser, events, origin, "location", allowed)
-}
-
-fn wait_for_choice_of(
-    browser: &mut Ladybird,
-    events: &Events,
-    origin: &str,
-    permission: &str,
-    allowed: bool,
-) -> TestResult<()> {
-    wait_for(
-        browser,
-        events,
-        &format!("the saved {permission} choice"),
-        |event| match event {
-            Event::PermissionSaved {
-                origin: site,
-                key,
-                allowed: choice,
-            } => {
-                assert_eq!(site, origin);
-                assert_eq!(key, permission);
-                assert_eq!(choice, allowed);
-                Some(())
             }
             _ => None,
         },

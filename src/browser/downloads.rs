@@ -188,19 +188,6 @@ impl Browser {
         }
     }
 
-    /// Gives `profile`, whose page asked, its decision for a site.
-    pub(crate) fn set_profile_site_permission(
-        &self,
-        profile: ProfileId,
-        origin: String,
-        kind: PermissionKind,
-        state: PermissionState,
-    ) {
-        if let Some(engine) = self.engines.get(&profile) {
-            engine.send(Command::SetPermission(origin, kind, state));
-        }
-    }
-
     /// Asks the page for a screenshot, saved later under the page's profile and address. A page
     /// asks for one at a time, and only while its view is open.
     pub(crate) fn take_screenshot(&mut self, id: TabId, full: bool) {

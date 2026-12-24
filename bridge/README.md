@@ -227,7 +227,7 @@ bundle and the desktop notification daemon on the Linux session bus.
 
 Set `ELARIS_TEST_CAMERA=1` for the example to also check the camera: a blocked
 site gets `NotAllowedError`, and an unset one gets a `camera` prompt whose
-denial is saved. It needs no camera hardware. Run it with a real camera and
+denial the page accepts. It needs no camera hardware. Run it with a real camera and
 allow the prompt by hand to check the picture and the tab's camera indicator.
 
 Defaults can be edited in Elaris's `config.toml` using `ask` or `block`.

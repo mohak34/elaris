@@ -350,9 +350,12 @@ pub(crate) enum ViewCommand {
         request_id: u64,
         answer: elaris::engine_api::PasskeyAnswer,
     },
+    /// Answers a permission prompt. A lasting `answer` is saved once the page has taken the reply.
     ReplyToPermission {
         request_id: u64,
         choice: Option<bool>,
+        #[cfg_attr(not(feature = "ladybird-bridge"), allow(dead_code))]
+        answer: Option<crate::profiles::PermissionAnswer>,
     },
     /// Allows a permission only while its site is in use; nothing is saved.
     AllowPermissionWhileVisiting {
