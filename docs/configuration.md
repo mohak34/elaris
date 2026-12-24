@@ -215,8 +215,8 @@ removed:
 pinned = [{ id = "uBlock0@raymondhill.net", name = "uBlock Origin" }]
 ```
 
-A hidden sidebar always keeps its toggle atop the window. A mini window shows only back, forward
-and reload.
+A hidden sidebar always keeps its toggle atop the window. A mini window shows only the
+page's address and reload.
 
 ## Custom search engines
 

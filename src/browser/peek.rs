@@ -489,7 +489,7 @@ mod tests {
         fake.commands.try_iter().for_each(drop);
         for update in [
             Update::NewTab(preview, "https://new.example/".into(), 2, false),
-            Update::Popup(preview, 3, false),
+            Update::Popup(preview, 3, false, false),
             Update::SourceTab(preview, 4, false),
         ] {
             fake.updates.send(update).unwrap();

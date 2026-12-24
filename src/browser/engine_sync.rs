@@ -287,10 +287,18 @@ impl Browser {
                 Update::Peek(source, url, request) => {
                     polled.changed |= self.open_peek(source, url, request);
                 }
-                Update::Popup(source, request, activate) => {
+                Update::MiniLink(source, url, request) => {
+                    if self.page(source).is_some_and(|tab| !tab.is_internal())
+                        && !InternalRoute::is_internal_address(&url)
+                    {
+                        polled.mini_links.push((source, url, request));
+                    } else {
+                        self.send(source, ViewCommand::DiscardPrepared(request));
+                    }
+                }
+                Update::Popup(source, request, activate, mini) => {
                     if self.page(source).is_some_and(|tab| !tab.is_internal()) {
-                        // A popup is a tab unless Cmd was held for the press, which asks for a window.
-                        if self.input.cmd_press {
+                        if mini || self.input.cmd_press {
                             polled.popups.push((source, request, activate));
                         } else {
                             self.insert_popup(source, request, activate);
@@ -352,34 +360,12 @@ impl Browser {
                 Update::NewTab(source, url, request, activate) => {
                     // The new tab browses with its opener's profile, in the opener's space,
                     // whichever space is on screen by the time the engine asks.
-                    let owner = self
-                        .page(source)
-                        .filter(|tab| !tab.is_internal())
-                        .map(Tab::profile)
-                        .zip(self.opener_space(source));
-                    if let Some(owner) = owner
+                    if self.page(source).is_some_and(|tab| !tab.is_internal())
+                        && self.opener_space(source).is_some()
                         && !InternalRoute::is_internal_address(&url)
                     {
-                        // Ladybird already parsed and authorized this navigation. Keep its referrer
-                        // and origin by transferring the descriptor instead of re-loading the URL.
-                        let tab = self.insert_tab_in(
-                            url,
-                            String::new(),
-                            false,
-                            crate::tab::TabSection::Regular,
-                            (owner.1, owner.0),
-                            None,
-                        );
-                        let opener = self.opener_tab(source);
-                        if let Some(tab) = self.tab_mut(tab) {
-                            tab.engine.pending_load = None;
-                            tab.link_source = Some(opener);
-                        }
-                        self.send(tab, ViewCommand::LoadPrepared { source, request });
-                        self.join_source_folder(tab, opener);
-                        if activate {
-                            self.activate_tab(tab);
-                        } else if self.selection.active() != Some(tab) {
+                        let tab = self.insert_prepared(source, url, request, activate);
+                        if !activate && self.selection.active() != Some(tab) {
                             polled.background_tabs.push(tab);
                         }
                         polled.changed = true;

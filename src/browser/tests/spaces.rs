@@ -471,6 +471,26 @@ fn a_page_a_work_tab_opens_after_switching_away_lands_in_work() {
     );
 }
 
+/// A mini link with no window to open in falls back to this.
+#[test]
+fn a_prepared_link_opens_in_its_pages_space_and_profile() {
+    let (mut browser, fake) = super::connected();
+    let other = crate::profiles::other_profile_id();
+    browser.add_profile(other, None);
+    let work = browser.create_space("Work", None, None, other).unwrap();
+    browser.focus_space(work);
+    let source = browser.open_tab("https://work.example/").unwrap();
+    browser.focus_space(browser.spaces().first());
+    super::sent(&fake);
+
+    let link = browser.insert_prepared(source, "https://link.example/".into(), 9, true);
+    let tab = browser.tab(link).unwrap();
+    assert_eq!((tab.space(), tab.profile()), (work, other));
+    assert_eq!(browser.active_tab().unwrap().id(), link);
+    let load = ViewCommand::LoadPrepared { source, request: 9 };
+    assert!(super::sent(&fake).contains(&view(link, load)));
+}
+
 #[test]
 fn each_profile_paces_its_own_pages_to_the_display() {
     let (mut browser, fake) = super::connected();

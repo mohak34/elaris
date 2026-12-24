@@ -286,6 +286,36 @@ impl Browser {
         }
     }
 
+    /// Opens the link the page in `source` prepared as `request` in a new tab, with that page's
+    /// profile and in its space. Ladybird already parsed and authorized the navigation, so the
+    /// tab takes it over instead of loading `url`, which keeps its referrer and origin. A mini
+    /// window has not got the source, and opens the tab in its own space and profile.
+    pub(crate) fn insert_prepared(
+        &mut self,
+        source: TabId,
+        url: String,
+        request: u64,
+        activate: bool,
+    ) -> TabId {
+        let space = self.opener_space(source).unwrap_or(self.active_space);
+        let profile = self
+            .page(source)
+            .map_or_else(|| self.space_profile(space), Tab::profile);
+        let owner = (space, profile);
+        let tab = self.insert_tab_in(url, String::new(), false, TabSection::Regular, owner, None);
+        let opener = self.opener_tab(source);
+        if let Some(tab) = self.tab_mut(tab) {
+            tab.engine.pending_load = None;
+            tab.link_source = Some(opener);
+        }
+        self.send(tab, ViewCommand::LoadPrepared { source, request });
+        self.join_source_folder(tab, opener);
+        if activate {
+            self.activate_tab(tab);
+        }
+        tab
+    }
+
     /// The tab a page `source` belongs to: the one a Peek page opened from, else itself.
     pub(super) fn opener_tab(&self, source: TabId) -> TabId {
         self.peek

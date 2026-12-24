@@ -139,6 +139,10 @@ impl Runtime {
                     updates.push(Update::NewTab(tab, url, request, activate));
                     continue;
                 }
+                Event::MiniLink { url, request } => {
+                    updates.push(Update::MiniLink(tab, url, request));
+                    continue;
+                }
                 Event::Peek { url, request } => {
                     updates.push(Update::Peek(tab, url, request));
                     continue;
@@ -176,8 +180,12 @@ impl Runtime {
                 Event::PageDialog(dialog) => TabUpdate::PageDialog(dialog),
                 Event::Authentication(request) => TabUpdate::Authentication(request),
                 Event::PageCover(covered) => TabUpdate::PageCover(covered),
-                Event::Popup { request, activate } => {
-                    updates.push(Update::Popup(tab, request, activate));
+                Event::Popup {
+                    request,
+                    activate,
+                    mini,
+                } => {
+                    updates.push(Update::Popup(tab, request, activate, mini));
                     continue;
                 }
                 Event::SourceTab { request, activate } => {

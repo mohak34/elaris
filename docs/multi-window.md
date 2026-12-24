@@ -74,15 +74,20 @@ or on the page they were last on.
 
 ## Mini windows
 
-A mini window is an `AppState` flagged `mini`: one page under a slim header (navigation, the
-site, and Open in Elaris) with no sidebar or omnibox. Extensions can move tabs into or out of it.
-It is never part of the saved session or window count, and closes with its last page, though not
-while that page is still moving to another window.
+A mini window is an `AppState` flagged `mini`: one page under a slim header (its address and
+reload) with no sidebar or omnibox. **Open in Elaris** in the page's context menu moves it to a
+full window. Extensions can move tabs into or out of it. It is never part of the saved session or
+window count, and closes with its last page, though not while that page is still moving to another
+window.
 
 - **Links from other apps.** Every window installs Elaris UI's `on_open_url` hook. A plain `http` or
   `https` link opens a mini window; anything else is dropped. Elaris UI delivers the link on macOS
   (the get-URL Apple event). On Linux a link launches a new process, which opens its
   page in a full window as before.
+- **Links from a page.** Cmd+Option-click on macOS, Ctrl+Alt-click on Linux, or **Open Link in Mini
+  Window** opens a link in a mini window of the page's own profile and privacy mode. It loads the
+  navigation the page prepared, so the referrer and origin are kept. Headless tooling and windows
+  that cannot create a matching mini window open it as a tab in the page's space and profile.
 - **Popups.** `window.open` popups no longer become tabs. The opener's browser reports the pending
   popup, the app opens a mini window, and that window adopts the popup's view once its engine
   connection is up, so `window.opener` keeps working. Private windows open private popups.
