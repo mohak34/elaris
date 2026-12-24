@@ -340,27 +340,25 @@ struct SharedUpdates {
     /// queued and while a restart empties the queue, so none slips in between with an old count.
     restarts: Mutex<u64>,
     failure: Mutex<(u64, String)>,
-    /// Profiles whose private downloads the engine was told to forget, and how many of its
-    /// answers are due. Whatever arrives of them before the last answer is dropped.
-    forgetting: Mutex<HashMap<ProfileId, usize>>,
+    /// Profiles whose private downloads the engine was told to forget, with the restart count at
+    /// each request it has yet to answer, oldest first. Whatever arrives of them before the last
+    /// answer is dropped. A restart settles every request made before it.
+    forgetting: Mutex<HashMap<ProfileId, Vec<u64>>>,
 }
 
 impl SharedUpdates {
-    fn forgetting(&self) -> std::sync::MutexGuard<'_, HashMap<ProfileId, usize>> {
+    fn forgetting(&self) -> std::sync::MutexGuard<'_, HashMap<ProfileId, Vec<u64>>> {
         self.forgetting
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 
-    /// One answer about `profile`'s forgotten downloads is no longer due.
-    fn forgotten(&self, profile: ProfileId) {
-        let mut forgetting = self.forgetting();
-        if let Some(due) = forgetting.get_mut(&profile) {
-            *due -= 1;
-            if *due == 0 {
-                forgetting.remove(&profile);
-            }
-        }
+    /// Drops the requests to forget private downloads that `due` does not keep.
+    fn settle_forgetting(&self, mut due: impl FnMut(ProfileId, &mut Vec<u64>)) {
+        self.forgetting().retain(|profile, requests| {
+            due(*profile, requests);
+            !requests.is_empty()
+        });
     }
 
     fn restarts(&self) -> std::sync::MutexGuard<'_, u64> {
@@ -784,7 +782,16 @@ impl Engine {
                 continue;
             }
             if let Update::PrivateDownloadsForgotten(profile) = update {
-                self.updates.forgotten(profile);
+                self.updates.settle_forgetting(|asked, requests| {
+                    if asked == profile {
+                        requests.remove(0);
+                    }
+                });
+                continue;
+            }
+            if let Update::Restarted(restarts) = update {
+                self.updates
+                    .settle_forgetting(|_, requests| requests.retain(|asked| *asked >= restarts));
                 continue;
             }
             if let Some(ContextKey::Private(profile)) = update.origin()
@@ -852,13 +859,21 @@ impl Engine {
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         pending.extend(receiver.try_iter());
         // Before the command is sent, as its answer can arrive at once.
-        *self.updates.forgetting().entry(profile).or_default() += 1;
+        self.updates
+            .forgetting()
+            .entry(profile)
+            .or_default()
+            .push(self.generation());
         pending.retain(|update| update.origin() != Some(ContextKey::Private(profile)));
         drop((pending, receiver));
         // A restarted engine this window has not noticed knows none of them, and the old one's
         // last reports were all queued above.
         if !self.try_send(Command::ForgetPrivateDownloads(profile)) {
-            self.updates.forgotten(profile);
+            self.updates.settle_forgetting(|asked, requests| {
+                if asked == profile {
+                    requests.pop();
+                }
+            });
         }
     }
 

@@ -203,7 +203,7 @@ fn run<B: Backend>(
             "engine",
             "the web engine stopped ({failures} in a row, {MAX_RESTARTS} restarts allowed): {failure}"
         );
-        if failures > MAX_RESTARTS || !pause(commands, RESTART_DELAY, &report) {
+        if failures > MAX_RESTARTS || !pause(commands, RESTART_DELAY) {
             report(Update::Failed(failure));
             return;
         }
@@ -213,33 +213,23 @@ fn run<B: Backend>(
 
 /// Drops whatever is queued, which names views the old backend had, and counts the restart, both
 /// before another command can be queued. The windows open their views again once they see the count
-/// change. Returns false if the browser shut the engine down meanwhile.
+/// change. Reports the restart before the new engine reports anything. Returns false if the browser
+/// shut the engine down meanwhile.
 fn begin_generation(
     commands: &Receiver<Command>,
     shared: &SharedUpdates,
     report: &impl Fn(Update),
 ) -> bool {
-    let mut answers = Vec::new();
-    let running = {
+    let restarted = {
         let mut restarts = shared.restarts();
-        let running = drain(commands, |command| answers.extend(unapplied(command)));
-        if running {
-            *restarts += 1;
+        if !drain(commands, |_| {}) {
+            return false;
         }
-        running
+        *restarts += 1;
+        *restarts
     };
-    answers.into_iter().for_each(report);
-    running
-}
-
-/// The answer a dropped command still owes: no engine is left with the downloads to forget.
-fn unapplied(command: Command) -> Option<Update> {
-    match command {
-        Command::ForgetPrivateDownloads(profile) => {
-            Some(Update::PrivateDownloadsForgotten(profile))
-        }
-        _ => None,
-    }
+    report(Update::Restarted(restarted));
+    true
 }
 
 /// Starts the backend, turning a panic while it starts into an error.
@@ -263,13 +253,9 @@ fn panic_message(panic: &(dyn std::any::Any + Send)) -> &str {
 }
 
 /// Waits `delay` for a restart, reporting false if the browser shut the engine down meanwhile.
-fn pause(commands: &Receiver<Command>, delay: Duration, report: &impl Fn(Update)) -> bool {
+fn pause(commands: &Receiver<Command>, delay: Duration) -> bool {
     std::thread::sleep(delay);
-    drain(commands, |command| {
-        if let Some(answer) = unapplied(command) {
-            report(answer);
-        }
-    })
+    drain(commands, |_| {})
 }
 
 /// Applies commands and runs the backend until the browser shuts it down or the backend fails.
@@ -383,22 +369,64 @@ mod tests {
         assert!(!engine.try_send(Command::View(tab, ViewCommand::Reload)));
     }
 
+    /// The request may still be queued as the engine fails, or be read and never answered.
     #[test]
-    fn a_restart_answers_for_the_private_downloads_it_forgot() {
-        use elaris_core::context::ProfileId;
+    fn a_restart_settles_the_private_downloads_asked_to_be_forgotten() {
+        use elaris_core::context::{ContextKey, ProfileId};
+        use elaris_core::downloads::DownloadId;
 
+        for read in [false, true] {
+            let (engine, fake) = Engine::fake();
+            let private = engine.in_mode(true);
+            let report = |update| fake.updates.send(update).unwrap();
+            let transfer = || {
+                report(Update::DownloadStartFailed(
+                    DownloadId::next().unwrap(),
+                    "failed".into(),
+                    ContextKey::Private(ProfileId::DEFAULT),
+                ));
+            };
+            private.forget_private_downloads();
+            if read {
+                assert_eq!(fake.commands.try_iter().count(), 1);
+            }
+            transfer();
+            assert!(begin_generation(&fake.commands, &engine.updates, &report));
+            transfer();
+            assert!(private.notice_restart());
+            assert_eq!(
+                private.updates_for(Vec::new, true).len(),
+                1,
+                "only the new engine's is listed (command read: {read})"
+            );
+
+            // One asked of the new engine still waits for its answer.
+            private.forget_private_downloads();
+            transfer();
+            assert!(private.updates_for(Vec::new, true).is_empty());
+            report(Update::PrivateDownloadsForgotten(ProfileId::DEFAULT));
+            transfer();
+            assert_eq!(private.updates_for(Vec::new, true).len(), 1);
+        }
+    }
+
+    /// The window can ask the restarted engine to forget before anyone reads that it restarted.
+    #[test]
+    fn a_restart_leaves_later_requests_to_forget_waiting() {
         let (engine, fake) = Engine::fake();
-        engine.in_mode(true).forget_private_downloads();
-        let report = |update| fake.updates.send(update).unwrap();
-        assert!(begin_generation(&fake.commands, &engine.updates, &report));
-        assert!(
-            engine
-                .updates
-                .forgetting()
-                .contains_key(&ProfileId::DEFAULT)
+        let private = engine.in_mode(true);
+        private.forget_private_downloads();
+        let late = std::cell::Cell::new(None);
+        let hold = |update| late.set(Some(update));
+        assert!(begin_generation(&fake.commands, &engine.updates, &hold));
+        assert!(private.notice_restart());
+        private.forget_private_downloads();
+        fake.updates.send(late.take().unwrap()).unwrap();
+        assert!(private.updates_for(Vec::new, true).is_empty());
+        assert_eq!(
+            engine.updates.forgetting().values().collect::<Vec<_>>(),
+            [&vec![private.generation()]]
         );
-        assert!(engine.updates_for(Vec::new, false).is_empty());
-        assert!(engine.updates.forgetting().is_empty());
     }
 
     #[test]

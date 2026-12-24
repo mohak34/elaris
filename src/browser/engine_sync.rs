@@ -455,7 +455,8 @@ impl Browser {
                 }
                 Update::ExtensionIcon(_)
                 | Update::ExtensionBindings(_)
-                | Update::PrivateDownloadsForgotten(_) => {
+                | Update::PrivateDownloadsForgotten(_)
+                | Update::Restarted(_) => {
                     unreachable!("shared by the engine")
                 }
                 Update::Extensions(id, generation, visit, list) => {

@@ -54,6 +54,9 @@ pub(crate) enum Update {
     /// The engine has read that a profile's private downloads are forgotten. What it reports of
     /// that profile's private session from here on is a new one's.
     PrivateDownloadsForgotten(elaris_core::context::ProfileId),
+    /// The engine restarted, for this many times in all. Everything reported before it is of an
+    /// engine that is gone, and what that one was asked and did not answer never will be.
+    Restarted(u64),
     /// Current custom lists, optionally returned after a user action.
     ContentBlockerLists(CustomContentBlockerListsUpdate),
     /// Ladybird rejected a proposed user ruleset, leaving its active filters untouched.
