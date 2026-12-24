@@ -873,6 +873,33 @@ fn the_bookmarks_bar_follows_the_profile_of_the_space() {
 }
 
 #[test]
+fn toggling_the_bookmarks_bar_right_after_a_switch_changes_the_new_profile() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut state, _tab, work) = with_a_work_tab(&dir);
+    let home_space = state.browser.active_space();
+    state.set_tab_layout(TabLayout::Horizontal);
+    let work_space = state
+        .browser
+        .create_space("Work", None, None, work.id())
+        .unwrap();
+    state.browser.focus_space(work_space);
+    state.follow_space_profile();
+    state.set_tab_layout(TabLayout::Horizontal);
+    state.browser.focus_space(home_space);
+    state.follow_space_profile();
+    assert!(!state.settings.bookmarks_bar);
+
+    state.browser.focus_space(work_space);
+    state.toggle_bookmarks_bar();
+    assert_eq!(state.window_profile(), work.id());
+    assert!(state.settings.bookmarks_bar);
+
+    state.browser.focus_space(home_space);
+    state.follow_space_profile();
+    assert!(!state.settings.bookmarks_bar);
+}
+
+#[test]
 fn a_bookmark_never_opens_in_a_page_of_another_profile() {
     use elaris_core::context::ProfileId;
     for new_tab in [false, true] {

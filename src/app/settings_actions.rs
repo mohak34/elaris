@@ -272,6 +272,7 @@ impl super::AppState {
     }
 
     pub(crate) fn toggle_bookmarks_bar(&mut self) {
+        self.follow_space_profile();
         if !self.horizontal_tabs() {
             return;
         }
