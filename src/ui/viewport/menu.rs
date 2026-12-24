@@ -532,12 +532,12 @@ fn link_destinations(menu: Menu, state: &AppState, id: TabId, request: u64, url:
     let private = state.browser.private;
     let window_url = url.to_owned();
     let mut menu = menu.item(item(id, "Open Link in New Window", move |state, tx| {
-        state.open_related_window(Some(&window_url), private, tx);
+        state.open_link_window(id, &window_url, private, tx);
     }));
     if !private {
         let private_url = url.to_owned();
         menu = menu.item(item(id, "Open Link in Private Window", move |state, tx| {
-            state.open_related_window(Some(&private_url), true, tx);
+            state.open_link_window(id, &private_url, true, tx);
         }));
     }
     let split_url = url.to_owned();

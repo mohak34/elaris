@@ -12,6 +12,7 @@ use super::window_sessions::{beside_pins, kept_beside, seed_window_session};
 use crate::browser::Browser;
 use crate::omnibox;
 use crate::storage;
+use crate::tab::TabId;
 use crate::ui::SidebarState;
 use elaris_core::context::ProfileId;
 use elaris_core::permissions::PermissionStore;
@@ -496,7 +497,24 @@ impl AppState {
         private: bool,
         tx: &mut elaris_ui::Tx,
     ) {
-        if let Some(window) = self.related_window(url, private) {
+        let window = self.related_window(url, private);
+        self.show_related_window(window, tx);
+    }
+
+    /// Opens a link of the page in `source` in a window of that page's profile.
+    pub(crate) fn open_link_window(
+        &mut self,
+        source: TabId,
+        url: &str,
+        private: bool,
+        tx: &mut elaris_ui::Tx,
+    ) {
+        let window = self.link_window(source, url, private);
+        self.show_related_window(window, tx);
+    }
+
+    fn show_related_window(&mut self, window: Option<Self>, tx: &mut elaris_ui::Tx) {
+        if let Some(window) = window {
             crate::queue_browser_window(window, None);
         } else {
             self.toasts
@@ -505,23 +523,32 @@ impl AppState {
     }
 
     pub(super) fn related_window(&self, url: Option<&str>, private: bool) -> Option<Self> {
-        let mut state = self.empty_related_window()?;
-        if private && !state.browser.private {
-            state.make_private();
+        Some(self.empty_related_window()?.start_related(url, private))
+    }
+
+    pub(super) fn link_window(&self, source: TabId, url: &str, private: bool) -> Option<Self> {
+        let profile = self.browser.page(source)?.profile();
+        let window = self.empty_window_in(profile)?;
+        Some(window.start_related(Some(url), private))
+    }
+
+    /// This window, just built empty, with `url` or a new tab open in it.
+    fn start_related(mut self, url: Option<&str>, private: bool) -> Self {
+        if private && !self.browser.private {
+            self.make_private();
         }
-        state.adopt_closed_pins();
+        self.adopt_closed_pins();
         if let Some(url) = url {
-            if let Err(error) = state.browser.open_tab(url) {
-                state.open_omnibox(omnibox::Mode::New);
-                state.address_error = Some(error.to_string());
+            if let Err(error) = self.browser.open_tab(url) {
+                self.open_omnibox(omnibox::Mode::New);
+                self.address_error = Some(error.to_string());
             }
         } else {
-            state
-                .open_tab_in_front(InternalPage::NewTab.address())
+            self.open_tab_in_front(InternalPage::NewTab.address())
                 .expect("valid built-in New Tab route");
-            state.open_omnibox(omnibox::Mode::New);
+            self.open_omnibox(omnibox::Mode::New);
         }
-        Some(state)
+        self
     }
 
     /// A window whose pages share the private session and leave no history or saved session.
@@ -575,6 +602,25 @@ impl AppState {
     /// A detached tab must land in an empty window of its own profile and privacy mode.
     pub(super) fn new_window_for_detach(&self) -> Option<Self> {
         self.empty_related_window()
+    }
+
+    /// An empty window of `profile` in this window's privacy mode. None when that profile cannot
+    /// open, and for another profile than a private window's own.
+    pub(super) fn empty_window_in(&self, profile: ProfileId) -> Option<Self> {
+        if profile == self.window_profile() {
+            return self.empty_related_window();
+        }
+        if self.browser.private {
+            return None;
+        }
+        let mut window = Self::build_inner(None, false, profile);
+        if window.window_profile() != profile {
+            super::unregister_window(window.window_id);
+            return None;
+        }
+        window.discard_startup_tab();
+        window.omnibox.close();
+        Some(window)
     }
 
     pub(super) fn empty_related_window(&self) -> Option<Self> {

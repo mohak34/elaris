@@ -1353,6 +1353,55 @@ fn a_profile_stays_while_its_history_write_waits_for_launch_data() {
     assert!(!state.represented.contains_key(&other));
 }
 
+/// A window of Default, with a page of Work, which searches with Brave, in its own space.
+fn with_a_work_page(host: &crate::profiles::Profiles) -> (AppState, crate::tab::TabId) {
+    let work = host.create("Work").unwrap();
+    let services = host.services(work).unwrap();
+    services.shared().settings(elaris_core::settings::Settings {
+        search_engine: elaris_core::address::SearchEngine::Brave,
+        ..Default::default()
+    });
+    let mut state = AppState::new(None);
+    state.represent_profile(work.raw()).unwrap();
+    let space = state.browser.active_space();
+    let tab = state
+        .browser
+        .restore_tab_into(
+            "https://work.example/",
+            "",
+            false,
+            crate::tab::TabSection::Regular,
+            space,
+            work,
+        )
+        .unwrap();
+    state.activate(tab);
+    (state, tab)
+}
+
+#[test]
+fn a_link_opens_in_a_window_of_its_pages_profile() {
+    let root = tempfile::tempdir().unwrap();
+    let host =
+        crate::profiles::host(elaris_core::paths::Paths::for_profile_root(root.path())).unwrap();
+    let (mut state, tab) = with_a_work_page(&host);
+    let work = state.browser.tab(tab).unwrap().profile();
+    let own = state.browser.open_tab("https://home.example/").unwrap();
+    for (source, profile) in [(tab, work), (own, state.window_profile())] {
+        for private in [false, true] {
+            let window = state
+                .link_window(source, "https://link.example/", private)
+                .unwrap();
+            assert_eq!(window.window_profile(), profile);
+            assert_eq!(window.browser.private, private);
+            assert_eq!(active_url(&window), "https://link.example/");
+            assert_eq!(window.browser.active_tab().unwrap().profile(), profile);
+            crate::app::unregister_window(window.window_id);
+        }
+    }
+    crate::app::unregister_window(state.window_id);
+}
+
 #[test]
 fn a_tab_left_out_of_the_save_after_a_clear_still_names_itself_on_deletion() {
     let root = tempfile::tempdir().unwrap();

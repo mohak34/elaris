@@ -56,18 +56,10 @@ impl AppState {
     /// Ladybird adopts the view in the opener's session. Its UI must use the same profile.
     pub(super) fn popup_window(&self, source: TabId, request: u64) -> Option<Self> {
         let profile = self.browser.page(source)?.profile();
-        let window = if profile == self.window_profile() {
-            self.new_window_for_detach()?
-        } else {
-            let mut window = Self::build_inner(None, false, profile);
-            if window.window_profile() != profile || self.browser.private {
-                super::unregister_window(window.window_id);
-                return None;
-            }
-            window.discard_startup_tab();
-            window
-        };
-        Some(window.into_mini(MiniStart::Popup { source, request }))
+        Some(
+            self.empty_window_in(profile)?
+                .into_mini(MiniStart::Popup { source, request }),
+        )
     }
 
     fn into_mini(mut self, start: MiniStart) -> Self {
