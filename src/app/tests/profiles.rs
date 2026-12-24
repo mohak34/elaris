@@ -663,7 +663,10 @@ fn a_closed_window_that_blocks_a_profile_deletion_can_be_reopened() {
 
     let mut tx = Tx::default();
     state.confirm_delete_profile(work, &mut tx);
-    assert!(state.toasts.shown.is_empty(), "an open window needs no offer");
+    assert!(
+        state.toasts.shown.is_empty(),
+        "an open window needs no offer"
+    );
     state.confirm_delete_profile(play, &mut tx);
     let offer = &state.toasts.shown.last().unwrap().toast;
     assert_eq!(offer.action.as_ref().unwrap().label, "Restore");
@@ -1465,7 +1468,11 @@ fn an_unfinished_quit_cleanup_is_noticed_from_a_space_of_another_profile() {
     let root = tempfile::tempdir().unwrap();
     let paths = elaris_core::paths::Paths::for_profile_root(root.path());
     paths.create_directories().unwrap();
-    std::fs::write(paths.application_dir.join("quit-cleanup-pending"), "pending").unwrap();
+    std::fs::write(
+        paths.application_dir.join("quit-cleanup-pending"),
+        "pending",
+    )
+    .unwrap();
     let host = crate::profiles::host(paths).unwrap();
     let work = host.create("Work").unwrap();
     let mut state = AppState::new(None);

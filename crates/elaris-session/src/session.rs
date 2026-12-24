@@ -871,8 +871,8 @@ impl Session {
         // Files may name tabs and enclosing folders that do not exist. Shifted, those could
         // overflow or point at this window's.
         let folders = other.folders.iter().enumerate();
-        self.folders
-            .extend(folders.map(|(position, folder)| SessionFolder {
+        self.folders.extend(folders.map(|(position, folder)| {
+            SessionFolder {
                 tabs: folder
                     .tabs
                     .iter()
@@ -885,7 +885,8 @@ impl Session {
                     .map(|parent| parent + folder_offset),
                 space: mapped(folder.space.unwrap_or(other_first)),
                 ..folder.clone()
-            }));
+            }
+        }));
         true
     }
 

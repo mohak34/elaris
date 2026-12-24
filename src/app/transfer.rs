@@ -317,10 +317,7 @@ impl AppState {
                                 crate::ui::viewport::focus_key(&self.browser),
                                 false,
                             );
-                            Phase::Committed(
-                                Box::new(moved.source_session),
-                                moved.source_revision,
-                            )
+                            Phase::Committed(Box::new(moved.source_session), moved.source_revision)
                         }
                         Err(error) => {
                             super::cross_window_drag::finish(self, &transfer.tabs, false, tx);
