@@ -417,6 +417,7 @@ fn set_setting(document: &mut DocumentMut, change: &SettingsChange) -> Result<()
             "horizontal_address_bar_full_width",
             value.to_string(),
         ),
+        SettingsChange::BookmarksBar(value) => ("appearance", "bookmarks_bar", value.to_string()),
         SettingsChange::HorizontalFullPinnedTabs(value) => (
             "appearance",
             "horizontal_full_pinned_tabs",
@@ -550,6 +551,7 @@ fn set_setting(document: &mut DocumentMut, change: &SettingsChange) -> Result<()
         || key == "show_tab_strip_when_empty"
         || key == "horizontal_address_bar_full_width"
         || key == "horizontal_full_pinned_tabs"
+        || key == "bookmarks_bar"
         || key == "horizontal_connected_tabs"
         || key == "show_dock_tag"
         || key == "rune_compositor"
