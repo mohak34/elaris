@@ -901,7 +901,9 @@ fn bookmarks_opened_right_after_a_space_switch_keep_the_profile_of_their_list() 
         .page
         .select_row(link, elaris_ui::Mods::default());
     state.open_selected_bookmarks();
-    state.open_bookmark(link, false, &mut Tx::default());
+    assert_eq!(docs_profiles(&state), [ProfileId::DEFAULT; 2]);
+    state.open_bookmark(link, true, &mut Tx::default());
+    assert_eq!(docs_profiles(&state), [ProfileId::DEFAULT; 3]);
     state.add_bookmark_to_favourites(link);
     assert_eq!(docs_profiles(&state), [ProfileId::DEFAULT; 4]);
 }
