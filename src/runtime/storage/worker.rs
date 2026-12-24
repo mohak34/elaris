@@ -23,7 +23,7 @@ use super::history_cache::{
 use super::queue::QueueMetrics;
 use super::session::{self, write_sessions_atomic};
 use super::store::{ConfigEvent, StartupData, load_passport};
-use elaris_session::Session;
+use elaris_session::WindowSessions;
 
 pub(super) static WORKERS: Mutex<Vec<Worker>> = Mutex::new(Vec::new());
 static REGISTER_EXIT: Once = Once::new();
@@ -45,16 +45,8 @@ pub(super) enum Command {
     ),
     HistoryMutation(u64, HistoryMutation),
     SaveSessions(
-        Vec<Session>,
-        bool,
+        WindowSessions,
         Option<Sender<Result<(), String>>>,
-        std::time::Instant,
-    ),
-    /// The first merged file: the windows to reopen, then the ones only kept.
-    MigrateSessions(
-        Vec<Session>,
-        Vec<Session>,
-        Sender<Result<(), String>>,
         std::time::Instant,
     ),
     SaveSetting(SettingsChange),
@@ -335,16 +327,16 @@ pub(super) fn run_worker(
                     );
                 }
             }
-            Command::SaveSessions(sessions, restore_on_launch, None, queued_at) => {
+            Command::SaveSessions(sessions, None, queued_at) => {
                 // Ordinary snapshots supersede adjacent snapshots. Keep the latest complete
                 // multi-window state, but stop at every other storage command and at explicit
                 // acknowledgements so ordering and transfer commit semantics remain intact.
-                let mut latest = (sessions, restore_on_launch, queued_at);
+                let mut latest = (sessions, queued_at);
                 while let Ok(command) = receiver.try_recv() {
                     match command {
-                        Command::SaveSessions(sessions, restore_on_launch, None, queued_at) => {
+                        Command::SaveSessions(sessions, None, queued_at) => {
                             metrics.dequeued();
-                            latest = (sessions, restore_on_launch, queued_at);
+                            latest = (sessions, queued_at);
                         }
                         command => {
                             pending_command = Some(command);
@@ -352,24 +344,15 @@ pub(super) fn run_worker(
                         }
                     }
                 }
-                if let Err(error) = write_sessions_atomic(&session_file, &latest.0, latest.1)
+                if let Err(error) = write_sessions_atomic(&session_file, &latest.0)
                     .map_err(|error| format!("cannot save session: {error}"))
                 {
                     elaris_core::log::error!("storage", "{error}");
                 }
-                metrics.session_write_finished(latest.2);
+                metrics.session_write_finished(latest.1);
             }
-            Command::SaveSessions(sessions, restore_on_launch, Some(finished), queued_at) => {
-                let result = write_sessions_atomic(&session_file, &sessions, restore_on_launch)
-                    .map_err(|error| format!("cannot save session: {error}"));
-                metrics.session_write_finished(queued_at);
-                let _ = finished.send(result);
-            }
-            Command::MigrateSessions(windows, skipped, finished, queued_at) => {
-                let result = elaris_session::encode_with_skipped(&windows, &skipped)
-                    .and_then(|bytes| {
-                        session::write_private_atomic(&session_file, &bytes, "session")
-                    })
+            Command::SaveSessions(sessions, Some(finished), queued_at) => {
+                let result = write_sessions_atomic(&session_file, &sessions)
                     .map_err(|error| format!("cannot save session: {error}"));
                 metrics.session_write_finished(queued_at);
                 let _ = finished.send(result);

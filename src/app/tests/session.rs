@@ -253,7 +253,7 @@ fn concurrent_window_churn_keeps_the_final_session_snapshot_complete() {
                         sessions.insert(window_id, source);
                     }
                     storage
-                        .save_sessions_for_launch(sessions.values().cloned().collect(), true)
+                        .save_sessions_for_launch(&sessions.values().cloned().collect())
                         .unwrap();
                 }
             })
@@ -266,12 +266,12 @@ fn concurrent_window_churn_keeps_the_final_session_snapshot_complete() {
     let expected: Vec<_> = {
         let current = registry.lock().expect("session registry poisoned");
         storage
-            .save_sessions_for_launch(current.values().cloned().collect(), true)
+            .save_sessions_for_launch(&current.values().cloned().collect())
             .unwrap();
         current.values().cloned().collect()
     };
     storage
-        .commit_merged_session(expected.clone())
+        .commit_merged_session(&expected.iter().cloned().collect())
         .expect("acknowledge final multi-window snapshot");
     storage
         .flush_on_close()

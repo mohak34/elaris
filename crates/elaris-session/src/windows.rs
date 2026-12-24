@@ -2,7 +2,7 @@
 
 //! Ordered launch snapshots for ordinary windows. The app owns locking and durable writes.
 
-use crate::session::Session;
+use crate::session::{Session, encode_with_skipped};
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
@@ -10,12 +10,30 @@ use std::sync::Arc;
 pub struct WindowSessions {
     // A staged handoff shares every unaffected window until storage accepts the change.
     windows: BTreeMap<u64, Arc<Session>>,
-    /// Dependencies only. A blank launch or disabled restore must not reopen these on save.
+    /// Saved apart from `windows`, so later launches keep these closed too.
     skipped: Vec<Arc<Session>>,
     last_closed: Option<u64>,
 }
 
+/// Windows to save as one session file, in order, under ids of their own.
+impl FromIterator<Session> for WindowSessions {
+    fn from_iter<I: IntoIterator<Item = Session>>(windows: I) -> Self {
+        Self {
+            windows: (0..).zip(windows.into_iter().map(Arc::new)).collect(),
+            ..Self::default()
+        }
+    }
+}
+
 impl WindowSessions {
+    /// The session file holding these windows, with the skipped ones kept closed.
+    pub fn encode(&self) -> std::io::Result<Vec<u8>> {
+        encode_with_skipped(
+            &self.open().collect::<Vec<_>>(),
+            &self.skipped().collect::<Vec<_>>(),
+        )
+    }
+
     pub fn guard_skipped(&mut self, sessions: impl IntoIterator<Item = Session>) {
         self.skipped.extend(sessions.into_iter().map(Arc::new));
     }

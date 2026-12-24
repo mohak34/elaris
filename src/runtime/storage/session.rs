@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
+#[cfg(test)]
 use elaris_session::Session;
+use elaris_session::WindowSessions;
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, Write};
 use std::path::Path;
@@ -17,16 +19,8 @@ pub(super) fn load_sessions(path: &Path) -> io::Result<Option<elaris_session::Sa
     elaris_session::read(&bytes).map(Some)
 }
 
-pub(super) fn write_sessions_atomic(
-    path: &Path,
-    sessions: &[Session],
-    restore_on_launch: bool,
-) -> io::Result<()> {
-    write_private_atomic(
-        path,
-        &elaris_session::encode(sessions, restore_on_launch)?,
-        "session",
-    )
+pub(super) fn write_sessions_atomic(path: &Path, sessions: &WindowSessions) -> io::Result<()> {
+    write_private_atomic(path, &sessions.encode()?, "session")
 }
 
 /// Replaces `path` with `bytes` in one rename, readable only by the user, syncing it to disk.
@@ -88,5 +82,5 @@ pub(super) fn load_session(path: &Path) -> io::Result<Option<Session>> {
 
 #[cfg(test)]
 pub(super) fn write_session_atomic(path: &Path, session: &Session) -> io::Result<()> {
-    write_sessions_atomic(path, std::slice::from_ref(session), true)
+    write_sessions_atomic(path, &std::iter::once(session.clone()).collect())
 }

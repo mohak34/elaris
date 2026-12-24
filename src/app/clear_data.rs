@@ -130,7 +130,7 @@ impl super::AppState {
         staged.clear_history(profile.raw());
         // Taken before the write, so a page reached during it still counts as new.
         let cutoff = std::time::Instant::now();
-        storage.commit_merged_session(staged.snapshot())?;
+        storage.commit_merged_session(&staged)?;
         shared
             .history_cleared
             .write()

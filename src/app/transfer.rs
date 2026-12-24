@@ -407,7 +407,7 @@ impl AppState {
         let updated =
             registry.transferred(source, source_session, self.window_id, &destination_session);
         // A write that fails later than this could no longer undo the move.
-        storage.commit_merged_session(updated.snapshot())?;
+        storage.commit_merged_session(&updated)?;
         *registry = updated;
         self.last_saved_session = Some(destination_session);
         self.saved_session_revision = self.browser.session_revision();

@@ -616,7 +616,7 @@ impl AppState {
         delete()?;
         windows.forget_profile(profile.raw());
         if let Some(storage) = storage
-            && let Err(error) = storage.save_sessions_for_launch(windows.snapshot(), true)
+            && let Err(error) = storage.save_sessions_for_launch(&windows)
         {
             elaris_core::log::error!("storage", "cannot save window sessions: {error}");
         }

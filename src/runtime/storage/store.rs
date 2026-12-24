@@ -24,7 +24,7 @@ use super::session;
 #[cfg(test)]
 use super::worker::WORKERS;
 use super::worker::{Command, ProfileFiles, register_worker, run_worker};
-use elaris_session::Session;
+use elaris_session::{Session, WindowSessions};
 
 const STORAGE_FLUSH_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(30);
 
@@ -424,16 +424,12 @@ impl Storage {
             .expect("browsing data size lock poisoned")
     }
 
-    pub(crate) fn save_sessions_for_launch(
-        &self,
-        sessions: Vec<Session>,
-        restore_on_launch: bool,
-    ) -> Result<(), String> {
+    pub(crate) fn save_sessions_for_launch(&self, sessions: &WindowSessions) -> Result<(), String> {
         self.ensure_session_writable()?;
         self.metrics
             .enqueue(
                 &self.commands,
-                Command::SaveSessions(sessions, restore_on_launch, None, std::time::Instant::now()),
+                Command::SaveSessions(sessions.clone(), None, std::time::Instant::now()),
             )
             .map_err(|_| "session storage worker has stopped".to_owned())
     }
@@ -453,32 +449,15 @@ impl Storage {
     }
 
     /// Waits for the atomic replacement before an emptied window can close.
-    pub(crate) fn commit_merged_session(&self, sessions: Vec<Session>) -> Result<(), String> {
-        self.commit_sessions(|finished| {
-            Command::SaveSessions(sessions, true, Some(finished), std::time::Instant::now())
-        })
-    }
-
-    /// Waits for the first merged file, which replaces every window saved so far. It keeps the
-    /// `skipped` ones too, without reopening them on a later launch.
-    pub(crate) fn commit_session_migration(
-        &self,
-        windows: Vec<Session>,
-        skipped: Vec<Session>,
-    ) -> Result<(), String> {
-        self.commit_sessions(|finished| {
-            Command::MigrateSessions(windows, skipped, finished, std::time::Instant::now())
-        })
-    }
-
-    fn commit_sessions(
-        &self,
-        command: impl FnOnce(mpsc::Sender<Result<(), String>>) -> Command,
-    ) -> Result<(), String> {
+    pub(crate) fn commit_merged_session(&self, sessions: &WindowSessions) -> Result<(), String> {
         self.ensure_session_writable()?;
         let (finished, pending) = mpsc::channel();
+        let queued_at = std::time::Instant::now();
         self.metrics
-            .enqueue(&self.commands, command(finished))
+            .enqueue(
+                &self.commands,
+                Command::SaveSessions(sessions.clone(), Some(finished), queued_at),
+            )
             .map_err(|_| "session storage worker has stopped".to_owned())?;
         pending
             .recv()
@@ -487,7 +466,7 @@ impl Storage {
 
     #[cfg(test)]
     pub(crate) fn save_session(&self, session: Session) -> Result<(), String> {
-        self.save_sessions_for_launch(vec![session], true)
+        self.save_sessions_for_launch(&std::iter::once(session).collect())
     }
 
     /// Give pending saves a chance to finish before the native host exits.

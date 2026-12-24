@@ -16,8 +16,8 @@ use crate::ui::SidebarState;
 use elaris_core::context::ProfileId;
 use elaris_core::permissions::PermissionStore;
 use elaris_core::settings::{Settings, StartupMode};
-use elaris_session::Session;
 use elaris_session::internal::InternalPage;
+use elaris_session::{Session, WindowSessions};
 use elaris_ui::TextEdit;
 #[cfg(not(test))]
 use std::path::PathBuf;
@@ -690,6 +690,11 @@ fn launch_sessions(
     let mut windows = storage.take_sessions().unwrap_or_default();
     let mut recoverable = Vec::new();
     let mut recovery_incomplete = false;
+    let commit = |windows: &[Session], skipped: &[Session]| {
+        let mut merged: WindowSessions = windows.iter().cloned().collect();
+        merged.guard_skipped(skipped.iter().cloned());
+        storage.commit_merged_session(&merged)
+    };
     let merged = match storage.session_migration() {
         // Commit before an external link can replace the launch window. Retry incomplete
         // migrations on the next launch without overwriting the original sessions.
@@ -697,9 +702,7 @@ fn launch_sessions(
             if !super::space_profiles::fold_profile_sessions(&mut windows, &mut skipped) {
                 storage.hold_session_file();
                 false
-            } else if let Err(error) =
-                storage.commit_session_migration(windows.clone(), skipped.clone())
-            {
+            } else if let Err(error) = commit(&windows, &skipped) {
                 storage.hold_session_file();
                 elaris_core::log::error!(
                     "storage",

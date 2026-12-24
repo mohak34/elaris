@@ -13,7 +13,7 @@ use elaris_session::internal::InternalPage;
 fn persist(shared: &ProfileShared, storage: &Storage, change: impl FnOnce(&mut WindowSessions)) {
     let mut windows = shared.sessions();
     change(&mut windows);
-    if let Err(error) = storage.save_sessions_for_launch(windows.snapshot(), true) {
+    if let Err(error) = storage.save_sessions_for_launch(&windows) {
         elaris_core::log::error!("storage", "cannot save window sessions: {error}");
     }
 }

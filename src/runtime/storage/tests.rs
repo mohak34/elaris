@@ -5,7 +5,7 @@ use super::session::{load_session, load_sessions, write_session_atomic, write_se
 use super::*;
 use elaris_core::history::History;
 use elaris_core::paths::Platform;
-use elaris_session::{PinnedPage, Session, SessionFavicon, SessionTab};
+use elaris_session::{PinnedPage, Session, SessionFavicon, SessionTab, WindowSessions};
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -672,7 +672,7 @@ fn acknowledged_session_commit_is_a_snapshot_coalescing_barrier() {
         .save_session(queued)
         .expect("queue ordinary snapshot");
     storage
-        .commit_merged_session(vec![committed.clone()])
+        .commit_merged_session(&std::iter::once(committed.clone()).collect())
         .expect("wait for acknowledged snapshot");
     assert_eq!(
         load_sessions(&session_file)
@@ -817,14 +817,19 @@ fn multi_window_sessions_round_trip_and_legacy_single_sessions_still_load() {
         }],
         0,
     );
-    write_sessions_atomic(&path, &[first.clone(), second.clone()], true).unwrap();
+    write_sessions_atomic(
+        &path,
+        &[first.clone(), second.clone()].into_iter().collect(),
+    )
+    .unwrap();
     assert_eq!(
         load_sessions(&path).unwrap().unwrap().windows,
         vec![first.clone(), second]
     );
 
     // A saved collection explicitly marked not to restore still stays closed.
-    write_sessions_atomic(&path, std::slice::from_ref(&first), false).unwrap();
+    let closed = elaris_session::encode(std::slice::from_ref(&first), false).unwrap();
+    fs::write(&path, closed).unwrap();
     let closed = load_sessions(&path).unwrap().unwrap();
     assert!(!closed.restore_on_launch);
     assert_eq!(closed.windows, [first]);
@@ -990,8 +995,16 @@ fn unreadable_or_future_sessions_survive_background_and_acknowledged_saves() {
         paths.create_directories().unwrap();
         fs::write(&paths.session_file, contents).unwrap();
         let storage = Storage::open(paths.clone()).unwrap();
-        assert!(storage.save_sessions_for_launch(Vec::new(), false).is_err());
-        assert!(storage.commit_merged_session(Vec::new()).is_err());
+        assert!(
+            storage
+                .save_sessions_for_launch(&WindowSessions::default())
+                .is_err()
+        );
+        assert!(
+            storage
+                .commit_merged_session(&WindowSessions::default())
+                .is_err()
+        );
         storage.flush_on_close().unwrap();
         assert_eq!(fs::read_to_string(&paths.session_file).unwrap(), contents);
     }
@@ -1022,7 +1035,7 @@ fn old_multi_window_snapshot_keeps_tabs_selection_and_favicons_on_upgrade() {
         [17, 34, 51, 255]
     );
     assert_eq!(windows[1].tabs[0].url, "https://other.test");
-    write_sessions_atomic(&path, &windows, true).unwrap();
+    write_sessions_atomic(&path, &windows.iter().cloned().collect()).unwrap();
     assert_eq!(load_sessions(&path).unwrap().unwrap().windows, windows);
 }
 

@@ -561,6 +561,67 @@ fn the_first_merged_save_keeps_windows_that_stay_closed() {
     }
 }
 
+/// The first page of every saved window that stays closed.
+fn skipped_urls(paths: &elaris_core::paths::Paths) -> Vec<String> {
+    let saved = elaris_session::read(&std::fs::read(&paths.session_file).unwrap()).unwrap();
+    let first = |window: Session| window.tabs[0].url.clone();
+    saved.skipped.into_iter().map(first).collect()
+}
+
+#[test]
+fn ordinary_saves_keep_closed_windows_apart_across_launches() {
+    let root = tempfile::tempdir().unwrap();
+    let paths = elaris_core::paths::Paths::for_profile_root(root.path());
+    legacy_work_session(&paths);
+    let (play, play_file) = legacy_session(&paths, "Play", "https://play.example/");
+    close_at_launch(&play_file);
+
+    for launch in 0..3 {
+        let host = crate::profiles::host(paths.clone()).unwrap();
+        let mut state = AppState::new(None);
+        assert!(!tab_urls(&state).contains(&"https://play.example/"));
+        assert!(state.take_restored_windows().is_empty(), "launch {launch}");
+        let storage = state.session_storage().unwrap();
+
+        state.browser.open_tab("https://new.example/").unwrap();
+        state.persist_session();
+        storage.flush_on_close().unwrap();
+        assert_eq!(skipped_urls(&paths), ["https://play.example/"]);
+
+        let mut other =
+            AppState::build_inner(None, false, elaris_core::context::ProfileId::DEFAULT);
+        other.browser.open_tab("https://other.example/").unwrap();
+        let source = state.session_snapshot();
+        other
+            .persist_transfer(state.window_id, &source, std::time::Instant::now())
+            .unwrap();
+        assert_eq!(skipped_urls(&paths), ["https://play.example/"]);
+        super::super::remove_window_session(&other.session_shared(), other.window_id, &storage);
+
+        state
+            .clear_saved_history(elaris_core::context::ProfileId::DEFAULT)
+            .unwrap();
+        assert_eq!(skipped_urls(&paths), ["https://play.example/"]);
+
+        state.delete_profile(play);
+        let error = state.profile_error.take().unwrap();
+        assert!(
+            error.contains("Saved windows not open now: https://play.example/"),
+            "{error}"
+        );
+        assert!(host.registry().get(play).is_ok());
+
+        super::super::window_sessions::save_closed_final_session(
+            &state.session_shared(),
+            state.window_id,
+            &storage,
+        );
+        storage.flush_on_close().unwrap();
+        assert_eq!(skipped_urls(&paths), ["https://play.example/"]);
+        drop((state, other, storage, host));
+    }
+}
+
 #[test]
 fn session_recovery_offers_readable_profiles_and_reports_the_rest() {
     let root = tempfile::tempdir().unwrap();
@@ -918,7 +979,7 @@ fn a_refused_session_file_survives_every_later_save() {
     window.persist_session_if_changed();
     assert!(
         storage
-            .save_sessions_for_launch(vec![window.session_snapshot()], true)
+            .save_sessions_for_launch(&std::iter::once(window.session_snapshot()).collect())
             .is_err()
     );
     storage.flush_on_close().unwrap();

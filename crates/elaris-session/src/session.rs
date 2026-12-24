@@ -1148,14 +1148,17 @@ pub fn encode(sessions: &[Session], restore_on_launch: bool) -> io::Result<Vec<u
 }
 
 /// A session file whose `windows` reopen at launch, and whose `skipped` ones are only kept.
-pub fn encode_with_skipped(windows: &[Session], skipped: &[Session]) -> io::Result<Vec<u8>> {
+pub(crate) fn encode_with_skipped(
+    windows: &[&Session],
+    skipped: &[&Session],
+) -> io::Result<Vec<u8>> {
     encode_collection(windows, true, (!skipped.is_empty()).then_some(skipped))
 }
 
-fn encode_collection(
-    windows: &[Session],
+fn encode_collection<T: Serialize>(
+    windows: &[T],
     restore_on_launch: bool,
-    skipped: Option<&[Session]>,
+    skipped: Option<&[T]>,
 ) -> io::Result<Vec<u8>> {
     let collection = SessionCollection {
         format: COLLECTION_FORMAT,
