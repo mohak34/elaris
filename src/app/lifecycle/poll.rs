@@ -675,9 +675,7 @@ fn poll_history(
     let history_changed = std::mem::replace(&mut state.history_revision, revision) != revision;
     let page_changed = state.poll_history_page(
         tx,
-        !polled.committed.is_empty()
-            || !polled.titles.is_empty()
-            || (history_changed && state.history_page.archive),
+        history_changed || !polled.committed.is_empty() || !polled.titles.is_empty(),
     );
     (page_changed, history_changed)
 }

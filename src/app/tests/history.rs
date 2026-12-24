@@ -534,6 +534,26 @@ fn a_late_result_never_shows_in_another_profiles_history_tab() {
 }
 
 #[test]
+fn history_cleared_in_another_window_leaves_the_page_of_its_profile() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut state, _, work) = with_a_work_history_tab(&dir);
+    crate::app::poll(&mut state, 0.0, &mut Tx::default());
+    settle(&mut state);
+    assert_eq!(listed(&state), ["https://work-visit.example/"]);
+
+    let elsewhere = state.window_id + 1;
+    let storage = work.storage();
+    storage
+        .history()
+        .mutate(elsewhere, HistoryMutation::Clear)
+        .unwrap();
+    storage.flush_on_close().unwrap();
+    crate::app::poll(&mut state, 0.0, &mut Tx::default());
+    settle(&mut state);
+    assert!(listed(&state).is_empty());
+}
+
+#[test]
 fn a_history_tab_of_an_unopened_profile_shows_an_error_and_no_visits() {
     let dir = tempfile::tempdir().unwrap();
     let (mut state, _, work) = with_a_work_history_tab(&dir);
