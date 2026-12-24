@@ -83,6 +83,8 @@ pub(super) struct Runtime {
     /// What Ladybird's callback raised during the last wait, by view id, handled after it
     /// returns.
     events: Rc<RefCell<Vec<(u64, Event)>>>,
+    /// Decisions that prompts had sessions keep, for the windows of each session's profile to save.
+    prompt_choices: Vec<Update>,
     /// A cache clear that should reload its originating tab on completion.
     cache_reloads: HashMap<u64, TabId>,
     /// Clears a window asked for and waits on, by request, with the session each is in.
@@ -203,6 +205,7 @@ impl Backend for Runtime {
                 sessions: Default::default(),
                 retiring: Default::default(),
                 events,
+                prompt_choices: Vec::new(),
                 cache_reloads: HashMap::new(),
                 data_clears: HashMap::new(),
                 next_cache_clear_request: 1,
@@ -242,7 +245,7 @@ impl Backend for Runtime {
     /// only runs ready work then rather than blocking on unrelated activity.
     fn wait(&mut self) -> Result<(), String> {
         self.trim_hidden_frames();
-        let timeout = (!self.events.borrow().is_empty())
+        let timeout = (!self.events.borrow().is_empty() || !self.prompt_choices.is_empty())
             .then_some(Duration::ZERO)
             .or(self.bitmap_spare.idle_timeout());
         let timeout = timeout
@@ -588,6 +591,7 @@ impl Runtime {
     /// Removes a view and its UI-owned callback events before its tab ID can be reused.
     fn close_view(&mut self, tab: TabId) {
         self.bitmap_spare = BitmapSpare::default();
+        self.keep_prompt_choices();
         let closed_private = self
             .views
             .remove(&tab)
@@ -603,12 +607,7 @@ impl Runtime {
         // same tab ID can be assigned to a fresh view, while preserving browser-level events.
         self.events.borrow_mut().retain(|(view, event)| {
             *view != tab.raw()
-                || matches!(
-                    event,
-                    Event::Download(_)
-                        | Event::BrowsingDataCleared { .. }
-                        | Event::PermissionSaved { .. }
-                )
+                || matches!(event, Event::Download(_) | Event::BrowsingDataCleared { .. })
         });
         if let Some(order) = &mut self.hidden_order {
             order.retain(|id| *id != tab);
@@ -1036,6 +1035,8 @@ impl Runtime {
         let mut updates = self.release_gpu_frames();
         #[cfg(not(any(target_os = "macos", target_os = "linux")))]
         let mut updates = Vec::new();
+        self.keep_prompt_choices();
+        updates.append(&mut self.prompt_choices);
         let events = std::mem::take(&mut *self.events.borrow_mut());
         let mut painted: Vec<(TabId, bool)> = Vec::new();
         let mut surface_size_changed = false;
@@ -1088,29 +1089,6 @@ impl Runtime {
                         "engine",
                         "Ladybird could not clear the selected browsing data"
                     );
-                }
-                continue;
-            }
-            if let Event::PermissionSaved {
-                origin,
-                key,
-                allowed,
-            } = event
-            {
-                use elaris_core::permissions::{PermissionKind, PermissionState};
-                if let Some(kind) = PermissionKind::from_key(&key) {
-                    let state = if allowed {
-                        PermissionState::Allow
-                    } else {
-                        PermissionState::Block
-                    };
-                    // A choice from a view that is gone cannot be attributed, so it is dropped
-                    // rather than offered to every window.
-                    if let Some(view) = self.views.get(&TabId::from_raw(id)) {
-                        let owner = view.view.context().key();
-                        self.keep_site_permission(owner, origin.clone(), kind, allowed);
-                        updates.push(Update::PermissionSaved(origin, kind, state, owner));
-                    }
                 }
                 continue;
             }

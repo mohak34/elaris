@@ -1186,7 +1186,8 @@ impl super::AppState {
     }
 
     /// Stores the choices the user asked to keep for sites that had none. A private window keeps
-    /// its choices in its private session and stores nothing.
+    /// its choices in its private session and stores nothing. The engine hears what the profile has
+    /// now, which also restores a choice that a list sent before this one reset.
     pub(crate) fn keep_permission_choices(
         &mut self,
         choices: Vec<(ProfileId, String, PermissionKind, PermissionState)>,
@@ -1195,10 +1196,17 @@ impl super::AppState {
             return;
         }
         for (profile, origin, kind, permission) in choices {
-            if profile != self.window_profile() {
-                self.keep_profile_permission(profile, origin, kind, permission);
-            } else if self.permission_store.state(&origin, kind) == PermissionState::Ask {
-                self.save_permission_choice(origin, kind, permission);
+            let kept = if profile != self.window_profile() {
+                self.keep_profile_permission(profile, origin.clone(), kind, permission)
+            } else {
+                if self.permission_store.state(&origin, kind) == PermissionState::Ask {
+                    self.save_permission_choice(origin.clone(), kind, permission);
+                }
+                Some(self.permission_store.state(&origin, kind))
+            };
+            if let Some(kept) = kept {
+                self.browser
+                    .confirm_site_permission(profile, origin, kind, kept);
             }
         }
     }

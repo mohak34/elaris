@@ -1321,6 +1321,37 @@ fn a_private_window_stores_no_permission_choice() {
     );
 }
 
+/// The engine hears what the profile has after each choice a prompt reported, which is an earlier
+/// decision when the site already had one.
+#[test]
+fn a_kept_permission_choice_is_answered_with_what_the_profile_has() {
+    use crate::engine::{Command, Engine};
+    let mut state = AppState::new_in(&ProfileShared::detached(), None);
+    let (engine, fake) = Engine::fake();
+    state.browser.connect(engine);
+    let mut keep = |permission| {
+        fake.commands.try_iter().for_each(drop);
+        state.keep_permission_choices(vec![(
+            elaris_core::context::ProfileId::DEFAULT,
+            ORIGIN.to_owned(),
+            PermissionKind::Camera,
+            permission,
+        )]);
+        fake.commands
+            .try_iter()
+            .filter_map(|command| match command {
+                Command::SetPermission(origin, PermissionKind::Camera, state) => {
+                    Some((origin, state))
+                }
+                _ => None,
+            })
+            .collect::<Vec<_>>()
+    };
+    let blocked = [(ORIGIN.to_owned(), PermissionState::Block)];
+    assert_eq!(keep(PermissionState::Block), blocked);
+    assert_eq!(keep(PermissionState::Allow), blocked);
+}
+
 #[test]
 fn a_profile_operation_reports_why_it_failed_and_the_next_one_clears_it() {
     let mut state = AppState::new_in(&ProfileShared::detached(), None);

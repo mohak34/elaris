@@ -8,7 +8,7 @@ use elaris_core::downloads::DownloadList;
 use elaris_core::downloads::{
     self, Download, DownloadId, Request as DownloadRequest, Status as DownloadStatus,
 };
-use elaris_core::permissions::PermissionKind;
+use elaris_core::permissions::{PermissionKind, PermissionState};
 
 impl Browser {
     pub(super) fn download_list(&self) -> std::sync::MutexGuard<'_, DownloadList> {
@@ -170,6 +170,19 @@ impl Browser {
             engine
                 .in_mode(false)
                 .send(Command::SetPermissionDefault(kind, blocked));
+        }
+    }
+
+    /// Tells `profile`'s session the decision the profile keeps for a site whose prompt it reported.
+    pub(crate) fn confirm_site_permission(
+        &self,
+        profile: ProfileId,
+        origin: String,
+        kind: PermissionKind,
+        state: PermissionState,
+    ) {
+        if let Some(engine) = self.engines.get(&profile) {
+            engine.send(Command::SetPermission(origin, kind, state));
         }
     }
 

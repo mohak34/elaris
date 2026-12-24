@@ -2202,7 +2202,7 @@ mod two_profiles {
         let mut store = elaris_core::permissions::PermissionStore::default();
         store.set(site, PermissionKind::Camera, PermissionState::Allow);
         store.set(site, PermissionKind::Microphone, PermissionState::Allow);
-        p.send(Command::SetPermissions(store));
+        p.send(Command::SetPermissions(store.clone()));
         assert!(deliver(runtime, fake).is_empty());
         assert_eq!(view(runtime, again).unwrap(), (false, Some(true)));
         runtime.events.borrow_mut().push((
@@ -2213,10 +2213,17 @@ mod two_profiles {
                 allowed: true,
             },
         ));
-        runtime.collect_updates();
+        // The page closes before any window heard of the choice, and a list sent before one did
+        // arrives after it.
         p.send(Command::Close(again));
+        p.send(Command::SetPermissions(store.clone()));
         assert!(deliver(runtime, fake).is_empty());
-        runtime.handle_events();
+        let updates = runtime.handle_events();
+        assert!(updates.iter().any(|update| matches!(
+            update,
+            Update::PermissionSaved(origin, PermissionKind::Notifications, PermissionState::Allow, owner)
+                if origin == site && *owner == key
+        )));
         assert!(!is_open(runtime, key));
         p.send(Command::SetPermission(
             site.into(),
@@ -2233,6 +2240,15 @@ mod two_profiles {
         assert_eq!(decided(runtime, "camera"), Some(true));
         assert_eq!(decided(runtime, "microphone"), None);
         assert_eq!(decided(runtime, "notifications"), Some(true));
+        // Once the profile has answered with its own decision, its lists count in full again.
+        p.send(Command::SetPermission(
+            site.into(),
+            PermissionKind::Notifications,
+            PermissionState::Allow,
+        ));
+        p.send(Command::SetPermissions(store));
+        assert!(deliver(runtime, fake).is_empty());
+        assert_eq!(decided(runtime, "notifications"), None);
 
         // A private window of the profile blocks what the profile blocks, keeps none of its
         // decisions, and changes nothing for the engine's own session.
