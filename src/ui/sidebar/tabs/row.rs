@@ -2,6 +2,8 @@
 
 //! Tab rows and favourite tiles: the rendered element for one tab in either section.
 
+use std::borrow::Cow;
+
 use elaris_core::profiles::ProfileInfo;
 use elaris_core::settings::PinnedClose;
 use elaris_ui::{El, Spring, el, row};
@@ -97,7 +99,11 @@ pub(in crate::ui) fn end_button(
         });
         if active {
             button
-        } else if state.horizontal_tabs() && section == TabSection::Pinned && !away {
+        } else if state.horizontal_tabs()
+            && section == TabSection::Pinned
+            && !away
+            && foreign_owner(state, tab).is_none()
+        {
             elaris_ui::el()
                 .size(theme::COMPACT_CLOSE_BUTTON, theme::COMPACT_CLOSE_BUTTON)
                 .center()
@@ -363,7 +369,6 @@ pub(super) fn tab_row(
     style: TabRowStyle,
 ) -> El {
     let id = tab.id();
-    let label = tab.label();
     let hidden = state.tab_drag.is_hidden(id);
     let color = if active { theme.text } else { theme.text_muted };
     let folded = matches!(style, TabRowStyle::Grouped { folded: true, .. });
@@ -387,24 +392,16 @@ pub(super) fn tab_row(
                 theme::TAB_PRESENCE_MOTION,
             ));
     }
-    let owner = foreign_owner(state, tab);
     let end = if folded {
         split_tabs::folded_close(state, tab, theme)
     } else {
-        end_button(state, tab, section, active, false, theme)
+        let end = end_button(state, tab, section, active, false, theme);
+        with_owner_badge(state, tab, active, end, theme::CLOSE_BUTTON, theme)
     };
-    let end = match owner.filter(|_| !active && !folded) {
-        Some(profile) => Some(with_owner_badge(
-            end,
-            owner_badge(state, id, profile, theme),
-        )),
-        None => end,
-    };
-    let spoken = owner.map(|profile| format!("{label}, {} profile", profile.name));
     let mut row = row_button_titled(
         &format!("tab-{}", id.raw()),
         leading,
-        spoken.as_deref().unwrap_or(label),
+        &spoken_label(state, tab),
         title,
         theme,
     )
@@ -477,10 +474,18 @@ fn foreign_owner<'a>(state: &'a AppState, tab: &Tab) -> Option<&'a ProfileInfo> 
         .find(|profile| profile.id == owner)
 }
 
-/// The owner's badge, shown at rest where the close button appears on hover.
-fn owner_badge(state: &AppState, id: TabId, profile: &ProfileInfo, theme: &Theme) -> El {
+/// What a tab is called aloud: its label, and its profile when that is not its space's.
+pub(in crate::ui) fn spoken_label<'a>(state: &AppState, tab: &'a Tab) -> Cow<'a, str> {
+    match foreign_owner(state, tab) {
+        Some(profile) => format!("{}, {} profile", tab.label(), profile.name).into(),
+        None => tab.label().into(),
+    }
+}
+
+/// The owner's badge, shown at rest where the close button of `size` appears on hover.
+fn owner_badge(state: &AppState, id: TabId, profile: &ProfileInfo, size: f32, theme: &Theme) -> El {
     el().key(format!("tab-profile-{}", id.raw()))
-        .size(theme::CLOSE_BUTTON, theme::CLOSE_BUTTON)
+        .size(size, size)
         .center()
         .group_opacity(1.0, 0.0)
         .child(profiles::disc(
@@ -492,13 +497,25 @@ fn owner_badge(state: &AppState, id: TabId, profile: &ProfileInfo, theme: &Theme
         ))
 }
 
-/// Lays `badge` over the trailing end of `end`, under it so the buttons keep their presses.
-fn with_owner_badge(end: Option<El>, badge: El) -> El {
-    match end {
+/// The `end` of a tab with its owner's badge, when it has one to show, at the trailing end. The
+/// badge lies under the buttons, of `size`, so they keep their presses.
+pub(in crate::ui) fn with_owner_badge(
+    state: &AppState,
+    tab: &Tab,
+    active: bool,
+    end: Option<El>,
+    size: f32,
+    theme: &Theme,
+) -> Option<El> {
+    let Some(profile) = foreign_owner(state, tab).filter(|_| !active) else {
+        return end;
+    };
+    let badge = owner_badge(state, tab.id(), profile, size, theme);
+    Some(match end {
         Some(end) => row()
             .center_y()
             .child(badge.pin(None, Some(0.0), Some(0.0), None))
             .child(end),
         None => badge,
-    }
+    })
 }

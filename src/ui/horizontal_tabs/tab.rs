@@ -19,7 +19,7 @@ use crate::ui::sidebar::drag::PreviewItem;
 use crate::ui::sidebar::hover;
 use crate::ui::sidebar::tabs::{
     activate_pressed, close_pressed, dim_if_asleep, end_button, open_tab_menu, pinned_back,
-    tab_drag_handler, tab_icon, with_audio,
+    spoken_label, tab_drag_handler, tab_icon, with_audio, with_owner_badge,
 };
 use crate::ui::split_tabs::{self, SplitItem, Unit, units};
 use crate::ui::tab_name;
@@ -285,7 +285,7 @@ fn split_view(
             let end = if folded {
                 split_tabs::folded_close(state, tab, theme)
             } else {
-                end_button(state, tab, section, active, true, theme)
+                badged_end(state, tab, section, active, theme)
             };
             row_button_titled(
                 &key(id),
@@ -374,6 +374,19 @@ fn active_tab(state: &AppState, tile: El, theme: &Theme) -> El {
         ))
 }
 
+/// The buttons at the end of a tab with a title, and at rest the badge of an owner that is not
+/// its space's.
+fn badged_end(
+    state: &AppState,
+    tab: &Tab,
+    section: TabSection,
+    active: bool,
+    theme: &Theme,
+) -> Option<El> {
+    let end = end_button(state, tab, section, active, true, theme);
+    with_owner_badge(state, tab, active, end, theme::COMPACT_CLOSE_BUTTON, theme)
+}
+
 pub(super) fn tab_view(state: &AppState, tab: &Tab, theme: &Theme) -> El {
     let id = tab.id();
     let active = state.browser.active_tab().is_some_and(|tab| tab.id() == id);
@@ -395,7 +408,7 @@ pub(super) fn tab_view(state: &AppState, tab: &Tab, theme: &Theme) -> El {
             theme,
         )
         .hover_group()
-        .children(end_button(state, tab, section, active, true, theme))
+        .children(badged_end(state, tab, section, active, theme))
     } else if icon_tab_widens(state, tab, section)
         && let Some(button) = if section == TabSection::Pinned && tab.left_pinned_page() {
             Some(pinned_back(tab, theme))
@@ -475,7 +488,7 @@ fn tab_actions(tile: El, state: &AppState, tab: &Tab, active: bool, members: Vec
     }
     let renaming = tab_name::renaming(state, id);
     let mut tile = tile
-        .label(tab.label())
+        .label(spoken_label(state, tab))
         .role("tab")
         .checked(active)
         .focusable(true);

@@ -193,8 +193,18 @@ fn a_window_with_one_profile_keeps_the_sidebar_menu_on_new_tab() {
 
 #[test]
 fn only_a_tab_of_another_profile_than_its_space_shows_its_owner_badge() {
+    use elaris_core::settings::TabLayout;
+    owner_badges_in(TabLayout::Vertical, |id| format!("tab-{}", id.raw()));
+    owner_badges_in(TabLayout::Horizontal, crate::ui::horizontal_tabs::key);
+}
+
+fn owner_badges_in(
+    layout: elaris_core::settings::TabLayout,
+    row_key: impl Fn(crate::tab::TabId) -> String,
+) {
     use crate::tab::TabSection;
     let (mut runtime, work) = window();
+    runtime.update(|state, _| state.set_tab_layout(layout));
     let browser = &mut runtime.state.browser;
     let space = browser.active_space();
     let own = browser
@@ -239,7 +249,7 @@ fn only_a_tab_of_another_profile_than_its_space_shows_its_owner_badge() {
     assert!(!badged(own));
     assert!(!badged(favourite));
     let label = |id: crate::tab::TabId| {
-        let key = format!("tab-{}", id.raw());
+        let key = row_key(id);
         elements
             .iter()
             .find(|element| element.key.as_deref() == Some(key.as_str()))
@@ -247,6 +257,41 @@ fn only_a_tab_of_another_profile_than_its_space_shows_its_owner_badge() {
     };
     assert_eq!(label(foreign).as_deref(), Some("Work page, Work profile"));
     assert_eq!(label(own).as_deref(), Some("Own"));
+}
+
+#[test]
+fn the_hidden_tabs_menu_names_the_profile_of_a_tab_of_another() {
+    use crate::tab::TabSection;
+    use elaris_core::settings::TabLayout;
+    let (mut runtime, work) = window();
+    runtime.update(|state, _| {
+        state.set_tab_layout(TabLayout::Horizontal);
+        let space = state.browser.active_space();
+        for index in 0..30 {
+            state
+                .browser
+                .restore_tab_into(
+                    &format!("https://work-{index}.example/"),
+                    "Work page",
+                    true,
+                    TabSection::Regular,
+                    space,
+                    work,
+                )
+                .unwrap();
+        }
+    });
+    runtime.frame(0.0);
+    runtime.frame(1.0);
+    runtime.update(|state, _| state.sidebar.overflow_menu_open = true);
+    runtime.frame(0.016);
+    assert!(runtime.elements().iter().any(|element| {
+        element
+            .key
+            .as_deref()
+            .is_some_and(|key| key.starts_with("tab-overflow-item"))
+            && element.label.as_deref() == Some("Work page, Work profile")
+    }));
 }
 
 /// Reopening a closed tab, or duplicating one, keeps the profile it browsed with, even in a
