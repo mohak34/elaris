@@ -63,6 +63,15 @@ pub(super) fn involves(id: u64) -> bool {
     })
 }
 
+/// Whether a move from or to window `id` may still succeed or fail.
+pub(super) fn undecided(id: u64) -> bool {
+    TRANSFER.with_borrow(|pending| {
+        pending.as_ref().is_some_and(|transfer| {
+            transfer.involves(id) && !matches!(transfer.phase, Phase::Committed(..))
+        })
+    })
+}
+
 /// Says why an edit waits for a moving tab, which no window's session holds until it lands.
 pub(super) const WAIT: &str = "A tab is moving between windows. Try again when it lands.";
 
@@ -473,4 +482,4 @@ impl AppState {
 }
 
 #[cfg(test)]
-mod tests;
+pub(super) mod tests;

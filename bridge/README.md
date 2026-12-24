@@ -40,7 +40,9 @@ queries the current window, pins a tab and opens, resizes and removes a popup.
 Extensions run only in the default profile, so a window takes part only while it uses that
 profile. Tabs of other profiles are reported as unnamed slots and never as the current tab,
 and requests cannot name them. New windows and popouts open in the default profile, whichever
-space is on screen. An extension cannot close a window that also holds another profile's tabs.
+space is on screen. An extension cannot close a window that also holds another profile's tabs, or
+one a tab is moving to or from. Requests that name a window no longer taking part are refused, as
+is an ordinary popout when only private windows take part.
 
 The build-tree `extension-registry` patch selects profile ownership in manual mode. The
 `extension-sessions` and `extension-resources` patches restrict the manager, content scripts,

@@ -5,7 +5,12 @@ use crate::browser::{folders::Node, split::Split};
 use crate::tab::Tab;
 use elaris_core::context::ProfileId;
 
-fn request(source: &AppState, destination: &AppState, tabs: &[TabId], index: usize) {
+pub(in crate::app) fn request(
+    source: &AppState,
+    destination: &AppState,
+    tabs: &[TabId],
+    index: usize,
+) {
     TRANSFER.with_borrow_mut(|pending| {
         assert!(pending.is_none());
         *pending = Some(Transfer {
@@ -101,7 +106,7 @@ fn a_live_page_keeps_its_profile_moving_to_a_window_showing_another() {
 /// A source window holding one Work tab in a Default space, so only that tab keeps Work
 /// open there, and a Default destination that does not hold Work yet. Keep the host alive
 /// for the test.
-fn work_tab_between_default_windows() -> (
+pub(in crate::app) fn work_tab_between_default_windows() -> (
     std::sync::Arc<crate::profiles::Profiles>,
     tempfile::TempDir,
     ProfileId,

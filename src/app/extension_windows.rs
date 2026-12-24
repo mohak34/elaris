@@ -6,6 +6,30 @@ use crate::tab::{Tab, TabId, TabSection};
 use elaris::ladybird::{WindowAction, WindowReport, WindowRequest};
 use elaris_core::context::ProfileId;
 use elaris_ui::Tx;
+use std::cell::RefCell;
+use std::collections::HashMap;
+
+thread_local! {
+    /// The windows extensions may address, and whether each is private. A window can stay open
+    /// after it stops being one of them.
+    static PARTICIPANTS: RefCell<HashMap<u64, bool>> = RefCell::default();
+}
+
+pub(super) fn forget(id: u64) {
+    PARTICIPANTS.with_borrow_mut(|windows| windows.remove(&id));
+}
+
+/// Whether some window can take `request`. One that names no window needs a participant that may
+/// open what it asks for, since a private window opens only private ones.
+fn routable(request: &WindowRequest) -> bool {
+    PARTICIPANTS.with_borrow(|windows| {
+        if request.window == 0 {
+            windows.values().any(|private| !private || request.private)
+        } else {
+            windows.contains_key(&request.window)
+        }
+    })
+}
 
 /// What extensions know of this window. They run only in the Default profile, so a window takes
 /// part only while it uses that profile, and tabs of other profiles are nameless to them.
@@ -109,9 +133,7 @@ impl AppState {
         if let Some((id, _)) = self.extension_window.opening.take() {
             self.answer_window(id, Err("Window closed before opening"));
         }
-        if let Some((id, _)) = self.extension_window.moving.take() {
-            self.answer_window(id, Err("Window closed during tab transfer"));
-        }
+        self.settle_extension_move(true);
         for (id, _) in std::mem::take(&mut self.extension_window.resizing) {
             self.answer_window(id, Err("Window closed during resize"));
         }
@@ -123,19 +145,35 @@ impl AppState {
         }
     }
 
-    /// Tells extensions that a window which stopped using the Default profile is gone, and answers
-    /// what they still ask of it.
-    fn leave_extension_windows(&mut self) {
-        let Some(engine) = &self.extension_window.engine else {
+    /// Answers the pending move of a tab to another window once its outcome is known, or at once
+    /// when this window is `closing`.
+    fn settle_extension_move(&mut self, closing: bool) {
+        let undecided = super::transfer::undecided(self.window_id);
+        if undecided && !closing {
+            return;
+        }
+        let Some((id, tab)) = self.extension_window.moving.take() else {
             return;
         };
-        while let Some((id, _)) =
-            engine.take_window_request(|request| request.window == self.window_id)
-        {
-            self.answer_window(id, Err("Window not found"));
+        let moved = !undecided && self.browser.tab(tab).is_none();
+        self.answer_window(id, moved.then_some(None).ok_or("Tab transfer failed"));
+    }
+
+    /// Tells extensions that a window which stopped using the Default profile is gone, and
+    /// answers the requests no window can take.
+    fn leave_extension_windows(&mut self) {
+        forget(self.window_id);
+        // This window may hold no Default handle, yet be the only one left to answer.
+        if let Some(engine) = self.browser.engine() {
+            let engine = engine.for_profile(ProfileId::DEFAULT, None).application();
+            while let Some((id, _)) = engine.take_window_request(|request| !routable(request)) {
+                engine.send(Command::WindowRequestDone(id, Err("Window not found")));
+            }
         }
-        self.close_extension_window();
-        self.extension_window = Window::default();
+        if self.extension_window.engine.is_some() {
+            self.close_extension_window();
+            self.extension_window = Window::default();
+        }
     }
 
     pub(super) fn poll_extension_windows(&mut self, restarted: bool, tx: &mut Tx) -> bool {
@@ -150,6 +188,8 @@ impl AppState {
             return false;
         };
         self.extension_window.engine = Some(engine.clone());
+        PARTICIPANTS
+            .with_borrow_mut(|windows| windows.insert(self.window_id, self.browser.private));
         if !self.browser.engine_ready() {
             return false;
         }
@@ -157,18 +197,7 @@ impl AppState {
         for (id, key) in std::mem::take(&mut self.extension_window.resizing) {
             self.answer_window(id, Ok(key));
         }
-        if !super::transfer::in_progress()
-            && let Some((id, tab)) = self.extension_window.moving.take()
-        {
-            self.answer_window(
-                id,
-                if self.browser.tab(tab).is_none() {
-                    Ok(None)
-                } else {
-                    Err("Tab transfer failed")
-                },
-            );
-        }
+        self.settle_extension_move(false);
         let mut changed = false;
         if let Some((id, request)) = self.extension_window.opening.take() {
             self.change_extension_window(id, &request, tx);
@@ -177,9 +206,9 @@ impl AppState {
         while let Some((id, request)) = engine.take_window_request(|request| {
             request.window == self.window_id
                 || (request.window == 0 && (!self.browser.private || request.private))
-                || (request.window != 0 && native_window(request.window).is_none())
+                || !routable(request)
         }) {
-            if request.window != 0 && request.window != self.window_id {
+            if !routable(&request) {
                 self.answer_window(id, Err("Window not found"));
                 continue;
             }
@@ -215,6 +244,10 @@ impl AppState {
                     }
                     Err(error) => self.answer_window(id, Err(error)),
                 },
+                // A tab on its way may come back here, and would close without being asked.
+                WindowAction::RemoveWindow if super::transfer::involves(self.window_id) => {
+                    self.answer_window(id, Err("A tab is moving to or from this window"));
+                }
                 // Closing the window would also end pages the extension may not know of.
                 WindowAction::RemoveWindow
                     if self
@@ -634,5 +667,157 @@ mod tests {
             "{commands:?}"
         );
         super::super::unregister_window(state.window_id);
+    }
+
+    fn ask(fake: &crate::engine::FakeEngine, id: u64, kind: WindowAction, window: u64) {
+        let mut request = request(kind);
+        request.window = window;
+        fake.updates
+            .send(Update::WindowRequest(id, Box::new(request)))
+            .unwrap();
+    }
+
+    #[test]
+    fn a_window_that_left_still_answers_late_requests_for_it() {
+        PARTICIPANTS.with_borrow_mut(HashMap::clear);
+        let (_root, mut state, home, _, fake) = mixed_window();
+        let mut tx = Tx::default();
+        state.poll_extension_windows(false, &mut tx);
+        let personal = state.browser.tab(home).unwrap().space();
+        state.browser.close_tab(home);
+        state.browser.delete_space(personal);
+        state.browser.retire_unused_profiles(|_| false);
+        state.poll_extension_windows(false, &mut tx);
+        sent(&fake);
+
+        ask(&fake, 6, WindowAction::ChangeWindow, state.window_id);
+        state.browser.poll();
+        state.poll_extension_windows(false, &mut tx);
+        let commands = sent(&fake);
+        assert!(
+            matches!(
+                commands.as_slice(),
+                [Command::WindowRequestDone(6, Err("Window not found"))]
+            ),
+            "{commands:?}"
+        );
+        super::super::unregister_window(state.window_id);
+    }
+
+    #[test]
+    fn an_ordinary_popout_is_refused_only_when_no_ordinary_window_can_open_it() {
+        PARTICIPANTS.with_borrow_mut(HashMap::clear);
+        let (engine, fake) = Engine::fake();
+        let mut private = AppState::new_private_window();
+        private.browser.connect(engine.clone());
+        let mut tx = Tx::default();
+        private.poll_extension_windows(false, &mut tx);
+        sent(&fake);
+        ask(&fake, 1, WindowAction::OpenWindow, 0);
+        private.browser.poll();
+        private.poll_extension_windows(false, &mut tx);
+        let commands = sent(&fake);
+        assert!(
+            matches!(commands.as_slice(), [Command::WindowRequestDone(1, Err(_))]),
+            "{commands:?}"
+        );
+
+        let mut ordinary = AppState::new(Some("https://example.org"));
+        ordinary.browser.connect(engine);
+        ordinary.poll_extension_windows(false, &mut tx);
+        sent(&fake);
+        ask(&fake, 2, WindowAction::OpenWindow, 0);
+        private.browser.poll();
+        private.poll_extension_windows(false, &mut tx);
+        assert!(sent(&fake).is_empty(), "the ordinary window takes it");
+        super::super::unregister_window(private.window_id);
+        super::super::unregister_window(ordinary.window_id);
+    }
+
+    #[test]
+    fn a_window_whose_tab_is_on_its_way_refuses_to_be_removed() {
+        use super::super::transfer::tests::{request, work_tab_between_default_windows};
+        let (_host, _root, _, mut source, mut destination, tab) =
+            work_tab_between_default_windows();
+        let (engine, fake) = Engine::fake();
+        source.browser.connect(engine.clone());
+        destination.browser.connect(engine);
+        request(&source, &destination, &[tab], 0);
+        let mut tx = Tx::default();
+        assert!(destination.advance_tab_transfer(&mut tx));
+        assert!(source.advance_tab_transfer(&mut tx));
+        assert!(source.browser.tab(tab).is_none());
+
+        ask(&fake, 8, WindowAction::RemoveWindow, source.window_id);
+        source.browser.poll();
+        source.poll_extension_windows(false, &mut tx);
+        let commands = fake.commands.try_iter().collect::<Vec<_>>();
+        assert!(
+            commands
+                .iter()
+                .any(|c| matches!(c, Command::WindowRequestDone(8, Err(_)))),
+            "{commands:?}"
+        );
+        assert!(
+            !commands
+                .iter()
+                .any(|c| matches!(c, Command::PreflightClose(_)))
+        );
+        assert!(source.extension_window.removing.is_none());
+        assert!(source.cancel_tab_transfer());
+        assert!(source.browser.tab(tab).is_some());
+        super::super::unregister_window(source.window_id);
+        super::super::unregister_window(destination.window_id);
+    }
+
+    #[test]
+    fn a_committed_move_succeeds_though_it_took_the_last_default_tab() {
+        use super::super::transfer::tests::{request, work_tab_between_default_windows};
+        let (_host, _root, work, mut source, mut destination, _) =
+            work_tab_between_default_windows();
+        let (engine, fake) = Engine::fake();
+        source.browser.connect(engine.clone());
+        destination.browser.connect(engine);
+        let last = source.browser.tabs()[0].id();
+        assert_eq!(
+            source.browser.tab(last).unwrap().profile(),
+            ProfileId::DEFAULT
+        );
+        let space = source.browser.active_space();
+        source.browser.set_space_profile(space, work);
+        source.follow_space_profile();
+        let mut tx = Tx::default();
+        source.poll_extension_windows(false, &mut tx);
+
+        request(&source, &destination, &[last], 0);
+        source.extension_window.moving = Some((9, last));
+        assert!(destination.advance_tab_transfer(&mut tx));
+        assert!(source.advance_tab_transfer(&mut tx));
+        sent(&fake);
+        source.poll_extension_windows(false, &mut tx);
+        assert!(
+            !sent(&fake)
+                .iter()
+                .any(|c| matches!(c, Command::WindowRequestDone(..))),
+            "the move can still fail"
+        );
+        assert!(destination.advance_tab_transfer(&mut tx));
+        assert!(source.advance_tab_transfer(&mut tx));
+        assert!(source.browser.extension_window_engine().is_none());
+
+        source.poll_extension_windows(false, &mut tx);
+        let answers = sent(&fake)
+            .into_iter()
+            .filter(|c| matches!(c, Command::WindowRequestDone(..)))
+            .collect::<Vec<_>>();
+        assert!(
+            matches!(
+                answers.as_slice(),
+                [Command::WindowRequestDone(9, Ok(None))]
+            ),
+            "{answers:?}"
+        );
+        super::super::unregister_window(source.window_id);
+        super::super::unregister_window(destination.window_id);
     }
 }

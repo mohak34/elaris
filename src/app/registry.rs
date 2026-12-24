@@ -3,6 +3,7 @@
 //! The process-wide registry of Rune windows, their handles, privacy and profiles.
 
 use super::AppState;
+use super::extension_windows;
 use super::is_mini_window;
 use super::mini;
 use std::cell::RefCell;
@@ -164,6 +165,7 @@ pub(crate) fn is_private_window(id: u64) -> bool {
 
 pub(crate) fn unregister_window(id: u64) {
     mini::forget(id);
+    extension_windows::forget(id);
     if let Some(owners) = WINDOW_PROFILES.get() {
         owners
             .lock()
