@@ -114,6 +114,24 @@ fn clearing_finished_downloads_keeps_paused_downloads_resumable() {
 }
 
 #[test]
+fn a_cleared_download_the_engine_resumed_stays_listed_once_it_finishes() {
+    let (mut browser, _) = connected();
+    let resumed = record(&browser, DownloadStatus::Downloading, true);
+    let failed = record(&browser, DownloadStatus::Failed, false);
+    let mut cleared = std::collections::HashSet::from([resumed, failed]);
+
+    assert!(browser.forget_cleared_downloads(ProfileId::DEFAULT, &mut cleared));
+    assert_eq!(cleared, std::collections::HashSet::from([failed]));
+
+    let mut finished = browser.downloads();
+    finished[0].status = DownloadStatus::Completed;
+    browser.downloads = Default::default();
+    browser.downloads.lock().unwrap().prepend_history(finished);
+    assert!(!browser.forget_cleared_downloads(ProfileId::DEFAULT, &mut cleared));
+    assert_eq!(browser.downloads()[0].id, resumed);
+}
+
+#[test]
 fn clearing_finished_downloads_keeps_those_of_the_other_mode() {
     for clearing_private in [false, true] {
         let mut browser = Browser {
@@ -171,7 +189,7 @@ fn only_current_downloads_in_the_same_mode_reveal_the_button() {
     let history = tempfile::NamedTempFile::new().unwrap();
     std::fs::write(
         history.path(),
-        elaris_core::download_history::encode(&browser.downloads()),
+        elaris_core::download_history::encode(&browser.downloads()).unwrap(),
     )
     .unwrap();
     browser.downloads = Default::default();

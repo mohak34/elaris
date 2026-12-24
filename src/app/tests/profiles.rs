@@ -1653,7 +1653,7 @@ fn a_profile_stays_while_its_history_write_waits_for_launch_data() {
     let work = profiles.services(other).unwrap();
     state.represented.insert(other, work.clone());
     work.shared()
-        .persist_download_history(work.storage(), String::new);
+        .persist_download_history(work.storage(), Vec::new);
 
     state.retire_unused_profiles();
     assert!(state.represented.contains_key(&other));
@@ -1664,24 +1664,102 @@ fn a_profile_stays_while_its_history_write_waits_for_launch_data() {
 }
 
 #[test]
-fn a_profile_stays_while_its_cleared_downloads_wait_for_launch_data() {
+fn a_profile_may_retire_with_its_downloads_cleared_before_its_launch_data_is_applied() {
+    use elaris_core::downloads::{Download, DownloadId};
+
     let dir = tempfile::tempdir().unwrap();
     let profiles =
         crate::profiles::Profiles::open(crate::storage::Paths::for_profile_root(dir.path()))
             .unwrap();
     let other = profiles.create("Work").unwrap();
+    let work = profiles.services(other).unwrap();
+    let path = work.paths().download_history_file.clone();
+    // The launch data is read before the file changes, so the file is what the clear has to empty.
+    work.storage().flush_on_close().unwrap();
+    let saved = Download::saved(
+        DownloadId::next().unwrap(),
+        String::new(),
+        Ok("saved.bin".into()),
+        false,
+    );
+    work.storage().save_download_history(vec![saved]).unwrap();
+    work.storage().flush_on_close().unwrap();
+    assert_ne!(std::fs::read(&path).unwrap(), b"[]");
     let mut state = AppState::new(None);
     state.browser.add_profile(other, None);
-    let work = profiles.services(other).unwrap();
     state.represented.insert(other, work.clone());
-    work.storage().clear_download_history(None);
+    let answer = work.storage().clear_download_history(Default::default());
 
-    state.retire_unused_profiles();
-    assert!(state.represented.contains_key(&other));
-
-    work.storage().mark_startup_data_applied();
     state.retire_unused_profiles();
     assert!(!state.represented.contains_key(&other));
+    answer.recv().unwrap().unwrap();
+    assert_eq!(std::fs::read(&path).unwrap(), b"[]");
+}
+
+/// A clear another window asked for reaches the rows of a profile this window only represents, and
+/// neither another profile's downloads nor private ones.
+#[test]
+fn a_download_clear_reaches_only_its_own_profiles_list_and_file() {
+    use crate::storage::DownloadClear;
+    use elaris_core::downloads::{Download, DownloadId};
+
+    let root = tempfile::tempdir().unwrap();
+    let paths = elaris_core::paths::Paths::for_profile_root(root.path());
+    let host = crate::profiles::host(paths.clone()).unwrap();
+    let work = host.create("Work").unwrap();
+    let services = host.services(work).unwrap();
+    let mut state = AppState::new(None);
+    state.represent_profile(work.raw()).unwrap();
+    let mut storages = vec![
+        (ProfileId::DEFAULT, state.storage.clone().unwrap(), paths),
+        (work, services.storage().clone(), services.paths().clone()),
+    ];
+    for (profile, storage, _) in &storages {
+        state
+            .browser
+            .add_saved_file(TabId::next(), *profile, Ok("saved.bin".into()));
+        // Every launch file is read before this returns.
+        storage.flush_on_close().unwrap();
+    }
+    state.browser.seed_download(Download::saved(
+        DownloadId::next().unwrap(),
+        String::new(),
+        Ok("secret.bin".into()),
+        true,
+    ));
+    assert!(state.apply_startup_data());
+    for (profile, storage, _) in &storages {
+        state.persist_download_history(*profile);
+        storage.flush_on_close().unwrap();
+    }
+    let kept = |state: &AppState, profile, paths: &elaris_core::paths::Paths| {
+        (
+            state.browser.ordinary_downloads_of(profile).len(),
+            elaris_core::download_history::load(&paths.download_history_file)
+                .unwrap()
+                .len(),
+        )
+    };
+
+    while let Some((profile, storage, paths)) = storages.pop() {
+        assert_eq!(kept(&state, profile, &paths), (1, 1));
+        let answer = storage.clear_download_history(DownloadClear {
+            downloads: state.browser.ordinary_downloads_of(profile),
+            since: None,
+        });
+        answer.recv().unwrap().unwrap();
+        assert!(state.poll_history_page(&mut Tx::default(), false));
+        assert_eq!(kept(&state, profile, &paths), (0, 0));
+        // The next save has nothing to bring back either.
+        state.persist_download_history(profile);
+        storage.flush_on_close().unwrap();
+        assert_eq!(kept(&state, profile, &paths), (0, 0));
+        for (other, _, paths) in &storages {
+            assert_eq!(kept(&state, *other, paths), (1, 1));
+        }
+    }
+    state.browser.private = true;
+    assert_eq!(state.browser.downloads().len(), 1);
 }
 
 /// A window of Default, with a page of Work, which searches with Brave, in its own space.

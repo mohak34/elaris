@@ -9,13 +9,14 @@ use std::thread::JoinHandle;
 
 use elaris_core::bookmarks::Bookmarks;
 use elaris_core::config::ConfigChange;
+use elaris_core::downloads::{Download, DownloadList};
 use elaris_core::history::{Cursor, History};
 use elaris_core::paths::{Paths, display_path};
 
 use super::bookmarks::{BookmarkFile, SaveError};
 use super::browsing_data;
 use super::config_saves::ConfigSaves;
-use super::history::{HistoryEvent, HistoryMutation};
+use super::history::{DownloadClear, HistoryEvent, HistoryMutation};
 use super::history_cache::{
     SharedHistory, notify, publish_history, refresh_history, update_search_cache,
 };
@@ -47,11 +48,10 @@ pub(super) enum Command {
     ClearHistory(Option<i64>, Sender<Result<(), String>>),
     SaveSessions(Snapshot, Option<Sender<Result<(), String>>>),
     SaveConfig(ConfigChange),
-    /// The download history as `download_history::encode` wrote it.
-    SaveDownloads(String),
-    /// Removes the saved downloads started since a time. Without one it empties the history, even
-    /// one that could not be read.
-    ClearDownloads(Option<std::time::SystemTime>, Sender<Result<(), String>>),
+    /// A profile's ordinary downloads; only the finished ones are written.
+    SaveDownloads(Vec<Download>),
+    ClearDownloads(DownloadClear, Sender<Result<(), String>>),
+    StartupApplied,
     SaveBookmarks(String, Option<Sender<Result<(), String>>>),
     ReloadBookmarks(Box<Bookmarks>, Sender<Result<Bookmarks, String>>),
     /// The Passport as `Passport::encode` wrote it.
@@ -158,23 +158,20 @@ pub(super) fn run_worker(
         ..
     } = paths;
     let download_history = crate::startup_perf::measure_once("download_history_loading", || {
-        elaris_core::download_history::load(&download_history_file).inspect_err(|error| {
-            elaris_core::log::warn!(
-                "storage",
-                "protecting unreadable download history {} from writes: {error}",
-                display_path(&download_history_file)
-            );
-        })
+        elaris_core::download_history::load(&download_history_file)
     });
-    // Holds saves back from a file that could not be read, until its whole history is cleared.
+    // A later successful read would still leave this session's snapshot incomplete.
     let mut downloads_protected = download_history.is_err();
-    let clear_downloads_file = || {
-        session::write_private_atomic(
-            &download_history_file,
-            elaris_core::download_history::encode(&[]).as_bytes(),
-            "downloads",
-        )
-    };
+    let download_history = download_history.unwrap_or_else(|error| {
+        elaris_core::log::warn!(
+            "storage",
+            "protecting unreadable download history {} from writes: {error}",
+            display_path(&download_history_file)
+        );
+        Vec::new()
+    });
+    // Until StartupApplied, snapshots sent by the UI contain only this session's downloads.
+    let mut startup_downloads = Arc::new(download_history);
     let passport =
         crate::startup_perf::measure_once("passport_loading", || load_passport(&passport_file));
     let passport_writable = passport.writable;
@@ -183,8 +180,7 @@ pub(super) fn run_worker(
     *startup_data
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(StartupData {
-        download_history: download_history.unwrap_or_default(),
-        download_history_cleared: false,
+        download_history: Arc::clone(&startup_downloads),
         bookmarks,
         passport,
     });
@@ -414,12 +410,9 @@ pub(super) fn run_worker(
                     display_path(&download_history_file)
                 );
             }
-            Command::SaveDownloads(encoded) => {
-                if let Err(error) = session::write_private_atomic(
-                    &download_history_file,
-                    encoded.as_bytes(),
-                    "downloads",
-                ) {
+            Command::SaveDownloads(mut downloads) => {
+                forget_cleared(&mut downloads, &shared);
+                if let Err(error) = write_download_history(&download_history_file, &downloads) {
                     elaris_core::log::error!("storage", "could not save download history: {error}");
                 }
             }
@@ -431,18 +424,15 @@ pub(super) fn run_worker(
                 };
                 answer_clear(&shared, &finished, "browsing history", result);
             }
-            Command::ClearDownloads(since, finished) => {
-                let result = match since {
-                    None => clear_downloads_file().map_err(|error| error.to_string()),
-                    // Nothing says when the records of an unreadable file started.
-                    Some(_) if downloads_protected => Err(format!(
-                        "{} is unreadable",
-                        display_path(&download_history_file)
-                    )),
-                    Some(since) => clear_downloads_since(&download_history_file, since)
-                        .map_err(|error| error.to_string()),
-                };
-                downloads_protected &= since.is_some() || result.is_err();
+            Command::ClearDownloads(clear, finished) => {
+                let result = clear_download_history(
+                    &download_history_file,
+                    clear,
+                    &mut downloads_protected,
+                    &startup_downloads,
+                    &shared,
+                )
+                .map_err(|error| error.to_string());
                 answer_clear(&shared, &finished, "download history", result);
             }
             Command::MeasureBrowsingData => {
@@ -482,13 +472,27 @@ pub(super) fn run_worker(
                 let result = config_saves.reset().map(Box::new);
                 publish_config(ConfigEvent::Reloaded(result, writes));
             }
+            Command::StartupApplied => startup_downloads = Arc::default(),
             Command::ClearOnQuit(clear_history, clear_downloads, finished) => {
                 let history_cleared = !clear_history
                     || history
                         .as_ref()
                         .is_some_and(|history| history.clear().is_ok());
-                let downloads_cleared = !clear_downloads || clear_downloads_file().is_ok();
-                downloads_protected &= !(clear_downloads && downloads_cleared);
+                let downloads_cleared = !clear_downloads
+                    || clear_download_history(
+                        &download_history_file,
+                        DownloadClear::default(),
+                        &mut downloads_protected,
+                        &startup_downloads,
+                        &shared,
+                    )
+                    .inspect_err(|error| {
+                        elaris_core::log::error!(
+                            "storage",
+                            "could not clear the download history: {error}"
+                        );
+                    })
+                    .is_ok();
                 let result = match (history_cleared, downloads_cleared) {
                     (true, true) => Ok(()),
                     (false, true) => Err("could not clear browsing history".to_owned()),
@@ -562,14 +566,53 @@ fn answer_clear(
     notify(shared);
 }
 
-fn clear_downloads_since(
-    path: &std::path::Path,
-    since: std::time::SystemTime,
-) -> std::io::Result<()> {
-    let mut downloads = elaris_core::download_history::load(path)?;
-    downloads.retain(|download| download.started_at < since);
-    let encoded = elaris_core::download_history::encode(&downloads);
+fn write_download_history(path: &std::path::Path, downloads: &[Download]) -> std::io::Result<()> {
+    let encoded = elaris_core::download_history::encode(downloads)?;
     session::write_private_atomic(path, encoded.as_bytes(), "downloads")
+}
+
+/// Drops finished downloads whose clear reached the disk. One the engine resumed since is kept.
+fn forget_cleared(downloads: &mut Vec<Download>, shared: &SharedHistory) {
+    let cleared = shared
+        .cleared_downloads
+        .lock()
+        .expect("cleared downloads lock poisoned");
+    downloads.retain(|download| download.status.is_active() || !cleared.contains(&download.id));
+}
+
+/// Records what was cleared only once the file is written, so a failed clear loses nothing.
+fn clear_download_history(
+    path: &std::path::Path,
+    clear: DownloadClear,
+    protected: &mut bool,
+    startup: &[Download],
+    shared: &SharedHistory,
+) -> std::io::Result<()> {
+    let DownloadClear { downloads, since } = clear;
+    if *protected && since.is_some() {
+        return Err(std::io::Error::other("the download history is unreadable"));
+    }
+    // A reloaded profile keeps its identifiers, so a launch record can be a transfer that is
+    // running again.
+    let mut list = DownloadList::default();
+    for download in downloads {
+        list.push(download);
+    }
+    list.prepend_history(startup.to_vec());
+    let mut known = list.all().to_vec();
+    forget_cleared(&mut known, shared);
+    let (cleared, retained): (Vec<_>, Vec<_>) = known.into_iter().partition(|download| {
+        !download.status.is_active() && since.is_none_or(|since| download.started_at >= since)
+    });
+    write_download_history(path, &retained)?;
+    *protected = false;
+    shared
+        .cleared_downloads
+        .lock()
+        .expect("cleared downloads lock poisoned")
+        .extend(cleared.iter().map(|download| download.id));
+    notify(shared);
+    Ok(())
 }
 
 fn record_launch(

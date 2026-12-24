@@ -73,13 +73,14 @@ impl AppState {
             let Some(data) = storage.take_startup_data() else {
                 continue;
             };
-            let persist_downloads = shared.apply_startup_download_history(data.download_history);
+            let downloads = std::sync::Arc::unwrap_or_clone(data.download_history);
+            let persist_downloads = shared.apply_startup_download_history(downloads);
             shared.bookmarks(true).apply_startup(data.bookmarks);
             super::passport::apply_startup(&shared.passport(true), data.passport);
             storage.mark_startup_data_applied();
-            if persist_downloads || data.download_history_cleared {
+            if persist_downloads {
                 shared.persist_download_history(&storage, || {
-                    self.browser.encoded_download_history_of(profile)
+                    self.browser.ordinary_downloads_of(profile)
                 });
             }
             applied = true;

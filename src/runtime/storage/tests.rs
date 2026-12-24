@@ -4,6 +4,7 @@ use super::history_cache::HISTORY_SEARCH_CACHE_LIMIT;
 use super::session::{load_session, load_sessions, write_session_atomic, write_sessions_atomic};
 use super::session_saves::{SessionSaves, Snapshot};
 use super::*;
+use elaris_core::downloads::{Download, Status};
 use elaris_core::history::History;
 use elaris_core::paths::Platform;
 use elaris_session::{PinnedPage, Session, SessionFavicon, SessionTab, WindowSessions};
@@ -163,9 +164,7 @@ fn quit_cleanup_clears_selected_records_after_writes_without_removing_files() {
     let downloaded_file = temp.0.join("download.pdf");
     fs::write(&downloaded_file, "download content").unwrap();
     fs::write(&paths.bookmarks_file, "bookmarks content").unwrap();
-    storage
-        .save_download_history("older queued history".into())
-        .unwrap();
+    storage.save_download_history(saved_downloads()).unwrap();
     storage.mark_quit_cleanup_pending().unwrap();
 
     storage.clear_on_quit(false, true).unwrap();
@@ -239,7 +238,7 @@ fn queued_close_barrier_keeps_prior_writes_ordered_for_shutdown_flush() {
     .unwrap();
     let storage = Storage::open(paths.clone()).expect("open isolated storage");
     storage
-        .save_download_history("[]".to_owned())
+        .save_download_history(Vec::new())
         .expect("queue download history");
     storage
         .queue_close_flush()
@@ -252,6 +251,103 @@ fn queued_close_barrier_keeps_prior_writes_ordered_for_shutdown_flush() {
         fs::read_to_string(paths.download_history_file).expect("read saved download history"),
         "[]"
     );
+}
+
+const DOWNLOAD_HISTORY: &str = r#"[{"filename":"file.zip","source_url":"https://example.com/file.zip","destination":"/tmp/file.zip","status":"completed","bytes_downloaded":10,"total_bytes":10,"error":null,"started_at":1700000000}]"#;
+
+/// The downloads `DOWNLOAD_HISTORY` describes, with fresh ids.
+fn saved_downloads() -> Vec<Download> {
+    let temp = TempDir::new();
+    let path = temp.0.join("downloads.json");
+    fs::write(&path, DOWNLOAD_HISTORY).unwrap();
+    elaris_core::download_history::load(&path).unwrap()
+}
+
+fn saved_names(paths: &Paths) -> Vec<String> {
+    elaris_core::download_history::load(&paths.download_history_file)
+        .unwrap()
+        .into_iter()
+        .map(|download| download.filename)
+        .collect()
+}
+
+#[test]
+fn missing_and_valid_download_history_accept_ordinary_saves() {
+    let temp = TempDir::new();
+    let paths = Paths::for_profile_root(&temp.0);
+    let storage = Storage::open(paths.clone()).unwrap();
+    assert!(
+        storage
+            .wait_startup_data()
+            .unwrap()
+            .download_history
+            .is_empty()
+    );
+    storage.save_download_history(saved_downloads()).unwrap();
+    storage.flush_on_close().unwrap();
+
+    let reopened = Storage::open(paths.clone()).unwrap();
+    assert_eq!(
+        reopened.wait_startup_data().unwrap().download_history.len(),
+        1
+    );
+    reopened.save_download_history(Vec::new()).unwrap();
+    reopened.flush_on_close().unwrap();
+    assert_eq!(fs::read(paths.download_history_file).unwrap(), b"[]");
+}
+
+#[test]
+fn unreadable_download_history_survives_saves_until_an_explicit_reset() {
+    for original in ["[{", r#"{"version":2,"downloads":[]}"#] {
+        let temp = TempDir::new();
+        let paths = Paths::for_profile_root(&temp.0);
+        let path = &paths.download_history_file;
+        fs::write(path, original).unwrap();
+        let storage = Storage::open(paths.clone()).unwrap();
+        storage.save_download_history(saved_downloads()).unwrap();
+        let bounded = DownloadClear {
+            downloads: Vec::new(),
+            since: Some(std::time::UNIX_EPOCH),
+        };
+        let refused = storage.clear_download_history(bounded);
+        storage.save_download_history(Vec::new()).unwrap();
+        storage.flush_on_close().unwrap();
+        assert_eq!(fs::read(path).unwrap(), original.as_bytes());
+        assert!(refused.recv().unwrap().is_err());
+
+        let reset = storage.clear_download_history(DownloadClear::default());
+        reset.recv().unwrap().unwrap();
+        assert_eq!(fs::read(path).unwrap(), b"[]");
+        storage.save_download_history(saved_downloads()).unwrap();
+        storage.flush_on_close().unwrap();
+        assert_eq!(saved_names(&paths), ["file.zip"]);
+    }
+}
+
+#[test]
+fn transient_download_history_read_error_protects_the_restored_file() {
+    let temp = TempDir::new();
+    let paths = Paths::for_profile_root(&temp.0);
+    let path = &paths.download_history_file;
+    // A directory fails reads even when the test runs as root.
+    fs::create_dir(path).unwrap();
+    let storage = Storage::open(paths.clone()).unwrap();
+    assert!(
+        storage
+            .wait_startup_data()
+            .unwrap()
+            .download_history
+            .is_empty()
+    );
+    assert!(storage.clear_on_quit(false, true).is_err());
+    fs::remove_dir(path).unwrap();
+    fs::write(path, DOWNLOAD_HISTORY).unwrap();
+    storage.save_download_history(Vec::new()).unwrap();
+    storage.flush_on_close().unwrap();
+    assert_eq!(fs::read(path).unwrap(), DOWNLOAD_HISTORY.as_bytes());
+
+    storage.clear_on_quit(false, true).unwrap();
+    assert_eq!(fs::read(path).unwrap(), b"[]");
 }
 
 #[test]
@@ -268,80 +364,133 @@ fn clearing_download_history_before_launch_data_is_applied_stays_cleared() {
     )
     .unwrap();
     paths.create_directories().unwrap();
-    fs::write(
-        &paths.download_history_file,
-        r#"[{"filename":"file.zip","source_url":"https://example.com/file.zip","destination":"/tmp/file.zip","status":"completed","bytes_downloaded":10,"total_bytes":10,"error":null,"started_at":1700000000}]"#,
-    )
-    .expect("write existing download history");
-    let storage = Storage::open(paths).expect("open isolated storage");
-    storage.clear_download_history(None);
+    fs::write(&paths.download_history_file, DOWNLOAD_HISTORY)
+        .expect("write existing download history");
+    let storage = Storage::open(paths.clone()).expect("open isolated storage");
+    let answer = storage.clear_download_history(DownloadClear::default());
+    storage.flush_on_close().unwrap();
+    answer.recv().unwrap().unwrap();
+    assert_eq!(fs::read(&paths.download_history_file).unwrap(), b"[]");
 
     let data = storage
         .wait_startup_data()
         .expect("storage worker loads launch data");
-    assert!(data.download_history.is_empty());
-    assert!(data.download_history_cleared, "the file is written again");
+    assert_eq!(data.download_history.len(), 1);
+    assert!(
+        storage
+            .history()
+            .cleared_downloads()
+            .contains(&data.download_history[0].id)
+    );
+    storage
+        .save_download_history(data.download_history.to_vec())
+        .unwrap();
+    storage.flush_on_close().unwrap();
+    assert_eq!(fs::read(&paths.download_history_file).unwrap(), b"[]");
 }
 
 #[test]
 fn a_range_clear_reaches_the_saved_downloads_before_launch_data_is_applied() {
     use std::time::{Duration, SystemTime};
-    let record = |name: &str, started_at: u64| {
-        format!(
-            r#"{{"filename":"{name}","source_url":"https://example.com/{name}","destination":"/tmp/{name}","status":"completed","bytes_downloaded":10,"total_bytes":10,"error":null,"started_at":{started_at}}}"#
-        )
+    let started = |filename: &str, seconds| Download {
+        filename: filename.into(),
+        started_at: SystemTime::UNIX_EPOCH + Duration::from_secs(seconds),
+        ..saved_downloads().remove(0)
     };
-    let since = SystemTime::UNIX_EPOCH + Duration::from_secs(1_700_000_500);
-    let old = record("old.zip", 1_700_000_000);
-    let both = format!("[{old},{}]", record("new.zip", 1_700_001_000));
-    for queued_save in [false, true] {
+    let both = [
+        started("old.zip", 1_700_000_000),
+        started("new.zip", 1_700_001_000),
+    ];
+    for listed in [false, true] {
         let root = tempfile::tempdir().unwrap();
         let paths = Paths::for_profile_root(root.path());
         paths.create_directories().unwrap();
-        let on_disk = if queued_save { "[]" } else { both.as_str() };
-        fs::write(&paths.download_history_file, on_disk).unwrap();
+        let on_disk = if listed { &[][..] } else { &both[..] };
+        let encoded = elaris_core::download_history::encode(on_disk).unwrap();
+        fs::write(&paths.download_history_file, encoded).unwrap();
         let storage = Storage::open(paths.clone()).unwrap();
-        if queued_save {
-            storage.save_download_history(both.clone()).unwrap();
-        }
-        storage.clear_download_history(Some(since));
+        let answer = storage.clear_download_history(DownloadClear {
+            downloads: if listed { both.to_vec() } else { Vec::new() },
+            since: Some(SystemTime::UNIX_EPOCH + Duration::from_secs(1_700_000_500)),
+        });
         // Closed without the launch data ever being taken.
         storage.flush_on_close().unwrap();
         drop(storage);
 
-        let saved = elaris_core::download_history::load(&paths.download_history_file).unwrap();
-        let names: Vec<_> = saved.iter().map(|item| item.filename.as_str()).collect();
-        assert_eq!(names, ["old.zip"], "after a queued save: {queued_save}");
+        answer.recv().unwrap().unwrap();
+        assert_eq!(
+            saved_names(&paths),
+            ["old.zip"],
+            "listed this session: {listed}"
+        );
     }
 }
 
 #[test]
+fn a_clear_after_a_reload_spares_the_transfer_resumed_from_a_saved_record() {
+    let root = tempfile::tempdir().unwrap();
+    let paths = Paths::for_profile_root(root.path());
+    let failed = Download {
+        status: Status::Failed,
+        ..saved_downloads().remove(0)
+    };
+    let other = saved_downloads().remove(0);
+    let first = Storage::open(paths.clone()).unwrap();
+    first
+        .save_download_history(vec![failed.clone(), other.clone()])
+        .unwrap();
+    first.flush_on_close().unwrap();
+    drop(first);
+
+    let storage = Storage::open(paths.clone()).unwrap();
+    let mut resumed = Download {
+        status: Status::Downloading,
+        ..failed
+    };
+    let answer = storage.clear_download_history(DownloadClear {
+        downloads: vec![resumed.clone()],
+        since: None,
+    });
+    answer.recv().unwrap().unwrap();
+    assert_eq!(
+        *storage.history().cleared_downloads(),
+        [other.id].into(),
+        "the profile kept its identifiers, and the running one is not cleared"
+    );
+
+    storage.wait_startup_data().unwrap();
+    storage.mark_startup_data_applied();
+    resumed.status = Status::Completed;
+    resumed.filename = "resumed.zip".into();
+    storage.save_download_history(vec![other, resumed]).unwrap();
+    storage.flush_on_close().unwrap();
+    assert_eq!(saved_names(&paths), ["resumed.zip"]);
+}
+
+#[test]
 fn only_clearing_every_download_replaces_an_unreadable_download_history() {
-    use std::time::SystemTime;
     let unreadable = "not a download history";
-    for (since, saved, cleared) in [
-        (None, "later downloads", true),
-        (Some(SystemTime::UNIX_EPOCH), unreadable, false),
-    ] {
+    for since in [None, Some(std::time::UNIX_EPOCH)] {
         let root = tempfile::tempdir().unwrap();
         let paths = Paths::for_profile_root(root.path());
         paths.create_directories().unwrap();
         fs::write(&paths.download_history_file, unreadable).unwrap();
         let storage = Storage::open(paths.clone()).unwrap();
-        assert!(!storage.startup_download_clear_pending());
-        let answer = storage.clear_download_history(since);
-        assert!(storage.startup_download_clear_pending());
-
+        let answer = storage.clear_download_history(DownloadClear {
+            downloads: Vec::new(),
+            since,
+        });
         storage.wait_startup_data().unwrap();
-        assert_eq!(answer.recv().unwrap().is_ok(), cleared);
+        assert_eq!(answer.recv().unwrap().is_ok(), since.is_none());
         storage.mark_startup_data_applied();
-        assert!(!storage.startup_download_clear_pending());
-        storage
-            .save_download_history("later downloads".into())
-            .unwrap();
+        storage.save_download_history(saved_downloads()).unwrap();
         storage.flush_on_close().unwrap();
-        let file = fs::read_to_string(&paths.download_history_file).unwrap();
-        assert_eq!(file, saved);
+        if since.is_none() {
+            assert_eq!(saved_names(&paths), ["file.zip"]);
+        } else {
+            let file = fs::read_to_string(&paths.download_history_file).unwrap();
+            assert_eq!(file, unreadable);
+        }
     }
 }
 
@@ -358,6 +507,45 @@ fn clearing_downloads_on_quit_replaces_an_unreadable_download_history() {
     assert_eq!(file(), "not a download history");
     storage.clear_on_quit(false, true).unwrap();
     assert_eq!(file(), "[]");
+}
+
+#[test]
+fn work_queued_behind_a_clear_keeps_newer_downloads_without_restoring_cleared_ones() {
+    let temp = TempDir::new();
+    let paths = Paths::for_profile_root(&temp.0);
+    let storage = Storage::open(paths.clone()).unwrap();
+    storage.wait_startup_data().unwrap();
+    storage.mark_startup_data_applied();
+    let named = |filename: &str| Download {
+        filename: filename.into(),
+        ..saved_downloads().remove(0)
+    };
+    let cleared = named("cleared.zip");
+    let mut finishing = named("finishing.zip");
+    finishing.status = Status::Downloading;
+    let clear = |downloads: &[Download], since| {
+        storage.clear_download_history(DownloadClear {
+            downloads: downloads.to_vec(),
+            since,
+        })
+    };
+    let kept = || {
+        storage.flush_on_close().unwrap();
+        saved_names(&paths)
+    };
+
+    let answer = clear(&[cleared.clone(), finishing.clone()], None);
+    // The live list still holds the cleared record until the window polls.
+    finishing.status = Status::Completed;
+    let listed = [cleared, finishing, named("newer.zip")];
+    storage.save_download_history(listed.to_vec()).unwrap();
+    assert_eq!(kept(), ["finishing.zip", "newer.zip"]);
+    answer.recv().unwrap().unwrap();
+
+    // Too recent a cutoff to clear anything itself.
+    let answer = clear(&listed, Some(std::time::SystemTime::now()));
+    assert_eq!(kept(), ["finishing.zip", "newer.zip"]);
+    answer.recv().unwrap().unwrap();
 }
 
 #[test]
@@ -396,6 +584,12 @@ fn history_worker_reports_failed_writes_and_refreshes_omnibox_after_success() {
             if page.entries.len() == 1)
     );
     assert_eq!(history.search("github", 10).len(), 1);
+
+    let failed = history.clear(None);
+    let downloads = storage.clear_download_history(DownloadClear::default());
+    assert!(failed.recv().unwrap().is_err());
+    downloads.recv().unwrap().unwrap();
+    assert_eq!(fs::read(&paths.download_history_file).unwrap(), b"[]");
 
     for operation in [
         HistoryMutation::Remove(vec!["https://github.com/".into()]),

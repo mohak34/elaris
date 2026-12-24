@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
+use std::collections::HashSet;
+
 use super::{Browser, Error};
 use crate::engine::{ClearReply, Command, DownloadAction, SessionCommand};
 use crate::tab::TabId;
@@ -38,9 +40,9 @@ impl Browser {
         self.profile_downloads.insert(profile, downloads);
     }
 
-    /// `profile`'s download history, encoded for its storage.
-    pub(crate) fn encoded_download_history_of(&self, profile: ProfileId) -> String {
-        elaris_core::download_history::encode(self.downloads_of(profile).all())
+    /// `profile`'s downloads for its storage: every ordinary one, finished or not.
+    pub(crate) fn ordinary_downloads_of(&self, profile: ProfileId) -> Vec<Download> {
+        self.downloads_of(profile).visible(false).cloned().collect()
     }
 
     pub(crate) fn has_unfinished_downloads(&self) -> bool {
@@ -381,16 +383,36 @@ impl Browser {
         });
     }
 
-    /// Clears what `data` selects. Returns where the engine tells how its part went, or `None` when
-    /// it has no part in it. With no engine, clearing what only it can reach fails.
+    /// Drops `profile`'s finished downloads whose saved records were cleared, and says whether any
+    /// were listed. One the engine resumed since is no longer cleared, so it is saved again once it
+    /// finishes.
+    pub(crate) fn forget_cleared_downloads(
+        &self,
+        profile: ProfileId,
+        cleared: &mut HashSet<DownloadId>,
+    ) -> bool {
+        if cleared.is_empty() {
+            return false;
+        }
+        let mut list = self.downloads_of(profile);
+        for download in list.all() {
+            if download.status.is_active() {
+                cleared.remove(&download.id);
+            }
+        }
+        let before = list.all().len();
+        list.retain(|download| !cleared.contains(&download.id));
+        list.all().len() != before
+    }
+
+    /// Clears what `data` selects from the engine. Returns where the engine tells how its part
+    /// went, or `None` when it has no part in it. With no engine, clearing what only it can reach
+    /// fails. Elaris's own download list follows its saved history instead.
     pub(crate) fn clear_browsing_data(
         &self,
         since: Option<std::time::SystemTime>,
         data: elaris::engine_api::BrowsingData,
     ) -> Option<std::sync::mpsc::Receiver<Result<(), String>>> {
-        if data.download_history {
-            self.remove_finished_downloads(since);
-        }
         let since_ms = since.map(|since| {
             since
                 .duration_since(std::time::UNIX_EPOCH)

@@ -164,10 +164,9 @@ impl AppState {
         let represented = &self.represented;
         let keep = |profile: ProfileId| {
             profile == window
-                || represented.get(&profile).is_some_and(|services| {
-                    services.shared().download_history_write_pending()
-                        || services.storage().startup_download_clear_pending()
-                })
+                || represented
+                    .get(&profile)
+                    .is_some_and(|services| services.shared().download_history_write_pending())
         };
         for profile in self.browser.retire_unused_profiles(keep) {
             self.represented.remove(&profile);
@@ -356,7 +355,7 @@ impl AppState {
             return;
         };
         shared.persist_download_history(storage, || {
-            self.browser.encoded_download_history_of(profile)
+            self.browser.ordinary_downloads_of(profile)
         });
     }
 

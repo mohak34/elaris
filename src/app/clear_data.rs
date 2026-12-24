@@ -14,7 +14,7 @@ use elaris_core::settings::{BrowsingDataKind, SettingsChange};
 use elaris_ui::Tx;
 
 use crate::engine::{Engine, SessionScope};
-use crate::storage::Storage;
+use crate::storage::{DownloadClear, Storage};
 
 const HISTORY_NOT_CLEARED: &str = "Could not clear browsing history.";
 const DOWNLOADS_NOT_CLEARED: &str =
@@ -308,9 +308,16 @@ impl super::AppState {
         let since = dialog.range.since(SystemTime::now());
         let storage = self.storage.clone();
         if dialog.engine.download_history {
-            let answer = storage
-                .as_ref()
-                .map(|storage| storage.clear_download_history(since));
+            let answer = storage.as_ref().map(|storage| {
+                storage.clear_download_history(DownloadClear {
+                    downloads: self.browser.ordinary_downloads_of(profile),
+                    since,
+                })
+            });
+            // The list follows its saved history, and there is none.
+            if answer.is_none() {
+                self.browser.remove_finished_downloads(since);
+            }
             self.await_clear(tx, profile, DOWNLOADS_NOT_CLEARED, answer);
         }
         if dialog.history {

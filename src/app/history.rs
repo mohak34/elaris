@@ -351,6 +351,11 @@ impl AppState {
             self.request_history_page();
             changed = true;
         }
+        for (profile, storage) in self.history_storages() {
+            changed |= self
+                .browser
+                .forget_cleared_downloads(profile, &mut storage.history().cleared_downloads());
+        }
         let events: Vec<_> = self
             .history_storages()
             .flat_map(|(profile, storage)| {

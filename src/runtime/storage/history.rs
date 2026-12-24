@@ -2,19 +2,39 @@
 
 //! Browsing history events, requests, and the handle that reads cached results.
 
-use std::sync::Arc;
+use std::collections::HashSet;
 use std::sync::mpsc::{self, Receiver, Sender};
+use std::sync::{Arc, MutexGuard};
 
+use elaris_core::downloads::{Download, DownloadId};
 use elaris_core::history::{Cursor, Entry, Page};
 
 use super::history_cache::SharedHistory;
 use super::queue::QueueMetrics;
 use super::worker::Command;
 
+/// Clears finished downloads. The default clears every saved record.
+#[derive(Debug, Default)]
+pub(crate) struct DownloadClear {
+    /// The whole list when the clear was requested. Downloads added or finished later are kept.
+    pub(crate) downloads: Vec<Download>,
+    /// Clears downloads started at or after this time, or all of them. Records from older versions
+    /// hold whole seconds, so one from this same second counts as older and is kept.
+    pub(crate) since: Option<std::time::SystemTime>,
+}
+
 #[derive(Debug)]
 pub(crate) enum HistoryEvent {
     Page(u64, u64, Result<Page, String>),
     Mutation(u64, Result<HistoryMutation, String>),
+}
+
+impl HistoryEvent {
+    pub(super) fn window(&self) -> u64 {
+        match self {
+            Self::Page(window, ..) | Self::Mutation(window, _) => *window,
+        }
+    }
 }
 
 #[derive(Debug)]
@@ -226,11 +246,15 @@ impl HistoryHandle {
             .history_events
             .lock()
             .expect("history events lock poisoned")
-            .retain(|event| match event {
-                HistoryEvent::Page(owner, _, _) | HistoryEvent::Mutation(owner, _) => {
-                    *owner != window
-                }
-            });
+            .retain(|event| event.window() != window);
+    }
+
+    /// Downloads to drop from the live list, because their saved records are gone.
+    pub(crate) fn cleared_downloads(&self) -> MutexGuard<'_, HashSet<DownloadId>> {
+        self.shared
+            .cleared_downloads
+            .lock()
+            .expect("cleared downloads lock poisoned")
     }
 
     pub(crate) fn take_events(&self, window: u64) -> Vec<HistoryEvent> {
@@ -242,10 +266,7 @@ impl HistoryHandle {
         let mut owned = Vec::new();
         let mut remaining = Vec::new();
         for event in events.drain(..) {
-            let event_window = match &event {
-                HistoryEvent::Page(owner, _, _) | HistoryEvent::Mutation(owner, _) => *owner,
-            };
-            if event_window == window {
+            if event.window() == window {
                 owned.push(event);
             } else {
                 remaining.push(event);

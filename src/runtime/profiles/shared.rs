@@ -204,14 +204,21 @@ impl ProfileShared {
     pub(crate) fn persist_download_history(
         &self,
         storage: &Storage,
-        encoded: impl FnOnce() -> String,
+        downloads: impl FnOnce() -> Vec<elaris_core::downloads::Download>,
     ) {
         if !storage.startup_data_applied() {
             self.download_history_write_pending
                 .store(true, Ordering::Release);
             return;
         }
-        let encoded = encoded();
+        let downloads = downloads();
+        let encoded = match elaris_core::download_history::encode(&downloads) {
+            Ok(encoded) => encoded,
+            Err(error) => {
+                elaris_core::log::error!("storage", "cannot encode download history: {error}");
+                return;
+            }
+        };
         let mut saved = self
             .saved_download_history
             .lock()
@@ -219,7 +226,7 @@ impl ProfileShared {
         if saved.as_deref() == Some(encoded.as_str()) {
             return;
         }
-        if let Err(error) = storage.save_download_history(encoded.clone()) {
+        if let Err(error) = storage.save_download_history(downloads) {
             elaris_core::log::error!("storage", "cannot save download history: {error}");
             return;
         }

@@ -9,6 +9,7 @@ use std::sync::{Arc, Mutex};
 
 use elaris_core::bookmarks::Bookmarks;
 use elaris_core::config::{ConfigChange, ConfigLoad};
+use elaris_core::downloads::Download;
 use elaris_core::passport::{Passport, PassportId};
 use elaris_core::paths::{Paths, display_path};
 use elaris_core::permissions::{PermissionKind, PermissionState};
@@ -16,7 +17,7 @@ use elaris_core::settings::SettingsChange;
 
 use super::bookmarks::SaveError;
 use super::config_saves::{ConfigSaves, UnsavedConfig};
-use super::history::HistoryHandle;
+use super::history::{DownloadClear, HistoryHandle};
 use super::history_cache::{Notify, SharedHistory};
 use super::queue::QueueMetrics;
 #[cfg(test)]
@@ -45,7 +46,6 @@ pub(crate) struct Storage {
     session_writable: Arc<AtomicBool>,
     startup_data: Arc<Mutex<Option<StartupData>>>,
     startup_data_applied: AtomicBool,
-    startup_download_history_clear: Mutex<Option<Option<std::time::SystemTime>>>,
     bookmarks_path: std::path::PathBuf,
     bookmarks_save_error: SaveError,
     config_load: Mutex<Option<Result<ConfigLoad, String>>>,
@@ -77,9 +77,7 @@ pub(crate) enum SessionMigration {
 }
 
 pub(crate) struct StartupData {
-    pub(crate) download_history: Vec<elaris_core::downloads::Download>,
-    /// A clear left records out of `download_history`, so the file has to be written again.
-    pub(crate) download_history_cleared: bool,
+    pub(crate) download_history: Arc<Vec<Download>>,
     pub(crate) bookmarks: Bookmarks,
     pub(crate) passport: LoadedPassport,
 }
@@ -217,7 +215,6 @@ impl Storage {
             session_writable,
             startup_data,
             startup_data_applied: AtomicBool::new(false),
-            startup_download_history_clear: Mutex::new(None),
             bookmarks_path: paths.bookmarks_file,
             bookmarks_save_error,
             config_load: Mutex::new(config_load),
@@ -240,24 +237,16 @@ impl Storage {
 
     /// Launch data read on the storage thread, once.
     pub(crate) fn take_startup_data(&self) -> Option<StartupData> {
-        let mut data = self
-            .startup_data
+        self.startup_data
             .lock()
             .expect("startup storage data lock poisoned")
-            .take()?;
-        if let Some(since) = *self
-            .startup_download_history_clear
-            .lock()
-            .expect("download history startup clear lock poisoned")
-        {
-            data.download_history
-                .retain(|download| since.is_some_and(|since| download.started_at < since));
-            data.download_history_cleared = true;
-        }
-        Some(data)
+            .take()
     }
 
     pub(crate) fn mark_startup_data_applied(&self) {
+        let _ = self
+            .metrics
+            .enqueue(&self.commands, Command::StartupApplied);
         self.startup_data_applied.store(true, Ordering::Release);
     }
 
@@ -265,47 +254,28 @@ impl Storage {
         self.startup_data_applied.load(Ordering::Acquire)
     }
 
-    /// Clears saved downloads since `since`, or all of them, in the file after every write already
-    /// queued and in the launch data when it is taken. Only clearing all of them replaces a file that could not be
-    /// read, as nothing is known about when its records started. The answer about the file comes
-    /// from the returned receiver, which disconnects when the worker is gone.
+    /// Clears saved downloads after every write already queued. Only clearing all of them replaces
+    /// a file that could not be read, as nothing is known about when its records started. The
+    /// answer comes from the returned receiver, which disconnects when the worker is gone. Rows
+    /// leave the list through [`HistoryHandle::cleared_downloads`].
     pub(crate) fn clear_download_history(
         &self,
-        since: Option<std::time::SystemTime>,
+        clear: DownloadClear,
     ) -> Receiver<Result<(), String>> {
         let (finished, answer) = mpsc::channel();
         if self
             .metrics
-            .enqueue(&self.commands, Command::ClearDownloads(since, finished))
+            .enqueue(&self.commands, Command::ClearDownloads(clear, finished))
             .is_err()
         {
             elaris_core::log::error!("storage", "download history storage worker has stopped");
         }
-        let mut requested = self
-            .startup_download_history_clear
-            .lock()
-            .expect("download history startup clear lock poisoned");
-        *requested = Some(match (*requested, since) {
-            (Some(None), _) | (_, None) => None,
-            (Some(Some(previous)), Some(current)) => Some(previous.min(current)),
-            (None, since) => since,
-        });
         answer
     }
 
-    /// Whether a clear waits for the launch data, which is saved without the cleared records.
-    pub(crate) fn startup_download_clear_pending(&self) -> bool {
-        !self.startup_data_applied()
-            && self
-                .startup_download_history_clear
-                .lock()
-                .expect("download history startup clear lock poisoned")
-                .is_some()
-    }
-
-    pub(crate) fn save_download_history(&self, encoded: String) -> Result<(), String> {
+    pub(crate) fn save_download_history(&self, downloads: Vec<Download>) -> Result<(), String> {
         self.metrics
-            .enqueue(&self.commands, Command::SaveDownloads(encoded))
+            .enqueue(&self.commands, Command::SaveDownloads(downloads))
             .map_err(|_| "download history storage worker has stopped".to_owned())
     }
 
