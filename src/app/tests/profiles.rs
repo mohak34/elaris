@@ -381,15 +381,33 @@ fn migrated_windows_share_the_default_store_across_launches_and_close() {
 fn legacy_work_session(
     paths: &elaris_core::paths::Paths,
 ) -> (elaris_core::context::ProfileId, std::path::PathBuf) {
+    legacy_session(paths, "Work", "https://a.example/")
+}
+
+fn legacy_session(
+    paths: &elaris_core::paths::Paths,
+    name: &str,
+    url: &str,
+) -> (elaris_core::context::ProfileId, std::path::PathBuf) {
     let host = crate::profiles::host(paths.clone()).unwrap();
-    let work = host.create("Work").unwrap();
-    let file = host.services(work).unwrap().paths().session_file.clone();
-    let legacy = session_of(elaris_session::SessionIdentity {
-        profile: work.raw(),
+    let profile = host.create(name).unwrap();
+    let file = host.services(profile).unwrap().paths().session_file.clone();
+    let mut legacy = Session::new(vec![saved_tab(url)], 0);
+    legacy.set_identity(elaris_session::SessionIdentity {
+        profile: profile.raw(),
         ..elaris_session::SessionIdentity::DEFAULT
     });
     std::fs::write(&file, serde_json::to_vec(&legacy).unwrap()).unwrap();
-    (work, file)
+    (profile, file)
+}
+
+/// Rewrites a single-window session file as one its launch leaves closed.
+fn close_at_launch(file: &std::path::Path) {
+    let window: serde_json::Value = serde_json::from_slice(&std::fs::read(file).unwrap()).unwrap();
+    let closed = serde_json::json!({
+        "format": 1, "restore_on_launch": false, "windows": [window],
+    });
+    std::fs::write(file, serde_json::to_vec(&closed).unwrap()).unwrap();
 }
 
 fn tab_urls(state: &AppState) -> Vec<&str> {
@@ -506,6 +524,80 @@ fn a_session_migration_stopped_before_its_marker_is_recorded_without_importing_a
     let state = AppState::new(None);
     assert!(!tab_urls(&state).contains(&"https://a.example/"));
     assert_eq!(state.recoverable_windows.len(), 1);
+}
+
+#[test]
+fn the_first_merged_save_keeps_windows_that_stay_closed() {
+    let root = tempfile::tempdir().unwrap();
+    let paths = elaris_core::paths::Paths::for_profile_root(root.path());
+    legacy_work_session(&paths);
+    let (play, play_file) = legacy_session(&paths, "Play", "https://play.example/");
+    close_at_launch(&play_file);
+    let home = Session::new(vec![saved_tab("https://home.example/")], 0);
+    std::fs::write(&paths.session_file, serde_json::to_vec(&home).unwrap()).unwrap();
+    close_at_launch(&paths.session_file);
+
+    // Neither launch saves anything after the migration, as when Elaris crashes.
+    for _ in 0..2 {
+        let host = crate::profiles::host(paths.clone()).unwrap();
+        let mut state = AppState::new(None);
+        assert_eq!(tab_urls(&state), ["https://a.example/"]);
+        assert!(state.take_restored_windows().is_empty());
+        let kept: Vec<_> = state
+            .session_shared()
+            .sessions()
+            .skipped()
+            .cloned()
+            .collect();
+        let urls: Vec<_> = kept.iter().map(|window| &window.tabs[0].url).collect();
+        assert_eq!(urls, ["https://home.example/", "https://play.example/"]);
+        assert_eq!(kept[1].profile_of(0), play.raw());
+        assert!(paths.application_dir.join("session-migrated").exists());
+
+        let saved = elaris_session::read(&std::fs::read(&paths.session_file).unwrap()).unwrap();
+        assert_eq!(saved.skipped, kept);
+        assert_eq!(saved_urls(&paths), ["https://a.example/"]);
+        drop((state, host));
+    }
+}
+
+#[test]
+fn session_recovery_offers_readable_profiles_and_reports_the_rest() {
+    let root = tempfile::tempdir().unwrap();
+    let paths = elaris_core::paths::Paths::for_profile_root(root.path());
+    let (_, work_file) = legacy_work_session(&paths);
+    let (_, play_file) = legacy_session(&paths, "Play", "https://play.example/");
+    let host = crate::profiles::host(paths.clone()).unwrap();
+    drop((AppState::new(None), host));
+    std::fs::remove_file(&paths.session_file).unwrap();
+
+    std::fs::write(&work_file, "{").unwrap();
+    let host = crate::profiles::host(paths.clone()).unwrap();
+    let mut state = AppState::new(None);
+    assert_eq!(state.recoverable_windows.len(), 1);
+    assert_eq!(
+        state.recoverable_windows[0].tabs[0].url,
+        "https://play.example/"
+    );
+    state.offer_session_recovery(&mut Tx::default());
+    let offer = &state.toasts.shown.last().unwrap().toast;
+    assert!(offer.detail.as_ref().unwrap().contains("could not be read"));
+    assert_eq!(offer.action.as_ref().unwrap().label, "Restore");
+    drop((state, host));
+
+    std::fs::write(&play_file, "{").unwrap();
+    let _host = crate::profiles::host(paths.clone()).unwrap();
+    let mut state = AppState::new(None);
+    state.offer_session_recovery(&mut Tx::default());
+    let notice = &state.toasts.shown.last().unwrap().toast;
+    assert!(notice.persistent && notice.action.is_none());
+    assert!(
+        notice
+            .detail
+            .as_ref()
+            .unwrap()
+            .contains("could not be read")
+    );
 }
 
 #[test]

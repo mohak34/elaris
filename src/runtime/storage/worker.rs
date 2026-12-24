@@ -50,6 +50,13 @@ pub(super) enum Command {
         Option<Sender<Result<(), String>>>,
         std::time::Instant,
     ),
+    /// The first merged file: the windows to reopen, then the ones only kept.
+    MigrateSessions(
+        Vec<Session>,
+        Vec<Session>,
+        Sender<Result<(), String>>,
+        std::time::Instant,
+    ),
     SaveSetting(SettingsChange),
     SavePermission(String, PermissionKind, PermissionState),
     SaveAutoplay(String, Option<elaris_core::permissions::AutoplayPolicy>),
@@ -354,6 +361,15 @@ pub(super) fn run_worker(
             }
             Command::SaveSessions(sessions, restore_on_launch, Some(finished), queued_at) => {
                 let result = write_sessions_atomic(&session_file, &sessions, restore_on_launch)
+                    .map_err(|error| format!("cannot save session: {error}"));
+                metrics.session_write_finished(queued_at);
+                let _ = finished.send(result);
+            }
+            Command::MigrateSessions(windows, skipped, finished, queued_at) => {
+                let result = elaris_session::encode_with_skipped(&windows, &skipped)
+                    .and_then(|bytes| {
+                        session::write_private_atomic(&session_file, &bytes, "session")
+                    })
                     .map_err(|error| format!("cannot save session: {error}"));
                 metrics.session_write_finished(queued_at);
                 let _ = finished.send(result);

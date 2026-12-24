@@ -1066,6 +1066,8 @@ struct SessionCollection<T> {
     #[serde(default = "restore_sessions_by_default")]
     restore_on_launch: bool,
     windows: T,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    skipped: Option<T>,
 }
 
 fn is_showing_a_tab(blank: &bool) -> bool {
@@ -1080,6 +1082,8 @@ fn restore_sessions_by_default() -> bool {
 pub struct SavedWindows {
     pub windows: Vec<Session>,
     pub restore_on_launch: bool,
+    /// Windows no launch reopens, whatever `restore_on_launch` says of the others.
+    pub skipped: Vec<Session>,
     /// Whether the file already holds the windows of every profile, so their own session files
     /// are no longer read.
     pub merged: bool,
@@ -1107,6 +1111,7 @@ pub fn read(bytes: &[u8]) -> io::Result<SavedWindows> {
         SavedWindows {
             windows: collection.windows,
             restore_on_launch: collection.restore_on_launch,
+            skipped: collection.skipped.unwrap_or_default(),
             merged: collection.format == COLLECTION_FORMAT,
         }
     } else {
@@ -1114,10 +1119,16 @@ pub fn read(bytes: &[u8]) -> io::Result<SavedWindows> {
         SavedWindows {
             windows: vec![serde_json::from_value(value).map_err(invalid)?],
             restore_on_launch: true,
+            skipped: Vec::new(),
             merged: false,
         }
     };
-    if let Some(unsupported) = saved.windows.iter().find(|session| !session.is_supported()) {
+    if let Some(unsupported) = saved
+        .windows
+        .iter()
+        .chain(&saved.skipped)
+        .find(|session| !session.is_supported())
+    {
         return Err(io::Error::new(
             io::ErrorKind::InvalidData,
             format!("unsupported session version {}", unsupported.version),
@@ -1133,14 +1144,29 @@ pub fn decode(bytes: &[u8]) -> io::Result<Option<Vec<Session>>> {
 }
 
 pub fn encode(sessions: &[Session], restore_on_launch: bool) -> io::Result<Vec<u8>> {
+    encode_collection(sessions, restore_on_launch, None)
+}
+
+/// A session file whose `windows` reopen at launch, and whose `skipped` ones are only kept.
+pub fn encode_with_skipped(windows: &[Session], skipped: &[Session]) -> io::Result<Vec<u8>> {
+    encode_collection(windows, true, (!skipped.is_empty()).then_some(skipped))
+}
+
+fn encode_collection(
+    windows: &[Session],
+    restore_on_launch: bool,
+    skipped: Option<&[Session]>,
+) -> io::Result<Vec<u8>> {
     let collection = SessionCollection {
         format: COLLECTION_FORMAT,
         restore_on_launch,
-        windows: sessions,
+        windows,
+        skipped,
     };
     serde_json::to_vec(&collection)
         .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))
 }
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -111,7 +111,9 @@ impl AppState {
             .and_then(|storage| storage.take_config_load());
         let LaunchSessions {
             windows: sessions,
+            skipped: kept_windows,
             recoverable: recoverable_windows,
+            recovery_incomplete: session_recovery_incomplete,
         } = profile
             .as_ref()
             .map_or_else(LaunchSessions::default, |services| {
@@ -165,10 +167,10 @@ impl AppState {
             } else {
                 (other_windows.collect(), Vec::new())
             };
-        if restore && let Some(storage) = &storage {
-            let mut windows = shared.sessions();
-            windows.guard_skipped(storage.take_skipped_windows());
-            windows.guard_skipped(skipped);
+        if restore {
+            shared
+                .sessions()
+                .guard_skipped(kept_windows.into_iter().chain(skipped));
         }
         let default_download_directory = storage::default_download_directory();
         #[cfg_attr(test, allow(unused_mut))]
@@ -331,6 +333,7 @@ impl AppState {
             restored_session_tabs: false,
             restored_windows,
             recoverable_windows,
+            session_recovery_incomplete,
             history_revision: 0,
             history_page: HistoryPage::new(owner),
             archive: Default::default(),
@@ -656,11 +659,16 @@ impl AppState {
     }
 }
 
-/// The windows a launch reopens, and the older ones it can only offer to.
 #[derive(Default)]
 struct LaunchSessions {
+    /// The windows to reopen.
     windows: Vec<Session>,
+    /// Saved windows that stay closed.
+    skipped: Vec<Session>,
+    /// Older windows that open only if the user asks.
     recoverable: Vec<Session>,
+    /// Whether some profile's older windows could not be read.
+    recovery_incomplete: bool,
 }
 
 fn launch_sessions(
@@ -669,19 +677,29 @@ fn launch_sessions(
     profile: ProfileId,
 ) -> LaunchSessions {
     use storage::SessionMigration;
-    if !restore || profile != ProfileId::DEFAULT {
+    if !restore {
         return LaunchSessions::default();
+    }
+    let mut skipped = storage.take_skipped_windows();
+    if profile != ProfileId::DEFAULT {
+        return LaunchSessions {
+            skipped,
+            ..LaunchSessions::default()
+        };
     }
     let mut windows = storage.take_sessions().unwrap_or_default();
     let mut recoverable = Vec::new();
+    let mut recovery_incomplete = false;
     let merged = match storage.session_migration() {
         // Commit before an external link can replace the launch window. Retry incomplete
         // migrations on the next launch without overwriting the original sessions.
         SessionMigration::Pending => {
-            if !super::space_profiles::fold_profile_sessions(&mut windows) {
+            if !super::space_profiles::fold_profile_sessions(&mut windows, &mut skipped) {
                 storage.hold_session_file();
                 false
-            } else if let Err(error) = storage.commit_merged_session(windows.clone()) {
+            } else if let Err(error) =
+                storage.commit_session_migration(windows.clone(), skipped.clone())
+            {
                 storage.hold_session_file();
                 elaris_core::log::error!(
                     "storage",
@@ -696,7 +714,10 @@ fn launch_sessions(
         SessionMigration::Done => false,
         SessionMigration::SnapshotLost => {
             elaris_core::log::warn!("storage", "the saved window sessions are missing");
-            super::space_profiles::fold_profile_sessions(&mut recoverable);
+            let mut closed = Vec::new();
+            recovery_incomplete =
+                !super::space_profiles::fold_profile_sessions(&mut recoverable, &mut closed);
+            recoverable.append(&mut closed);
             false
         }
     };
@@ -706,7 +727,9 @@ fn launch_sessions(
     }
     LaunchSessions {
         windows,
+        skipped,
         recoverable,
+        recovery_incomplete,
     }
 }
 

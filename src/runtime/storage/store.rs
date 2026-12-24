@@ -115,11 +115,13 @@ impl Storage {
                 session::load_sessions(&paths.session_file)
             }) {
                 Ok(Some(saved)) if !saved.restore_on_launch => {
-                    (None, saved.windows, migration(saved.merged), true)
+                    let mut skipped = saved.windows;
+                    skipped.extend(saved.skipped);
+                    (None, skipped, migration(saved.merged), true)
                 }
                 Ok(Some(saved)) => (
                     (!saved.windows.is_empty()).then_some(saved.windows),
-                    Vec::new(),
+                    saved.skipped,
                     migration(saved.merged),
                     true,
                 ),
@@ -452,13 +454,31 @@ impl Storage {
 
     /// Waits for the atomic replacement before an emptied window can close.
     pub(crate) fn commit_merged_session(&self, sessions: Vec<Session>) -> Result<(), String> {
+        self.commit_sessions(|finished| {
+            Command::SaveSessions(sessions, true, Some(finished), std::time::Instant::now())
+        })
+    }
+
+    /// Waits for the first merged file, which replaces every window saved so far. It keeps the
+    /// `skipped` ones too, without reopening them on a later launch.
+    pub(crate) fn commit_session_migration(
+        &self,
+        windows: Vec<Session>,
+        skipped: Vec<Session>,
+    ) -> Result<(), String> {
+        self.commit_sessions(|finished| {
+            Command::MigrateSessions(windows, skipped, finished, std::time::Instant::now())
+        })
+    }
+
+    fn commit_sessions(
+        &self,
+        command: impl FnOnce(mpsc::Sender<Result<(), String>>) -> Command,
+    ) -> Result<(), String> {
         self.ensure_session_writable()?;
         let (finished, pending) = mpsc::channel();
         self.metrics
-            .enqueue(
-                &self.commands,
-                Command::SaveSessions(sessions, true, Some(finished), std::time::Instant::now()),
-            )
+            .enqueue(&self.commands, command(finished))
             .map_err(|_| "session storage worker has stopped".to_owned())?;
         pending
             .recv()

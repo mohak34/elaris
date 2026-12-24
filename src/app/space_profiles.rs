@@ -783,12 +783,15 @@ fn owned_by(
 
 /// Folds each other profile's own session file, from before every window's session lived in the
 /// default profile's, into the first window as spaces of that profile, and into extra windows
-/// past the space limit. The files stay on disk, and once the merged file is saved they are read
-/// again only to offer them when that file goes missing. Whether every profile's file was folded:
-/// when one could not be listed, opened or fit, the merged file must not be saved, so the next
-/// launch tries again.
+/// past the space limit. Windows those files do not reopen at launch join `skipped` unmerged. The
+/// files stay on disk, and once the merged file is saved they are read again only to offer them
+/// when that file goes missing. Whether every profile's file was read: the others are still
+/// folded when one was not, but the merged file must not be saved, so the next launch tries again.
 #[cfg_attr(test, allow(dead_code))]
-pub(super) fn fold_profile_sessions(sessions: &mut Vec<elaris_session::Session>) -> bool {
+pub(super) fn fold_profile_sessions(
+    sessions: &mut Vec<elaris_session::Session>,
+    skipped: &mut Vec<elaris_session::Session>,
+) -> bool {
     let Some(host) = crate::profiles::opened() else {
         return false;
     };
@@ -804,27 +807,34 @@ pub(super) fn fold_profile_sessions(sessions: &mut Vec<elaris_session::Session>)
         profile.id != ProfileId::DEFAULT
             && profile.state == elaris_core::profiles::ProfileState::Active
     });
+    let mut complete = true;
     for profile in others {
-        let windows = match host.services(profile.id) {
-            Ok(services) if services.storage().ensure_session_writable().is_ok() => owned_by(
-                services.storage().take_sessions().unwrap_or_default(),
-                profile.id,
-            ),
-            Ok(_) => return false,
+        let services = match host.services(profile.id) {
+            Ok(services) => services,
             Err(error) => {
                 elaris_core::log::error!(
                     "storage",
                     "cannot open the saved session of profile {}: {error}",
                     profile.id.raw()
                 );
-                return false;
+                complete = false;
+                continue;
             }
         };
-        for window in windows {
+        let storage = services.storage();
+        if storage.ensure_session_writable().is_err() {
+            complete = false;
+            continue;
+        }
+        for window in owned_by(storage.take_sessions().unwrap_or_default(), profile.id) {
             fold_window(sessions, window, profile.id.raw(), &profile.name);
         }
+        for mut window in owned_by(storage.take_skipped_windows(), profile.id) {
+            window.upgrade(&profile.name);
+            skipped.push(window);
+        }
     }
-    true
+    complete
 }
 
 /// Adds `window` to the last of `sessions` as spaces of `profile`. One that does not fit opens

@@ -367,6 +367,8 @@ pub(crate) struct AppState {
     /// Windows from before profiles shared one session file, which has since gone missing. They
     /// open only if the user asks.
     pub(super) recoverable_windows: Vec<Session>,
+    /// Whether some profile's older windows could not be read, so the ones above are not all.
+    pub(super) session_recovery_incomplete: bool,
     pub(super) history_revision: u64,
     pub(crate) history_page: HistoryPage,
     pub(super) archive: super::archive::ArchiveState,
