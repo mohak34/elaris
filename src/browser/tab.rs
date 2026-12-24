@@ -124,8 +124,12 @@ impl Default for ExtensionReview {
 pub(crate) struct Tab {
     id: TabId,
     section: TabSection,
-    /// The space a pinned or regular tab belongs to. Favourites belong to every space.
+    /// The space a pinned or regular tab belongs to. For a favourite it means nothing: see
+    /// `favourite_space`.
     space: SpaceId,
+    /// The space a favourite shows in while favourites are separate. Kept while they are shared,
+    /// so separating them again finds each where it was. None until it was first given one.
+    favourite_space: Option<SpaceId>,
     /// The profile the page's view lives in, the profile of its space when it opened.
     profile: ProfileId,
     /// The window folder holding the tab. [`crate::browser::Browser`] keeps each folder's tabs
@@ -409,6 +413,7 @@ impl Tab {
             id,
             section: TabSection::Regular,
             space: SpaceId::FIRST,
+            favourite_space: None,
             profile: ProfileId::DEFAULT,
             folder: None,
             pinned_page: None,
@@ -498,6 +503,14 @@ impl Tab {
         self.space = space;
     }
 
+    pub(crate) fn favourite_space(&self) -> Option<SpaceId> {
+        self.favourite_space
+    }
+
+    pub(crate) fn set_favourite_space(&mut self, space: Option<SpaceId>) {
+        self.favourite_space = space;
+    }
+
     pub(crate) fn profile(&self) -> ProfileId {
         self.profile
     }
@@ -505,16 +518,6 @@ impl Tab {
     /// Only before the view opens: an open view stays in the profile it opened in.
     pub(crate) fn set_profile(&mut self, profile: ProfileId) {
         self.profile = profile;
-    }
-
-    /// Whether the tab shows while `space`, of `profile`, is on screen: favourites show in every
-    /// space of their profile.
-    pub(crate) fn in_space(&self, space: SpaceId, profile: ProfileId) -> bool {
-        if self.section == TabSection::Favourite {
-            self.profile == profile
-        } else {
-            self.space == space
-        }
     }
 
     pub(crate) fn folder(&self) -> Option<FolderId> {
@@ -543,6 +546,9 @@ impl Tab {
     /// pinned on its current page; one going back to the list forgets its pinned page.
     pub(crate) fn set_section(&mut self, section: TabSection) {
         self.section = section;
+        if section != TabSection::Favourite {
+            self.favourite_space = None;
+        }
         if section != TabSection::Regular {
             self.link_source = None;
         }

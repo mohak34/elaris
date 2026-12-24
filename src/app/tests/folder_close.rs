@@ -73,6 +73,7 @@ fn remember(state: &mut AppState, url: &str) {
         profile: elaris_core::context::ProfileId::DEFAULT,
         folder: None,
         space: state.browser.active_space(),
+        favourite_space: None,
         slot: 0,
         reopened: Default::default(),
         order: 0,

@@ -45,6 +45,9 @@ pub(crate) struct RecentlyClosedTab {
     /// Reopening puts the tab back in this folder when it is still open in the same section.
     pub(super) folder: Option<FolderId>,
     pub(super) space: elaris_session::spaces::SpaceId,
+    /// The space a favourite is kept in while favourites are separate, even if they were shared
+    /// when it closed.
+    pub(super) favourite_space: Option<elaris_session::spaces::SpaceId>,
     /// Position among siblings, counting folders (even empty ones).
     pub(super) slot: usize,
     /// Set once this entry is reopened. Clones share it, so a folder's Undo can tell which of
@@ -63,7 +66,9 @@ impl RecentlyClosedTab {
     pub(super) fn from_tab(tab: &Tab, browser: &Browser) -> Self {
         use crate::browser::folders::Node;
         let space = if tab.section() == TabSection::Favourite {
-            browser.active_space()
+            browser
+                .favourite_home(tab)
+                .unwrap_or_else(|| browser.active_space())
         } else {
             tab.space()
         };
@@ -82,6 +87,7 @@ impl RecentlyClosedTab {
         .unwrap_or(usize::MAX);
         Self {
             space,
+            favourite_space: tab.favourite_space(),
             slot,
             url: tab.url.clone(),
             title: tab.title.clone(),

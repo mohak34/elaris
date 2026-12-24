@@ -33,6 +33,8 @@ struct Origin {
     recent: Option<usize>,
     deferred_load: bool,
     pinned_page: Option<PinnedPage>,
+    /// Where it is kept while favourites are separate, which sharing them remembers.
+    favourite_space: Option<elaris_session::spaces::SpaceId>,
     /// The folder it left (none at the root) and its entry slot there, so a failed transfer
     /// puts it back exactly, even beside an empty folder. None for favourites.
     place: Option<(Option<FolderId>, usize)>,
@@ -52,6 +54,7 @@ impl Origin {
             recent: browser.selection.recent_index(id),
             deferred_load: tab.engine.deferred_load,
             pinned_page: tab.pinned_page().cloned(),
+            favourite_space: tab.favourite_space(),
             place: Self::tree_position(browser, id, section, tab.folder()),
         })
     }
@@ -312,10 +315,15 @@ impl InTransit {
         } else {
             source.browser.clear_active_tab();
         }
+        // Separate favourites already landed in the space on screen.
+        let separate = source.browser.separate_favourites();
         for origin in &self.origins {
             if let Some(tab) = source.browser.tab_mut(origin.tab) {
                 tab.engine.deferred_load = origin.deferred_load;
                 tab.set_pinned_page(origin.pinned_page.clone());
+                if !separate {
+                    tab.set_favourite_space(origin.favourite_space);
+                }
             }
         }
     }

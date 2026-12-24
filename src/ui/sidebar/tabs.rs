@@ -133,7 +133,10 @@ pub(super) fn ghost_page(
         page = page.child(header);
     }
     let new_tab = state.settings.new_tab_position;
-    let has_favourites = tabs(TabSection::Favourite).next().is_some();
+    let profile = state.browser.space_profile(space);
+    let has_favourites = state.browser.tabs().iter().any(|tab| {
+        tab.section() == TabSection::Favourite && state.browser.tab_in_space(tab, space, profile)
+    });
     // The real list opens with this divider when nothing is above its tabs.
     if pinned.is_empty() && !has_favourites && !regular.is_empty() {
         page = page.child(divider("ghost-regular-divider", true, theme));

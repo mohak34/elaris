@@ -98,6 +98,7 @@ impl super::AppState {
             .split
             .as_ref()
             .and_then(|saved| saved.restore(&restored));
+        self.browser.park_hidden_split();
         self.restore_parked_splits(session.parked_splits.iter(), &restored);
         self.restore_folders(&session.folders, &restored, true);
         self.browser.trim_splits();
@@ -313,6 +314,7 @@ impl super::AppState {
             },
             |index| tabs.get(index).map_or(0, |tab| tab.profile().raw()),
         );
+        session.set_favourite_spaces(|index| tabs.get(index).and_then(Tab::favourite_space));
         let shared = self.session_shared();
         let cleared = shared
             .history_cleared

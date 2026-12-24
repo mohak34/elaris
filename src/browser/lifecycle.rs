@@ -121,7 +121,8 @@ impl Browser {
         let restored = session.restore_tabs(mode, |index, saved, deferred, section| {
             let profile = self.profile_by_raw(session.profile_of(index))?;
             let owner = (spaces[index], profile);
-            let tab = self.saved_page(saved, deferred, section, owner, restore_home)?;
+            let mut tab = self.saved_page(saved, deferred, section, owner, restore_home)?;
+            tab.set_favourite_space(session.favourite_space_of(index));
             let id = tab.id();
             self.tabs.push(tab);
             Some(id)
@@ -181,7 +182,7 @@ impl Browser {
                 && self.tabs.iter().any(|tab| {
                     tab.internal.as_ref().and_then(InternalRoute::page)
                         == Some(InternalPage::Settings)
-                        && tab.in_space(space, profile)
+                        && self.tab_in_space(tab, space, profile)
                 })
             {
                 return Err(Error::Address("Settings is already open"));
@@ -239,12 +240,12 @@ impl Browser {
             .map_or(source, |peek| peek.source)
     }
 
-    /// The space a page `source` opens goes in: its tab's own, or for a favourite the last
-    /// space of its profile on screen.
+    /// The space a page `source` opens goes in: its tab's own, or for a favourite the one it
+    /// shows in.
     pub(super) fn opener_space(&self, source: TabId) -> Option<SpaceId> {
         let opener = self.tab(self.opener_tab(source))?;
         if opener.section() == TabSection::Favourite {
-            self.last_space_of(opener.profile())
+            self.favourite_home(opener)
         } else {
             Some(opener.space())
         }
@@ -299,6 +300,11 @@ impl Browser {
         let id = tab.id();
         tab.set_section(section);
         tab.set_space(space);
+        let space = if section == TabSection::Favourite {
+            self.keep_favourite_in(&mut tab, space).unwrap_or(space)
+        } else {
+            space
+        };
         let index = self.block_end(section, space, tab.profile());
         self.tabs.insert(index, tab);
         self.bump_tab_membership_revision();
@@ -309,10 +315,12 @@ impl Browser {
         id
     }
 
-    /// Opens another tab at the same address as `id`, in its space and profile.
+    /// Opens another tab at the same address as `id`, in its space and profile. A favourite's
+    /// copy goes where pages it opens do.
     pub(crate) fn duplicate_tab(&mut self, id: TabId) -> Option<TabId> {
         let source = self.tab(id)?;
-        let (url, space, profile) = (source.url.clone(), source.space(), source.profile());
+        let (url, profile) = (source.url.clone(), source.profile());
+        let space = self.opener_space(id)?;
         let tab = self
             .restore_tab_into(&url, "", false, TabSection::Regular, space, profile)
             .ok()?;
@@ -418,6 +426,9 @@ impl Browser {
         }
         tab.set_section(section);
         tab.set_space(destination.active_space);
+        if section == TabSection::Favourite {
+            destination.keep_favourite_in(&mut tab, destination.active_space);
+        }
         tab.set_folder(None);
         destination.tabs.insert(insertion, tab);
         destination.mark_session_changed();

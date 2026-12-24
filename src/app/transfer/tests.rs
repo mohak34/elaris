@@ -1340,3 +1340,27 @@ fn a_launch_tab_moved_back_by_a_cancel_leaves_its_window_the_users() {
     assert_eq!(source.browser.active_tab().unwrap().id(), tab);
     assert_eq!(source.session_snapshot().launched, None);
 }
+
+#[test]
+fn rollback_keeps_the_space_a_shared_favourite_is_kept_in() {
+    let (mut source, _) = window(2);
+    let home = source.browser.active_space();
+    let work = source
+        .browser
+        .create_space("Work", None, None, ProfileId::DEFAULT)
+        .unwrap();
+    source.browser.focus_space(work);
+    let tab = source.browser.open_tab("fav.example").unwrap();
+    source
+        .browser
+        .move_tab_to(tab, TabSection::Favourite, 0)
+        .unwrap();
+    source.browser.set_separate_favourites(true);
+    source.browser.set_separate_favourites(false);
+    source.browser.focus_space(home);
+    let mut moved = InTransit::extract(&mut source, &[tab]).unwrap();
+    moved.restore(&mut source);
+    let back = source.browser.tab(tab).unwrap();
+    assert_eq!(back.section(), TabSection::Favourite);
+    assert_eq!(back.favourite_space(), Some(work));
+}

@@ -6,8 +6,8 @@
 //! Every tab stays in the one list the engine and the session read, in the order favourites,
 //! pinned, regular, and within a section space by space. What people see and navigate is the
 //! active space's tabs plus the favourites of its profile, which every space of that profile
-//! shares. The active space's folder roots live in `folder_roots`; the others park until their
-//! space comes on screen.
+//! shares, or only those kept in the space while favourites are separate. The active space's
+//! folder roots live in `folder_roots`; the others park until their space comes on screen.
 
 use elaris_core::context::ProfileId;
 use elaris_session::spaces::{SpaceId, Spaces};
@@ -19,7 +19,8 @@ use crate::tab::{Tab, TabId, TabSection};
 /// What a space keeps while another is on screen.
 #[derive(Default)]
 pub(super) struct SpaceMemory {
-    /// The pinned or regular tab it showed when it was left, which it shows again.
+    /// The tab it showed when it was left, which it shows again. A favourite counts only while
+    /// favourites are separate, since a shared one is no space's own.
     pub(super) last_tab: Option<TabId>,
 }
 
@@ -38,13 +39,92 @@ impl Browser {
         let (active, profile) = (self.active_space, self.active_profile());
         &self.tabs[..self
             .tabs
-            .partition_point(|tab| tab.in_space(active, profile))]
+            .partition_point(|tab| self.tab_in_space(tab, active, profile))]
     }
 
-    /// Whether `tab` is on screen with the active space: one of its tabs, or a favourite of its
-    /// profile.
+    /// Whether `tab` is on screen with the active space: one of its tabs, or a favourite it
+    /// shows.
     pub(crate) fn shows(&self, tab: &Tab) -> bool {
-        tab.in_space(self.active_space, self.active_profile())
+        self.tab_in_space(tab, self.active_space, self.active_profile())
+    }
+
+    /// Whether `tab` shows while `space`, of `profile`, is on screen.
+    pub(crate) fn tab_in_space(&self, tab: &Tab, space: SpaceId, profile: ProfileId) -> bool {
+        if tab.section() == TabSection::Favourite {
+            tab.profile() == profile
+                && (!self.separate_favourites || tab.favourite_space() == Some(space))
+        } else {
+            tab.space() == space
+        }
+    }
+
+    /// Shows each favourite in its own space only, or in every space of its profile. Either way
+    /// every favourite stays, and remembers its space. Whether that changed.
+    pub(crate) fn set_separate_favourites(&mut self, separate: bool) -> bool {
+        if self.private || self.separate_favourites == separate {
+            return false;
+        }
+        self.separate_favourites = separate;
+        self.favourites_moved();
+        true
+    }
+
+    pub(crate) fn separate_favourites(&self) -> bool {
+        self.separate_favourites
+    }
+
+    /// The space `tab` shows in as a favourite: its own while favourites are separate, else the
+    /// last of its profile on screen. None when no space has its profile.
+    pub(crate) fn favourite_home(&self, tab: &Tab) -> Option<SpaceId> {
+        let kept = tab
+            .favourite_space()
+            .filter(|_| self.separate_favourites)
+            .filter(|space| self.space_has_profile(*space, tab.profile()));
+        kept.or_else(|| self.last_space_of(tab.profile()))
+    }
+
+    /// Whether `space` is one of the window's and browses with `profile`, as keeping one of that
+    /// profile's favourites in it needs.
+    pub(crate) fn space_has_profile(&self, space: SpaceId, profile: ProfileId) -> bool {
+        self.spaces.contains(space) && self.space_profile(space) == profile
+    }
+
+    /// Keeps the favourite `tab` in `space`, or in the last space of its profile when `space`
+    /// has another. Only while favourites are separate: sharing them places none. The space it
+    /// is kept in.
+    pub(super) fn keep_favourite_in(&self, tab: &mut Tab, space: SpaceId) -> Option<SpaceId> {
+        tab.set_favourite_space(self.separate_favourites.then_some(space));
+        let home = self.separate_favourites.then(|| self.favourite_home(tab))?;
+        tab.set_favourite_space(home);
+        home
+    }
+
+    /// Forgets spaces favourites can no longer be kept in and, while favourites are separate,
+    /// gives each without one the last space of its profile.
+    fn settle_favourites(&mut self) {
+        for at in 0..self.tabs.len() {
+            let tab = &self.tabs[at];
+            if tab.section() != TabSection::Favourite {
+                continue;
+            }
+            let space = if self.separate_favourites {
+                self.favourite_home(tab)
+            } else {
+                tab.favourite_space()
+                    .filter(|space| self.space_has_profile(*space, tab.profile()))
+            };
+            self.tabs[at].set_favourite_space(space);
+        }
+    }
+
+    /// Brings the list, the split and the selection in line after favourites came on or went
+    /// off screen without the active space changing.
+    fn favourites_moved(&mut self) {
+        self.resort();
+        self.park_hidden_split();
+        self.reconcile_visible_selection();
+        self.bump_tab_membership_revision();
+        self.mark_session_changed();
     }
 
     /// The tabs of the active space and the favourites, in sidebar order.
@@ -61,7 +141,8 @@ impl Browser {
     }
 
     /// Where a tab of `profile` entering `section` in `space` goes in the flat list: after that
-    /// space's tabs of the section and everything ordered before them.
+    /// space's tabs of the section and everything ordered before them. For a favourite `space`
+    /// is the one it is kept in.
     pub(super) fn block_end(
         &self,
         section: TabSection,
@@ -69,32 +150,40 @@ impl Browser {
         profile: ProfileId,
     ) -> usize {
         let active = self.active_profile();
-        let wanted = self.order_key(section, space, profile, active);
+        let wanted = self.order_key(section, Some(space), profile, active);
         self.tabs
             .partition_point(|tab| self.tab_order_key(tab, active) <= wanted)
     }
 
     fn tab_order_key(&self, tab: &Tab, active: ProfileId) -> (u8, usize, TabSection) {
-        self.order_key(tab.section(), tab.space(), tab.profile(), active)
+        let space = if tab.section() == TabSection::Favourite {
+            tab.favourite_space()
+        } else {
+            Some(tab.space())
+        };
+        self.order_key(tab.section(), space, tab.profile(), active)
     }
 
-    /// Where the flat list puts a tab: the active profile's favourites first, then the active
-    /// space, then the others in switcher order, each pinned before regular, then other
-    /// profiles' favourites.
+    /// Where the flat list puts a tab: the favourites on screen first, then the active space,
+    /// then the others in switcher order, each pinned before regular, then the other favourites.
     fn order_key(
         &self,
         section: TabSection,
-        space: SpaceId,
+        space: Option<SpaceId>,
         profile: ProfileId,
         active: ProfileId,
     ) -> (u8, usize, TabSection) {
         if section == TabSection::Favourite {
-            return (if profile == active { 0 } else { 2 }, 0, section);
+            let shown = profile == active
+                && (!self.separate_favourites || space == Some(self.active_space));
+            return (if shown { 0 } else { 2 }, 0, section);
         }
-        let rank = if space == self.active_space {
+        let rank = if space == Some(self.active_space) {
             0
         } else {
-            1 + self.spaces.index_of(space).unwrap_or(0)
+            1 + space
+                .and_then(|space| self.spaces.index_of(space))
+                .unwrap_or(0)
         };
         (1, rank, section)
     }
@@ -102,6 +191,7 @@ impl Browser {
     /// Puts the flat list back in order after the active space or a profile changed. Within a
     /// space and section the order is the sidebar's, which a stable sort keeps.
     pub(super) fn resort(&mut self) {
+        self.settle_favourites();
         let mut tabs = std::mem::take(&mut self.tabs);
         let active = self.active_profile();
         tabs.sort_by_key(|tab| self.tab_order_key(tab, active));
@@ -142,7 +232,7 @@ impl Browser {
             .selection
             .active()
             .and_then(|tab| self.tab(tab))
-            .filter(|tab| tab.section() != TabSection::Favourite)
+            .filter(|tab| self.belongs_to_shown_space(tab))
             .map(Tab::id);
         if let Some(tab) = current {
             self.space_memory.entry(leaving).or_default().last_tab = Some(tab);
@@ -152,11 +242,18 @@ impl Browser {
             .space_memory
             .get(&id)
             .and_then(|memory| memory.last_tab)
-            .filter(|tab| self.tab(*tab).is_some_and(|tab| tab.space() == id));
+            .filter(|tab| {
+                self.tab(*tab)
+                    .is_some_and(|tab| self.belongs_to_shown_space(tab))
+            });
         let shown = remembered.or_else(|| {
             [TabSection::Pinned, TabSection::Regular]
                 .into_iter()
                 .find_map(|section| self.section_tabs(section).next())
+                .or_else(|| {
+                    self.space_tabs()
+                        .find(|tab| self.belongs_to_shown_space(tab))
+                })
                 .map(Tab::id)
         });
         match shown {
@@ -166,13 +263,19 @@ impl Browser {
         true
     }
 
+    /// Whether the active space shows `tab` as its own, rather than as a favourite every space
+    /// of the profile shares.
+    fn belongs_to_shown_space(&self, tab: &Tab) -> bool {
+        self.shows(tab) && (self.separate_favourites || tab.section() != TabSection::Favourite)
+    }
+
     /// Makes sure `tab`'s space is on screen, as showing it needs.
     pub(super) fn reveal_space_of(&mut self, tab: TabId) {
         let Some(tab) = self.tab(tab).filter(|tab| !self.shows(tab)) else {
             return;
         };
         let space = if tab.section() == TabSection::Favourite {
-            self.last_space_of(tab.profile())
+            self.favourite_home(tab)
         } else {
             Some(tab.space())
         };
@@ -292,8 +395,13 @@ impl Browser {
         for (into, from) in arriving.iter_mut().zip(leaving) {
             into.extend(from);
         }
-        for tab in self.tabs.iter_mut().filter(|tab| tab.space() == id) {
-            tab.set_space(target);
+        for tab in &mut self.tabs {
+            if tab.space() == id {
+                tab.set_space(target);
+            }
+            if tab.favourite_space() == Some(id) {
+                tab.set_favourite_space(Some(target));
+            }
         }
         self.spaces.remove(id);
         self.space_memory.remove(&id);
@@ -360,11 +468,8 @@ impl Browser {
         self.spaces.set_profile(space, profile.raw());
         if space == self.active_space {
             self.engine = self.engines.get(&profile).cloned();
-            self.resort();
-            self.reconcile_visible_selection();
-            self.bump_tab_membership_revision();
         }
-        self.mark_session_changed();
+        self.favourites_moved();
     }
 
     pub(super) fn reconcile_visible_selection(&mut self) {

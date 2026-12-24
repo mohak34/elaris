@@ -2647,3 +2647,76 @@ fn clearing_history_drops_the_link_a_window_was_launched_with() {
     assert_eq!(session.tabs.len(), 1);
     assert_eq!(session.launched, None);
 }
+
+#[test]
+fn favourites_come_back_in_their_spaces_whether_or_not_they_are_separate() {
+    let mut state = AppState::new(Some("home.example"));
+    let home = state.browser.active_space();
+    let default = elaris_core::context::ProfileId::DEFAULT;
+    let work = state
+        .browser
+        .create_space("Work", None, None, default)
+        .unwrap();
+    state.browser.set_separate_favourites(true);
+    for (space, url) in [(home, "a.example"), (work, "b.example")] {
+        state.browser.focus_space(space);
+        let tab = state.browser.open_tab(url).unwrap();
+        state
+            .browser
+            .move_tab_to(tab, TabSection::Favourite, 0)
+            .unwrap();
+    }
+    for separate in [true, false] {
+        state.browser.set_separate_favourites(separate);
+        let json = serde_json::to_string(&state.session_snapshot()).unwrap();
+        let mut restored = AppState::new(None);
+        restored.browser.set_separate_favourites(separate);
+        restored.restore_session(&serde_json::from_str(&json).unwrap());
+        let shown = restored.browser.section_tabs(TabSection::Favourite);
+        assert_eq!(shown.count(), if separate { 1 } else { 2 });
+
+        restored.browser.set_separate_favourites(true);
+        for (space, url) in [(home, "https://a.example"), (work, "https://b.example")] {
+            restored.browser.focus_space(space);
+            let shown: Vec<_> = restored
+                .browser
+                .section_tabs(TabSection::Favourite)
+                .map(|tab| tab.url.as_str())
+                .collect();
+            assert_eq!(shown, [url]);
+        }
+    }
+}
+
+#[test]
+fn a_restored_split_waits_parked_while_it_holds_a_hidden_favourite() {
+    let mut state = AppState::new(Some("home.example"));
+    let default = elaris_core::context::ProfileId::DEFAULT;
+    let work = state
+        .browser
+        .create_space("Work", None, None, default)
+        .unwrap();
+    let favourite = state.browser.active_tab().unwrap().id();
+    state
+        .browser
+        .move_tab_to(favourite, TabSection::Favourite, 0)
+        .unwrap();
+    // It is kept in the first space, then shared with the second.
+    state.browser.set_separate_favourites(true);
+    state.browser.set_separate_favourites(false);
+    state.browser.focus_space(work);
+    let own = state.browser.open_tab("work.example").unwrap();
+    state.browser.split = crate::browser::split::Split::of(&[own, favourite], 0.5);
+    state.activate(own);
+
+    let session = state.session_snapshot();
+    let mut restored = AppState::new(None);
+    restored.browser.set_separate_favourites(true);
+    restored.restore_session(&session);
+    assert!(restored.browser.split.is_none());
+    assert_eq!(restored.browser.parked_splits.len(), 1);
+    assert_eq!(
+        restored.browser.active_tab().unwrap().url,
+        "https://work.example"
+    );
+}

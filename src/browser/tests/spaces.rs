@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 use super::*;
+use crate::browser::split::Split;
 use crate::tab::TabSection;
 use elaris_core::context::ProfileId;
 
@@ -415,4 +416,203 @@ fn the_last_space_of_a_profile_names_the_favourites_it_alone_shows() {
     let second = browser.create_space("Work 2", None, None, other).unwrap();
     assert!(browser.favourites_stranded_by(work, None).is_empty());
     assert!(browser.favourites_stranded_by(second, None).is_empty());
+}
+
+/// Opens `url` in the active space and makes it a favourite there.
+fn favourite(browser: &mut Browser, url: &str) -> TabId {
+    let tab = browser.open_tab(url).unwrap();
+    let last = browser.section_tabs(TabSection::Favourite).count();
+    browser
+        .move_tab_to(tab, TabSection::Favourite, last)
+        .unwrap();
+    tab
+}
+
+fn favourites_shown(browser: &Browser) -> Vec<TabId> {
+    browser
+        .section_tabs(TabSection::Favourite)
+        .map(Tab::id)
+        .collect()
+}
+
+#[test]
+fn separate_favourites_show_only_in_their_space_and_keep_it_across_toggles() {
+    let (mut browser, work) = two_spaces();
+    let home = browser.spaces().first();
+    let [a, b] =
+        ["https://a.example/", "https://b.example/"].map(|url| favourite(&mut browser, url));
+    browser.open_tab("https://home.example/").unwrap();
+    assert!(browser.set_separate_favourites(true));
+    assert!(!browser.set_separate_favourites(true), "nothing changed");
+    assert_eq!(
+        favourites_shown(&browser),
+        [a, b],
+        "unplaced ones land here"
+    );
+
+    browser.focus_space(work);
+    assert!(favourites_shown(&browser).is_empty());
+    let c = favourite(&mut browser, "https://c.example/");
+    let d = favourite(&mut browser, "https://d.example/");
+    browser.move_tab_to(d, TabSection::Favourite, 0).unwrap();
+    assert_eq!(favourites_shown(&browser), [d, c]);
+
+    browser.set_separate_favourites(false);
+    assert_eq!(favourites_shown(&browser).len(), 4, "every one is shared");
+    browser.focus_space(home);
+    assert_eq!(favourites_shown(&browser).len(), 4);
+
+    browser.set_separate_favourites(true);
+    assert_eq!(favourites_shown(&browser), [a, b]);
+    browser.focus_space(work);
+    assert_eq!(favourites_shown(&browser), [d, c]);
+}
+
+#[test]
+fn separate_favourites_never_leave_their_profile() {
+    let (mut browser, work, other) = space_of_other_profile();
+    let home = browser.spaces().first();
+    let ours = favourite(&mut browser, "https://ours.example/");
+    browser.focus_space(work);
+    let theirs = favourite(&mut browser, "https://theirs.example/");
+    browser.focus_space(home);
+    browser.set_separate_favourites(true);
+    let kept = |browser: &Browser, tab| browser.tab(tab).unwrap().favourite_space();
+    assert_eq!(kept(&browser, ours), Some(home));
+    assert_eq!(kept(&browser, theirs), Some(work));
+
+    // Its space takes another profile, so it moves to one that still has its own.
+    let spare = browser.create_space("Spare", None, None, other).unwrap();
+    browser.set_space_profile(work, ProfileId::DEFAULT);
+    assert_eq!(kept(&browser, theirs), Some(spare));
+    browser.focus_space(work);
+    assert!(favourites_shown(&browser).is_empty());
+    browser.focus_space(spare);
+    assert_eq!(favourites_shown(&browser), [theirs]);
+}
+
+#[test]
+fn deleting_a_space_keeps_its_separate_favourites() {
+    let (mut browser, work) = two_spaces();
+    let home = browser.spaces().first();
+    browser.set_separate_favourites(true);
+    browser.focus_space(work);
+    let tab = favourite(&mut browser, "https://fav.example/");
+    browser.delete_space(work);
+    assert_eq!(browser.active_space(), home);
+    assert_eq!(favourites_shown(&browser), [tab]);
+    assert_eq!(browser.tab(tab).unwrap().favourite_space(), Some(home));
+}
+
+#[test]
+fn activating_a_separate_favourite_brings_its_space_forward() {
+    let (mut browser, work) = two_spaces();
+    let home = browser.spaces().first();
+    browser.set_separate_favourites(true);
+    let tab = favourite(&mut browser, "https://fav.example/");
+    browser.activate_tab(tab);
+    browser.focus_space(work);
+    assert!(browser.active_tab().is_none());
+    browser.activate_tab(tab);
+    assert_eq!(browser.active_space(), home);
+
+    // Its space shows it again on return, as it would any tab of its own.
+    browser.open_tab("https://home.example/").unwrap();
+    browser.activate_tab(tab);
+    browser.focus_space(work);
+    browser.focus_space(home);
+    assert_eq!(browser.active_tab().map(Tab::id), Some(tab));
+}
+
+#[test]
+fn hiding_the_active_favourite_selects_a_tab_on_screen() {
+    let (mut browser, work) = two_spaces();
+    let tab = favourite(&mut browser, "https://fav.example/");
+    browser.set_separate_favourites(true);
+    browser.set_separate_favourites(false);
+    browser.focus_space(work);
+    let own = browser.open_tab("https://work.example/").unwrap();
+    browser.activate_tab(tab);
+    browser.set_separate_favourites(true);
+    assert_eq!(browser.active_space(), work);
+    assert_eq!(browser.active_tab().map(Tab::id), Some(own));
+}
+
+#[test]
+fn a_space_does_not_return_to_a_tab_that_became_a_favourite() {
+    let (mut browser, work, _) = space_of_other_profile();
+    let home = browser.spaces().first();
+    let own = browser.open_tab("https://own.example/").unwrap();
+    browser.focus_space(work);
+    let tab = browser.open_tab("https://fav.example/").unwrap();
+    browser.move_tab_to_space(tab, home);
+    browser.focus_space(home);
+    browser.activate_tab(tab);
+    browser.focus_space(work);
+    // Home remembers it, but as a favourite it shows only with its own profile's spaces.
+    browser.move_tab_to(tab, TabSection::Favourite, 0).unwrap();
+    browser.focus_space(home);
+    assert_eq!(browser.active_space(), home);
+    assert_eq!(browser.active_tab().map(Tab::id), Some(own));
+}
+
+#[test]
+fn a_copy_of_a_favourite_opens_where_the_favourite_shows() {
+    let (mut browser, work) = two_spaces();
+    let home = browser.spaces().first();
+    let tab = favourite(&mut browser, "https://fav.example/");
+    browser.focus_space(work);
+    let shared = browser.duplicate_tab(tab).unwrap();
+    assert_eq!(browser.tab(shared).unwrap().space(), work);
+
+    browser.focus_space(home);
+    browser.set_separate_favourites(true);
+    browser.focus_space(work);
+    let copy = browser.duplicate_tab(tab).unwrap();
+    assert_eq!(browser.tab(copy).unwrap().space(), home);
+}
+
+#[test]
+fn a_split_waits_parked_while_one_of_its_panes_is_hidden() {
+    let (mut browser, work) = two_spaces();
+    let home = browser.spaces().first();
+    let tab = favourite(&mut browser, "https://fav.example/");
+    browser.set_separate_favourites(true);
+    browser.set_separate_favourites(false);
+    browser.focus_space(work);
+    let own = browser.open_tab("https://work.example/").unwrap();
+    browser.split = Split::of(&[own, tab], 0.5);
+    browser.activate_tab(own);
+
+    browser.set_separate_favourites(true);
+    assert!(browser.split.is_none());
+    assert_eq!(browser.parked_splits.len(), 1);
+    browser.activate_tab(own);
+    assert_eq!(browser.visible_tabs(), [Some(own), None]);
+    browser.activate_tab(tab);
+    assert_eq!(browser.active_space(), home);
+    assert_eq!(browser.visible_tabs(), [Some(tab), None]);
+    assert_eq!(browser.parked_splits.len(), 1);
+
+    browser.set_separate_favourites(false);
+    browser.focus_space(work);
+    browser.activate_tab(own);
+    assert_eq!(browser.visible_tabs(), [Some(own), Some(tab)]);
+}
+
+#[test]
+fn changing_a_space_profile_parks_a_split_with_a_favourite_it_hides() {
+    let (mut browser, _, other) = space_of_other_profile();
+    let home = browser.spaces().first();
+    browser
+        .create_space("Second", None, None, ProfileId::DEFAULT)
+        .unwrap();
+    let tab = favourite(&mut browser, "https://fav.example/");
+    let own = browser.open_tab("https://own.example/").unwrap();
+    browser.split = Split::of(&[own, tab], 0.5);
+    browser.activate_tab(own);
+    browser.set_space_profile(home, other);
+    assert!(browser.split.is_none());
+    assert_eq!(browser.parked_splits.len(), 1);
+    assert_eq!(browser.active_tab().map(Tab::id), Some(own));
 }

@@ -124,6 +124,8 @@ pub(crate) struct Browser {
     /// Splits after and before Add Pane, so cancellation restores the original layout.
     pub(crate) added_pane: Option<(split::Split, split::Split)>,
     pub(crate) split_view_limit: usize,
+    /// Each favourite shows in its own space only, not in every space of its profile.
+    pub(super) separate_favourites: bool,
     /// The window's current page shape and chrome can cover the edges of a hosted surface.
     pub(super) hosted_pages_allowed: bool,
     /// Each profile's page zoom, which its own tabs use wherever they are.
@@ -217,6 +219,7 @@ impl Default for Browser {
             visited_spaces: Vec::new(),
             added_pane: None,
             split_view_limit: 2,
+            separate_favourites: false,
             hosted_pages_allowed: cfg!(target_os = "macos"),
             zoom: HashMap::new(),
             display: 60.0.into(),

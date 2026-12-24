@@ -116,6 +116,7 @@ impl Browser {
         }
         internal.set_space(tab.space());
         internal.set_section(tab.section());
+        internal.set_favourite_space(tab.favourite_space());
         internal.set_folder(tab.folder());
         internal.set_pinned_page(tab.pinned_page().cloned());
         internal.set_custom_title(tab.custom_title());
@@ -186,6 +187,7 @@ impl Browser {
         fresh.set_custom_title(tab.custom_title());
         fresh.set_space(tab.space());
         fresh.set_section(tab.section());
+        fresh.set_favourite_space(tab.favourite_space());
         fresh.set_folder(tab.folder());
         fresh.title = page.title;
         fresh.set_favicon(favicon);
@@ -434,9 +436,8 @@ impl Browser {
 
     fn link_source(&self, tab: &crate::tab::Tab) -> Option<TabId> {
         let source = self.tab(tab.link_source?)?;
-        let shown = source.in_space(tab.space(), self.space_profile(tab.space()));
-        (!tab.is_internal() && !tab.can_go_back && shown)
-            .then_some(source.id())
+        let shown = self.tab_in_space(source, tab.space(), self.space_profile(tab.space()));
+        (!tab.is_internal() && !tab.can_go_back && shown).then_some(source.id())
     }
 
     pub(crate) fn can_go_back(&self, tab: &crate::tab::Tab) -> bool {

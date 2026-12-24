@@ -542,11 +542,7 @@ impl Browser {
             current,
             active,
         } = undo;
-        if before
-            .tabs()
-            .any(|id| self.tab(id).is_none_or(|tab| !self.shows(tab)))
-            || before.panes().len() > self.split_view_limit.min(MAX_PANES)
-        {
+        if !self.shows_all(&before) || before.panes().len() > self.split_view_limit.min(MAX_PANES) {
             return false;
         }
         let parked = after.and_then(|after| self.parked_splits.iter().position(|s| *s == after));
@@ -625,7 +621,22 @@ impl Browser {
         }
     }
 
-    /// Brings back the parked split that holds `id`, parking the split it replaces.
+    /// Puts the current split away once one of its tabs no longer shows in the active space.
+    pub(crate) fn park_hidden_split(&mut self) {
+        if self.split.is_some_and(|split| !self.shows_all(&split)) {
+            self.park_split();
+        }
+    }
+
+    /// Whether every tab of `split` shows in the active space.
+    fn shows_all(&self, split: &Split) -> bool {
+        split
+            .tabs()
+            .all(|id| self.tab(id).is_some_and(|tab| self.shows(tab)))
+    }
+
+    /// Brings back the parked split that holds `id`, parking the split it replaces. A split with
+    /// a tab the active space does not show stays put away, and `id` shows alone.
     pub(super) fn restore_parked_split(&mut self, id: TabId) {
         if self.split.is_some_and(|split| split.contains(id)) {
             return;
@@ -637,6 +648,9 @@ impl Browser {
         else {
             return;
         };
+        if !self.shows_all(&self.parked_splits[index]) {
+            return;
+        }
         let split = self.parked_splits.remove(index);
         self.park_split();
         self.split = Some(split);

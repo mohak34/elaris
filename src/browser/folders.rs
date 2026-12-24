@@ -224,6 +224,9 @@ impl Browser {
         }
         tab.set_section(section);
         tab.set_space(self.active_space);
+        if section == TabSection::Favourite {
+            self.keep_favourite_in(&mut tab, self.active_space);
+        }
         tab
     }
 
@@ -589,18 +592,13 @@ impl Browser {
         }
         if section == TabSection::Favourite {
             let source = self.tabs.iter().position(|tab| tab.id() == id).unwrap_or(0);
-            let tab = self.tabs.remove(source);
-            let start = self
-                .tabs
-                .partition_point(|tab| tab.section() == TabSection::Favourite);
-            let at = self.tabs[..start]
-                .iter()
-                .enumerate()
-                .filter(|(_, tab)| tab.section() == TabSection::Favourite)
-                .nth(index)
-                .map_or(start, |(at, _)| at);
-            self.tabs.insert(at, tab);
-            if !self.shows(&self.tabs[at]) {
+            let mut tab = self.tabs.remove(source);
+            if tab.favourite_space().is_none() {
+                self.keep_favourite_in(&mut tab, space);
+            }
+            // The favourites on screen lead the list, so their index is the list's.
+            self.tabs.insert(index, tab);
+            if !self.shows(&self.tabs[index]) {
                 self.remove_from_split(id);
             }
         } else {
