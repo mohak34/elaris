@@ -146,18 +146,12 @@ pub(super) struct Ownership {
 #[derive(Default)]
 struct Registry {
     owners: HashMap<TabId, Owner>,
-    /// Tabs whose context has been named to the engine and whose view has not opened yet, with
-    /// who named it. The naming is used up by one `Open`, so it cannot be replayed.
-    pending: HashMap<TabId, Owner>,
 }
 
 impl Registry {
     /// Who the tab belongs to, if anyone has claimed it.
     fn owner(&self, tab: &TabId) -> Option<Owner> {
-        self.owners
-            .get(tab)
-            .or_else(|| self.pending.get(tab))
-            .copied()
+        self.owners.get(tab).copied()
     }
 
     /// Whether `owner` may command the tab: it is theirs, or nobody's, in which case no view
@@ -174,7 +168,7 @@ impl Registry {
 }
 
 impl Ownership {
-    /// Whether the caller may send `command`. Registers tabs as they bind and open.
+    /// Whether the caller may send `command`. Registers tabs as they open.
     pub(super) fn admit(&self, caller: Caller, command: &Command) -> bool {
         let Caller { owner, application } = caller;
         let mut registry = self
@@ -182,33 +176,14 @@ impl Ownership {
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         match command {
-            Command::BindTab(tab, key, lease) => {
+            Command::Open(tab, _, context, ..) => {
                 // The lease must be of the profile the context is in, or it protects another's.
-                let leased = lease
+                let leased = context
+                    .lease
                     .as_ref()
-                    .is_none_or(|lease| lease.id() == key.profile());
-                // One naming at a time: a second one is a duplicate, or a replay.
-                if *key != owner.key()
-                    || !leased
-                    || !registry.claimable(owner, tab)
-                    || registry.pending.contains_key(tab)
-                {
-                    return false;
-                }
-                registry.pending.insert(*tab, owner);
-                true
-            }
-            Command::Open(tab, _, private, ..) => {
-                // An owner the engine does not serve by default must have named its context, so
-                // a view can never open in the default session by omission. A naming is used up
-                // by the open it was for, whether or not that open is admitted.
-                let named = registry.pending.get(tab) == Some(&owner);
-                if named {
-                    registry.pending.remove(tab);
-                }
-                let admitted = *private == owner.private
-                    && registry.claimable(owner, tab)
-                    && (owner.is_engine_default() || named);
+                    .is_none_or(|lease| lease.id() == context.key.profile());
+                let admitted =
+                    context.key == owner.key() && leased && registry.claimable(owner, tab);
                 if admitted {
                     registry.owners.insert(*tab, owner);
                 }
@@ -231,13 +206,7 @@ impl Ownership {
                     && registry.owners.get(tab) == Some(&owner)
                     && !key.is_empty()
             }
-            Command::Close(tab) => {
-                if !registry.owns(owner, tab) {
-                    return false;
-                }
-                registry.pending.remove(tab);
-                true
-            }
+            Command::Close(tab) => registry.owns(owner, tab),
             Command::SetDisplay(many, _) => many.iter().all(|tab| registry.owns(owner, tab)),
             Command::View(tab, super::ViewCommand::Extension(action)) => {
                 owner.is_engine_default()

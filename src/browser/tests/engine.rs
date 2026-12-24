@@ -16,7 +16,7 @@ fn a_tab_opened_before_the_engine_opens_once_it_connects() {
         [Command::Open(
             tab,
             surface(&browser, tab),
-            false,
+            ViewContext::DEFAULT,
             60.0.into(),
             0
         )]
@@ -168,7 +168,13 @@ fn connection_applies_accessibility_enabled_before_engine_start() {
     assert_eq!(
         sent(&fake),
         [
-            Command::Open(tab, surface(&browser, tab), false, 60.0.into(), 0),
+            Command::Open(
+                tab,
+                surface(&browser, tab),
+                ViewContext::DEFAULT,
+                60.0.into(),
+                0,
+            ),
             Command::View(tab, ViewCommand::SetAccessibility(true)),
         ],
         "a view opened during connection must inherit the current accessibility setting"
@@ -199,7 +205,7 @@ fn a_deferred_tab_uses_current_settings_when_its_view_is_created() {
     assert!(commands.contains(&Command::Open(
         deferred,
         surface(&browser, deferred),
-        false,
+        ViewContext::DEFAULT,
         60.0.into(),
         0
     )));
@@ -329,7 +335,10 @@ fn transferring_a_deferred_tab_opens_its_own_surface_in_the_destination() {
     let commands = sent(&fake);
     assert!(commands.iter().any(|command| matches!(
         command,
-        Command::Open(id, opened_surface, false, _, _) if *id == deferred && *opened_surface == page_surface
+        Command::Open(id, opened_surface, context, ..)
+            if *id == deferred
+                && *opened_surface == page_surface
+                && *context == ViewContext::DEFAULT
     )));
     assert!(
         commands.iter().any(|command| matches!(
@@ -368,7 +377,10 @@ fn a_private_browser_opens_every_page_in_the_private_session() {
     assert!(
         sent(&fake)
             .iter()
-            .any(|command| matches!(command, Command::Open(id, _, true, _, _) if *id == tab))
+            .any(|command| matches!(
+                command,
+                Command::Open(id, _, context, ..) if *id == tab && is_private(context)
+            ))
     );
 }
 
@@ -698,7 +710,7 @@ fn each_window_paces_only_its_own_pages_to_its_display() {
     assert!(sent(&fake).contains(&Command::Open(
         opened,
         surface(&fast, opened),
-        false,
+        ViewContext::DEFAULT,
         165.0.into(),
         0
     )));
@@ -953,12 +965,18 @@ fn resetting_a_private_pin_reopens_in_the_private_session() {
     assert!(
         commands
             .iter()
-            .any(|command| matches!(command, Command::Open(tab,_,true,_,_) if *tab==id))
+            .any(|command| matches!(
+                command,
+                Command::Open(tab, _, context, ..) if *tab == id && is_private(context)
+            ))
     );
     assert!(
         !commands
             .iter()
-            .any(|command| matches!(command, Command::Open(_, _, false, _, _)))
+            .any(|command| matches!(
+                command,
+                Command::Open(_, _, context, ..) if !is_private(context)
+            ))
     );
 }
 

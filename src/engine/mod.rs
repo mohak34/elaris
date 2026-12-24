@@ -33,7 +33,7 @@ pub(crate) mod wayland;
 
 pub(crate) use commands::{
     Command, DownloadAction, PRIVATE_PERMISSION_KINDS, PrivateForceDarkChange,
-    PrivatePermissionChange, SessionCommand, SessionScope, ViewCommand,
+    PrivatePermissionChange, SessionCommand, SessionScope, ViewCommand, ViewContext,
 };
 use updates::hold;
 pub(crate) use updates::{
@@ -311,9 +311,7 @@ impl CommandBatch<'_> {
         private: bool,
         display: elaris::engine_api::DisplayMetadata,
     ) {
-        let revision = surface.preview_source.revision();
-        self.engine.bind(|command| self.send(command), tab);
-        self.send(Command::Open(tab, surface, private, display, revision));
+        self.send(self.engine.open_command(tab, surface, private, display));
     }
 }
 
@@ -441,16 +439,26 @@ impl Engine {
         private: bool,
         display: elaris::engine_api::DisplayMetadata,
     ) {
-        let revision = surface.preview_source.revision();
-        self.bind(|command| self.send(command), tab);
-        self.send(Command::Open(tab, surface, private, display, revision));
+        self.send(self.open_command(tab, surface, private, display));
     }
 
-    /// Names this owner's context before its view opens, unless the engine serves it by default.
-    fn bind(&self, send: impl FnOnce(Command), tab: TabId) {
-        if !self.owner.is_engine_default() {
-            send(Command::BindTab(tab, self.owner.key(), self.lease.clone()));
-        }
+    fn open_command(
+        &self,
+        tab: TabId,
+        surface: Surface,
+        private: bool,
+        display: elaris::engine_api::DisplayMetadata,
+    ) -> Command {
+        let revision = surface.preview_source.revision();
+        let owner = Owner {
+            private,
+            ..self.owner
+        };
+        let context = ViewContext {
+            key: owner.key(),
+            lease: self.lease.clone(),
+        };
+        Command::Open(tab, surface, context, display, revision)
     }
 
     /// The command as this owner may send it: a setting of the engine's own session becomes one of

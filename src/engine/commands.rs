@@ -17,12 +17,13 @@ use std::sync::Arc;
 #[derive(Debug, PartialEq)]
 pub(crate) enum Command {
     /// Creates the tab's view, which shows its frames in the surface and paces them to the
-    /// display. The flag opens it in the shared private session. The revision is captured
-    /// before later queued navigation requests invalidate the surface.
+    /// display. The context travels with the request, so a view can never open in another
+    /// session because an earlier command was lost. The revision is captured before later
+    /// queued navigation requests invalidate the surface.
     Open(
         TabId,
         Surface,
-        bool,
+        ViewContext,
         elaris::engine_api::DisplayMetadata,
         u64,
     ),
@@ -43,14 +44,6 @@ pub(crate) enum Command {
     View(TabId, ViewCommand),
     /// Destroys the tab's view. Nothing more is reported for it.
     Close(TabId),
-    /// Names the context the next `Open` of this tab creates its view in, and the profile lease
-    /// the engine keeps while it has that session open. Sent first for any owner the engine's own
-    /// sessions do not serve.
-    BindTab(
-        TabId,
-        elaris_core::context::ContextKey,
-        Option<Arc<elaris_core::profiles::ProfileLease>>,
-    ),
     /// Closes the old view and reports a barrier before a reset reuses its tab identity.
     CloseForReset(TabId, u64),
     /// Forgets what a sleeping tab had, as it closed without waking.
@@ -159,6 +152,28 @@ pub(crate) enum PrivatePermissionChange {
 pub(crate) enum PrivateForceDarkChange {
     Read,
     Set(SiteForceDark),
+}
+
+/// The context a view opens in, with the profile lease the engine keeps while it has that session
+/// open. The engine's own sessions, and the private ones, need no lease.
+#[derive(Clone, Debug)]
+pub(crate) struct ViewContext {
+    pub(crate) key: elaris_core::context::ContextKey,
+    pub(crate) lease: Option<Arc<elaris_core::profiles::ProfileLease>>,
+}
+
+impl ViewContext {
+    #[cfg(test)]
+    pub(crate) const DEFAULT: Self = Self {
+        key: elaris_core::context::ContextKey::DEFAULT,
+        lease: None,
+    };
+}
+
+impl PartialEq for ViewContext {
+    fn eq(&self, other: &Self) -> bool {
+        self.key == other.key
+    }
 }
 
 /// The native session of a persistent context a command acts in, with the profile lease that

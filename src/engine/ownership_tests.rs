@@ -38,8 +38,6 @@ fn reload(tab: TabId) -> Command {
 fn queued(fake: &FakeEngine) -> Vec<String> {
     fake.commands
         .try_iter()
-        // The context a handle names before it opens a view is checked in its own test.
-        .filter(|command| !matches!(command, Command::BindTab(..)))
         .map(|command| match command {
             Command::Open(tab, ..) => format!("open {}", tab.raw()),
             Command::Close(tab) => format!("close {}", tab.raw()),
@@ -673,59 +671,54 @@ fn a_closed_tab_is_not_claimed_by_another_profile_and_a_reset_keeps_its_owner() 
     );
 }
 
-/// A context cannot claim a tab another has named or opened, nor one the browser never issued,
-/// and a naming is used up by the open it was for.
+/// Every open names the context its view belongs to and holds that profile's lease, so nothing
+/// sent before it has to arrive for the view to stay out of the default session.
 #[test]
-fn a_tab_binds_only_once_to_the_owner_that_names_it() {
-    let (_dir, first, second, _fake) = two_profiles();
-    let named = |engine: &Engine, tab: TabId| {
-        engine.admit(&Command::BindTab(
-            tab,
-            engine.owner.key(),
-            engine.lease.clone(),
-        ))
+fn an_open_carries_its_own_context_and_lease() {
+    let (dir, first, second, fake) = two_profiles();
+    let registry = ProfileRegistry::open(Paths::for_profile_root(dir.path())).unwrap();
+    let profile = second.owner.profile;
+    let lease = Arc::new(registry.acquire(profile).unwrap());
+    let second = second.leased_by(Some(Arc::clone(&lease)));
+    let a = TabId::next();
+    open(&second, a, false);
+    let commands: Vec<_> = fake.commands.try_iter().collect();
+    let [Command::Open(tab, _, context, ..)] = commands.as_slice() else {
+        panic!("one open, whole: {commands:?}");
     };
-    let (a, b) = (TabId::next(), TabId::next());
-    // The second profile names a tab first: nobody else can open or name it afterwards.
-    assert!(named(&second, a));
-    assert!(!named(&first, a), "a pending tab is not another's to name");
-    assert!(!named(&second, a), "a naming is not repeated");
-    assert!(
-        !first.admit(&open_command(a)),
-        "nor opened from another context"
-    );
-    assert!(second.admit(&open_command(a)));
-    assert!(!named(&first, a), "an open tab is not another's to name");
-    // The naming was used up: the same owner must name again before reopening.
-    assert!(!second.admit(&open_command(a)));
-    assert!(named(&second, a));
-    assert!(second.admit(&open_command(a)));
-    // A tab the browser never issued cannot be named or opened by anyone.
-    let forged = TabId::from_raw(u64::MAX - 7);
-    assert!(!named(&second, forged));
-    assert!(!first.admit(&open_command(forged)));
-    // A released tab is stale: its identity can no longer be claimed.
-    b.release();
-    assert!(!named(&second, b));
-    assert!(!first.admit(&open_command(b)));
+    assert_eq!((*tab, context.key), (a, second.owner.key()));
+    assert!(Arc::ptr_eq(context.lease.as_ref().unwrap(), &lease));
+
+    // An open that names another context is refused, whether it asks for more or for less.
+    assert!(!second.admit(&open_command(TabId::next())));
+    let ask = |context| Command::Open(TabId::next(), Surface::default(), context, 60.0.into(), 0);
+    assert!(!first.admit(&ask(context.clone())));
+    // So is one holding another profile's lease.
+    let foreign = Arc::new(registry.acquire(ProfileId::DEFAULT).unwrap());
+    assert!(!second.admit(&ask(ViewContext {
+        key: second.owner.key(),
+        lease: Some(foreign),
+    })));
+}
+
+/// Only identities the browser issued and has not released can be claimed.
+#[test]
+fn a_forged_or_released_tab_cannot_open() {
+    let (_dir, first, _second, _fake) = two_profiles();
+    assert!(!first.admit(&open_command(TabId::from_raw(u64::MAX - 7))));
+    let released = TabId::next();
+    released.release();
+    assert!(!first.admit(&open_command(released)));
 }
 
 fn open_command(tab: TabId) -> Command {
-    Command::Open(tab, Surface::default(), false, 60.0.into(), 0)
-}
-
-/// A tab named by one context cannot be opened by another, and a refused open leaves the
-/// owner's naming in place.
-#[test]
-fn another_owner_cannot_consume_a_pending_binding() {
-    let (_dir, first, second, _fake) = two_profiles();
-    let a = TabId::next();
-    let key = second.owner.key();
-    assert!(second.admit(&Command::BindTab(a, key, second.lease.clone())));
-    // The default profile opens it with no naming of its own, as it always may for a tab
-    // nobody else has claimed. This one is claimed, so it is refused.
-    assert!(!first.admit(&open_command(a)));
-    assert!(second.admit(&open_command(a)));
+    Command::Open(
+        tab,
+        Surface::default(),
+        ViewContext::DEFAULT,
+        60.0.into(),
+        0,
+    )
 }
 
 /// A popup keeps the context of the tab that opened it, and only its owner can adopt one.

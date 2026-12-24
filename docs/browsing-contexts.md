@@ -207,9 +207,9 @@ Verified (probe builds on macOS; the Linux bridge job runs the same tests):
 - Each profile and container opens a native session in `Identity-N` roots the profile owns, and
   website data stays apart across restarts
   (`two_profiles_keep_native_website_data_apart_and_across_restarts`).
-- The shared runtime opens views through `BindTab` then `Open`. The host refuses an `Open` from an
-  owner the engine does not serve by default when no context was named, and the runtime reports an
-  error rather than using the default session (`engine::runtime::tests::two_profiles`).
+- Every `Open` carries the context its view belongs to and that profile's lease. The host refuses an
+  `Open` whose context is not its sender's, and the runtime reports an error rather than using
+  another session or a view the tab already has in one (`engine::runtime::tests::two_profiles`).
 - A session opened for another profile blocks every permission prompt until that profile's
   defaults arrive; each session keeps its own set (`download_smoke`, permissions phase).
 - Autoplay, content blocking and browsing data clearing are session commands for any other

@@ -32,6 +32,7 @@ use preview::{Previews, ThumbnailCapture};
 mod tests;
 use super::{
     Command, FindResult, PrivateForceDarkChange, Surface, TabUpdate, Thumbnail, Update, ViewCommand,
+    ViewContext,
 };
 use crate::tab::TabId;
 use elaris::engine_api::{Key, MouseKind};
@@ -72,9 +73,6 @@ pub(super) struct Runtime {
     /// Declared before `ladybird`, so views are destroyed before the application.
     views: HashMap<TabId, View>,
     ladybird: Ladybird,
-    /// The context each tab was told to open its view in, or why it cannot. A tab with no entry
-    /// is the engine's own: the default session, or the private one for the default profile.
-    bindings: HashMap<TabId, Result<ContextKey, String>>,
     /// Contexts whose native session this runtime opened, so each opens once and on demand, with
     /// the lease that keeps the profile's storage from deletion while native resources exist. A
     /// session leaves this map only once Ladybird has closed it.
@@ -195,7 +193,6 @@ impl Backend for Runtime {
             Self {
                 views: HashMap::new(),
                 ladybird,
-                bindings: HashMap::new(),
                 sessions: Default::default(),
                 retiring: Default::default(),
                 events,
@@ -580,7 +577,6 @@ impl Runtime {
     /// Removes a view and its UI-owned callback events before its tab ID can be reused.
     fn close_view(&mut self, tab: TabId) {
         self.bitmap_spare = BitmapSpare::default();
-        self.bindings.remove(&tab);
         let closed_private = self
             .views
             .remove(&tab)
@@ -612,16 +608,8 @@ impl Runtime {
 
     fn apply_tab_command(&mut self, command: Command) -> Option<Update> {
         let (tab, result) = match command {
-            Command::BindTab(tab, key, lease) => {
-                let bound = self.bind(key, lease);
-                if let Err(error) = &bound {
-                    elaris_core::log::warn!("engine", "cannot open a context: {error}");
-                }
-                self.bindings.insert(tab, bound);
-                return None;
-            }
-            Command::Open(tab, surface, private, display, revision) => {
-                (tab, self.open(tab, surface, private, display, revision))
+            Command::Open(tab, surface, context, display, revision) => {
+                (tab, self.open(tab, surface, context, display, revision))
             }
             Command::AdoptPopup {
                 source,
@@ -797,26 +785,18 @@ impl Runtime {
         &mut self,
         tab: TabId,
         surface: Surface,
-        private: bool,
+        context: ViewContext,
         display: elaris::engine_api::DisplayMetadata,
         preview_revision: u64,
     ) -> Result<(), String> {
         // A command sent before the browser noticed a restart can name a view this engine already opened.
         if let Some(existing) = self.views.get(&tab) {
-            if existing.view.is_private() != private {
+            if existing.view.context().key() != context.key {
                 return Err("tab already belongs to another session".into());
             }
             return Ok(());
         }
-        let key = match self.bindings.remove(&tab) {
-            // The context that was named, or the reason it cannot open. Never another session.
-            Some(bound) => bound?,
-            None if private => ContextKey::Private(ProfileId::DEFAULT),
-            None => ContextKey::DEFAULT,
-        };
-        if matches!(key, ContextKey::Private(_)) != private {
-            return Err("view does not match its context".into());
-        }
+        let key = self.bind(context.key, context.lease)?;
         let view = self.ladybird.create_view_in(tab.raw(), display, key)?;
         self.insert_view(tab, view, surface, preview_revision)
     }
@@ -867,9 +847,9 @@ impl Runtime {
         Ok(key)
     }
 
-    /// Closes the native sessions nothing uses: no view, no tab about to open one. A session a
-    /// download still holds, or one that fails to close, stays open with its lease, so its profile
-    /// cannot be deleted under it, and is tried again at the next pass.
+    /// Closes the native sessions no view uses. A session a download still holds, or one that
+    /// fails to close, stays open with its lease, so its profile cannot be deleted under it, and
+    /// is tried again at the next pass.
     fn retire_idle(&mut self) {
         let wanted = |key: ContextKey| {
             let ContextKey::Persistent(profile, container) = key else {
@@ -884,10 +864,6 @@ impl Runtime {
                     .native_download_ids
                     .keys()
                     .any(|(session, _)| *session == Some(key))
-                || self
-                    .bindings
-                    .values()
-                    .any(|bound| bound.as_ref() == Ok(&key))
         };
         let idle: Vec<ContextKey> = self
             .sessions

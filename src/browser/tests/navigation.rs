@@ -272,7 +272,7 @@ fn navigation_between_websites_and_native_pages_opens_and_closes_views() {
         [Command::Open(
             tab,
             surface(&browser, tab),
-            false,
+            ViewContext::DEFAULT,
             60.0.into(),
             0
         )]

@@ -210,7 +210,8 @@ fn a_private_window_of_another_profile_opens_its_pages() {
     browser.poll();
     assert!(sent(&fake).iter().any(|command| matches!(
         command,
-        Command::Open(id, _, true, ..) if *id == tab
+        Command::Open(id, _, context, ..)
+            if *id == tab && context.key == ContextKey::Private(other)
     )));
 }
 

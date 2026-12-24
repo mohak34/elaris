@@ -88,7 +88,7 @@ fn resetting_a_view_cancels_only_its_cache_reloads() {
                 .apply(Command::Open(
                     tab,
                     Surface::default(),
-                    false,
+                    ViewContext::DEFAULT,
                     60.0.into(),
                     0
                 ))
@@ -127,7 +127,7 @@ fn hidden_frames_keep_two_recent_views_and_restore_idle_tabs() {
     for (id, surface) in &tabs {
         surface.request_preview_invalidation();
         for command in [
-            Command::Open(*id, surface.clone(), false, 60.0.into(), 0),
+            Command::Open(*id, surface.clone(), ViewContext::DEFAULT, 60.0.into(), 0),
             Command::View(
                 *id,
                 ViewCommand::Resize {
@@ -198,7 +198,13 @@ fn visible_views_sample_their_own_ladybird_frames() {
     ] {
         assert!(
             runtime
-                .apply(Command::Open(id, surface.clone(), false, 60.0.into(), 0))
+                .apply(Command::Open(
+                    id,
+                    surface.clone(),
+                    ViewContext::DEFAULT,
+                    60.0.into(),
+                    0,
+                ))
                 .is_none()
         );
         if id == hidden {
@@ -344,6 +350,20 @@ mod two_profiles {
         );
         assert!(deliver(runtime, fake).is_empty());
         assert!(runtime.views.contains_key(&tab));
+
+        // The view it has is in its own session, so an open naming another is refused.
+        let refused = runtime.apply(Command::Open(
+            tab,
+            Surface::default(),
+            ViewContext::DEFAULT,
+            60.0.into(),
+            0,
+        ));
+        assert!(matches!(refused, Some(Update::Tab(id, TabUpdate::Error(_))) if id == tab));
+        assert_eq!(
+            runtime.views[&tab].view.context().key(),
+            ContextKey::Persistent(other, ContainerId::DEFAULT)
+        );
     }
 
     #[test]
@@ -2022,7 +2042,7 @@ mod two_profiles {
     }
 
     #[test]
-    fn a_tab_of_a_profile_the_engine_does_not_serve_cannot_open_without_naming_its_context() {
+    fn a_tab_of_a_profile_the_engine_does_not_serve_cannot_open_in_the_default_session() {
         let (engine, fake) = Engine::fake();
         let owner = Owner {
             profile: {
@@ -2034,11 +2054,11 @@ mod two_profiles {
             private: false,
         };
         let handle = engine.owned_by(owner);
-        // Sent by hand, bypassing the binding the handle sends: refused at the host.
+        // Sent by hand, bypassing the context the handle gives it: refused at the host.
         handle.send(Command::Open(
             TabId::next(),
             Surface::default(),
-            false,
+            ViewContext::DEFAULT,
             60.0.into(),
             0,
         ));
