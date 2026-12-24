@@ -162,9 +162,14 @@ pub(super) struct Ownership {
 #[derive(Default)]
 struct Registry {
     owners: HashMap<TabId, Owner>,
+    /// How many tabs to hold before looking for released ones again.
+    prune_at: usize,
 }
 
 impl Registry {
+    /// The fewest tabs worth looking through.
+    const MIN_PRUNE: usize = 64;
+
     /// Who the tab belongs to, if anyone has claimed it.
     fn owner(&self, tab: &TabId) -> Option<Owner> {
         self.owners.get(tab).copied()
@@ -182,9 +187,14 @@ impl Registry {
         tab.is_live() && self.owner(tab).is_none_or(|current| current == owner)
     }
 
-    /// Gives `tab` to `owner`, and forgets the tabs released since the last claim.
+    /// Gives `tab` to `owner`. Released tabs are forgotten each time the registry doubles, which
+    /// bounds it without every claim looking through every tab. One still held grants nothing:
+    /// claims check that a tab is live.
     fn claim(&mut self, owner: Owner, tab: TabId) {
-        self.owners.retain(|tab, _| tab.is_live());
+        if self.owners.len() >= self.prune_at.max(Self::MIN_PRUNE) {
+            self.owners.retain(|tab, _| tab.is_live());
+            self.prune_at = self.owners.len() * 2;
+        }
         self.owners.insert(tab, owner);
     }
 }

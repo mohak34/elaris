@@ -759,8 +759,8 @@ fn a_forged_or_released_tab_cannot_open() {
     assert!(!first.admit(&open_command(released)));
 }
 
-/// A tab keeps its owner until the browser releases it, however its view closed, and the registry
-/// holds none that is gone.
+/// A tab keeps its owner until the browser releases it, however its view closed, and released
+/// ones do not pile up in the registry.
 #[test]
 fn released_tabs_leave_the_registry_and_cannot_come_back() {
     let (_dir, first, second, _fake) = two_profiles();
@@ -772,14 +772,15 @@ fn released_tabs_leave_the_registry_and_cannot_come_back() {
     closed.release();
     assert!(first.admit(&Command::ForgetSleep(closed)));
 
-    for _ in 0..8 {
+    assert!(!first.admit(&open_command(closed)), "while still held");
+
+    for _ in 0..500 {
         let fetched = TabId::next();
         assert!(first.admit(&open_command(fetched)));
         fetched.release();
     }
-    // The last fetch goes with the next claim.
     let held = first.ownership.tabs();
-    assert_eq!(held.len(), 2);
+    assert!(held.len() <= 64, "{} held", held.len());
     assert!(held.contains(&asleep) && !held.contains(&closed));
 
     assert!(!first.admit(&open_command(closed)));
