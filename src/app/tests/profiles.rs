@@ -839,3 +839,82 @@ fn separating_favourites_reaches_every_window() {
     let third = AppState::new_in(&profile, None);
     assert!(third.browser.separate_favourites());
 }
+
+#[test]
+fn acting_as_the_page_owner_keeps_the_windows_settings_and_revisions() {
+    use crate::tab::TabSection;
+    let root = tempfile::tempdir().unwrap();
+    let host =
+        crate::profiles::host(elaris_core::paths::Paths::for_profile_root(root.path())).unwrap();
+    let work = host.create("Work").unwrap();
+    let mut state = AppState::new(None);
+    state.represent_profile(work.raw()).unwrap();
+    let services = host.services(work).unwrap();
+    let mut theirs = services.shared().settings(Default::default()).0;
+    theirs.confirm_quit = !state.settings.confirm_quit;
+    theirs.page_zoom = 150;
+    services.shared().publish_settings(&theirs);
+    let space = state.browser.active_space();
+    let mut open = |profile| {
+        state
+            .browser
+            .restore_tab_into(
+                "https://example.com/",
+                "",
+                true,
+                TabSection::Regular,
+                space,
+                profile,
+            )
+            .unwrap()
+    };
+    let mine = open(elaris_core::context::ProfileId::DEFAULT);
+    let foreign = open(work);
+    state.activate(foreign);
+    state.sync_shared_settings();
+    state.sync_shared_permissions();
+    let zoom = |state: &AppState| state.browser.page_zoom(state.browser.tab(mine).unwrap());
+    let window = (
+        state.settings.clone(),
+        zoom(&state),
+        state.shared_settings_revision,
+        state.shared_permissions_revision,
+    );
+
+    state
+        .as_page_owner(|state| {
+            assert_eq!(state.settings, theirs);
+            assert!(!state.sync_shared_settings(), "already current");
+            theirs.page_zoom = 200;
+            services.shared().publish_settings(&theirs);
+            assert!(state.sync_shared_settings());
+            assert_eq!(state.settings, theirs);
+            state.set_site_permission(PermissionKind::Camera, PermissionState::Allow);
+        })
+        .unwrap();
+    assert_eq!(
+        (
+            state.settings.clone(),
+            zoom(&state),
+            state.shared_settings_revision,
+            state.shared_permissions_revision,
+        ),
+        window
+    );
+    assert!(!state.sync_shared_settings());
+    assert!(!state.sync_shared_permissions());
+
+    // A change to the window's own settings made meanwhile still reaches it afterwards.
+    let mut own = state.settings.clone();
+    own.confirm_quit = !own.confirm_quit;
+    let shared = std::sync::Arc::clone(&state.shared);
+    state
+        .as_page_owner(|state| {
+            shared.publish_settings(&own);
+            state.sync_shared_settings();
+        })
+        .unwrap();
+    assert!(state.sync_shared_settings());
+    assert_eq!(state.settings, own);
+    crate::app::unregister_window(state.window_id);
+}

@@ -377,16 +377,32 @@ impl AppState {
         }
     }
 
-    /// The services of the active page's profile when it is not the window's, `Ok(None)` when it
-    /// is. An error when that profile is not open here, so its choices are never made elsewhere.
-    fn page_owner(&self) -> Result<Option<Arc<ProfileServices>>, ()> {
-        let Some(owner) = self.browser.active_tab().map(Tab::profile) else {
-            return Ok(None);
-        };
-        if self.browser.private || owner == self.window_profile() {
+    /// The services of `profile` when it is not the window's, `Ok(None)` when it is. An error when
+    /// that profile is not open here, so its choices are never made elsewhere.
+    pub(super) fn other_services(
+        &self,
+        profile: ProfileId,
+    ) -> Result<Option<Arc<ProfileServices>>, ()> {
+        if self.browser.private || profile == self.window_profile() {
             return Ok(None);
         }
-        self.represented.get(&owner).cloned().map(Some).ok_or(())
+        self.represented.get(&profile).cloned().map(Some).ok_or(())
+    }
+
+    /// [`Self::other_services`] of the active page's profile.
+    fn page_owner(&self) -> Result<Option<Arc<ProfileServices>>, ()> {
+        match self.browser.active_tab().map(Tab::profile) {
+            Some(owner) => self.other_services(owner),
+            None => Ok(None),
+        }
+    }
+
+    /// Whether [`Self::as_page_owner`] has another profile standing in for the window's.
+    pub(super) fn acting_as_page_owner(&self) -> bool {
+        let window = self.window_profile();
+        self.represented.iter().any(|(profile, services)| {
+            *profile != window && Arc::ptr_eq(services.shared(), &self.shared)
+        })
     }
 
     /// The settings and site choices of the active page's profile, which the site controls show.
@@ -416,8 +432,14 @@ impl AppState {
             Err(()) => return None,
         };
         let (settings, permissions) = preferences(&services);
+        let (settings, settings_revision) = services.shared().settings(settings);
+        let (permissions, permissions_revision) = services.shared().permissions(permissions);
         let settings = std::mem::replace(&mut self.settings, settings);
+        let settings_revision =
+            std::mem::replace(&mut self.shared_settings_revision, settings_revision);
         let permissions = std::mem::replace(&mut self.permission_store, permissions);
+        let permissions_revision =
+            std::mem::replace(&mut self.shared_permissions_revision, permissions_revision);
         let storage = self.storage.replace(Arc::clone(services.storage()));
         let shared = std::mem::replace(&mut self.shared, Arc::clone(services.shared()));
         let engine = self.browser.engine_as(services.id());
@@ -425,7 +447,9 @@ impl AppState {
         self.browser.restore_engine(engine);
         self.shared = shared;
         self.storage = storage;
+        self.shared_permissions_revision = permissions_revision;
         self.permission_store = permissions;
+        self.shared_settings_revision = settings_revision;
         self.settings = settings;
         Some(result)
     }

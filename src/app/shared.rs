@@ -17,6 +17,11 @@ impl AppState {
             if self.settings == settings {
                 return false;
             }
+            if self.acting_as_page_owner() {
+                // Another profile's settings never restyle the window or change its zoom.
+                self.settings = settings;
+                return true;
+            }
             let previous = self.engine_download_directory();
             self.prepare_chrome(&settings);
             self.settings = settings;
