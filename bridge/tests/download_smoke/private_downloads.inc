@@ -116,8 +116,7 @@ static bool test_private_session(ElarisLadybird* bridge, HttpFixture const& fixt
     auto const profile_choices = "[[\"" + site + "\",\"microphone\",2],[\"" + site + "\",\"camera\",1]]";
     if (!permission(first, "microphone", 0, 0) || !ordinary_permission(2) || !profile_list(profile_choices) ||
         !permission(first, "microphone", 1, 2) || !permission(second, "camera", -1, 0) || !profile_list("[]") ||
-        !permission(second, "microphone", -1, 0) || !ordinary_permission(0) ||
-        !permission(first, "microphone", 1, 1)) {
+        !permission(second, "microphone", -1, 0) || !ordinary_permission(0) || !permission(first, "microphone", 1, 1)) {
         std::cerr << "Private site permissions did not follow the given profile's blocks\n";
         return false;
     }
@@ -326,7 +325,8 @@ static bool test_private_transfers(ElarisLadybird* bridge, HttpFixture const& fi
             auto locked = *other / "locked";
             fs::create_directory(locked);
             fs::permissions(locked, fs::perms::owner_read | fs::perms::owner_exec);
-            passed = check(elaris_ladybird_set_private_download_directory(bridge, locked.c_str()), "refuse destination");
+            passed =
+                check(elaris_ladybird_set_private_download_directory(bridge, locked.c_str()), "refuse destination");
             bool started = passed && elaris_ladybird_test_start_private_download(raw, fixture.url("/small").c_str(),
                                                                                  "refused.bin") == 0;
             passed = passed && (!started || settled("refused.bin", ELARIS_LADYBIRD_DOWNLOAD_FAILED)) &&

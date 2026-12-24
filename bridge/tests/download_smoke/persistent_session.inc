@@ -148,7 +148,8 @@ static bool persistent_probe(ElarisLadybird* bridge, Events& events, std::string
             if (!check(elaris_ladybird_clear_session_data(bridge, a, since_ms, ELARIS_LADYBIRD_CLEAR_CACHE, request),
                        "clear cache"))
                 return false;
-            return pump_until(bridge, [&] { return events.cleared.contains(request); }, 8s) &&
+            return pump_until(
+                       bridge, [&] { return events.cleared.contains(request); }, 8s) &&
                    events.cleared[request] == expected;
         };
         auto dormant = [&](char const* site, timespec used) {

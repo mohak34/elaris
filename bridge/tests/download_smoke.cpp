@@ -226,9 +226,9 @@ static bool click_link(ElarisLadybirdView* link_view) {
 static bool restart_probe(char** argv, std::string origin) {
     std::string profile = (std::filesystem::canonical(argv[2]) / "sessions").string();
     std::filesystem::create_directories(profile);
-    for (std::string phase : {"permissions", "seed", "outside-clear", "read", "crashwrite", "recover", "interrupt",
-                              "resume", "clear", "verify", "clear-cache", "clear-cache-control", "replace",
-                              "replace-control"}) {
+    for (std::string phase :
+         {"permissions", "seed", "outside-clear", "read", "crashwrite", "recover", "interrupt", "resume", "clear",
+          "verify", "clear-cache", "clear-cache-control", "replace", "replace-control"}) {
         std::cerr << "Starting session phase: " << phase << '\n';
         char* args[]{argv[0], argv[1], profile.data(), origin.data(), phase.data(), nullptr};
         pid_t pid{};
