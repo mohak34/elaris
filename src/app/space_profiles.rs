@@ -877,11 +877,13 @@ pub(super) fn drop_cleared_history(storage: &Storage, windows: &mut Vec<elaris_s
 /// files stay on disk, and once the merged file is saved they are read again only to offer them
 /// when that file goes missing. Whether every window of every file was used: the others are still
 /// folded when one was not, but the merged file must not be saved, so the original keeps the
-/// window left out and the next launch tries again.
+/// window left out and the next launch tries again. The profiles it opens join `opened`, so that
+/// showing their spaces next does not open them again.
 #[cfg_attr(test, allow(dead_code))]
 pub(super) fn fold_profile_sessions(
     sessions: &mut Vec<elaris_session::Session>,
     skipped: &mut Vec<elaris_session::Session>,
+    opened: &mut Vec<Arc<ProfileServices>>,
 ) -> bool {
     let mut complete = true;
     for windows in [&mut *sessions, &mut *skipped] {
@@ -914,6 +916,7 @@ pub(super) fn fold_profile_sessions(
                 continue;
             }
         };
+        opened.push(Arc::clone(&services));
         let storage = services.storage();
         if storage.ensure_session_writable().is_err() {
             complete = false;

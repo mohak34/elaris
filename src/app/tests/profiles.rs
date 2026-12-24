@@ -687,6 +687,32 @@ fn a_closed_window_that_blocks_a_profile_deletion_can_be_reopened() {
     assert!(!error.contains("Saved windows"), "{error}");
 }
 
+#[test]
+fn a_confirmed_deletion_waits_for_the_profiles_last_writes() {
+    let root = tempfile::tempdir().unwrap();
+    let paths = elaris_core::paths::Paths::for_profile_root(root.path());
+    let host = crate::profiles::host(paths).unwrap();
+    let work = host.create("Work").unwrap();
+    let mut state = AppState::new(None);
+    let (resume, worker) = crate::profiles::tests::close_with_queued_session(
+        host.services(work).unwrap(),
+        Session::new(vec![saved_tab("https://last.example/")], 0),
+    );
+
+    let mut tx = Tx::default();
+    state.confirm_delete_profile(work, &mut tx);
+    assert!(!state.poll_profile_deletion(&mut tx));
+    assert!(state.profile_error.is_none());
+    assert!(host.registry().get(work).is_ok());
+
+    resume.send(()).unwrap();
+    worker.join().unwrap();
+    assert!(state.poll_profile_deletion(&mut tx));
+    assert!(state.profile_error.is_none());
+    assert!(host.registry().get(work).is_err());
+    assert!(!state.poll_profile_deletion(&mut tx), "tried once");
+}
+
 /// Restore reads the closed windows as they are then, so a clear made while it was on offer counts.
 /// A window that cannot open stays saved.
 #[test]

@@ -233,7 +233,7 @@ fn session_of(url: &str) -> elaris_session::Session {
 
 /// Drops the last services of a profile as the application does, without joining the storage
 /// worker. The worker is paused with `session` still queued until the sender is used or dropped.
-fn close_with_queued_session(
+pub(crate) fn close_with_queued_session(
     services: Arc<ProfileServices>,
     session: elaris_session::Session,
 ) -> (mpsc::Sender<()>, std::thread::JoinHandle<()>) {
@@ -255,7 +255,7 @@ fn close_with_queued_session(
 }
 
 #[test]
-fn a_profile_reopens_only_after_its_previous_worker_finishes_writing() {
+fn a_profile_reopens_on_its_own_storage_while_that_is_still_writing() {
     let dir = tempfile::tempdir().unwrap();
     let profiles = host_in(dir.path());
     let work = profiles.create("Work").unwrap();
@@ -267,21 +267,26 @@ fn a_profile_reopens_only_after_its_previous_worker_finishes_writing() {
         .unwrap();
     services.storage().flush_on_close().unwrap();
     let last = session_of("https://last.example/");
+    let storage = Arc::downgrade(services.storage());
     let (resume, worker) = close_with_queued_session(services, last.clone());
 
-    let refused = profiles.services(work).err().expect("the old worker runs");
+    assert!(profiles.saving(work));
+    let reopened = profiles.services(work).unwrap();
+    assert!(Arc::ptr_eq(reopened.storage(), &storage.upgrade().unwrap()));
+    assert!(Arc::ptr_eq(&reopened, &profiles.services(work).unwrap()));
+    assert!(!profiles.saving(work), "a window holds it again");
+    drop(reopened);
+    // Refused before the registry fences it, or the profile could not open below.
+    let refused = profiles.delete(work).unwrap_err();
     assert_eq!(refused.kind(), io::ErrorKind::WouldBlock);
     assert!(refused.to_string().contains("Try again"));
-    // Refused before the registry fences it, or the profile could not open below.
-    assert_eq!(
-        profiles.delete(work).unwrap_err().kind(),
-        io::ErrorKind::WouldBlock
-    );
     profiles.services(home).unwrap();
     assert!(!worker.is_finished());
 
     resume.send(()).unwrap();
     worker.join().unwrap();
+    assert!(storage.upgrade().is_none());
+    assert!(!profiles.saving(work));
     let reopened = profiles.services(work).unwrap();
     assert_eq!(reopened.storage().take_sessions(), Some(vec![last]));
     let newer = session_of("https://newer.example/");

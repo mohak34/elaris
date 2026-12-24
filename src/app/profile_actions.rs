@@ -197,9 +197,30 @@ impl AppState {
         self.profile_delete_confirm = None;
     }
 
-    /// Deletes `id` as the user confirmed. When saved windows that are not open still use it,
-    /// offers to reopen them, since nothing else can take it out of them.
+    /// Deletes `id` as the user confirmed, once a storage that just closed has finished writing.
     pub(crate) fn confirm_delete_profile(&mut self, id: ProfileId, tx: &mut Tx) {
+        self.profile_delete_confirm = None;
+        self.profile_error = None;
+        // Closes the profile if only this window kept it open.
+        self.retire_unused_profiles();
+        self.profile_deletion = Some((id, Instant::now()));
+        self.poll_profile_deletion(tx);
+    }
+
+    /// Carries out a confirmed deletion when the profile's last writes are done. When saved windows
+    /// that are not open still use it, offers to reopen them, since nothing else can take it out of
+    /// them. Whether the deletion was tried.
+    pub(super) fn poll_profile_deletion(&mut self, tx: &mut Tx) -> bool {
+        let Some((id, confirmed)) = self.profile_deletion else {
+            return false;
+        };
+        if confirmed.elapsed() < Duration::from_secs(10)
+            && profiles::opened().is_some_and(|host| host.saving(id))
+        {
+            tx.wake_after(Duration::from_millis(50));
+            return false;
+        }
+        self.profile_deletion = None;
         self.delete_profile(id);
         let saved = !self.browser.private
             && self.profile_error.is_some()
@@ -209,7 +230,7 @@ impl AppState {
                 .skipped()
                 .any(|session| session.uses_profile(id.raw()));
         if !saved {
-            return;
+            return true;
         }
         let offer = Toast::new("Saved windows still use this profile")
             .detail("Reopen them to change their spaces and tabs")
@@ -223,6 +244,7 @@ impl AppState {
                 }
             });
         self.toasts.show(tx, offer);
+        true
     }
 
     /// Deletes `id` once nothing holds it. A profile that a space opens new tabs in, that owns

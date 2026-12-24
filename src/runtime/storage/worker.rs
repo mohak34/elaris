@@ -67,6 +67,8 @@ pub(super) enum Command {
     ClearOnQuit(bool, bool, Sender<Result<(), String>>),
     Flush(Sender<()>),
     FlushBarrier,
+    /// Drops what it carries, after every earlier write.
+    Release(Box<dyn Send>),
     Shutdown,
 }
 
@@ -522,6 +524,7 @@ pub(super) fn run_worker(
                 let _ = finished.send(());
             }
             Command::FlushBarrier => {}
+            Command::Release(held) => drop(held),
             Command::Shutdown => break,
         }
     }

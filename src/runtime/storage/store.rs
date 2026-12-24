@@ -583,6 +583,21 @@ impl Storage {
             .map_err(|_| "storage worker has stopped".to_owned())
     }
 
+    /// Keeps `held` until the writes queued so far have finished. `held` may own this handle.
+    pub(crate) fn hold_until_written(&self, held: Box<dyn Send>) {
+        // Tests join the worker as the last handle drops, which cannot happen on the worker.
+        #[cfg(test)]
+        if WORKERS
+            .lock()
+            .expect("storage worker registry lock poisoned")
+            .iter()
+            .any(|worker| Arc::ptr_eq(&worker.metrics, &self.metrics))
+        {
+            return;
+        }
+        let _ = self.metrics.enqueue(&self.commands, Command::Release(held));
+    }
+
     pub(crate) fn previous_quit_cleanup_incomplete(&self) -> bool {
         self.previous_quit_cleanup_incomplete
     }

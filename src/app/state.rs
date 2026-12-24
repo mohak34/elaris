@@ -129,6 +129,8 @@ pub(crate) struct AppState {
     /// The window a profile switch opened, and since when this one waits for it to be ready
     /// before it closes.
     pub(super) profile_switch: Option<(elaris_ui::WindowHandle, std::time::Instant)>,
+    /// The profile the user confirmed deleting, and when, until its last writes finish.
+    pub(super) profile_deletion: Option<(ProfileId, std::time::Instant)>,
     /// A profile switch asked this window to close once its replacement was ready.
     pub(super) replaced_by_window: bool,
     pub(crate) omnibox: omnibox::State,

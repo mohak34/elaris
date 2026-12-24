@@ -5,15 +5,15 @@
 //! Nothing here picks a profile for its caller. A window, a background job or an internal page asks
 //! for the services of the profile it belongs to and keeps the handle. The default profile stays
 //! loaded for the life of the process. Any other profile loads on first use and retires its storage
-//! worker when the last handle drops. The worker finishes its queued writes first, and the profile
-//! is not opened again or deleted until it has.
+//! worker when the last handle drops. The worker finishes its queued writes first. Until it has,
+//! asking for the profile again hands back the same storage, and the profile cannot be deleted.
 
 mod shared;
 
 use std::collections::HashMap;
 use std::convert::Infallible;
 use std::io;
-use std::sync::mpsc::{self, Receiver, RecvTimeoutError};
+use std::sync::mpsc::{self, Receiver, RecvTimeoutError, TryRecvError};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
 use std::time::Duration;
 
@@ -23,46 +23,58 @@ use elaris_core::profiles::{ProfileInfo, ProfileLease, ProfileRegistry};
 use crate::storage::{Paths, Storage};
 pub(crate) use shared::ProfileShared;
 
-/// How long opening or deleting a profile waits for its last writes. Callers are on the UI
-/// thread, so a disk slower than this is an error to try again after.
-const RETIRE_WAIT: Duration = Duration::from_millis(if cfg!(test) { 100 } else { 2000 });
+/// How long opening a profile waits for its old storage worker to exit. The worker has finished its
+/// writes by then, so only its thread's last steps are left. Callers are on the UI thread.
+const EXIT_WAIT: Duration = Duration::from_millis(100);
 
 /// Everything one profile owns for as long as a window or job holds this handle.
 pub(crate) struct ProfileServices {
     #[cfg(feature = "ladybird-bridge")]
     pub(crate) engine_root: std::path::PathBuf,
+    open: Arc<OpenProfile>,
+}
+
+/// An open profile. Its handles share it, and its storage worker keeps it past the last of them
+/// until every write queued by then has finished.
+struct OpenProfile {
     // Declared before the storage, whose worker holds the lease too, so that a retired worker means
-    // these services no longer hold it either.
-    _lease: Arc<ProfileLease>,
-    #[cfg_attr(test, allow(dead_code))]
+    // nothing here holds it either.
+    lease: Arc<ProfileLease>,
     storage: Arc<Storage>,
     shared: Arc<ProfileShared>,
+}
+
+impl Drop for ProfileServices {
+    fn drop(&mut self) {
+        let open = Arc::clone(&self.open);
+        self.open.storage.hold_until_written(Box::new(open));
+    }
 }
 
 impl ProfileServices {
     #[cfg_attr(not(feature = "ladybird-bridge"), allow(dead_code))]
     pub(crate) fn id(&self) -> ProfileId {
-        self._lease.id()
+        self.open.lease.id()
     }
 
     /// The lease that keeps this profile's storage from deletion. The engine holds it for as long
     /// as native sessions of the profile exist, which can be longer than any window does.
     #[cfg_attr(not(feature = "ladybird-bridge"), allow(dead_code))]
     pub(crate) fn lease(&self) -> Arc<ProfileLease> {
-        Arc::clone(&self._lease)
+        Arc::clone(&self.open.lease)
     }
 
     #[cfg_attr(test, allow(dead_code))]
     pub(crate) fn storage(&self) -> &Arc<Storage> {
-        &self.storage
+        &self.open.storage
     }
 
     pub(crate) fn shared(&self) -> &Arc<ProfileShared> {
-        &self.shared
+        &self.open.shared
     }
 
     pub(crate) fn paths(&self) -> &Paths {
-        self._lease.paths()
+        self.open.lease.paths()
     }
 }
 
@@ -70,28 +82,30 @@ enum Slot {
     Resident(Arc<ProfileServices>),
     Loaded {
         services: Weak<ProfileServices>,
+        /// Outlives `services` while the storage worker still has writes of theirs.
+        open: Weak<OpenProfile>,
         /// Disconnects once the storage worker has finished its writes and released its lease.
         retired: Receiver<Infallible>,
     },
 }
 
 impl Slot {
-    /// The services if anyone still holds them, or none once their worker has retired.
-    /// `WouldBlock` when the worker is still writing after [`RETIRE_WAIT`].
-    fn services(&self) -> io::Result<Option<Arc<ProfileServices>>> {
-        let (services, retired) = match self {
-            Self::Resident(services) => return Ok(Some(Arc::clone(services))),
-            Self::Loaded { services, retired } => (services.upgrade(), retired),
-        };
-        if services.is_none() && retired.recv_timeout(RETIRE_WAIT) == Err(RecvTimeoutError::Timeout)
-        {
-            return Err(io::Error::new(
-                io::ErrorKind::WouldBlock,
-                "This profile is still saving. Try again in a moment.",
-            ));
+    /// Whether nobody holds the profile but its storage worker has not finished.
+    fn saving(&self) -> bool {
+        match self {
+            Self::Resident(_) => false,
+            Self::Loaded {
+                services, retired, ..
+            } => services.strong_count() == 0 && retired.try_recv() == Err(TryRecvError::Empty),
         }
-        Ok(services)
     }
+}
+
+fn still_saving() -> io::Error {
+    io::Error::new(
+        io::ErrorKind::WouldBlock,
+        "This profile is still saving. Try again in a moment.",
+    )
 }
 
 pub(crate) struct Profiles {
@@ -113,14 +127,30 @@ impl Profiles {
     }
 
     /// The services of `id`, opened now if no one holds them. A deleted, fenced or unknown profile
-    /// is an error and never falls back to another. A profile whose last storage is still writing
-    /// opens once it has finished, or is `WouldBlock` when that takes too long.
+    /// is an error and never falls back to another. A profile whose storage is still writing opens
+    /// on that same storage, without waiting.
     pub(crate) fn services(&self, id: ProfileId) -> io::Result<Arc<ProfileServices>> {
         let mut slots = self.slots();
-        if let Some(slot) = slots.get(&id)
-            && let Some(services) = slot.services()?
-        {
-            return Ok(services);
+        match slots.get_mut(&id) {
+            None => {}
+            Some(Slot::Resident(services)) => return Ok(Arc::clone(services)),
+            Some(Slot::Loaded {
+                services,
+                open,
+                retired,
+            }) => {
+                if let Some(services) = services.upgrade() {
+                    return Ok(services);
+                }
+                if let Some(open) = open.upgrade() {
+                    let reopened = self.handle(open);
+                    *services = Arc::downgrade(&reopened);
+                    return Ok(reopened);
+                }
+                if retired.recv_timeout(EXIT_WAIT) == Err(RecvTimeoutError::Timeout) {
+                    return Err(still_saving());
+                }
+            }
         }
         let lease = self.registry.acquire(id)?;
         let paths = lease.paths().clone();
@@ -128,23 +158,35 @@ impl Profiles {
         let (retiring, retired) = mpsc::channel();
         // Fields drop in order, so the lease is released before the slot hears of it.
         let storage = Storage::open_holding(paths, (Arc::clone(&lease), retiring))?;
-        let services = Arc::new(ProfileServices {
-            #[cfg(feature = "ladybird-bridge")]
-            engine_root: self.default_paths.profile_dir.clone(),
-            _lease: lease,
+        let services = self.handle(Arc::new(OpenProfile {
+            lease,
             storage: Arc::new(storage),
             shared: Arc::default(),
-        });
+        }));
         let slot = if id == ProfileId::DEFAULT {
             Slot::Resident(Arc::clone(&services))
         } else {
             Slot::Loaded {
                 services: Arc::downgrade(&services),
+                open: Arc::downgrade(&services.open),
                 retired,
             }
         };
         slots.insert(id, slot);
         Ok(services)
+    }
+
+    fn handle(&self, open: Arc<OpenProfile>) -> Arc<ProfileServices> {
+        Arc::new(ProfileServices {
+            #[cfg(feature = "ladybird-bridge")]
+            engine_root: self.default_paths.profile_dir.clone(),
+            open,
+        })
+    }
+
+    /// Whether `id` is closed but its last writes have not finished, which deleting it needs.
+    pub(crate) fn saving(&self, id: ProfileId) -> bool {
+        self.slots().get(&id).is_some_and(Slot::saving)
     }
 
     fn slots(&self) -> MutexGuard<'_, HashMap<ProfileId, Slot>> {
@@ -210,7 +252,7 @@ impl Profiles {
     }
 
     /// Deletes a profile once no window, session or job holds it. The registry refuses the default
-    /// profile and one that is still leased. One still writing is waited for, as in `services`.
+    /// profile and one that is still leased. One still [`Self::saving`] is `WouldBlock`.
     #[allow(dead_code)]
     pub(crate) fn delete(&self, id: ProfileId) -> io::Result<()> {
         if id == ProfileId::DEFAULT {
@@ -221,8 +263,8 @@ impl Profiles {
         }
         let mut slots = self.slots();
         // Checked before the registry fences the profile, so a refusal leaves it usable.
-        if let Some(slot) = slots.get(&id) {
-            slot.services()?;
+        if slots.get(&id).is_some_and(Slot::saving) {
+            return Err(still_saving());
         }
         let deleted = self.registry.delete(id);
         if deleted.is_ok() {
@@ -309,4 +351,4 @@ pub(crate) fn other_profile_id() -> ProfileId {
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;

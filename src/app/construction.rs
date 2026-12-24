@@ -115,6 +115,7 @@ impl AppState {
             skipped: kept_windows,
             recoverable: recoverable_windows,
             recovery_incomplete: session_recovery_incomplete,
+            opened: _opened,
         } = profile
             .as_ref()
             .map_or_else(LaunchSessions::default, |services| {
@@ -190,6 +191,7 @@ impl AppState {
         let mut state = Self {
             window_id: NEXT_WINDOW_ID.fetch_add(1, Ordering::Relaxed),
             profile_switch: None,
+            profile_deletion: None,
             replaced_by_window: false,
             load_progress_before: Vec::new(),
             omnibox: omnibox::State::new(owner),
@@ -747,6 +749,9 @@ struct LaunchSessions {
     recoverable: Vec<Session>,
     /// Whether some profile's older windows could not be read.
     recovery_incomplete: bool,
+    /// The other profiles whose own session files were read, held open until the window that shows
+    /// their spaces has taken them.
+    opened: Vec<Arc<crate::profiles::ProfileServices>>,
 }
 
 fn launch_sessions(
@@ -768,6 +773,7 @@ fn launch_sessions(
     let mut windows = storage.take_sessions().unwrap_or_default();
     let mut recoverable = Vec::new();
     let mut recovery_incomplete = false;
+    let mut opened = Vec::new();
     let commit = |windows: &[Session], skipped: &[Session]| {
         let mut merged: WindowSessions = windows.iter().cloned().collect();
         merged.guard_skipped(skipped.iter().cloned());
@@ -777,7 +783,11 @@ fn launch_sessions(
         // Commit before an external link can replace the launch window. Retry incomplete
         // migrations on the next launch without overwriting the original sessions.
         SessionMigration::Pending => {
-            let complete = super::space_profiles::fold_profile_sessions(&mut windows, &mut skipped);
+            let complete = super::space_profiles::fold_profile_sessions(
+                &mut windows,
+                &mut skipped,
+                &mut opened,
+            );
             super::space_profiles::drop_cleared_history(storage, &mut windows);
             super::space_profiles::drop_cleared_history(storage, &mut skipped);
             if !complete {
@@ -806,8 +816,11 @@ fn launch_sessions(
                 storage.hold_session_file();
                 elaris_core::log::error!("storage", "cannot keep the older session file: {error}");
             }
-            recovery_incomplete =
-                !super::space_profiles::fold_profile_sessions(&mut recoverable, &mut closed);
+            recovery_incomplete = !super::space_profiles::fold_profile_sessions(
+                &mut recoverable,
+                &mut closed,
+                &mut opened,
+            );
             recoverable.append(&mut closed);
             super::space_profiles::drop_cleared_history(storage, &mut recoverable);
             false
@@ -822,6 +835,7 @@ fn launch_sessions(
         skipped,
         recoverable,
         recovery_incomplete,
+        opened,
     }
 }
 
