@@ -430,14 +430,10 @@ fn a_private_browser_opens_every_page_in_the_private_session() {
     };
     browser.connect(engine);
     let tab = browser.open_tab("example.com").unwrap();
-    assert!(
-        sent(&fake)
-            .iter()
-            .any(|command| matches!(
-                command,
-                Command::Open(id, _, context, ..) if *id == tab && is_private(context)
-            ))
-    );
+    assert!(sent(&fake).iter().any(|command| matches!(
+        command,
+        Command::Open(id, _, context, ..) if *id == tab && is_private(context)
+    )));
 }
 
 #[test]
@@ -1018,22 +1014,14 @@ fn resetting_a_private_pin_reopens_in_the_private_session() {
     sent(&fake);
     browser.reset_to_pinned_page(id, false).unwrap();
     let commands = sent(&fake);
-    assert!(
-        commands
-            .iter()
-            .any(|command| matches!(
-                command,
-                Command::Open(tab, _, context, ..) if *tab == id && is_private(context)
-            ))
-    );
-    assert!(
-        !commands
-            .iter()
-            .any(|command| matches!(
-                command,
-                Command::Open(_, _, context, ..) if !is_private(context)
-            ))
-    );
+    assert!(commands.iter().any(|command| matches!(
+        command,
+        Command::Open(tab, _, context, ..) if *tab == id && is_private(context)
+    )));
+    assert!(!commands.iter().any(|command| matches!(
+        command,
+        Command::Open(_, _, context, ..) if !is_private(context)
+    )));
 }
 
 #[test]

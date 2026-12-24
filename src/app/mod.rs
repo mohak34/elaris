@@ -44,8 +44,8 @@ pub(crate) use registry::{
     PerformanceSource, performance_sources, register_performance_handle, with_performance_recorder,
 };
 pub(crate) use registry::{
-    is_private_window, open_ordinary_windows, open_windows_of, private_windows_of,
-    register_window, reopen_or_create_window, unregister_window,
+    is_private_window, open_ordinary_windows, open_windows_of, private_windows_of, register_window,
+    reopen_or_create_window, unregister_window,
 };
 
 #[cfg(target_os = "macos")]

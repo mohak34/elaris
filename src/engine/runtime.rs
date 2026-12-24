@@ -31,8 +31,8 @@ use preview::{Previews, ThumbnailCapture};
 #[cfg(test)]
 mod tests;
 use super::{
-    Command, FindResult, PrivateForceDarkChange, Surface, TabUpdate, Thumbnail, Update, ViewCommand,
-    ViewContext,
+    Command, FindResult, PrivateForceDarkChange, Surface, TabUpdate, Thumbnail, Update,
+    ViewCommand, ViewContext,
 };
 use crate::tab::TabId;
 use elaris::engine_api::{Key, MouseKind};

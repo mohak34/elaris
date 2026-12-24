@@ -246,9 +246,8 @@ fn download_actions_stay_with_their_own_kind_of_window() {
     let (_dir, first, second, fake) = two_profiles();
     let (private, other_private) = (first.in_mode(true), second.in_mode(true));
     let id = DownloadId::next().unwrap();
-    let act = |engine: &Engine| {
-        Command::DownloadAction(id, DownloadAction::Cancel, engine.owner.key())
-    };
+    let act =
+        |engine: &Engine| Command::DownloadAction(id, DownloadAction::Cancel, engine.owner.key());
     let windows = [&first, &private, &second, &other_private];
     for (index, sender) in windows.iter().enumerate() {
         for (other, owner) in windows.iter().enumerate() {

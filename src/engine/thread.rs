@@ -104,9 +104,7 @@ pub(super) fn start<B: Backend>(
         let updates = Arc::clone(&updates);
         std::thread::Builder::new()
             .name("elaris-engine".to_owned())
-            .spawn(move || {
-                run::<B>(&received, &sender, &updates, &wake, &*notify, startup)
-            })
+            .spawn(move || run::<B>(&received, &sender, &updates, &wake, &*notify, startup))
             .map_err(|e| format!("cannot start the engine thread: {e}"))?
     };
     *RUNNING.lock().unwrap_or_else(|e| e.into_inner()) = Some(Running {
