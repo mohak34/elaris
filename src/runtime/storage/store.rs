@@ -35,6 +35,7 @@ pub(crate) struct Storage {
     /// Exists once a session file holding every profile's windows has been saved.
     session_migration_marker: std::path::PathBuf,
     application_dir: std::path::PathBuf,
+    session_file: std::path::PathBuf,
     /// Cleared when the saved sessions cannot be used, so the file is never replaced by saves
     /// that did not come from it.
     session_writable: AtomicBool,
@@ -64,7 +65,8 @@ pub(crate) enum SessionMigration {
     Unrecorded,
     /// Nothing to do. Also when the session file could not be read.
     Done,
-    /// The migration completed, yet the merged file is gone.
+    /// The migration completed, yet the merged file is gone, or a build from before it wrote its
+    /// own file there. Nothing reopens unless the user asks.
     SnapshotLost,
 }
 
@@ -107,7 +109,8 @@ impl Storage {
         // A marker that cannot be checked counts as present, so old files are never replayed.
         let migrated = !matches!(session_migration_marker.try_exists(), Ok(false));
         let migration = |merged| match (migrated, merged) {
-            (true, _) => SessionMigration::Done,
+            (true, true) => SessionMigration::Done,
+            (true, false) => SessionMigration::SnapshotLost,
             (false, true) => SessionMigration::Unrecorded,
             (false, false) => SessionMigration::Pending,
         };
@@ -181,6 +184,7 @@ impl Storage {
             session_migration,
             session_migration_marker,
             application_dir: paths.application_dir,
+            session_file: paths.session_file,
             session_writable: AtomicBool::new(session_writable),
             startup_data,
             startup_data_applied: AtomicBool::new(false),
@@ -334,6 +338,23 @@ impl Storage {
             b"complete\n",
             "session migration",
         )
+    }
+
+    /// Keeps a second name for the session file before saves replace it, one for each version of
+    /// the file however many launches find it.
+    pub(crate) fn keep_unmerged_session(&self) -> io::Result<()> {
+        let written = std::fs::metadata(&self.session_file)?
+            .modified()?
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_nanos();
+        let kept = self
+            .session_file
+            .with_file_name(format!("session-unmerged-{written}.json"));
+        match std::fs::hard_link(&self.session_file, kept) {
+            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => Ok(()),
+            result => result,
+        }
     }
 
     fn history_cleared_marker(&self, profile: u64) -> std::path::PathBuf {

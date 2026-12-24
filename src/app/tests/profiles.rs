@@ -772,6 +772,85 @@ fn recovery_leaves_out_history_cleared_before_or_after_the_offer() {
 }
 
 #[test]
+fn an_unmerged_file_found_after_migration_is_only_offered() {
+    let root = tempfile::tempdir().unwrap();
+    let paths = elaris_core::paths::Paths::for_profile_root(root.path());
+    let (work, _) = legacy_work_session(&paths);
+    legacy_session(&paths, "Play", "https://play.example/");
+    let host = crate::profiles::host(paths.clone()).unwrap();
+    let state = AppState::new(None);
+    state.clear_saved_history(work).unwrap();
+    drop((state, host));
+
+    let window = |url: &str, profile: u64| {
+        let mut window = Session::new(vec![saved_tab(url)], 0);
+        window.set_identity(elaris_session::SessionIdentity {
+            profile,
+            ..elaris_session::SessionIdentity::DEFAULT
+        });
+        window
+    };
+    let home = elaris_core::context::ProfileId::DEFAULT.raw();
+    let unmerged = serde_json::to_vec(&serde_json::json!({
+        "format": 1,
+        "restore_on_launch": true,
+        "windows": [
+            window("https://home.example/", home),
+            window("https://foreign.example/", work.raw()),
+        ],
+        "skipped": [
+            window("https://closed.example/", home),
+            window("https://foreign-closed.example/", work.raw()),
+        ],
+    }))
+    .unwrap();
+    std::fs::write(&paths.session_file, &unmerged).unwrap();
+    let kept = || -> Vec<Vec<u8>> {
+        std::fs::read_dir(paths.session_file.parent().unwrap())
+            .unwrap()
+            .map(|entry| entry.unwrap().path())
+            .filter(|path| {
+                let name = path.file_name().unwrap().to_str().unwrap();
+                name.starts_with("session-unmerged-")
+            })
+            .map(|path| std::fs::read(path).unwrap())
+            .collect()
+    };
+
+    // The first launch saves nothing, as when Elaris crashes.
+    for launch in 0..2 {
+        let host = crate::profiles::host(paths.clone()).unwrap();
+        let mut state = AppState::new(None);
+        assert!(!tab_urls(&state).contains(&"https://home.example/"));
+        assert!(state.take_restored_windows().is_empty());
+        assert_eq!(state.session_shared().sessions().skipped().count(), 0);
+        let mut offered = session_urls(&state.recoverable_windows);
+        offered.sort_unstable();
+        assert_eq!(
+            offered,
+            [
+                "https://closed.example/",
+                "https://home.example/",
+                "https://play.example/"
+            ]
+        );
+        if launch == 1 {
+            state.browser.open_tab("https://new.example/").unwrap();
+            state.persist_session();
+            state.session_storage().unwrap().flush_on_close().unwrap();
+            assert_eq!(saved_urls(&paths), ["https://new.example/"]);
+        }
+        assert_eq!(kept(), std::slice::from_ref(&unmerged));
+        drop((state, host));
+    }
+
+    let _host = crate::profiles::host(paths.clone()).unwrap();
+    let state = AppState::new(None);
+    assert_eq!(tab_urls(&state), ["https://new.example/"]);
+    assert!(state.recoverable_windows.is_empty());
+}
+
+#[test]
 fn restored_pins_follow_the_setting_of_their_own_profile() {
     use elaris_core::context::ProfileId;
     let page = |name: &str, home: bool| {

@@ -723,8 +723,15 @@ fn launch_sessions(
         SessionMigration::Unrecorded => true,
         SessionMigration::Done => false,
         SessionMigration::SnapshotLost => {
-            elaris_core::log::warn!("storage", "the saved window sessions are missing");
-            let mut closed = Vec::new();
+            elaris_core::log::warn!("storage", "the merged window sessions are missing");
+            recoverable = std::mem::take(&mut windows);
+            let mut closed = std::mem::take(&mut skipped);
+            if !(recoverable.is_empty() && closed.is_empty())
+                && let Err(error) = storage.keep_unmerged_session()
+            {
+                storage.hold_session_file();
+                elaris_core::log::error!("storage", "cannot keep the older session file: {error}");
+            }
             recovery_incomplete =
                 !super::space_profiles::fold_profile_sessions(&mut recoverable, &mut closed);
             recoverable.append(&mut closed);

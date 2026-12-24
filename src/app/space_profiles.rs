@@ -807,10 +807,12 @@ pub(super) fn fold_profile_sessions(
     sessions: &mut Vec<elaris_session::Session>,
     skipped: &mut Vec<elaris_session::Session>,
 ) -> bool {
+    for windows in [&mut *sessions, &mut *skipped] {
+        *windows = owned_by(std::mem::take(windows), ProfileId::DEFAULT);
+    }
     let Some(host) = crate::profiles::opened() else {
         return false;
     };
-    *sessions = owned_by(std::mem::take(sessions), ProfileId::DEFAULT);
     let profiles = match host.list() {
         Ok(profiles) => profiles,
         Err(error) => {
