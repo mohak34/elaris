@@ -247,8 +247,10 @@ static bool restart_probe(char** argv, std::string origin) {
                 auto first = data / "Identity-1" / file;
                 auto second = data / "Identity-2" / file;
                 if (!std::filesystem::is_regular_file(first) || !std::filesystem::is_regular_file(second) ||
-                    std::filesystem::equivalent(first, second))
+                    std::filesystem::equivalent(first, second)) {
+                    std::cerr << "sessions do not each have their own " << file << '\n';
                     return false;
+                }
             }
             std::filesystem::create_directory_symlink(data / "Identity-1", data / "Identity-3");
         }
@@ -357,10 +359,18 @@ int main(int argc, char** argv) {
             return ok ? 0 : 1;
         }
         uint64_t alias{};
-        bool ok = (std::string_view(argv[4]) == "seed" || elaris_ladybird_test_open_session(bridge, 3, &alias) != 0) &&
-                  persistent_probe(bridge, events, argv[3], argv[4], argv[2]);
+        bool refused = std::string_view(argv[4]) == "seed" || elaris_ladybird_test_open_session(bridge, 3, &alias) != 0;
+        if (!refused)
+            std::cerr << argv[4] << " opened a session through a symlinked root\n";
+        bool ok = refused && persistent_probe(bridge, events, argv[3], argv[4], argv[2]);
         elaris_ladybird_destroy(bridge);
-        return ok && !std::filesystem::is_empty(downloads) ? 0 : 1;
+        // Every session names its own directory, so a file in the default profile's has left its session.
+        bool leaked = !std::filesystem::is_empty(downloads);
+        auto own = std::filesystem::path(argv[2]) / "Downloads-b";
+        bool saved = std::filesystem::is_directory(own) && !std::filesystem::is_empty(own);
+        if (ok && (leaked || !saved))
+            std::cerr << argv[4] << " session downloads: leaked=" << leaked << " saved=" << saved << '\n';
+        return ok && !leaked && saved ? 0 : 1;
     }
     if (argc != 3) {
         std::cerr << "usage: elaris_ladybird_download_smoke RESOURCE_DIR ISOLATED_TEST_ROOT\n";

@@ -3,11 +3,15 @@ static constexpr int interrupted_in_write = 74;
 
 static bool persistent_probe(ElarisLadybird* bridge, Events& events, std::string const& origin, std::string_view phase,
                              std::filesystem::path const& profile) {
+    auto fail = [&](std::string_view step) {
+        std::cerr << phase << " failed at: " << step << '\n';
+        return false;
+    };
     uint64_t a{}, b{}, duplicate{};
     if (!check(elaris_ladybird_test_open_session(bridge, 1, &a), "open A") ||
         !check(elaris_ladybird_test_open_session(bridge, 2, &b), "open B") || a == b ||
         elaris_ladybird_test_open_session(bridge, 1, &duplicate) == 0)
-        return false;
+        return fail("open two distinct sessions");
     auto downloads_a = profile / "Downloads-a";
     auto downloads_b = profile / "Downloads-b";
     std::filesystem::create_directories(downloads_a);
@@ -16,7 +20,7 @@ static bool persistent_probe(ElarisLadybird* bridge, Events& events, std::string
         elaris_ladybird_set_private_download_directory(bridge, downloads_a.c_str()) == 0 ||
         !check(elaris_ladybird_set_session_download_directory(bridge, a, downloads_a.c_str()), "downloads of A") ||
         !check(elaris_ladybird_set_session_download_directory(bridge, b, downloads_b.c_str()), "downloads of B"))
-        return false;
+        return fail("set session download directories");
 
     using View = std::unique_ptr<ElarisLadybirdView, decltype(&elaris_ladybird_destroy_view)>;
     auto open = [&](uint64_t id, uint64_t tab) {
@@ -48,9 +52,9 @@ static bool persistent_probe(ElarisLadybird* bridge, Events& events, std::string
         // Both identities are open. Die inside a write to A's database, with B live and holding its own.
         auto two = open(b, 302);
         if (!two || !elaris_ladybird_test_session_stores(two.get(), 2, false))
-            return false;
+            return fail("stores of B");
         elaris_ladybird_test_crash_in_session_write(bridge, a, interrupted_in_write);
-        return false; // Only reached when the write could not be started.
+        return fail("start a write in A"); // Only reached when the write could not be started.
     }
     if (phase == "recover") {
         // The next start finds A's interrupted transaction: it must open, keep what was committed, show none of the
@@ -61,7 +65,7 @@ static bool persistent_probe(ElarisLadybird* bridge, Events& events, std::string
             !check(elaris_ladybird_test_session_database_intact(bridge, b), "B database") ||
             !elaris_ladybird_test_session_stores(one.get(), 1, false) ||
             !elaris_ladybird_test_session_stores(two.get(), 2, false))
-            return false;
+            return fail("stores after an interrupted write");
         one.reset();
         two.reset();
         return close_session(a) && close_session(b);
@@ -310,8 +314,9 @@ static bool persistent_probe(ElarisLadybird* bridge, Events& events, std::string
                 (site ? "cannot commit site data clear" : "cannot commit HTTP cache clear") ||
             !reopen() || elaris_ladybird_session_view(bridge, a, 307, &rejected) == 0 || rejected ||
             !std::filesystem::remove(blocker))
-            return false;
-        return drain() && check(result, "retry clear") && !std::filesystem::exists(marker) && reopen();
+            return fail("clear with a blocked commit");
+        return (drain() && check(result, "retry clear") && !std::filesystem::exists(marker) && reopen()) ||
+               fail("retried clear");
     };
     {
         auto two = open(b, 302);
@@ -392,11 +397,11 @@ static bool persistent_probe(ElarisLadybird* bridge, Events& events, std::string
                 auto active = open(a, 306);
                 if (!load(active, 306, "idb/busy", "writing") ||
                     elaris_ladybird_test_clear_session(bridge, a, ClearCategory::SiteData) != 1)
-                    return false;
+                    return fail("start clearing a busy A");
             }
             if (elaris_ladybird_session_view(bridge, a, 307, &rejected) == 0 || rejected ||
                 !load(two, 302, "idb/beta", "owner:beta"))
-                return false;
+                return fail("fence A while it clears");
             if (phase == "interrupt")
                 ::_exit(interrupted_after_fence); // B remains live. Bypass all host and bridge destructors.
             if (!finish_clear(ClearCategory::SiteData))
@@ -404,7 +409,7 @@ static bool persistent_probe(ElarisLadybird* bridge, Events& events, std::string
         }
         auto one = open(a, 301);
         if (!one || !two || elaris_ladybird_close_session(bridge, a) == 0)
-            return false;
+            return fail("refuse to close a session with open views");
         bool seed = phase == "seed";
         bool cleared = !seed && phase != "read";
         if (!elaris_ladybird_test_session_stores(one.get(), cleared ? 0 : 1, seed) ||
@@ -428,19 +433,19 @@ static bool persistent_probe(ElarisLadybird* bridge, Events& events, std::string
             };
             auto replaced = open(a, 309);
             if (!ask(replaced))
-                return false;
+                return fail("dialog of A");
             auto stale = events.dialogs[309];
             replaced.reset();
             auto current = open(b, 309);
             if (!ask(current))
-                return false;
+                return fail("dialog of B");
             auto fresh = events.dialogs[309];
             if (stale == fresh ||
                 !check(elaris_ladybird_reply_to_dialog(current.get(), stale, 1, nullptr, 0), "stale answer") ||
                 events.dialogs[309] != fresh ||
                 !check(elaris_ladybird_reply_to_dialog(current.get(), fresh, 0, nullptr, 0), "fresh answer") ||
                 !pump_until(bridge, [&] { return events.titles[309] == "declined"; }, 5s))
-                return false;
+                return fail("route dialog answers");
             current.reset();
             auto permission_url = origin + "/privacy/permission";
             if (!check(elaris_ladybird_set_session_permission_defaults(bridge, a, "[]"), "A defaults") ||
@@ -480,7 +485,7 @@ static bool persistent_probe(ElarisLadybird* bridge, Events& events, std::string
                 !pump_until(
                     bridge, [&] { return events.titles[302] == "auth:401:anonymous"; }, 8s) ||
                 !load(one, 301, "connection", "socket:1:1") || !load(two, 302, "connection", "socket:2:2"))
-                return false;
+                return fail("authentication and connections");
             if (!check(elaris_ladybird_resize(one.get(), 640, 480, 1), "size opener") ||
                 !load(one, 301, "popup", "Open popup") ||
                 !check(elaris_ladybird_set_focus(one.get(), 1), "focus opener") || !click_link(one.get()) ||
@@ -492,7 +497,7 @@ static bool persistent_probe(ElarisLadybird* bridge, Events& events, std::string
             auto request = events.popups[301];
             if (!check(elaris_ladybird_adopt_popup(bridge, 302, request, 310, &raw), "wrong opener") || raw ||
                 !check(elaris_ladybird_adopt_popup(bridge, 301, request, 310, &raw), "adopt A") || !raw)
-                return false;
+                return fail("adopt popup in its own session");
             View adopted(raw, elaris_ladybird_destroy_view);
             if (!pump_until(bridge, [&] { return events.titles[310] == "normal:normal:normal"; }, 5s)) {
                 std::cerr << "Popup identity " << events.titles[310] << '\n';
@@ -508,10 +513,10 @@ static bool persistent_probe(ElarisLadybird* bridge, Events& events, std::string
                 return true;
             };
             if (!sleep(adopted))
-                return false;
+                return fail("discard A");
             auto wrong = open(b, 310);
             if (!wrong || elaris_ladybird_restore_discarded(wrong.get()) >= 0)
-                return false;
+                return fail("refuse to restore a discard of A in B");
             wrong.reset();
             auto awake = open(a, 310);
             events.titles.erase(310);
@@ -524,7 +529,7 @@ static bool persistent_probe(ElarisLadybird* bridge, Events& events, std::string
                     },
                     5s) ||
                 !sleep(awake))
-                return false;
+                return fail("restore and discard A again");
             auto peer = open(a, 303);
             auto other = open(b, 304);
             if (!load(peer, 303, "read", "normal:normal:empty") || !load(other, 304, "read", "private:private:empty") ||
@@ -547,13 +552,13 @@ static bool persistent_probe(ElarisLadybird* bridge, Events& events, std::string
                 return false;
             if (!check(elaris_ladybird_load(one.get(), (origin + "/privacy/blob").c_str()), "create blob") ||
                 !pump_until(bridge, [&] { return events.titles[301].starts_with("blob:"); }, 8s))
-                return false;
+                return fail("create blob");
             auto route = "blob#" + events.titles[301];
             if (!load(peer, 303, route, "mine") || !load(other, 304, route, "blocked"))
                 return false;
             if (!check(elaris_ladybird_load(one.get(), (origin + "/slow-attachment").c_str()), "start A") ||
                 !pump_until(bridge, [&] { return !events.session_downloads[a].empty(); }, 8s))
-                return false;
+                return fail("start download of A");
             // A paused partial may be older than the application's orphan sweep threshold.
             auto directory =
                 std::filesystem::path(events.session_downloads[a].begin()->second.destination).parent_path();
@@ -562,18 +567,26 @@ static bool persistent_probe(ElarisLadybird* bridge, Events& events, std::string
                 if (entry.path().extension() == ".download")
                     partial = entry.path();
             }
-            if (partial.empty() || directory != downloads_a)
+            if (partial.empty() || directory != downloads_a) {
+                std::cerr << "download of A: partial=" << !partial.empty()
+                          << " own directory=" << (directory == downloads_a) << '\n';
                 return false;
+            }
             auto old_time = std::filesystem::file_time_type::clock::now() - 48h;
             std::filesystem::last_write_time(partial, old_time);
             auto unrelated = directory / "other.77.12345678-1234-1234-1234-123456789012.download";
             std::ofstream(unrelated) << "paused";
             std::filesystem::last_write_time(unrelated, old_time);
             if (!check(elaris_ladybird_load(two.get(), (origin + "/session-attachment").c_str()), "start B") ||
-                !pump_until(
-                    bridge, [&] { return !events.session_downloads[b].empty(); }, 8s) ||
-                !std::filesystem::exists(partial) || !std::filesystem::remove(unrelated))
+                !pump_until(bridge, [&] { return !events.session_downloads[b].empty(); }, 8s))
+                return fail("start download of B");
+            bool partial_kept = std::filesystem::exists(partial);
+            bool unrelated_kept = std::filesystem::remove(unrelated);
+            if (!partial_kept || !unrelated_kept) {
+                std::cerr << "a download of B removed old partials: A kept=" << partial_kept
+                          << " unrelated kept=" << unrelated_kept << '\n';
                 return false;
+            }
             auto& transfer_a = events.session_downloads[a].begin()->second;
             auto& transfer_b = events.session_downloads[b].begin()->second;
             if (transfer_a.id != transfer_b.id || transfer_a.url != origin + "/slow-attachment" ||
@@ -602,14 +615,14 @@ static bool persistent_probe(ElarisLadybird* bridge, Events& events, std::string
                 elaris_ladybird_test_clear_session(bridge, a, ClearCategory::HttpCache) != 1 ||
                 elaris_ladybird_test_clear_session(bridge, a, ClearCategory::SiteData) >= 0 ||
                 !check(elaris_ladybird_adopt_popup(bridge, 301, events.popups[301], 311, &raw), "expired popup") || raw)
-                return false;
+                return fail("expire popup when A is cleared");
             one.reset();
             peer.reset();
             if (!load(two, 302, "cache", "cache:2") || !finish_clear(ClearCategory::HttpCache))
                 return false;
             auto expired = open(a, 310);
             if (!expired || elaris_ladybird_restore_discarded(expired.get()) != 0)
-                return false;
+                return fail("expire discard when A is cleared");
             one = open(a, 308);
             if (!load(one, 308, "cache", "cache:3") || !load(two, 302, "cache", "cache:2") ||
                 !load(one, 308, "read", "normal:normal:empty") || !load(one, 308, "idb/read", "owner:alpha"))
@@ -627,7 +640,7 @@ static bool persistent_probe(ElarisLadybird* bridge, Events& events, std::string
                 !pump_until(bridge, [&] {
                     return events.session_downloads[b][paused].status == ELARIS_LADYBIRD_DOWNLOAD_PAUSED;
                 }))
-                return false;
+                return fail("pause resumable download of B");
         } else {
             if (!load(one, 301, "permission", "allowed") || !load(two, 302, "permission", "error:1"))
                 return false;
@@ -645,11 +658,11 @@ static bool persistent_probe(ElarisLadybird* bridge, Events& events, std::string
                     !pump_until(bridge, [&] {
                         return events.session_downloads[b][resumed].status == ELARIS_LADYBIRD_DOWNLOAD_COMPLETED;
                     }))
-                    return false;
+                    return fail("resume download of B after restart");
                 std::ifstream saved(events.session_downloads[b][resumed].destination, std::ios::binary);
                 std::string contents((std::istreambuf_iterator<char>(saved)), {});
                 if (contents != std::string(8U * 1024U * 1024U, 'r') || !events.session_downloads[a].empty())
-                    return false;
+                    return fail("contents and owner of the resumed download");
                 if (!load(one, 301, "cache", "cache:3") || !load(two, 302, "cache", "cache:2"))
                     return false;
                 for (bool network : {false, true}) {
@@ -686,5 +699,7 @@ static bool persistent_probe(ElarisLadybird* bridge, Events& events, std::string
         }
     }
     ElarisLadybirdView* stale{};
-    return close_session(a) && elaris_ladybird_session_view(bridge, a, 305, &stale) != 0 && !stale && close_session(b);
+    return (close_session(a) && elaris_ladybird_session_view(bridge, a, 305, &stale) != 0 && !stale &&
+            close_session(b)) ||
+           fail("retire both sessions");
 }
