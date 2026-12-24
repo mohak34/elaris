@@ -526,7 +526,9 @@ mod tests {
             SCRIPT.with_borrow(|script| {
                 if script.waits == 3 {
                     let updates = &script.engine.as_ref().unwrap().updates;
-                    updates.interrupted.forget_profile(ContextKey::DEFAULT.profile());
+                    updates
+                        .interrupted
+                        .forget_profile(ContextKey::DEFAULT.profile());
                 }
             });
         }

@@ -1424,7 +1424,10 @@ fn a_configuration_reload_never_undoes_a_decision_made_since_it_was_asked_for() 
     state.save_permission_choice(ORIGIN.into(), PermissionKind::Camera, allow);
     state.reload_configuration();
     let (load, writes) = reloaded().unwrap();
-    assert_eq!(load.permissions.state(ORIGIN, PermissionKind::Camera), allow);
+    assert_eq!(
+        load.permissions.state(ORIGIN, PermissionKind::Camera),
+        allow
+    );
     state.reset_origin_permissions(ORIGIN.into());
     state.apply_config_load(load, writes, &mut tx);
     assert_eq!(camera(&mut state), PermissionState::Ask);
@@ -1470,7 +1473,9 @@ fn a_prompt_answer_does_not_replace_a_decision_made_since_the_page_asked() {
     other
         .permission_store
         .block_by_default(PermissionKind::Camera);
-    other.shared.publish_permissions(&other.permission_store, || true);
+    other
+        .shared
+        .publish_permissions(&other.permission_store, || true);
     asked.answer_permission(tab, 1, Some(true));
     assert_eq!(sent_answer(&fake).keep(), PermissionState::Ask);
     assert_eq!(camera(&mut asked), PermissionState::Ask);
