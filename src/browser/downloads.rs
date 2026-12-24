@@ -383,10 +383,14 @@ impl Browser {
         }
     }
 
-    /// Forgets finished downloads that started at or after `since`, or all of them.
+    /// Forgets the finished downloads this window lists that started at or after `since`, or all of
+    /// them. Private and ordinary windows of a profile share the list, and neither clears the
+    /// other's.
     pub(crate) fn remove_finished_downloads(&self, since: Option<std::time::SystemTime>) {
         self.download_list().retain(|download| {
-            download.status.is_active() || since.is_some_and(|since| download.started_at < since)
+            download.private != self.private
+                || download.status.is_active()
+                || since.is_some_and(|since| download.started_at < since)
         });
     }
 

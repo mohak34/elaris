@@ -114,6 +114,24 @@ fn clearing_finished_downloads_keeps_paused_downloads_resumable() {
 }
 
 #[test]
+fn clearing_finished_downloads_keeps_those_of_the_other_mode() {
+    for clearing_private in [false, true] {
+        let mut browser = Browser::default();
+        browser.private = !clearing_private;
+        let kept = record(&browser, DownloadStatus::Completed, false);
+        browser.private = clearing_private;
+        record(&browser, DownloadStatus::Completed, false);
+
+        browser.remove_finished_downloads(None);
+
+        assert!(browser.downloads().is_empty());
+        browser.private = !clearing_private;
+        let remaining: Vec<_> = browser.downloads().iter().map(|item| item.id).collect();
+        assert_eq!(remaining, [kept], "clearing private: {clearing_private}");
+    }
+}
+
+#[test]
 fn private_and_ordinary_windows_each_list_only_their_own_downloads() {
     let mut browser = Browser::default();
     let download = |private| downloads::Download {
