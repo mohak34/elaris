@@ -203,7 +203,6 @@ impl AppState {
             requested_backdrop: None,
             clear_data: None,
             clear_data_failures: Default::default(),
-            clear_data_pending: Default::default(),
             clear_data_answers: Vec::new(),
             cache_clear_answer: None,
             content_blocking_dialog: None,

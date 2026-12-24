@@ -2,7 +2,7 @@
 
 //! Clearing browsing history and engine-held site data, cache and download records.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashSet};
 use std::sync::mpsc::{Receiver, TryRecvError};
 use std::sync::{Arc, Once};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
@@ -14,7 +14,12 @@ use elaris_core::settings::{BrowsingDataKind, SettingsChange};
 use elaris_ui::Tx;
 
 use crate::engine::{Engine, SessionScope};
-use crate::storage::{HistoryMutation, Storage};
+use crate::storage::Storage;
+
+const HISTORY_NOT_CLEARED: &str = "Could not clear browsing history.";
+const DOWNLOADS_NOT_CLEARED: &str =
+    "Could not clear the download history. Only All time clears a damaged one.";
+const ENGINE_DATA_NOT_CLEARED: &str = "Could not clear all browsing data. Try again.";
 
 static QUIT_CLEANUP: Once = Once::new();
 static QUIT_CLEANUP_NOTICE: Once = Once::new();
@@ -230,12 +235,23 @@ impl super::AppState {
         });
     }
 
+    /// Whether a clear of the window's profile is still going. It takes one at a time, so a failure
+    /// is always the last request's.
+    pub(crate) fn clearing_data(&self) -> bool {
+        let profile = self.window_profile();
+        self.clear_data_answers
+            .iter()
+            .any(|answer| answer.profile == profile)
+    }
+
     pub(crate) fn open_clear_data(&mut self) {
         self.clear_data = Some(ClearDataDialog {
             profile: self.window_profile(),
             ..Default::default()
         });
-        self.clear_data_failures.remove(&self.window_profile());
+        if !self.clearing_data() {
+            self.clear_data_failures.remove(&self.window_profile());
+        }
     }
 
     /// What went wrong with the last clear of the window's profile.
@@ -247,7 +263,7 @@ impl super::AppState {
 
     /// Keeps why a clear of `profile` failed for when the window shows that profile, and announces
     /// it now if it does not.
-    pub(super) fn fail_clear_data(&mut self, tx: &mut Tx, profile: ProfileId, message: &str) {
+    fn fail_clear_data(&mut self, tx: &mut Tx, profile: ProfileId, message: &str) {
         if profile != self.window_profile() {
             self.toasts.show(tx, message);
         }
@@ -262,8 +278,12 @@ impl super::AppState {
         }
     }
 
-    /// Clears what the dialog selected and closes it.
+    /// Clears what the dialog selected and closes it. It stays open while an earlier clear of the
+    /// profile is still going.
     pub(crate) fn confirm_clear_data(&mut self, tx: &mut Tx) {
+        if self.clearing_data() {
+            return;
+        }
         let Some(dialog) = self.clear_data.take() else {
             return;
         };
@@ -286,46 +306,47 @@ impl super::AppState {
         let profile = dialog.profile;
         self.clear_data_failures.remove(&profile);
         let since = dialog.range.since(SystemTime::now());
-        if dialog.engine.download_history
-            && let Some(storage) = &self.storage
-        {
-            storage.clear_download_history(since);
+        let storage = self.storage.clone();
+        if dialog.engine.download_history {
+            let answer = storage
+                .as_ref()
+                .map(|storage| storage.clear_download_history(since));
+            self.await_clear(tx, profile, DOWNLOADS_NOT_CLEARED, answer);
         }
         if dialog.history {
-            let mutation = since.map_or(HistoryMutation::Clear, |since| {
-                HistoryMutation::ClearSince(unix_micros(since))
-            });
-            let queued = (since.is_some() || self.clear_saved_history(profile).is_ok())
-                && self.storage.as_ref().is_some_and(|storage| {
-                    storage.history().mutate(self.window_id, mutation).is_ok()
-                });
-            if queued {
-                self.clear_data_pending.insert(profile);
-            } else {
-                self.fail_clear_data(tx, profile, "Could not clear browsing history.");
+            let answer = storage
+                .filter(|_| since.is_some() || self.clear_saved_history(profile).is_ok())
+                .map(|storage| storage.history().clear(since.map(unix_micros)));
+            self.await_clear(tx, profile, HISTORY_NOT_CLEARED, answer);
+            if self.history_page.owner == profile {
+                self.restart_history_page(tx);
             }
         }
-        let answer = self.browser.clear_browsing_data(since, dialog.engine);
-        self.clear_data_answers
-            .extend(answer.into_iter().map(|answer| (profile, answer)));
-        self.finish_clear_data(tx, profile);
-    }
-
-    /// Says `profile`'s data was cleared once the history store and the engine have both confirmed
-    /// it.
-    pub(super) fn finish_clear_data(&mut self, tx: &mut Tx, profile: ProfileId) {
-        if !self.clear_data_pending.contains(&profile)
-            && !self
-                .clear_data_answers
-                .iter()
-                .any(|(owner, _)| *owner == profile)
-            && !self.clear_data_failures.contains_key(&profile)
-        {
-            self.toasts.show(tx, "Browsing data cleared");
+        if let Some(answer) = self.browser.clear_browsing_data(since, dialog.engine) {
+            self.await_clear(tx, profile, ENGINE_DATA_NOT_CLEARED, Some(answer));
         }
     }
 
-    /// Reads how the engine's clears went, reporting whether there is something new to show.
+    /// Waits for the `answer` to one part of a clear of `profile`, or fails it when it could not be
+    /// asked for.
+    fn await_clear(
+        &mut self,
+        tx: &mut Tx,
+        profile: ProfileId,
+        failure: &'static str,
+        answer: Option<Receiver<Result<(), String>>>,
+    ) {
+        match answer {
+            Some(answer) => self.clear_data_answers.push(ClearAnswer {
+                profile,
+                failure,
+                answer,
+            }),
+            None => self.fail_clear_data(tx, profile, failure),
+        }
+    }
+
+    /// Reads how the clears went, reporting whether there is something new to show.
     pub(super) fn poll_clear_data(&mut self, tx: &mut Tx) -> bool {
         let mut answered = false;
         if let Some(result) = self.cache_clear_answer.as_ref().and_then(clear_result) {
@@ -337,30 +358,49 @@ impl super::AppState {
             self.toasts.show(tx, message);
             answered = true;
         }
-        let mut results = Vec::new();
-        self.clear_data_answers.retain(|(profile, answer)| {
-            let result = clear_result(answer);
-            results.extend(result.iter().map(|result| (*profile, result.is_ok())));
-            result.is_none()
+        let mut settled = Vec::new();
+        self.clear_data_answers.retain(|part| {
+            let Some(result) = clear_result(&part.answer) else {
+                return true;
+            };
+            settled.push((part.profile, result.err().map(|_| part.failure)));
+            false
         });
-        for (profile, cleared) in results {
-            if !cleared {
-                let message = "Could not clear all browsing data. Try again.";
-                self.fail_clear_data(tx, profile, message);
+        for &(profile, failure) in &settled {
+            if let Some(failure) = failure {
+                self.fail_clear_data(tx, profile, failure);
             }
-            self.finish_clear_data(tx, profile);
-            answered = true;
         }
-        answered
+        // Only the last part to answer finishes a clear, and one failed part fails all of it.
+        let finished: HashSet<_> = settled.iter().map(|(profile, _)| *profile).collect();
+        for profile in finished {
+            let going = self
+                .clear_data_answers
+                .iter()
+                .any(|part| part.profile == profile);
+            if !going && !self.clear_data_failures.contains_key(&profile) {
+                self.toasts.show(tx, "Browsing data cleared");
+            }
+        }
+        answered || !settled.is_empty()
     }
 }
 
-/// How a clear went, or `None` while the engine is still at it.
+/// One part of a profile's Clear Browsing Data request, still waited for: its saved history, its
+/// saved downloads or what the engine holds.
+pub(super) struct ClearAnswer {
+    profile: ProfileId,
+    /// What to say when the part fails.
+    failure: &'static str,
+    answer: Receiver<Result<(), String>>,
+}
+
+/// How a clear went, or `None` while it is still going.
 fn clear_result(answer: &Receiver<Result<(), String>>) -> Option<Result<(), String>> {
     match answer.try_recv() {
         Ok(result) => Some(result),
         Err(TryRecvError::Empty) => None,
-        Err(TryRecvError::Disconnected) => Some(Err("the engine is gone".to_owned())),
+        Err(TryRecvError::Disconnected) => Some(Err("nothing is left to answer".to_owned())),
     }
 }
 

@@ -23,7 +23,7 @@ use elaris_core::settings::Settings;
 use elaris_session::Session;
 use elaris_ui::{PointerPress, TextEdit};
 use std::cell::{Cell, RefCell};
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::mpsc::Receiver;
@@ -143,10 +143,8 @@ pub(crate) struct AppState {
     pub(crate) clear_data: Option<clear_data::ClearDataDialog>,
     /// Why the last Clear Browsing Data request of a profile failed.
     pub(super) clear_data_failures: HashMap<ProfileId, String>,
-    /// The profiles whose history store still needs to confirm a Clear Browsing Data request.
-    pub(super) clear_data_pending: HashSet<ProfileId>,
-    /// Where the engine tells how its part of each profile's Clear Browsing Data request went.
-    pub(super) clear_data_answers: Vec<(ProfileId, Receiver<Result<(), String>>)>,
+    /// The parts of each profile's Clear Browsing Data request that have not answered yet.
+    pub(super) clear_data_answers: Vec<clear_data::ClearAnswer>,
     /// Where the engine tells how the last request to clear a site page's cache went.
     pub(crate) cache_clear_answer: Option<Receiver<Result<(), String>>>,
     /// The content-blocking dialog currently open in Settings.

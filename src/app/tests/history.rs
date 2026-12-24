@@ -193,6 +193,58 @@ fn clearing_browsing_data_waits_for_the_engines_answer() {
     assert_eq!(state.toasts.shown[0].toast.message, "Browsing data cleared");
 }
 
+/// A profile's clear settles before it takes another, so opening the dialog again, or how one part
+/// went, never hides that another part failed.
+#[test]
+fn a_clear_with_a_failed_part_never_reports_success() {
+    use crate::engine::Command;
+
+    let root = tempfile::tempdir().unwrap();
+    let _host = crate::profiles::host(storage::Paths::for_profile_root(root.path())).unwrap();
+    let (engine, fake) = crate::engine::Engine::fake();
+    let mut state = AppState::new(None);
+    let store = state.storage.clone().unwrap();
+    state.browser.connect(engine);
+    let mut tx = Tx::default();
+    let replies = || {
+        fake.commands
+            .try_iter()
+            .filter_map(|command| match command {
+                Command::ClearBrowsingData(_, _, reply) => Some(reply),
+                _ => None,
+            })
+            .collect::<Vec<_>>()
+    };
+    state.open_clear_data();
+    state.confirm_clear_data(&mut tx);
+    let mut asked = replies();
+    let first = asked.pop().unwrap();
+
+    // Another request waits in its dialog until this one has settled.
+    state.open_clear_data();
+    state.confirm_clear_data(&mut tx);
+    assert!(state.clear_data.is_some());
+    assert!(replies().is_empty());
+
+    // The engine fails while the history store may still be at it, and the user cancels.
+    first.answer(Err("the site data is locked".into()));
+    state.poll_clear_data(&mut tx);
+    state.open_clear_data();
+    state.clear_data = None;
+    store.flush_on_close().unwrap();
+    state.poll_clear_data(&mut tx);
+    assert!(!state.clearing_data());
+    assert!(state.toasts.shown.is_empty());
+
+    state.open_clear_data();
+    state.confirm_clear_data(&mut tx);
+    replies().pop().unwrap().answer(Ok(()));
+    store.flush_on_close().unwrap();
+    state.poll_clear_data(&mut tx);
+    assert!(state.clear_data_failure().is_none());
+    assert_eq!(state.toasts.shown[0].toast.message, "Browsing data cleared");
+}
+
 /// Later downloads leave a history file that could not be read as it was, until the user clears all
 /// of it.
 #[test]
@@ -216,10 +268,19 @@ fn an_unreadable_download_history_survives_later_downloads_until_cleared() {
         state.open_clear_data();
         state.update_clear_data(|dialog| {
             dialog.range = range;
-            dialog.engine.download_history = true;
+            dialog.engine = elaris::engine_api::BrowsingData {
+                download_history: true,
+                ..Default::default()
+            };
         });
         state.confirm_clear_data(&mut Tx::default());
         state.persist_download_history(default);
+        store.flush_on_close().unwrap();
+        state.poll_clear_data(&mut Tx::default());
+        (
+            state.clear_data_failure().is_some(),
+            state.toasts.shown.len(),
+        )
     };
     let file = || {
         store.flush_on_close().unwrap();
@@ -234,9 +295,9 @@ fn an_unreadable_download_history_survives_later_downloads_until_cleared() {
     download(&state, "late.bin");
     assert_eq!(file(), unreadable);
 
-    clear(&mut state, ClearRange::LastHour);
+    assert_eq!(clear(&mut state, ClearRange::LastHour), (true, 0));
     assert_eq!(file(), unreadable);
-    clear(&mut state, ClearRange::AllTime);
+    assert_eq!(clear(&mut state, ClearRange::AllTime), (false, 1));
     assert_eq!(file(), "[]");
     download(&state, "kept.bin");
     assert!(file().contains("kept.bin"));

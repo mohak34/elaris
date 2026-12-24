@@ -164,6 +164,15 @@ impl AppState {
         }
     }
 
+    /// Loads the page again from its newest visit, with nothing ticked.
+    pub(super) fn restart_history_page(&mut self, tx: &mut Tx) {
+        self.history_page.previous.clear();
+        self.history_page.selected.clear();
+        self.history_page.page = None;
+        self.request_history_page();
+        tx.scroll_to_instant(crate::ui::HISTORY_SCROLL, 0.0, 0.0);
+    }
+
     pub(crate) fn toggle_archive(&mut self, tx: &mut Tx) {
         if self.browser.private || self.history_page.writing {
             return;
@@ -353,17 +362,9 @@ impl AppState {
                     match result {
                         Ok(HistoryMutation::Clear | HistoryMutation::ClearSince(_)) => {
                             if shown {
-                                self.history_page.previous.clear();
-                                self.history_page.selected.clear();
-                                self.history_page.page = None;
-                                self.request_history_page();
-                                tx.scroll_to_instant(crate::ui::HISTORY_SCROLL, 0.0, 0.0);
+                                self.restart_history_page(tx);
                             }
-                            if self.clear_data_pending.remove(&profile) {
-                                self.finish_clear_data(tx, profile);
-                            } else {
-                                self.toasts.show(tx, "Browsing history cleared");
-                            }
+                            self.toasts.show(tx, "Browsing history cleared");
                         }
                         Ok(
                             ref removed @ (HistoryMutation::Remove(ref urls)
@@ -389,10 +390,7 @@ impl AppState {
                             self.toasts.show(tx, message);
                         }
                         Err(error) => {
-                            if self.clear_data_pending.remove(&profile) {
-                                let message = "Could not clear browsing history.";
-                                self.fail_clear_data(tx, profile, message);
-                            } else if !shown {
+                            if !shown {
                                 self.toasts
                                     .show(tx, "Could not save changes to browsing history.");
                             } else {

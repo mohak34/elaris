@@ -104,6 +104,7 @@ fn clearing_data_stays_with_the_profile_the_dialog_opened_for() {
     let (engine, fake) = crate::engine::Engine::fake();
     state.browser.connect(engine);
     let mut tx = Tx::default();
+    let storage = state.storage.clone().unwrap();
     let cleared = || {
         fake.commands.try_iter().any(|command| {
             matches!(
@@ -120,7 +121,7 @@ fn clearing_data_stays_with_the_profile_the_dialog_opened_for() {
     cleared();
     state.confirm_clear_data(&mut tx);
     assert!(state.clear_data.is_none());
-    assert!(state.clear_data_pending.is_empty());
+    assert!(state.clear_data_answers.is_empty());
     assert!(!cleared());
 
     state.browser.focus_space(personal);
@@ -141,6 +142,7 @@ fn clearing_data_stays_with_the_profile_the_dialog_opened_for() {
     state.follow_space_profile();
     assert_eq!(state.window_profile(), work);
     assert!(state.clear_data.is_none());
+    storage.flush_on_close().unwrap();
     reply.answer(Err("the site data is locked".into()));
     let toasts = state.toasts.shown.len();
     assert!(state.poll_clear_data(&mut tx));

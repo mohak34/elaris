@@ -282,9 +282,9 @@ fn a_range_clear_reaches_the_saved_downloads_before_launch_data_is_applied() {
 fn only_clearing_every_download_replaces_an_unreadable_download_history() {
     use std::time::SystemTime;
     let unreadable = "not a download history";
-    for (since, saved) in [
-        (None, "later downloads"),
-        (Some(SystemTime::UNIX_EPOCH), unreadable),
+    for (since, saved, cleared) in [
+        (None, "later downloads", true),
+        (Some(SystemTime::UNIX_EPOCH), unreadable, false),
     ] {
         let root = tempfile::tempdir().unwrap();
         let paths = Paths::for_profile_root(root.path());
@@ -292,10 +292,11 @@ fn only_clearing_every_download_replaces_an_unreadable_download_history() {
         fs::write(&paths.download_history_file, unreadable).unwrap();
         let storage = Storage::open(paths.clone()).unwrap();
         assert!(!storage.startup_download_clear_pending());
-        storage.clear_download_history(since);
+        let answer = storage.clear_download_history(since);
         assert!(storage.startup_download_clear_pending());
 
         storage.wait_startup_data().unwrap();
+        assert_eq!(answer.recv().unwrap().is_ok(), cleared);
         storage.mark_startup_data_applied();
         assert!(!storage.startup_download_clear_pending());
         storage

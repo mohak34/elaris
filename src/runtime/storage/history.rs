@@ -3,7 +3,7 @@
 //! Browsing history events, requests, and the handle that reads cached results.
 
 use std::sync::Arc;
-use std::sync::mpsc::Sender;
+use std::sync::mpsc::{self, Receiver, Sender};
 
 use elaris_core::history::{Cursor, Entry, Page};
 
@@ -199,6 +199,16 @@ impl HistoryHandle {
             .expect("history window registry poisoned")
             .insert(window);
         self.send(Command::HistoryMutation(window, mutation))
+    }
+
+    /// Clears visits since a time in microseconds since the Unix epoch, or everything. The answer
+    /// comes from the returned receiver, which disconnects when the worker is gone.
+    pub(crate) fn clear(&self, since: Option<i64>) -> Receiver<Result<(), String>> {
+        let (finished, answer) = mpsc::channel();
+        if let Err(error) = self.send(Command::ClearHistory(since, finished)) {
+            elaris_core::log::error!("storage", "{error}");
+        }
+        answer
     }
 
     pub(crate) fn forget_window(&self, window: u64) {

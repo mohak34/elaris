@@ -25,6 +25,7 @@ pub(super) fn dialog(dialog: ClearDataDialog, cx: &mut super::PageContext) {
             state.update_clear_data(|dialog| dialog.range = ClearRange::ALL[index]);
         })
         .build(&kit);
+    let clearing = cx.state.clearing_data();
     let mut option = |kind: BrowsingDataKind| {
         let label = kind.label();
         row()
@@ -52,9 +53,9 @@ pub(super) fn dialog(dialog: ClearDataDialog, cx: &mut super::PageContext) {
                 .autofocus(),
         )
         .child(
-            Button::new("Clear Data")
+            Button::new(if clearing { "Clearing…" } else { "Clear Data" })
                 .variant(ButtonVariant::Danger)
-                .disabled(!dialog.has_selection())
+                .disabled(clearing || !dialog.has_selection())
                 .on_press_tx(AppState::confirm_clear_data)
                 .build(&kit),
         );

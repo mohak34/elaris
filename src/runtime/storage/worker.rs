@@ -44,6 +44,8 @@ pub(super) enum Command {
         Option<Sender<bool>>,
     ),
     HistoryMutation(u64, HistoryMutation),
+    /// Clears visits since a time in microseconds since the Unix epoch, or everything.
+    ClearHistory(Option<i64>, Sender<Result<(), String>>),
     SaveSessions(
         WindowSessions,
         Option<Sender<Result<(), String>>>,
@@ -56,7 +58,7 @@ pub(super) enum Command {
     SaveDownloads(String),
     /// Removes the saved downloads started since a time. Without one it empties the history, even
     /// one that could not be read.
-    ClearDownloads(Option<std::time::SystemTime>),
+    ClearDownloads(Option<std::time::SystemTime>, Sender<Result<(), String>>),
     SaveBookmarks(String, Option<Sender<Result<(), String>>>),
     ReloadBookmarks(Box<Bookmarks>, Sender<Result<Bookmarks, String>>),
     /// The Passport as `Passport::encode` wrote it.
@@ -300,27 +302,9 @@ pub(super) fn run_worker(
                 }
             }
             Command::HistoryMutation(window, mutation) => {
-                let result = history.as_ref().and_then(|history| {
-                    let result = match &mutation {
-                        HistoryMutation::Remove(urls) => history.remove_all(urls),
-                        HistoryMutation::RemoveArchived(urls) => history.remove_archived(urls),
-                        HistoryMutation::Clear => history.clear(),
-                        HistoryMutation::ClearSince(since) => history.clear_since(*since),
-                    };
-                    if result.is_ok() {
-                        // Deleted visits must disappear even from searches not requested again.
-                        let mut snapshot = shared
-                            .snapshot
-                            .write()
-                            .expect("history snapshot lock poisoned");
-                        for entries in snapshot.searches.values_mut() {
-                            entries.clear();
-                        }
-                        drop(snapshot);
-                        refresh_history(history, &shared);
-                    }
-                    result.ok()
-                });
+                let result = history
+                    .as_ref()
+                    .and_then(|history| mutate_history(history, &shared, &mutation).ok());
                 let message = match mutation {
                     HistoryMutation::Remove(_) => "Could not remove these addresses from history.",
                     HistoryMutation::RemoveArchived(_) => {
@@ -428,27 +412,27 @@ pub(super) fn run_worker(
                     elaris_core::log::error!("storage", "could not save download history: {error}");
                 }
             }
-            Command::ClearDownloads(None) => match clear_downloads_file() {
-                Ok(()) => downloads_protected = false,
-                Err(error) => {
-                    elaris_core::log::error!("storage", "could not clear download history: {error}")
-                }
-            },
-            // Nothing says when the records of an unreadable file started.
-            Command::ClearDownloads(Some(_)) if downloads_protected => {
-                elaris_core::log::warn!(
-                    "storage",
-                    "not clearing part of the unreadable {}",
-                    display_path(&download_history_file)
-                );
+            Command::ClearHistory(since, finished) => {
+                let mutation = since.map_or(HistoryMutation::Clear, HistoryMutation::ClearSince);
+                let result = match &history {
+                    Some(history) => mutate_history(history, &shared, &mutation),
+                    None => Err("the history could not be opened".to_owned()),
+                };
+                answer_clear(&shared, &finished, "browsing history", result);
             }
-            Command::ClearDownloads(Some(since)) => {
-                if let Err(error) = clear_downloads_since(&download_history_file, since) {
-                    elaris_core::log::error!(
-                        "storage",
-                        "could not clear part of the download history: {error}"
-                    );
-                }
+            Command::ClearDownloads(since, finished) => {
+                let result = match since {
+                    None => clear_downloads_file().map_err(|error| error.to_string()),
+                    // Nothing says when the records of an unreadable file started.
+                    Some(_) if downloads_protected => Err(format!(
+                        "{} is unreadable",
+                        display_path(&download_history_file)
+                    )),
+                    Some(since) => clear_downloads_since(&download_history_file, since)
+                        .map_err(|error| error.to_string()),
+                };
+                downloads_protected &= since.is_some() || result.is_err();
+                answer_clear(&shared, &finished, "download history", result);
             }
             Command::MeasureBrowsingData => {
                 let profile_dir = profile_dir.clone();
@@ -528,6 +512,45 @@ pub(super) fn run_worker(
             Command::Shutdown => break,
         }
     }
+}
+
+fn mutate_history(
+    history: &History,
+    shared: &SharedHistory,
+    mutation: &HistoryMutation,
+) -> Result<(), String> {
+    let result = match mutation {
+        HistoryMutation::Remove(urls) => history.remove_all(urls),
+        HistoryMutation::RemoveArchived(urls) => history.remove_archived(urls),
+        HistoryMutation::Clear => history.clear(),
+        HistoryMutation::ClearSince(since) => history.clear_since(*since),
+    };
+    result.map_err(|error| error.to_string())?;
+    // Deleted visits must disappear even from searches not requested again.
+    let mut snapshot = shared
+        .snapshot
+        .write()
+        .expect("history snapshot lock poisoned");
+    for entries in snapshot.searches.values_mut() {
+        entries.clear();
+    }
+    drop(snapshot);
+    refresh_history(history, shared);
+    Ok(())
+}
+
+/// Logs how a clear of `what` failed, answers whoever asked for it and wakes their window.
+fn answer_clear(
+    shared: &SharedHistory,
+    finished: &Sender<Result<(), String>>,
+    what: &str,
+    result: Result<(), String>,
+) {
+    if let Err(error) = &result {
+        elaris_core::log::error!("storage", "could not clear the {what}: {error}");
+    }
+    let _ = finished.send(result);
+    notify(shared);
 }
 
 fn clear_downloads_since(

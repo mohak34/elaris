@@ -4,7 +4,7 @@
 
 use std::io;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::mpsc::{self, Sender};
+use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{Arc, Mutex};
 
 use elaris_core::bookmarks::Bookmarks;
@@ -251,11 +251,16 @@ impl Storage {
 
     /// Clears saved downloads since `since`, or all of them, in the file after every write already
     /// queued and in the launch data when it is taken. Only clearing all of them replaces a file that could not be
-    /// read, as nothing is known about when its records started.
-    pub(crate) fn clear_download_history(&self, since: Option<std::time::SystemTime>) {
+    /// read, as nothing is known about when its records started. The answer about the file comes
+    /// from the returned receiver, which disconnects when the worker is gone.
+    pub(crate) fn clear_download_history(
+        &self,
+        since: Option<std::time::SystemTime>,
+    ) -> Receiver<Result<(), String>> {
+        let (finished, answer) = mpsc::channel();
         if self
             .metrics
-            .enqueue(&self.commands, Command::ClearDownloads(since))
+            .enqueue(&self.commands, Command::ClearDownloads(since, finished))
             .is_err()
         {
             elaris_core::log::error!("storage", "download history storage worker has stopped");
@@ -269,6 +274,7 @@ impl Storage {
             (Some(Some(previous)), Some(current)) => Some(previous.min(current)),
             (None, since) => since,
         });
+        answer
     }
 
     /// Whether a clear waits for the launch data, which is saved without the cleared records.
