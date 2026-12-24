@@ -233,6 +233,50 @@ fn windows_of_one_profile_follow_its_settings() {
 }
 
 #[test]
+fn tabs_of_a_profile_off_screen_follow_its_zoom_but_the_window_keeps_its_settings() {
+    use crate::tab::TabSection;
+    let root = tempfile::tempdir().unwrap();
+    let host =
+        crate::profiles::host(elaris_core::paths::Paths::for_profile_root(root.path())).unwrap();
+    let work = host.create("Work").unwrap();
+    let mut state = AppState::new(None);
+    state.represent_profile(work.raw()).unwrap();
+    let space = state.browser.active_space();
+    let mut open = |profile| {
+        state
+            .browser
+            .restore_tab_into(
+                "https://example.com/",
+                "",
+                true,
+                TabSection::Regular,
+                space,
+                profile,
+            )
+            .unwrap()
+    };
+    let mine = open(elaris_core::context::ProfileId::DEFAULT);
+    let theirs = open(work);
+    state.sync_shared_settings();
+    let zoom = |state: &AppState, tab| state.browser.page_zoom(state.browser.tab(tab).unwrap());
+    let before = (zoom(&state, mine), state.settings.clone());
+
+    // Another window of Work changes its default zoom.
+    let services = host.services(work).unwrap();
+    let mut settings = services.shared().settings(Default::default()).0;
+    settings.page_zoom = 150;
+    services.shared().publish_settings(&settings);
+
+    assert!(
+        !state.sync_shared_settings(),
+        "the window's own settings did not change"
+    );
+    assert_eq!(zoom(&state, theirs), 150);
+    assert_eq!((zoom(&state, mine), state.settings.clone()), before);
+    crate::app::unregister_window(state.window_id);
+}
+
+#[test]
 fn windows_of_another_profile_do_not_follow_them() {
     let mut first = AppState::new_in(&ProfileShared::detached(), None);
     let mut other = AppState::new_in(&ProfileShared::detached(), None);

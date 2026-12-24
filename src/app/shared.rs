@@ -6,6 +6,7 @@ use super::AppState;
 
 impl AppState {
     pub(crate) fn sync_shared_settings(&mut self) -> bool {
+        self.sync_represented_zoom();
         {
             let Some((settings, revision)) =
                 self.shared.settings_since(self.shared_settings_revision)
@@ -29,6 +30,26 @@ impl AppState {
                 self.browser.set_download_directory(current);
             }
             true
+        }
+    }
+
+    /// Rezooms the tabs of the profiles this window browses with besides its own, when their
+    /// settings changed. The window's own settings stay as they are.
+    fn sync_represented_zoom(&mut self) {
+        let window = self.window_profile();
+        for (&profile, services) in &self.represented {
+            if profile == window {
+                continue;
+            }
+            let seen = self
+                .represented_settings_revisions
+                .entry(profile)
+                .or_default();
+            if let Some((settings, revision)) = services.shared().settings_since(*seen) {
+                *seen = revision;
+                self.browser
+                    .set_zoom_preferences(profile, settings.page_zoom, &settings.site_zoom);
+            }
         }
     }
 

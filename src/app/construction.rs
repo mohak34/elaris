@@ -213,6 +213,7 @@ impl AppState {
             shared,
             _profile: profile,
             represented: Default::default(),
+            represented_settings_revisions: Default::default(),
             shared_settings_revision,
             shared_permissions_revision,
             browsing_data_size_bytes: None,

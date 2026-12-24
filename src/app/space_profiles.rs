@@ -157,6 +157,7 @@ impl AppState {
         };
         for profile in self.browser.retire_unused_profiles(keep) {
             self.represented.remove(&profile);
+            self.represented_settings_revisions.remove(&profile);
         }
     }
 

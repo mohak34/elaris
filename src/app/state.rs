@@ -181,6 +181,9 @@ pub(crate) struct AppState {
     >,
     /// Last revision of the profile's settings copied into this window.
     pub(super) shared_settings_revision: u64,
+    /// Last settings revision of each other represented profile whose zoom its tabs follow.
+    pub(super) represented_settings_revisions:
+        std::collections::HashMap<elaris_core::context::ProfileId, u64>,
     /// Last revision of the profile's permissions copied into this window.
     pub(super) shared_permissions_revision: u64,
     /// The last measured size of the persistent web profile and browsing history.
