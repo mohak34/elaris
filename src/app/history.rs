@@ -22,7 +22,7 @@ pub(crate) enum HistoryConfirm {
 
 pub(crate) struct HistoryPage {
     /// The profile whose history the page shows and changes.
-    owner: ProfileId,
+    pub(super) owner: ProfileId,
     pub(crate) archive: bool,
     pub(crate) input: TextEdit,
     pub(crate) page: Option<Page>,
