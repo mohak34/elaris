@@ -102,7 +102,7 @@ hide_idle_button = true
 
 ## Separate favourites by space
 
-Spaces with the same profile share their favourites. In **Settings → Layout → Pinned tabs**,
+Spaces with the same profile share their favourites. In **Settings → Tabs & sidebar → Pinned tabs**,
 turn on **Separate favourites by space** to show each favourite only in its own space. It
 applies to every profile and window. No favourite is lost either way, and turning it on
 again puts each back in its space.
