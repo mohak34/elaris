@@ -8,7 +8,6 @@ use super::overlay::{indicator, labeled_indicator};
 use super::panel::Panel;
 use super::panes::DropPreview;
 use crate::app::AppState;
-use crate::browser::split;
 use crate::ui::theme::{self, Theme};
 use elaris_ui::El;
 

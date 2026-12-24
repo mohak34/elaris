@@ -116,8 +116,10 @@ fn clearing_finished_downloads_keeps_paused_downloads_resumable() {
 #[test]
 fn clearing_finished_downloads_keeps_those_of_the_other_mode() {
     for clearing_private in [false, true] {
-        let mut browser = Browser::default();
-        browser.private = !clearing_private;
+        let mut browser = Browser {
+            private: !clearing_private,
+            ..Browser::default()
+        };
         let kept = record(&browser, DownloadStatus::Completed, false);
         browser.private = clearing_private;
         record(&browser, DownloadStatus::Completed, false);
