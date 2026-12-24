@@ -169,26 +169,42 @@ pub(crate) fn new_tab(state: &mut AppState, tx: &mut Tx) {
     new_tab_as(state, None, tx);
 }
 
-/// The New Tab button: asks which profile when the setting says so and there is a choice, else a
-/// New Tab like Cmd+T. Activated from the keyboard it has no point to show the menu at, so it
-/// opens the New Tab; Shift+F10 shows the menu.
+/// The New Tab button of the sidebar and the toolbar: asks which profile when the setting says so
+/// and there is a choice, else a New Tab like Cmd+T.
 pub(crate) fn press_new_tab(state: &mut AppState, tx: &mut Tx) {
-    match tx.press_point() {
-        Some(point)
-            if state.app_setting(|settings| settings.ask_new_tab_profile)
-                && state.offers_new_tab_profiles() =>
-        {
-            state.open_new_tab_menu(elaris_ui::PointerPress {
-                x: point.window_x,
-                y: point.window_y,
-            });
-        }
-        _ => open_new_tab_omnibox(state, tx),
+    if !asks_new_tab_profile(state, tx) {
+        open_new_tab_omnibox(state, tx);
     }
 }
 
-/// The New Tab button's secondary press: the profiles a New Tab can browse with, or the
-/// sidebar's own menu when there is no choice.
+/// The horizontal strip's New Tab button: asks as [`press_new_tab`] does, else opens the tab at
+/// once.
+pub(crate) fn press_strip_new_tab(state: &mut AppState, tx: &mut Tx) {
+    if !asks_new_tab_profile(state, tx) {
+        new_tab(state, tx);
+    }
+}
+
+/// Shows the profiles to choose from at the press when the setting asks for one and there is a
+/// choice. Activated from the keyboard a button has no point to show the menu at, so nothing is
+/// asked; Shift+F10 shows the menu.
+fn asks_new_tab_profile(state: &mut AppState, tx: &Tx) -> bool {
+    let Some(point) = tx.press_point() else {
+        return false;
+    };
+    let asks = state.app_setting(|settings| settings.ask_new_tab_profile)
+        && state.offers_new_tab_profiles();
+    if asks {
+        state.open_new_tab_menu(elaris_ui::PointerPress {
+            x: point.window_x,
+            y: point.window_y,
+        });
+    }
+    asks
+}
+
+/// A New Tab button's secondary press: the profiles a New Tab can browse with, or the tab list's
+/// own menu when there is no choice.
 pub(crate) fn open_new_tab_menu(state: &mut AppState, point: elaris_ui::PointerPress, _: &mut Tx) {
     if state.offers_new_tab_profiles() {
         state.open_new_tab_menu(point);

@@ -502,7 +502,8 @@ fn button(
         }
         ToolbarItem::NewTab => plain("toolbar-new-tab", &icons::PLUS)
             .command_hint(Shortcut::NewTab)
-            .on_press_tx(app::open_new_tab_omnibox),
+            .on_press_tx(app::press_new_tab)
+            .on_secondary_press(app::open_new_tab_menu),
         ToolbarItem::Downloads => {
             crate::ui::downloads::trigger(state, theme).command_hint(Shortcut::OpenDownloads)
         }

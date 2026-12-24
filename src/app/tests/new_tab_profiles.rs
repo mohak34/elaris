@@ -48,7 +48,11 @@ fn centre(
 }
 
 fn press_new_tab_button(runtime: &mut Runtime<AppState>) {
-    let (x, y) = centre(runtime, |element| element.key.as_deref() == Some("new-tab"));
+    press_key(runtime, "new-tab");
+}
+
+fn press_key(runtime: &mut Runtime<AppState>, key: &str) {
+    let (x, y) = centre(runtime, |element| element.key.as_deref() == Some(key));
     runtime.pointer_down(x, y);
     runtime.frame(0.0);
     runtime.pointer_up(x, y);
@@ -109,6 +113,41 @@ fn asking_for_a_profile_turns_a_click_on_new_tab_into_the_menu() {
     });
     assert_eq!(runtime.state.browser.tabs().len(), tabs + 1);
     assert_eq!(active_owner(&runtime.state).1, ProfileId::DEFAULT);
+}
+
+/// The strip's button and the toolbar's offer the same choice as the sidebar's.
+#[test]
+fn every_new_tab_button_offers_the_profiles() {
+    use elaris_core::settings::{TabLayout, ToolbarArea, ToolbarItem};
+    for (layout, key) in [
+        (TabLayout::Horizontal, "new-tab"),
+        (TabLayout::Horizontal, "toolbar-new-tab"),
+        (TabLayout::Vertical, "toolbar-new-tab"),
+    ] {
+        let (mut runtime, _) = window();
+        runtime.update(|state, _| {
+            state.set_tab_layout(layout);
+            state.edit_toolbar(|toolbar| {
+                toolbar.place(ToolbarItem::NewTab, None, (ToolbarArea::End, 0));
+            });
+        });
+        runtime.frame(1.0);
+        let tabs = runtime.state.browser.tabs().len();
+        let (x, y) = centre(&mut runtime, |element| element.key.as_deref() == Some(key));
+        runtime.secondary_down(x, y);
+        runtime.secondary_up(x, y);
+        runtime.frame(0.016);
+        assert!(runtime.state.new_tab_menu_open(), "{layout:?} {key}");
+
+        runtime.update(|state, _| {
+            state.dismiss_context_menu();
+            state.set_ask_new_tab_profile(true);
+        });
+        runtime.frame(1.0);
+        press_key(&mut runtime, key);
+        assert!(runtime.state.new_tab_menu_open(), "{layout:?} {key}");
+        assert_eq!(runtime.state.browser.tabs().len(), tabs);
+    }
 }
 
 #[test]
