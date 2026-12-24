@@ -13,6 +13,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use elaris::ladybird::{
     ExtensionManagement, ExtensionPrompt, ExtensionPromptKind, InstalledExtension,
 };
+use elaris_core::context::ProfileId;
 use elaris_session::internal::{InternalPage, InternalRoute};
 use elaris_ui::Tx;
 
@@ -345,18 +346,23 @@ fn notice(error: &str) -> ExtensionPrompt {
     }
 }
 
-/// Opens the existing Extensions tab, or creates it once.
+/// Opens the existing Extensions tab, or creates it once. From a page that may manage extensions
+/// that is a tab of the default profile, whichever profile the space browses with.
 pub(crate) fn open_extensions(state: &mut AppState, tx: &mut Tx) {
     state.dismiss_find();
     state.omnibox.close();
-    let tab = state
-        .browser
-        .internal_tab(InternalPage::Extensions)
-        .unwrap_or_else(|| {
-            state
-                .browser
-                .open_tab(InternalPage::Extensions.address())
-                .expect("valid built-in Extensions route")
-        });
+    let page = InternalPage::Extensions;
+    let (existing, owner) = if state.extension_controls_allowed() {
+        let owner = ProfileId::DEFAULT;
+        (state.browser.internal_tab_of(page, owner), owner)
+    } else {
+        let owner = state.browser.active_profile();
+        (state.browser.internal_tab(page), owner)
+    };
+    let tab = existing.unwrap_or_else(|| {
+        state
+            .open_tab_as(page.address(), owner)
+            .expect("valid built-in Extensions route")
+    });
     state.activate_internal_tab(tab, tx);
 }

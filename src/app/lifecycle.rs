@@ -248,7 +248,7 @@ pub(crate) fn open_history(state: &mut AppState, tx: &mut Tx) {
                 .tab(*tab)
                 .is_some_and(|tab| tab.profile() == profile)
         })
-        .or_else(|| state.browser.own_internal_tab(InternalPage::History))
+        .or_else(|| state.browser.internal_tab_of(InternalPage::History, profile))
         .unwrap_or_else(|| {
             state
                 .browser

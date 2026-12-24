@@ -912,6 +912,36 @@ fn pins_are_the_default_profiles_in_a_space_of_another() {
 }
 
 #[test]
+fn managing_extensions_from_a_default_page_opens_its_own_tab_in_a_space_of_another() {
+    use elaris_core::context::ProfileId;
+    use elaris_session::internal::InternalPage;
+    let root = tempfile::tempdir().unwrap();
+    let (mut state, _host, work) = default_page_in_a_work_space(root.path());
+    let page = state.browser.active_tab().unwrap().id();
+    let space = state.browser.active_space();
+    let mut tx = Tx::default();
+    // The space's own Extensions tab can manage nothing.
+    let restricted = state
+        .browser
+        .open_tab(InternalPage::Extensions.address())
+        .unwrap();
+    assert_eq!(state.browser.tab(restricted).unwrap().profile(), work);
+    state.browser.activate_tab(page);
+
+    crate::app::open_extensions(&mut state, &mut tx);
+    let opened = state.browser.active_tab().unwrap();
+    assert_eq!(opened.profile(), ProfileId::DEFAULT);
+    assert_eq!(opened.space(), space);
+    let opened = opened.id();
+    let tabs = state.browser.tabs().len();
+    state.browser.activate_tab(page);
+    crate::app::open_extensions(&mut state, &mut tx);
+    assert_eq!(state.browser.active_tab().unwrap().id(), opened);
+    assert_eq!(state.browser.tabs().len(), tabs);
+    crate::app::unregister_window(state.window_id);
+}
+
+#[test]
 fn installed_icon_is_available_before_a_website_or_pin_exists() {
     let mut page = Page::open();
     page.answer(list(vec![extension("a@x", true)]));
