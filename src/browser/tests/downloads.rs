@@ -765,3 +765,28 @@ fn a_download_starts_in_the_profile_it_was_asked_for() {
         other => panic!("expected a start in Work's session, got {other:?}"),
     }
 }
+
+#[test]
+fn a_transfer_of_a_profile_off_screen_counts_as_unfinished() {
+    let (mut browser, _fake) = connected();
+    let other = crate::profiles::other_profile_id();
+    browser.add_profile(other, None);
+    browser.share_profile_downloads(ProfileId::DEFAULT, browser.downloads.clone());
+    let theirs = std::sync::Arc::new(std::sync::Mutex::new(downloads::DownloadList::default()));
+    browser.share_profile_downloads(other, theirs.clone());
+    assert!(!browser.any_unfinished_downloads());
+
+    let id = record(&browser, DownloadStatus::Downloading, false);
+    let transfer = browser.downloads.lock().unwrap().all()[0].clone();
+    assert!(browser.any_unfinished_downloads());
+    browser
+        .downloads
+        .lock()
+        .unwrap()
+        .retain(|download| download.id != id);
+    assert!(!browser.any_unfinished_downloads());
+
+    theirs.lock().unwrap().push(transfer);
+    assert!(!browser.has_unfinished_downloads());
+    assert!(browser.any_unfinished_downloads());
+}

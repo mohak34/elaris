@@ -102,10 +102,20 @@ impl Browser {
         self.download_list().counts(self.private).running
     }
 
-    #[cfg(all(target_os = "linux", feature = "linux-updates"))]
+    /// Whether any profile this window browses with still has a transfer, private or not.
+    #[cfg(any(test, all(target_os = "linux", feature = "linux-updates")))]
     pub(crate) fn any_unfinished_downloads(&self) -> bool {
-        let list = self.download_list();
-        list.counts(false).active != 0 || list.counts(true).active != 0
+        // The list on screen is usually one of the profiles' lists too.
+        let others = self
+            .profile_downloads
+            .values()
+            .filter(|list| !std::sync::Arc::ptr_eq(list, &self.downloads));
+        std::iter::once(&self.downloads).chain(others).any(|list| {
+            let list = list
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            list.counts(false).active != 0 || list.counts(true).active != 0
+        })
     }
 
     /// Forgets private downloads once the private session they belonged to has ended, with any
