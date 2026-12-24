@@ -7,6 +7,7 @@
 //! session belongs to the application, so it is kept in the default profile's session file.
 
 use std::borrow::Cow;
+use std::collections::HashSet;
 use std::sync::Arc;
 
 use elaris_core::context::ProfileId;
@@ -659,8 +660,10 @@ impl ProfileUsers {
             users
                 .spaces
                 .extend(session.spaces_of(raw).map(str::to_owned));
-            for (index, tab) in session.tabs.iter().enumerate() {
-                if session.profile_of(index) != raw {
+            let favourites: HashSet<_> = session.favourites.iter().collect();
+            let owners = session.tab_owners();
+            for (index, (tab, owner)) in session.tabs.iter().zip(owners).enumerate() {
+                if owner != raw {
                     continue;
                 }
                 let name = if tab.title.is_empty() {
@@ -668,7 +671,7 @@ impl ProfileUsers {
                 } else {
                     &tab.title
                 };
-                if session.favourites.contains(&index) {
+                if favourites.contains(&index) {
                     users.favourites.push(name.clone());
                 } else {
                     users.tabs.push(name.clone());

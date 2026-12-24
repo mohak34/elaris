@@ -119,12 +119,14 @@ impl Browser {
             self.tabs.reserve(session.tabs.len());
         }
         let spaces = self.restored_spaces(session);
+        let owners = session.tab_owners();
+        let kept_favourites = session.kept_favourites();
         let restored = session.restore_tabs(mode, |index, saved, deferred, section| {
-            let profile = self.profile_by_raw(session.profile_of(index))?;
+            let profile = self.profile_by_raw(owners[index])?;
             let owner = (spaces[index], profile);
             let home = restore_home.contains(&profile);
             let mut tab = self.saved_page(saved, deferred, section, owner, home)?;
-            tab.set_favourite_space(session.favourite_space_of(index));
+            tab.set_favourite_space(kept_favourites.get(&index).copied());
             let id = tab.id();
             self.tabs.push(tab);
             Some(id)

@@ -519,6 +519,11 @@ impl Storage {
     /// Waits for the atomic replacement before an emptied window can close.
     pub(crate) fn commit_merged_session(&self, sessions: &WindowSessions) -> Result<(), String> {
         self.ensure_session_writable()?;
+        // An invalid window would make the whole merged file unreadable at the next launch.
+        let mut windows = sessions.open().chain(sessions.skipped());
+        if !windows.all(Session::is_supported) {
+            return Err("a merged window is not valid".to_owned());
+        }
         let (finished, pending) = mpsc::channel();
         let queued_at = std::time::Instant::now();
         self.metrics
