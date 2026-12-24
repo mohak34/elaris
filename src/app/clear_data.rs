@@ -68,6 +68,8 @@ impl ClearRange {
 /// The open Clear Browsing Data dialog and what it will remove.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct ClearDataDialog {
+    /// The profile the dialog opened for, the only one it may clear.
+    profile: ProfileId,
     pub(crate) range: ClearRange,
     pub(crate) history: bool,
     pub(crate) engine: BrowsingData,
@@ -76,6 +78,7 @@ pub(crate) struct ClearDataDialog {
 impl Default for ClearDataDialog {
     fn default() -> Self {
         Self {
+            profile: ProfileId::DEFAULT,
             range: ClearRange::default(),
             history: true,
             engine: BrowsingData {
@@ -215,8 +218,19 @@ impl super::AppState {
     }
 
     pub(crate) fn open_clear_data(&mut self) {
-        self.clear_data = Some(ClearDataDialog::default());
+        self.clear_data = Some(ClearDataDialog {
+            profile: self.window_profile(),
+            ..Default::default()
+        });
         self.clear_data_status = None;
+    }
+
+    /// Closes the dialog and forgets its request and result, which belong to the profile the
+    /// window is leaving.
+    pub(super) fn reset_clear_data(&mut self) {
+        self.clear_data = None;
+        self.clear_data_status = None;
+        self.clear_data_pending = false;
     }
 
     pub(crate) fn update_clear_data(&mut self, update: impl FnOnce(&mut ClearDataDialog)) {
@@ -239,6 +253,10 @@ impl super::AppState {
             self.clear_data_status = Some(
                 "Nothing was cleared. Private browsing data is cleared when the last private window closes. To clear saved data, use a regular window.".into(),
             );
+            return;
+        }
+        // The space on screen can change profile before the window follows it.
+        if [self.window_profile(), self.browser.active_profile()] != [dialog.profile; 2] {
             return;
         }
         let since = dialog.range.since(SystemTime::now());

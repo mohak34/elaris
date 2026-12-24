@@ -87,6 +87,65 @@ fn switching_shows_a_space_of_the_profile_and_keeps_tabs_permissions_and_dialogs
 }
 
 #[test]
+fn clearing_data_stays_with_the_profile_the_dialog_opened_for() {
+    use crate::engine::Command;
+    use elaris_core::context::ProfileId;
+    let root = tempfile::tempdir().unwrap();
+    let host =
+        crate::profiles::host(elaris_core::paths::Paths::for_profile_root(root.path())).unwrap();
+    let work = host.create("Work").unwrap();
+    let mut state = AppState::new(None);
+    let personal = state.browser.active_space();
+    state.represent_profile(work.raw()).unwrap();
+    let office = state
+        .browser
+        .create_space("Office", None, None, work)
+        .unwrap();
+    let (engine, fake) = crate::engine::Engine::fake();
+    state.browser.connect(engine);
+    let mut tx = Tx::default();
+    let cleared = || {
+        fake.commands.try_iter().any(|command| {
+            matches!(
+                command,
+                Command::ClearBrowsingData(..) | Command::InSession(..)
+            )
+        })
+    };
+
+    // The space on screen is already Work's, but the window has not followed it yet.
+    state.browser.focus_space(personal);
+    state.open_clear_data();
+    state.browser.focus_space(office);
+    cleared();
+    state.confirm_clear_data(&mut tx);
+    assert!(state.clear_data.is_none());
+    assert!(!state.clear_data_pending);
+    assert!(!cleared());
+
+    // Following it closes the dialog and drops what the last request left behind.
+    state.browser.focus_space(personal);
+    state.open_clear_data();
+    state.clear_data_status = Some("Could not clear browsing history.".into());
+    state.clear_data_pending = true;
+    state.browser.focus_space(office);
+    state.follow_space_profile();
+    assert_eq!(state.window_profile(), work);
+    assert!(state.clear_data.is_none());
+    assert!(state.clear_data_status.is_none());
+    assert!(!state.clear_data_pending);
+
+    state.browser.focus_space(personal);
+    state.follow_space_profile();
+    assert_eq!(state.window_profile(), ProfileId::DEFAULT);
+    cleared();
+    state.open_clear_data();
+    state.confirm_clear_data(&mut tx);
+    assert!(cleared());
+    crate::app::unregister_window(state.window_id);
+}
+
+#[test]
 fn switching_to_a_profile_without_a_space_offers_to_create_one() {
     let root = tempfile::tempdir().unwrap();
     let paths = elaris_core::paths::Paths::for_profile_root(root.path());
