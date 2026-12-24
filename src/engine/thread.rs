@@ -2,16 +2,21 @@
 
 //! The engine thread: starting it, its loop, and finishing it as the process exits.
 
-use std::collections::VecDeque;
+use std::cell::RefCell;
+use std::collections::{BTreeMap, VecDeque};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::sync::{Arc, Mutex, Once};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
-use super::backend::{Backend, dispatch};
-use super::{Command, Engine, Notify, SharedUpdates, Update, Wake, drain};
+use super::backend::Backend;
+use super::{
+    Command, Engine, Notify, SessionCommand, SharedUpdates, Update, Wake, drain, drain_for_runtime,
+};
 
+use elaris_core::context::ContextKey;
+use elaris_core::downloads::{DownloadId, Status, Update as DownloadUpdate};
 use elaris_core::perf::{self, Stage};
 
 /// How many times in a row the engine is restarted before it stays down.
@@ -20,6 +25,9 @@ const MAX_RESTARTS: u32 = 3;
 const RESTART_DELAY: Duration = Duration::from_millis(750);
 /// How long a run must last before a failure after it counts as a first one again.
 const HEALTHY_RUN: Duration = Duration::from_secs(60);
+
+/// Why a transfer or an action on one failed when no engine is left to carry it out.
+const ENGINE_LOST: &str = "The web engine stopped";
 
 /// The waker for the current backend, which a restart replaces.
 type WakerSlot<B> = Arc<Mutex<Option<<B as Backend>::Waker>>>;
@@ -141,14 +149,16 @@ fn run<B: Backend>(
     notify: &(dyn Fn() + Send + Sync),
     mut startup: super::backend::Startup,
 ) {
+    let transfers = Transfers::default();
     let report = |update| {
+        transfers.reported(&update);
         if updates.send(update).is_ok() {
             notify();
         }
     };
     let slot = WakerSlot::<B>::default();
     let mut failures = 0;
-    let mut first = true;
+    let mut restarting = false;
     loop {
         let started = Instant::now();
         let failure = match crate::startup_perf::measure_once("ladybird_runtime_start", || {
@@ -160,15 +170,15 @@ fn run<B: Backend>(
                     "engine",
                     "web engine ready in {:?}{}",
                     started.elapsed(),
-                    if first { "" } else { " after a restart" }
+                    if restarting { " after a restart" } else { "" }
                 );
                 if let Some(error) = download_directory_error {
                     report(Update::DownloadDirectoryFailed(
                         error,
-                        elaris_core::context::ContextKey::DEFAULT,
+                        ContextKey::DEFAULT,
                     ));
                 }
-                if !first {
+                if restarting {
                     if !begin_generation(commands, shared, &report) {
                         runtime.close();
                         return;
@@ -176,12 +186,19 @@ fn run<B: Backend>(
                     report(Update::ExtensionIcon(None));
                     report(Update::ExtensionBindings(Default::default()));
                 }
-                first = false;
                 startup.restore_session_cookies = true;
                 // Read here, as a lock taken among the arguments would be held while it serves.
                 let generation = *shared.restarts();
                 let outcome = catch_unwind(AssertUnwindSafe(|| {
-                    serve(&mut runtime, commands, generation, &slot, wake, &report)
+                    serve(
+                        &mut runtime,
+                        commands,
+                        generation,
+                        &transfers,
+                        &slot,
+                        wake,
+                        &report,
+                    )
                 }));
                 #[cfg(target_os = "macos")]
                 crate::platform::macos::dock_tag::queue_progress(Default::default());
@@ -195,6 +212,9 @@ fn run<B: Backend>(
             }
             Err(error) => error,
         };
+        // A failed launch counts too: what was queued for it is dropped while waiting to try again.
+        restarting = true;
+        transfers.fail(&report);
         if started.elapsed() >= HEALTHY_RUN {
             failures = 0;
         }
@@ -203,7 +223,12 @@ fn run<B: Backend>(
             "engine",
             "the web engine stopped ({failures} in a row, {MAX_RESTARTS} restarts allowed): {failure}"
         );
-        if failures > MAX_RESTARTS || !pause(commands, RESTART_DELAY) {
+        if failures > MAX_RESTARTS || !pause(commands, RESTART_DELAY, &report) {
+            drain(commands, |command| {
+                if let Some(failed) = refusal(&command) {
+                    report(failed);
+                }
+            });
             report(Update::Failed(failure));
             return;
         }
@@ -211,23 +236,93 @@ fn run<B: Backend>(
     }
 }
 
+/// The transfers the running engine took on and has not finished, with the last it said of each.
+#[derive(Default)]
+struct Transfers(RefCell<BTreeMap<DownloadId, (ContextKey, Option<DownloadUpdate>)>>);
+
+impl Transfers {
+    /// Notes a transfer the engine is about to be asked for.
+    fn asked(&self, command: &Command) {
+        if let Some(Update::DownloadStartFailed(id, _, key)) = refusal(command) {
+            self.0.borrow_mut().insert(id, (key, None));
+        }
+    }
+
+    fn reported(&self, update: &Update) {
+        match update {
+            Update::Download(id, update, key) if update.status.is_active() => {
+                let known = (*key, Some(update.clone()));
+                self.0.borrow_mut().insert(*id, known);
+            }
+            Update::Download(id, ..) | Update::DownloadStartFailed(id, ..) => {
+                self.0.borrow_mut().remove(id);
+            }
+            _ => {}
+        }
+    }
+
+    /// Fails what the engine that has just gone left unfinished, which nothing else reports.
+    fn fail(&self, report: &impl Fn(Update)) {
+        for (id, (key, last)) in self.0.take() {
+            report(match last {
+                Some(last) => {
+                    let failed = DownloadUpdate {
+                        status: Status::Failed,
+                        error: Some(ENGINE_LOST.to_owned()),
+                        retrying: false,
+                        announced: false,
+                        ..last
+                    };
+                    Update::Download(id, failed, key)
+                }
+                None => Update::DownloadStartFailed(id, ENGINE_LOST.to_owned(), key),
+            });
+        }
+    }
+}
+
+/// What to report of a download command dropped before an engine read it, to the context that sent
+/// it. Nothing for any other command: a window sends settings and opens its views again.
+fn refusal(command: &Command) -> Option<Update> {
+    let error = || ENGINE_LOST.to_owned();
+    match command {
+        Command::StartDownload(id, _) => Some(Update::DownloadStartFailed(
+            *id,
+            error(),
+            ContextKey::DEFAULT,
+        )),
+        Command::DownloadAction(id, _, key) => {
+            Some(Update::DownloadActionFailed(*id, error(), *key))
+        }
+        Command::InSession(scope, SessionCommand::Start(id, _)) => {
+            Some(Update::DownloadStartFailed(*id, error(), scope.key))
+        }
+        Command::InSession(scope, SessionCommand::Action(id, _)) => {
+            Some(Update::DownloadActionFailed(*id, error(), scope.key))
+        }
+        _ => None,
+    }
+}
+
 /// Drops whatever is queued, which names views the old backend had, and counts the restart, both
 /// before another command can be queued. The windows open their views again once they see the count
-/// change. Reports the restart before the new engine reports anything. Returns false if the browser
-/// shut the engine down meanwhile.
+/// change. Reports the restart, after the downloads it dropped and before the new engine reports
+/// anything. Returns false if the browser shut the engine down meanwhile.
 fn begin_generation(
     commands: &Receiver<Command>,
     shared: &SharedUpdates,
     report: &impl Fn(Update),
 ) -> bool {
+    let mut failed = Vec::new();
     let restarted = {
         let mut restarts = shared.restarts();
-        if !drain(commands, |_| {}) {
+        if !drain(commands, |command| failed.extend(refusal(&command))) {
             return false;
         }
         *restarts += 1;
         *restarts
     };
+    failed.into_iter().for_each(report);
     report(Update::Restarted(restarted));
     true
 }
@@ -253,9 +348,13 @@ fn panic_message(panic: &(dyn std::any::Any + Send)) -> &str {
 }
 
 /// Waits `delay` for a restart, reporting false if the browser shut the engine down meanwhile.
-fn pause(commands: &Receiver<Command>, delay: Duration) -> bool {
+fn pause(commands: &Receiver<Command>, delay: Duration, report: &impl Fn(Update)) -> bool {
     std::thread::sleep(delay);
-    drain(commands, |_| {})
+    drain(commands, |command| {
+        if let Some(failed) = refusal(&command) {
+            report(failed);
+        }
+    })
 }
 
 /// Applies commands and runs the backend until the browser shuts it down or the backend fails.
@@ -263,6 +362,7 @@ fn serve<B: Backend>(
     runtime: &mut B,
     commands: &Receiver<Command>,
     generation: u64,
+    transfers: &Transfers,
     slot: &WakerSlot<B>,
     wake: &Wake,
     report: &impl Fn(Update),
@@ -280,7 +380,14 @@ fn serve<B: Backend>(
     #[cfg(target_os = "macos")]
     let mut progress = elaris_core::downloads::PublicProgress::default();
     loop {
-        if !dispatch(runtime, commands, generation, report) {
+        // A shutdown or a closed channel stops the loop before another blocking wait.
+        let running = drain_for_runtime(commands, generation, |command| {
+            transfers.asked(&command);
+            if let Some(update) = runtime.apply(command) {
+                report(update);
+            }
+        });
+        if !running {
             return Ok(());
         }
         runtime.wait()?;
@@ -307,6 +414,192 @@ mod tests {
     use super::*;
     use std::sync::atomic::{AtomicBool, Ordering};
     use std::time::Duration;
+
+    use elaris_core::downloads::Request;
+
+    fn transfer(status: Status) -> DownloadUpdate {
+        DownloadUpdate {
+            filename: "big.iso".into(),
+            source_url: "https://example.com/big.iso".into(),
+            destination: Some("/downloads/big.iso".into()),
+            status,
+            bytes_downloaded: 1,
+            total_bytes: None,
+            error: None,
+            private: false,
+            can_resume: true,
+            retrying: true,
+            announced: true,
+            native_id: 1,
+        }
+    }
+
+    /// What [`Flaky`] saw and does, kept per thread because a backend is made from nothing.
+    #[derive(Default)]
+    struct Script {
+        engine: Option<Engine>,
+        restored_cookies: Vec<bool>,
+        waits: u32,
+        announced: Option<DownloadId>,
+        asked: Option<DownloadId>,
+    }
+
+    thread_local! {
+        static SCRIPT: RefCell<Script> = RefCell::default();
+    }
+
+    /// A backend whose first launch fails, whose second dies with two transfers unfinished, and
+    /// whose third is shut down.
+    struct Flaky;
+
+    impl Backend for Flaky {
+        type Waker = ();
+        fn wake((): &()) {}
+
+        fn launch(
+            startup: &crate::engine::backend::Startup,
+        ) -> Result<(Self, Option<String>), String> {
+            SCRIPT.with_borrow_mut(|script| {
+                script.restored_cookies.push(startup.restore_session_cookies);
+                match script.restored_cookies.len() {
+                    1 => Err("no launch".to_owned()),
+                    _ => Ok((Self, None)),
+                }
+            })
+        }
+
+        fn waker(&mut self) -> Result<(), String> {
+            Ok(())
+        }
+
+        fn apply(&mut self, _: Command) -> Option<Update> {
+            None
+        }
+
+        fn wait(&mut self) -> Result<(), String> {
+            SCRIPT.with_borrow_mut(|script| {
+                let engine = script.engine.as_ref().unwrap();
+                script.waits += 1;
+                match script.waits {
+                    1 => {
+                        engine.notice_restart();
+                        let request = Request::new("https://example.com/asked.zip");
+                        engine.send(Command::StartDownload(script.asked.unwrap(), request));
+                    }
+                    2 => {}
+                    3 => return Err("died".to_owned()),
+                    _ => engine.shut_down(),
+                }
+                Ok(())
+            })
+        }
+
+        fn handle_events(&mut self) -> Vec<Update> {
+            SCRIPT.with_borrow(|script| match script.waits {
+                1 => vec![Update::Download(
+                    script.announced.unwrap(),
+                    transfer(Status::Downloading),
+                    ContextKey::DEFAULT,
+                )],
+                _ => Vec::new(),
+            })
+        }
+
+        #[cfg(target_os = "macos")]
+        fn public_download_progress(&self) -> elaris_core::downloads::PublicProgress {
+            Default::default()
+        }
+
+        fn close(self) {}
+    }
+
+    /// A launch that fails is an attempt like any other: windows open their tabs again after it,
+    /// and no download is left waiting for an engine that is gone.
+    #[test]
+    fn every_failed_attempt_starts_a_generation_and_fails_its_downloads() {
+        let (engine, fake) = Engine::fake();
+        let [queued, announced, asked] = [(); 3].map(|()| DownloadId::next().unwrap());
+        engine.send(Command::StartDownload(
+            queued,
+            Request::new("https://example.com/queued.zip"),
+        ));
+        SCRIPT.set(Script {
+            engine: Some(engine.clone()),
+            announced: Some(announced),
+            asked: Some(asked),
+            ..Default::default()
+        });
+        let startup = crate::engine::backend::Startup {
+            profile: Default::default(),
+            download_directory: None,
+            restore_session_cookies: false,
+            cookie_sessions: Default::default(),
+        };
+        let (updates, received) = channel();
+        run::<Flaky>(
+            &fake.commands,
+            &updates,
+            &engine.updates,
+            &Wake::default(),
+            &|| {},
+            startup,
+        );
+
+        // Only a launch that worked makes the next one keep the session's cookies.
+        let cookies = SCRIPT.with_borrow(|script| script.restored_cookies.clone());
+        assert_eq!(cookies, [false, false, true]);
+        assert_eq!(engine.restarts(), 2);
+        let told: Vec<String> = received
+            .try_iter()
+            .filter_map(|update| match update {
+                Update::Restarted(count) => Some(format!("restart {count}")),
+                Update::DownloadStartFailed(id, ..) => Some(format!("start {}", id.get())),
+                Update::Download(id, update, _) => {
+                    assert_eq!(update.error.is_some(), update.status == Status::Failed);
+                    Some(format!("{:?} {}", update.status, id.get()))
+                }
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            told,
+            [
+                format!("start {}", queued.get()),
+                "restart 1".to_owned(),
+                format!("Downloading {}", announced.get()),
+                format!("Failed {}", announced.get()),
+                format!("start {}", asked.get()),
+                "restart 2".to_owned(),
+            ]
+        );
+    }
+
+    #[test]
+    fn a_restart_answers_the_downloads_it_drops_to_their_own_context() {
+        let (engine, fake) = Engine::fake();
+        let ids = [(); 2].map(|()| DownloadId::next().unwrap());
+        let private = engine.in_mode(true);
+        engine.send(Command::StartDownload(
+            ids[0],
+            Request::new("https://example.com/a.zip"),
+        ));
+        private.send(Command::DownloadAction(
+            ids[1],
+            crate::engine::DownloadAction::Cancel,
+            private.context(),
+        ));
+        let told = RefCell::new(Vec::new());
+        let report = |update| told.borrow_mut().push(update);
+        assert!(begin_generation(&fake.commands, &engine.updates, &report));
+        assert!(matches!(
+            &told.borrow()[..],
+            [
+                Update::DownloadStartFailed(start, _, ContextKey::DEFAULT),
+                Update::DownloadActionFailed(action, _, ContextKey::Private(_)),
+                Update::Restarted(1),
+            ] if [*start, *action] == ids
+        ));
+    }
 
     #[test]
     fn shutdown_wakes_a_waiting_engine_and_joins_cleanly() {

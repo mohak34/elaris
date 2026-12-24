@@ -5,12 +5,11 @@
 
 use std::collections::HashSet;
 use std::path::PathBuf;
-use std::sync::mpsc::Receiver;
 use std::sync::{Arc, Mutex, PoisonError};
 
 use elaris_core::context::ContextKey;
 
-use super::{Command, Update, drain_for_runtime};
+use super::{Command, Update};
 
 pub(super) struct Startup {
     pub profile: PathBuf,
@@ -70,18 +69,4 @@ pub(super) trait Backend: Sized {
     fn public_download_progress(&self) -> elaris_core::downloads::PublicProgress;
     /// Release views before their application and session.
     fn close(self);
-}
-
-/// Shutdown and channel disconnect both stop the loop before another blocking wait.
-pub(super) fn dispatch(
-    runtime: &mut impl Backend,
-    commands: &Receiver<Command>,
-    generation: u64,
-    report: &impl Fn(Update),
-) -> bool {
-    drain_for_runtime(commands, generation, |command| {
-        if let Some(update) = runtime.apply(command) {
-            report(update);
-        }
-    })
 }

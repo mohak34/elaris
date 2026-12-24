@@ -491,6 +491,16 @@ impl DownloadList {
         }
         let mut item = update.into_download(id);
         item.from_previous_session = item.status == Status::Paused;
+        // A restarted engine lists an interrupted transfer again under a new identifier, which
+        // replaces the row that failed with the old engine.
+        if item.from_previous_session && item.destination.is_some() {
+            self.retain(|old| {
+                old.status != Status::Failed
+                    || old.private != item.private
+                    || old.source_url != item.source_url
+                    || old.destination != item.destination
+            });
+        }
         let started =
             (item.private == private && item.status.is_running()).then(|| item.filename.clone());
         self.push(item);
@@ -724,6 +734,38 @@ mod progress_tests {
         );
         list.retain(|_| false);
         assert_eq!(list.counts(false), DownloadCounts::default());
+    }
+
+    #[test]
+    fn a_transfer_listed_again_after_a_restart_replaces_its_failed_row() {
+        let mut list = DownloadList::default();
+        let mut failed = download(None, 5);
+        failed.status = Status::Failed;
+        failed.destination = Some("/downloads/file".into());
+        let mut elsewhere = failed.clone();
+        elsewhere.id = DownloadId::next().unwrap();
+        elsewhere.destination = Some("/downloads/file (1)".into());
+        let kept = elsewhere.id;
+        list.push(failed);
+        list.push(elsewhere);
+        let id = DownloadId::next().unwrap();
+        let restored = Update {
+            filename: "file".into(),
+            source_url: "https://example.com/file".into(),
+            destination: Some("/downloads/file".into()),
+            status: Status::Paused,
+            bytes_downloaded: 5,
+            total_bytes: None,
+            error: None,
+            private: false,
+            can_resume: true,
+            retrying: false,
+            announced: true,
+            native_id: 1,
+        };
+        list.apply(id, restored, false);
+        let ids: Vec<_> = list.items.iter().map(|item| item.id).collect();
+        assert_eq!(ids, [kept, id]);
     }
 
     #[test]
