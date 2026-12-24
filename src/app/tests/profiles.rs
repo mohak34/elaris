@@ -1742,6 +1742,135 @@ fn a_prompt_answer_goes_to_its_pages_profile() {
     assert!(own.permissions_since(0).is_none());
 }
 
+/// [`with_a_work_page`] with the page loaded and an engine to receive commands.
+fn with_a_loaded_work_page(
+    host: &crate::profiles::Profiles,
+) -> (AppState, crate::tab::TabId, crate::engine::FakeEngine) {
+    use crate::engine::TabUpdate;
+    let (mut state, tab) = with_a_work_page(host);
+    let (engine, fake) = crate::engine::Engine::fake();
+    state.browser.connect(engine);
+    let page = state.browser.tab_mut(tab).unwrap();
+    page.engine.pending_load = None;
+    page.update(TabUpdate::NavigationCommitted(
+        "https://work.example/".into(),
+    ));
+    page.update(TabUpdate::Loading(false));
+    fake.commands.try_iter().for_each(drop);
+    (state, tab, fake)
+}
+
+#[test]
+fn shields_choices_go_to_the_pages_profile() {
+    use crate::engine::{Command, SessionCommand};
+    use crate::shields::Action;
+    let root = tempfile::tempdir().unwrap();
+    let host =
+        crate::profiles::host(elaris_core::paths::Paths::for_profile_root(root.path())).unwrap();
+    let (mut state, tab, fake) = with_a_loaded_work_page(&host);
+    let work = state.browser.tab(tab).unwrap().profile();
+    let services = host.services(work).unwrap();
+    let mut tx = elaris_ui::Tx::default();
+    let sent = || {
+        let mut exceptions = Vec::new();
+        for command in fake.commands.try_iter() {
+            match command {
+                Command::Shields(..) => panic!("the window's own profile was sent a policy"),
+                Command::InSession(scope, SessionCommand::Shields(policy)) => {
+                    assert_eq!(scope.key.profile(), work);
+                    exceptions.push(policy.exceptions);
+                }
+                _ => {}
+            }
+        }
+        exceptions
+    };
+    let excepted = vec!["work.example".to_owned()];
+
+    state.apply_shields(Action::TogglePause, &mut tx);
+    assert!(services.shared().shields.paused(false, "work.example"));
+    assert!(!state.shared.shields.paused(false, "work.example"));
+    assert!(state.site_shields().unwrap().paused);
+    assert_eq!(sent(), [excepted.clone()]);
+
+    state.apply_shields(Action::ToggleSite, &mut tx);
+    assert!(!services.shared().shields.paused(false, "work.example"));
+    assert!(state.site_shields().unwrap().excluded);
+    assert_eq!(sent(), [excepted]);
+    assert!(state.settings.content_blocking.disabled_sites.is_empty());
+    services.storage().flush_on_close().unwrap();
+    let saved = std::fs::read_to_string(&services.paths().config_file).unwrap();
+    assert!(saved.contains("work.example"));
+    crate::app::unregister_window(state.window_id);
+}
+
+#[test]
+fn a_picked_element_opens_the_rules_of_its_pages_profile() {
+    use crate::engine::{Command, ViewCommand};
+    let root = tempfile::tempdir().unwrap();
+    let host =
+        crate::profiles::host(elaris_core::paths::Paths::for_profile_root(root.path())).unwrap();
+    let (mut state, tab, fake) = with_a_loaded_work_page(&host);
+    let work = state.browser.tab(tab).unwrap().profile();
+    let services = host.services(work).unwrap();
+    let mut settings = elaris_core::settings::Settings::default();
+    settings.content_blocking.custom_filters = "! work".into();
+    services.shared().publish_settings(&settings);
+    state.settings.content_blocking.custom_filters = "! home".into();
+    assert!(
+        !state.can_start_shields_picker(),
+        "no space shows its rules"
+    );
+
+    let office = state.browser.create_space("Office", None, None, work);
+    let mut tx = elaris_ui::Tx::default();
+    state.start_shields_picker(&mut tx);
+    state.pick_shields_element(tab, [20., 30.]);
+    let request = fake
+        .commands
+        .try_iter()
+        .find_map(|command| match command {
+            Command::View(_, ViewCommand::PickElement { request_id, .. }) => Some(request_id),
+            _ => None,
+        })
+        .unwrap();
+    let mut polled = crate::browser::Polled::default();
+    let path = r#"[{"index":1,"tag":"IMG","id":"ad"},{"index":1,"tag":"BODY"},{"index":1,"tag":"HTML"}]"#;
+    polled.picked_elements.push((tab, request, path.into()));
+    assert!(state.poll_shields_picker(&polled, &mut tx));
+
+    assert_eq!(state.window_profile(), work);
+    assert_eq!(Some(state.browser.active_space()), office);
+    assert_eq!(
+        state.custom_content_blocker_filters.text,
+        "! work\nwork.example###ad"
+    );
+    crate::app::unregister_window(state.window_id);
+}
+
+#[test]
+fn a_rules_draft_and_a_pick_do_not_follow_the_window_to_another_profile() {
+    let root = tempfile::tempdir().unwrap();
+    let host =
+        crate::profiles::host(elaris_core::paths::Paths::for_profile_root(root.path())).unwrap();
+    let (mut state, tab, _fake) = with_a_loaded_work_page(&host);
+    let work = state.browser.tab(tab).unwrap().profile();
+    let office = state
+        .browser
+        .create_space("Office", None, None, work)
+        .unwrap();
+    state.start_shields_picker(&mut elaris_ui::Tx::default());
+    assert!(state.shields_picker.is_some());
+    state.open_custom_content_blocker_rules();
+
+    state.browser.focus_space(office);
+    state.follow_space_profile();
+    assert_eq!(state.window_profile(), work);
+    assert!(state.shields_picker.is_none());
+    assert!(state.content_blocking_dialog.is_none());
+    crate::app::unregister_window(state.window_id);
+}
+
 #[test]
 fn a_link_opens_in_a_window_of_its_pages_profile() {
     let root = tempfile::tempdir().unwrap();

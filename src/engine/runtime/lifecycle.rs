@@ -59,6 +59,17 @@ impl Runtime {
             self.apply_private_download_directory(profile)?;
             self.apply_private_permissions(profile)?;
         }
+        if !self
+            .views
+            .values()
+            .any(|v| v.view.context() == view.context())
+            && let Some(policy) = self
+                .session_settings
+                .get(&key)
+                .and_then(|settings| settings.shields.as_ref())
+        {
+            view.set_shields(policy.enabled, &policy.exceptions, Some(&policy.rules))?;
+        }
         self.insert_view(tab, view, surface, preview_revision)
     }
 

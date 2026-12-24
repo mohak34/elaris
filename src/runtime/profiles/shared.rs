@@ -21,6 +21,7 @@ thread_local! {
 
 #[derive(Default)]
 pub(crate) struct ProfileShared {
+    pub(crate) shields: crate::shields::Service,
     settings: OnceLock<RwLock<Settings>>,
     permissions: OnceLock<RwLock<SharedPermissions>>,
     settings_revision: AtomicU64,

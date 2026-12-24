@@ -65,12 +65,27 @@ pub(crate) fn start_workers(state: &mut AppState, waker: elaris_ui::Waker) {
     }
     state.wake_on_storage_results();
     #[cfg(feature = "ladybird-bridge")]
-    start_engine(state);
+    if let Some(profile) = &state._profile {
+        state.shared.shields.configure(
+            profile.lease(),
+            &state.settings.content_blocking,
+            state.browser.private,
+        );
+        for (id, services) in &state.represented {
+            if *id != profile.id() {
+                super::shields::configure(services);
+            }
+        }
+        state.shields.starting = true;
+        crate::engine::wake_all_windows();
+    } else {
+        start_engine(state);
+    }
 }
 
 /// Ladybird starts on its own thread after Rune's first frame.
 #[cfg(feature = "ladybird-bridge")]
-fn start_engine(state: &mut AppState) {
+pub(super) fn start_engine(state: &mut AppState) {
     let Some(profile_dir) = state.profile_dir.clone() else {
         state.browser.fail(
             state
@@ -93,19 +108,11 @@ fn start_engine(state: &mut AppState) {
             let owner = state.engine_owner();
             let lease = state._profile.as_ref().map(|profile| profile.lease());
             let engine = engine.owned_by(owner).leased_by(lease);
-            if let Some(tab) = state.browser.active_tab().map(|tab| tab.id()) {
-                engine
-                    .application()
-                    .send(crate::engine::Command::GetContentBlockerLists(tab));
-            }
             // Each profile's engine session starts from its own saved settings, so hand it the
             // configured ones before any view opens.
             state.with_shared_preferences(|state| {
                 state.send_all_preferences(&engine);
                 state.browser.connect(engine);
-                // Custom filters hold for every profile, so they go once, from the default
-                // profile.
-                state.sync_custom_filters();
                 crate::startup_perf::mark_once("browser_connected_to_engine");
                 state.sync_engine_spare_renderer();
             });
@@ -499,6 +506,7 @@ pub(crate) fn window_closed(state: &mut AppState, _: &mut Tx) {
     crate::engine::unregister_window_waker(state.window_id);
     if state.browser.private && super::private_windows_of(state.engine_owner().profile) == 0 {
         // Another profile's private windows keep theirs.
+        state.shared.shields.clear_private();
         state.browser.forget_private_downloads();
     }
     for storage in state

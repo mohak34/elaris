@@ -22,6 +22,7 @@ pub(crate) enum Update {
     Thumbnail(TabId, Thumbnail),
     /// Selected page text for the find bar's guarded initial query.
     FindSelection(TabId, u64, String),
+    PickedElement(TabId, u64, String),
     NewTab(TabId, String, u64, bool),
     Popup(TabId, u64, bool, bool),
     MiniLink(TabId, String, u64),
@@ -59,8 +60,6 @@ pub(crate) enum Update {
     /// The engine restarted, for this many times in all. Everything reported before it is of an
     /// engine that is gone, and what that one was asked and did not answer never will be.
     Restarted(u64),
-    /// Current custom lists, optionally returned after a user action.
-    ContentBlockerLists(CustomContentBlockerListsUpdate),
     /// Ladybird rejected a proposed user ruleset, leaving its active filters untouched.
     ContentBlockerRulesRejected(String, elaris_core::context::ContextKey),
     /// The engine's processes, for the Task Manager in this tab.
@@ -79,23 +78,6 @@ pub(crate) enum Update {
     ),
     /// The engine could not start or stopped; no tab will hear from it again.
     Failed(String),
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-#[cfg_attr(not(feature = "ladybird-bridge"), allow(dead_code))]
-pub(crate) enum ContentBlockerListAction {
-    SubscriptionAdded,
-    FileImported,
-    ListRemoved,
-}
-
-pub(crate) type CustomContentBlockerList = elaris::engine_api::CustomContentBlockerList;
-
-#[derive(Debug)]
-pub(crate) struct CustomContentBlockerListsUpdate {
-    pub(crate) tab: TabId,
-    pub(crate) action: Option<ContentBlockerListAction>,
-    pub(crate) result: Result<Vec<CustomContentBlockerList>, String>,
 }
 
 /// What one tab's view reported.
@@ -118,6 +100,7 @@ pub(crate) enum TabUpdate {
     Title(String),
     Loading(bool),
     Favicon(Option<Favicon>),
+    Shields(elaris::engine_api::ShieldsSnapshot),
     History {
         back: bool,
         forward: bool,
@@ -255,6 +238,7 @@ pub(crate) fn update_tab(update: &Update) -> Option<TabId> {
         | Update::ViewReset(id, _)
         | Update::Thumbnail(id, _)
         | Update::FindSelection(id, _, _)
+        | Update::PickedElement(id, _, _)
         | Update::NewTab(id, _, _, _)
         | Update::Popup(id, _, _, _)
         | Update::MiniLink(id, _, _)
@@ -279,7 +263,6 @@ pub(crate) fn update_tab(update: &Update) -> Option<TabId> {
         | Update::Processes(id, _)
         | Update::EndProcessFailed(id, _)
         | Update::Extensions(id, ..) => Some(*id),
-        Update::ContentBlockerLists(update) => Some(update.tab),
         _ => None,
     }
 }

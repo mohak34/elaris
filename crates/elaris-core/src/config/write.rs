@@ -368,6 +368,19 @@ fn set_setting(document: &mut DocumentMut, change: &SettingsChange) -> Result<()
         }
         return Ok(());
     }
+    if let SettingsChange::ShieldsExceptions(sites) = change {
+        let hosts = sites
+            .iter()
+            .map(String::as_str)
+            .collect::<toml_edit::Array>();
+        return put(
+            path,
+            document,
+            "content_blocking",
+            "disabled_sites",
+            Value::Array(hosts),
+        );
+    }
     if let SettingsChange::ContentBlockingCustomFilters(filters) = change {
         if filters.len() > MAX_CUSTOM_CONTENT_BLOCKER_FILTERS_BYTES {
             return Err(WriteError::Refused(
@@ -391,6 +404,7 @@ fn set_setting(document: &mut DocumentMut, change: &SettingsChange) -> Result<()
         | SettingsChange::Toolbar(_)
         | SettingsChange::HorizontalToolbar(_)
         | SettingsChange::ContentBlockingCustomFilters(_)
+        | SettingsChange::ShieldsExceptions(_)
         | SettingsChange::SearchEngines(_)
         | SettingsChange::SearchKeyword(..)
         | SettingsChange::SiteZoom(..)
@@ -537,6 +551,9 @@ fn set_setting(document: &mut DocumentMut, change: &SettingsChange) -> Result<()
         }
         SettingsChange::ContentBlocking(value) => {
             ("content_blocking", "enabled", value.to_string())
+        }
+        SettingsChange::ShieldsAggressive(value) => {
+            ("content_blocking", "aggressive", value.to_string())
         }
         SettingsChange::ContentBlockingList(list, value) => {
             ("content_blocking", list.config_key(), value.to_string())

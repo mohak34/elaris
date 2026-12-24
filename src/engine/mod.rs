@@ -36,10 +36,7 @@ pub(crate) use commands::{
     PrivatePermissionChange, SessionCommand, SessionScope, ViewCommand, ViewContext,
 };
 use updates::hold;
-pub(crate) use updates::{
-    ContentBlockerListAction, CustomContentBlockerList, CustomContentBlockerListsUpdate, TabUpdate,
-    Update, update_tab,
-};
+pub(crate) use updates::{TabUpdate, Update, update_tab};
 
 pub(crate) use owner::Owner;
 
@@ -562,7 +559,7 @@ impl Engine {
         let setting = match command {
             Command::SetForceDark(on, sites) => SessionCommand::ForceDark(on, sites),
             Command::SetAutoplay(default, sites) => SessionCommand::Autoplay(default, sites),
-            Command::SetContentBlocking(enabled, _) => SessionCommand::ContentBlocking(enabled),
+            Command::Shields(key, policy) if key == scope.key => SessionCommand::Shields(policy),
             Command::ClearBrowsingData(since, data, reply) => {
                 SessionCommand::ClearBrowsingData(since, data, reply)
             }
@@ -641,7 +638,7 @@ impl Engine {
     }
 
     /// This handle as the application's own interface uses it, for what is not any profile's:
-    /// the Task Manager, the shared filter lists and shutting the engine down. Windows hand it only
+    /// the Task Manager and shutting the engine down. Windows hand it only
     /// to those paths. It carries the same owner, so a private window gains nothing persistent.
     pub(crate) fn application(&self) -> Self {
         Self {

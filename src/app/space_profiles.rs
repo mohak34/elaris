@@ -130,7 +130,7 @@ impl AppState {
         if let Some(engine) = self.browser.add_profile(id, Some(services.lease())) {
             #[cfg(feature = "ladybird-bridge")]
             {
-                send_preferences(&engine, &settings, &permissions);
+                send_preferences(&engine, &settings, &permissions, &services.shared().shields);
                 engine.send(Command::SetDownloadDirectory(
                     self.download_directory_with(&settings),
                 ));
@@ -142,6 +142,10 @@ impl AppState {
             .set_other_split_limit(id, settings.split_view_limit);
         self.browser
             .share_profile_downloads(id, services.shared().downloads());
+        #[cfg(feature = "ladybird-bridge")]
+        if self.workers_started {
+            super::shields::configure(&services);
+        }
         self.represented.insert(id, services);
         if self.workers_started {
             self.wake_on_storage_results();
@@ -168,6 +172,7 @@ impl AppState {
         for profile in self.browser.retire_unused_profiles(keep) {
             self.represented.remove(&profile);
             self.represented_settings_revisions.remove(&profile);
+            self.represented_shields.remove(&profile);
         }
     }
 
@@ -178,7 +183,12 @@ impl AppState {
     pub(super) fn send_all_preferences(&self, engine: &Engine) {
         let engine = engine.in_mode(self.browser.private);
         if self.browser.private {
-            send_preferences(&engine, &self.settings, &self.permission_store);
+            send_preferences(
+                &engine,
+                &self.settings,
+                &self.permission_store,
+                &self.shared.shields,
+            );
             // Private pages save to their profile's folder and block what it blocks, neither of
             // which an ordinary window may have given the engine.
             let ordinary = engine.in_mode(false);
@@ -192,7 +202,10 @@ impl AppState {
             ordinary.send(Command::SetPermissions(self.permission_store.clone()));
             return;
         }
-        let set_up = |engine: &Engine, settings: &Settings, permissions: &PermissionStore| {
+        let set_up = |engine: &Engine,
+                      settings: &Settings,
+                      permissions: &PermissionStore,
+                      shields: &crate::shields::Service| {
             if let Some(scope) = engine.session_scope()
                 && self
                     .restored_session_profiles
@@ -203,7 +216,7 @@ impl AppState {
                     crate::engine::SessionCommand::RestoreSessionCookies,
                 ));
             }
-            send_preferences(engine, settings, permissions);
+            send_preferences(engine, settings, permissions, shields);
             engine.send(Command::SetDownloadDirectory(
                 self.download_directory_with(settings),
             ));
@@ -211,11 +224,17 @@ impl AppState {
         let window_profile = self.window_profile();
         for profile in self.browser.profiles() {
             if profile == window_profile {
-                set_up(&engine, &self.settings, &self.permission_store);
+                set_up(
+                    &engine,
+                    &self.settings,
+                    &self.permission_store,
+                    &self.shared.shields,
+                );
             } else if let Some(services) = self.represented.get(&profile) {
                 let (settings, permissions) = preferences(services);
                 let handle = engine.for_profile(profile, Some(services.lease()));
-                set_up(&handle, &settings, &permissions);
+                let shields = &services.shared().shields;
+                set_up(&handle, &settings, &permissions, shields);
             }
         }
     }
@@ -244,7 +263,6 @@ impl AppState {
             if let Some(engine) = state.browser.engine() {
                 state.send_all_preferences(engine);
             }
-            state.sync_custom_filters();
             state.sync_engine_spare_renderer();
         });
     }
@@ -440,29 +458,6 @@ impl AppState {
         }
     }
 
-    /// The custom filter rules. The engine applies them to every page whatever its profile, so
-    /// they are the default profile's alone.
-    pub(crate) fn custom_filters(&self) -> String {
-        self.app_setting(|settings| settings.content_blocking.custom_filters.clone())
-    }
-
-    /// Saves the custom filter rules to the default profile, whichever profile is on screen.
-    pub(super) fn save_custom_filters(&mut self, filters: String) {
-        let change = SettingsChange::ContentBlockingCustomFilters(filters.clone());
-        self.save_app_setting(change, |settings| {
-            settings.content_blocking.custom_filters = filters;
-        });
-    }
-
-    /// Hands the engine the custom filter rules, which hold for every profile.
-    pub(super) fn sync_custom_filters(&self) {
-        self.browser
-            .send_application(crate::engine::Command::SetCustomContentBlockerFilters(
-                self.custom_filters(),
-                self.engine_owner().key(),
-            ));
-    }
-
     /// Saves a site zoom changed on a page of `profile`, a profile not on screen.
     pub(super) fn save_profile_site_zoom(
         &mut self,
@@ -536,7 +531,7 @@ impl AppState {
     }
 
     /// [`Self::other_services`] of the active page's profile.
-    fn page_owner(&self) -> Result<Option<Arc<ProfileServices>>, ()> {
+    pub(super) fn page_owner(&self) -> Result<Option<Arc<ProfileServices>>, ()> {
         match self.browser.active_tab().map(Tab::profile) {
             Some(owner) => self.other_services(owner),
             None => Ok(None),
@@ -650,6 +645,16 @@ impl AppState {
             super::passport::PassportState::with_shared(self.shared.passport(has_storage));
         self.browser
             .share_downloads(self.window_profile(), self.shared.downloads());
+        // A filter list, draft or picked element belongs to the profile it was started for.
+        self.close_content_blocking_dialog();
+        self.filter_file_import.cancel();
+        self.cancel_shields_picker();
+        self.represented_shields.remove(&self.window_profile());
+        self.shields.rebind();
+        self.custom_content_blocker_lists.clear();
+        self.shared
+            .shields
+            .poll(&mut self.shields, &mut self.custom_content_blocker_lists);
         self.clear_data = None;
         self.history_page.bind(self.window_profile());
         self.bind_history_page();
@@ -659,8 +664,13 @@ impl AppState {
         self.bookmark_hint_cache.take();
         super::registry::note_window_profile(self.window_id, self.window_profile());
         #[cfg(feature = "ladybird-bridge")]
-        if let Some(engine) = self.browser.engine() {
-            send_preferences(engine, &self.settings, &self.permission_store);
+        if let Some(engine) = self.browser.profile_engine(self.window_profile()) {
+            send_preferences(
+                engine,
+                &self.settings,
+                &self.permission_store,
+                &self.shared.shields,
+            );
         }
     }
 
@@ -730,7 +740,7 @@ impl AppState {
 
 /// A profile's settings and permissions as its windows see them, read from its configuration the
 /// first time anything asks.
-fn preferences(services: &ProfileServices) -> (Settings, PermissionStore) {
+pub(super) fn preferences(services: &ProfileServices) -> (Settings, PermissionStore) {
     let ((settings, _), (permissions, _)) = revised_preferences(services);
     (settings, permissions)
 }
@@ -837,6 +847,7 @@ pub(super) fn send_preferences(
     engine: &Engine,
     settings: &Settings,
     permissions: &PermissionStore,
+    shields: &crate::shields::Service,
 ) {
     engine.send(Command::SetPermissions(permissions.clone()));
     for kind in PermissionKind::ALL {
@@ -849,13 +860,7 @@ pub(super) fn send_preferences(
         .map(|(origin, policy)| (origin.to_owned(), policy))
         .collect();
     engine.send(Command::SetAutoplay(settings.autoplay, autoplay));
-    let blocking = &settings.content_blocking;
-    let lists = blocking
-        .lists
-        .iter()
-        .map(|list| list.identifier())
-        .collect();
-    engine.send(Command::SetContentBlocking(blocking.enabled, lists));
+    super::shields::send_policy(engine, shields, &settings.content_blocking);
     let sites = settings
         .site_force_dark
         .iter()

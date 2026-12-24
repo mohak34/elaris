@@ -24,12 +24,16 @@ impl AppState {
             }
             let previous = self.engine_download_directory();
             self.prepare_chrome(&settings);
+            let changed = self.settings.content_blocking != settings.content_blocking;
             self.settings = settings;
             self.browser.set_zoom_preferences(
                 self.window_profile(),
                 self.settings.page_zoom,
                 &self.settings.site_zoom,
             );
+            if changed {
+                self.send_shields_policy();
+            }
             self.browser
                 .set_split_view_limit(self.settings.split_view_limit);
             let current = self.engine_download_directory();

@@ -57,71 +57,6 @@ impl Runtime {
                 self.force_dark_sites = sites;
                 self.apply_force_dark().map(Update::Failed)
             }
-            Command::SetContentBlocking(enabled, lists) => self
-                .ladybird
-                .set_content_blocking(enabled, &lists)
-                .err()
-                .map(Update::Failed),
-            Command::AddContentBlockerSubscription { tab, url } => {
-                let result = self
-                    .ladybird
-                    .add_content_blocker_subscription(&url)
-                    .and_then(|()| self.ladybird.content_blocker_lists());
-                Some(Update::ContentBlockerLists(
-                    crate::engine::CustomContentBlockerListsUpdate {
-                        tab,
-                        action: Some(crate::engine::ContentBlockerListAction::SubscriptionAdded),
-                        result,
-                    },
-                ))
-            }
-            Command::ImportContentBlockerList {
-                tab,
-                name,
-                contents,
-            } => {
-                let result = self
-                    .ladybird
-                    .import_content_blocker_list(&name, &contents)
-                    .and_then(|()| self.ladybird.content_blocker_lists());
-                Some(Update::ContentBlockerLists(
-                    crate::engine::CustomContentBlockerListsUpdate {
-                        tab,
-                        action: Some(crate::engine::ContentBlockerListAction::FileImported),
-                        result,
-                    },
-                ))
-            }
-            Command::RemoveContentBlockerList { tab, identifier } => {
-                let result = self
-                    .ladybird
-                    .remove_content_blocker_list(&identifier)
-                    .and_then(|()| self.ladybird.content_blocker_lists());
-                Some(Update::ContentBlockerLists(
-                    crate::engine::CustomContentBlockerListsUpdate {
-                        tab,
-                        action: Some(crate::engine::ContentBlockerListAction::ListRemoved),
-                        result,
-                    },
-                ))
-            }
-            Command::GetContentBlockerLists(tab) => Some(Update::ContentBlockerLists(
-                crate::engine::CustomContentBlockerListsUpdate {
-                    tab,
-                    action: None,
-                    result: self.ladybird.content_blocker_lists(),
-                },
-            )),
-            Command::SetCustomContentBlockerFilters(filters, origin) => {
-                match elaris_core::settings::validate_content_blocker_rules(&filters) {
-                    Ok(()) => self
-                        .ladybird
-                        .set_custom_content_blocker_filters(&filters)
-                        .err()
-                        .map(|error| Update::ContentBlockerRulesRejected(error, origin)),
-                    Err(error) => Some(Update::ContentBlockerRulesRejected(error, origin)),
-                }
-            }
             Command::ClearBrowsingData(since, data, reply) => {
                 self.clear_data(None, since, data, reply);
                 None
@@ -289,6 +224,18 @@ impl Runtime {
 
     fn apply_tab_command(&mut self, command: Command) -> Option<Update> {
         let (tab, result) = match command {
+            Command::Shields(key, policy) => {
+                return self.change_shields(key, policy).err().map(|_| {
+                    Update::ContentBlockerRulesRejected(
+                        "Could not apply Shields policy".into(),
+                        key,
+                    )
+                });
+            }
+            Command::ShieldsSnapshot(tab, logging) => {
+                let snapshot = self.views.get(&tab)?.view.shields_snapshot(logging).ok()?;
+                return Some(Update::Tab(tab, TabUpdate::Shields(snapshot)));
+            }
             Command::Open(tab, surface, context, display, revision) => {
                 (tab, self.open(tab, surface, context, display, revision))
             }
@@ -450,12 +397,6 @@ impl Runtime {
             | Command::ClearBrowsingData(..)
             | Command::ClearOnQuit(..)
             | Command::SetAutoplay(..)
-            | Command::SetContentBlocking(..)
-            | Command::AddContentBlockerSubscription { .. }
-            | Command::ImportContentBlockerList { .. }
-            | Command::RemoveContentBlockerList { .. }
-            | Command::GetContentBlockerLists(_)
-            | Command::SetCustomContentBlockerFilters(..)
             | Command::SetForceDark(..)
             | Command::SelectionColors { .. }
             | Command::SetDisplay(..)
