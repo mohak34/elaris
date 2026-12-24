@@ -87,6 +87,16 @@ pub(crate) fn cpu_fallback() -> bool {
     false
 }
 
+/// Drops what the engine keeps of a deleted profile's downloads, even while it restarts.
+pub(crate) fn forget_deleted_profile(profile: ProfileId) {
+    #[cfg(feature = "ladybird-bridge")]
+    if let Some(Ok((_, engine))) = PROCESS_ENGINE.get() {
+        engine.updates.interrupted.forget_profile(profile);
+    }
+    #[cfg(not(feature = "ladybird-bridge"))]
+    let _ = profile;
+}
+
 pub(crate) fn wake_all_windows() {
     let wakers = WINDOW_WAKERS
         .lock()
@@ -381,6 +391,9 @@ struct SharedUpdates {
     /// each request it has yet to answer, oldest first. Whatever arrives of them before the last
     /// answer is dropped. A restart settles every request made before it.
     forgetting: Mutex<HashMap<ProfileId, Vec<u64>>>,
+    /// The engine thread's own record. Shared, as a command to it would be lost in a restart.
+    #[cfg(feature = "ladybird-bridge")]
+    interrupted: backend::Interrupted,
 }
 
 impl SharedUpdates {
@@ -1006,6 +1019,8 @@ impl Engine {
                 restarts: Mutex::default(),
                 failure: Mutex::default(),
                 forgetting: Mutex::default(),
+                #[cfg(feature = "ladybird-bridge")]
+                interrupted: Default::default(),
             }),
             wake: Wake::default(),
         };

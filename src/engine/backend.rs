@@ -7,7 +7,7 @@ use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, PoisonError};
 
-use elaris_core::context::ContextKey;
+use elaris_core::context::{ContextKey, ProfileId};
 use elaris_core::downloads::{DownloadId, Status, Update as DownloadUpdate};
 
 use super::{Command, Update};
@@ -92,6 +92,16 @@ impl Interrupted {
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .retain(|(session, _), _| *session != key);
+    }
+
+    /// Ends every wait on a deleted profile, whose sessions will never open to settle them.
+    pub fn forget_profile(&self, profile: ProfileId) {
+        self.0
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .retain(|(session, _), _| {
+                !matches!(session, ContextKey::Persistent(owner, _) if *owner == profile)
+            });
     }
 }
 

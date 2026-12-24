@@ -106,6 +106,7 @@ pub(super) fn start<B: Backend>(
         restarts: Mutex::default(),
         failure: Mutex::default(),
         forgetting: Mutex::default(),
+        interrupted: startup.interrupted.clone(),
     });
     let thread = {
         let wake = Arc::clone(&wake);
@@ -199,6 +200,11 @@ fn run<B: Backend>(
                 }));
                 #[cfg(target_os = "macos")]
                 crate::platform::macos::dock_tag::queue_progress(Default::default());
+                // Closing lets go of the profiles, and one may be deleted from then on, which
+                // forgets only what is already noted.
+                if !matches!(outcome, Ok(Ok(()))) {
+                    transfers.fail(&startup.interrupted, &report);
+                }
                 // A panic can leave the backend half-closed, so closing it must not take the thread down.
                 let _ = catch_unwind(AssertUnwindSafe(|| runtime.close()));
                 match outcome {
@@ -515,7 +521,15 @@ mod tests {
             Default::default()
         }
 
-        fn close(self) {}
+        /// The failed one's profile is deleted as soon as closing lets go of it.
+        fn close(self) {
+            SCRIPT.with_borrow(|script| {
+                if script.waits == 3 {
+                    let updates = &script.engine.as_ref().unwrap().updates;
+                    updates.interrupted.forget_profile(ContextKey::DEFAULT.profile());
+                }
+            });
+        }
     }
 
     /// A launch that fails is an attempt like any other: windows open their tabs again after it,
@@ -539,7 +553,7 @@ mod tests {
             download_directory: None,
             restore_session_cookies: false,
             cookie_sessions: Default::default(),
-            interrupted: Default::default(),
+            interrupted: engine.updates.interrupted.clone(),
         };
         let (updates, received) = channel();
         run::<Flaky>(
@@ -555,6 +569,18 @@ mod tests {
         let cookies = SCRIPT.with_borrow(|script| script.restored_cookies.clone());
         assert_eq!(cookies, [false, false, true]);
         assert_eq!(engine.restarts(), 2);
+        let restored = DownloadUpdate {
+            status: Status::Paused,
+            ..transfer(Status::Downloading)
+        };
+        assert_eq!(
+            engine
+                .updates
+                .interrupted
+                .take(ContextKey::DEFAULT, &restored),
+            None,
+            "a profile deleted while the engine closes leaves nothing to resume"
+        );
         let told: Vec<String> = received
             .try_iter()
             .filter_map(|update| match update {
@@ -698,6 +724,34 @@ mod tests {
         interrupted.settle(ContextKey::DEFAULT);
         assert_eq!(interrupted.take(ContextKey::DEFAULT, &restored), None);
         assert_eq!(interrupted.take(work, &restored), Some(ids[1]));
+    }
+
+    /// The sessions of a deleted profile never open again, so nothing else would drop the
+    /// address and path of what they were downloading.
+    #[test]
+    fn a_deleted_profiles_interrupted_transfers_are_forgotten_in_every_container() {
+        use elaris_core::context::ContainerId;
+
+        let work = crate::profiles::other_profile_id();
+        let interrupted = Interrupted::default();
+        let keys = [
+            ContextKey::Persistent(work, ContainerId::DEFAULT),
+            ContextKey::Persistent(work, ContainerId::from_raw(2).unwrap()),
+            ContextKey::DEFAULT,
+        ];
+        let ids = keys.map(|_| DownloadId::next().unwrap());
+        for (key, id) in keys.into_iter().zip(ids) {
+            interrupted.insert(key, id, &transfer(Status::Downloading));
+        }
+        interrupted.forget_profile(work);
+        let restored = DownloadUpdate {
+            status: Status::Paused,
+            ..transfer(Status::Downloading)
+        };
+        assert_eq!(
+            keys.map(|key| interrupted.take(key, &restored)),
+            [None, None, Some(ids[2])]
+        );
     }
 
     #[test]

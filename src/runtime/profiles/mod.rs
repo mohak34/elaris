@@ -273,6 +273,7 @@ impl Profiles {
         let deleted = self.registry.delete(id);
         if deleted.is_ok() {
             slots.remove(&id);
+            crate::engine::forget_deleted_profile(id);
         }
         drop(slots);
         directory_changed();
