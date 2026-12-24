@@ -261,6 +261,10 @@ impl AppState {
                 .show(tx, format!("A window holds up to {MAX_SPACES} spaces"));
             return;
         }
+        // The page that makes a space covers the sidebar, so a hidden one has to show.
+        if creating && self.sidebar.collapsed && !self.horizontal_tabs() {
+            crate::ui::flip_sidebar(self, tx);
+        }
         let color = existing.as_ref().and_then(|space| space.color.clone());
         // Replaces any editor open, without retiring the profiles it held.
         self.open_dropdown.take_if(|key| {

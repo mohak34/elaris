@@ -340,9 +340,6 @@ pub(crate) fn dispatch_with_repeat(
             }
             let target = (shortcut == Shortcut::EditSpace).then(|| state.browser.active_space());
             state.omnibox.close();
-            if target.is_none() && state.sidebar.collapsed && !state.horizontal_tabs() {
-                ui::flip_sidebar(state, tx);
-            }
             state.open_space_editor(target, tx);
             if state.spaces_ui.editor.is_some() {
                 tx.focus_when_shown("space-name", true);

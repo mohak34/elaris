@@ -438,6 +438,31 @@ fn keyboard_creates_a_space_and_jumps_back_by_number() {
 }
 
 #[test]
+fn making_a_space_shows_a_hidden_sidebar_for_its_page() {
+    let mut window = window();
+    let first = window.state.browser.active_space();
+    window.update(|state, _| state.sidebar.collapsed = true);
+    window.frame(1.0);
+    window.update(|state, tx| state.open_space_editor(Some(first), tx));
+    assert!(window.state.sidebar.collapsed, "editing needs no sidebar");
+    window.update(|state, tx| {
+        state.close_space_editor();
+        state.open_space_editor(None, tx);
+    });
+    for _ in 0..60 {
+        window.frame(0.016);
+    }
+    assert!(!window.state.sidebar.collapsed);
+    let ([_, _, width, _], _) = window.presented("sidebar").unwrap();
+    assert!((width - window.state.sidebar.width).abs() < 0.5, "{width}");
+    let ([x, y, w, h], _) = window.presented("space-cancel").unwrap();
+    window.pointer_down(x + w / 2.0, y + h / 2.0);
+    window.pointer_up(x + w / 2.0, y + h / 2.0);
+    window.frame(0.016);
+    assert!(!window.state.making_space());
+}
+
+#[test]
 fn creating_a_space_from_the_page_keeps_its_name_and_engine() {
     let mut window = window();
     window.update(|state, tx| state.open_space_editor(None, tx));

@@ -606,18 +606,43 @@ fn making_a_space_opens_the_creator_in_a_dialog() {
         mods: Mods::default(),
     };
 
+    let within = |[x, y, w, h]: [f32; 4], [left, top, width, height]: [f32; 4]| {
+        x >= left - 0.5
+            && y >= top - 0.5
+            && x + w <= left + width + 0.5
+            && y + h <= top + height + 0.5
+    };
+    for size in [
+        theme::WINDOW_MIN_SIZE,
+        theme::WINDOW_SIZE,
+        (2560.0, 1440.0),
+    ] {
+        window.set_viewport(size, 1.0);
+        settle(&mut window);
+        window.key(new_space());
+        settle(&mut window);
+        let panel = rect(&window, "space-creator");
+        assert!(
+            within(panel, [0.0, 0.0, size.0, size.1]),
+            "{size:?} {panel:?}"
+        );
+        for key in ["space-name", "space-save", "space-cancel"] {
+            let bounds = rect(&window, key);
+            assert!(within(bounds, panel), "{size:?} {key} {bounds:?} {panel:?}");
+        }
+        assert!(
+            window.state.sidebar.collapsed,
+            "the vertical layout's sidebar is left as it was"
+        );
+        let [x, y] = center(rect(&window, "space-cancel"));
+        window.pointer_down(x, y);
+        window.pointer_up(x, y);
+        settle(&mut window);
+        assert!(!window.state.making_space(), "{size:?}");
+    }
+
     window.key(new_space());
     settle(&mut window);
-    let [x, y, w, h] = rect(&window, "space-creator");
-    for key in ["space-name", "space-save", "space-cancel"] {
-        let [left, top, width, height] = rect(&window, key);
-        assert!(left >= x && left + width <= x + w, "{key} fits across");
-        assert!(top >= y && top + height <= y + h, "{key} fits down");
-    }
-    assert!(
-        window.state.sidebar.collapsed,
-        "the vertical layout's sidebar is left as it was"
-    );
     window.key(plain(elaris_ui::Key::Escape));
     settle(&mut window);
     assert!(!window.state.making_space());
