@@ -44,7 +44,7 @@ pub(crate) use updates::{
 pub(crate) use owner::Owner;
 
 use std::cell::Cell;
-use std::collections::{HashMap, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::fmt;
 use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
 use std::sync::mpsc::{Receiver, Sender, TryRecvError};
@@ -89,12 +89,9 @@ pub(crate) fn cpu_fallback() -> bool {
 
 /// Drops what the engine keeps of a deleted profile's downloads, even while it restarts.
 pub(crate) fn forget_deleted_profile(profile: ProfileId) {
-    #[cfg(feature = "ladybird-bridge")]
     if let Some(Ok((_, engine))) = PROCESS_ENGINE.get() {
-        engine.updates.interrupted.forget_profile(profile);
+        engine.forget_profile(profile);
     }
-    #[cfg(not(feature = "ladybird-bridge"))]
-    let _ = profile;
 }
 
 pub(crate) fn wake_all_windows() {
@@ -391,6 +388,9 @@ struct SharedUpdates {
     /// each request it has yet to answer, oldest first. Whatever arrives of them before the last
     /// answer is dropped. A restart settles every request made before it.
     forgetting: Mutex<HashMap<ProfileId, Vec<u64>>>,
+    /// Profiles deleted in this run, whose updates no window can receive. Locked after `pending`
+    /// and `receiver`.
+    deleted: Mutex<HashSet<ProfileId>>,
     /// The engine thread's own record. Shared, as a command to it would be lost in a restart.
     #[cfg(feature = "ladybird-bridge")]
     interrupted: backend::Interrupted,
@@ -399,6 +399,12 @@ struct SharedUpdates {
 impl SharedUpdates {
     fn forgetting(&self) -> std::sync::MutexGuard<'_, HashMap<ProfileId, Vec<u64>>> {
         self.forgetting
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    fn deleted(&self) -> std::sync::MutexGuard<'_, HashSet<ProfileId>> {
+        self.deleted
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
     }
@@ -793,6 +799,7 @@ impl Engine {
         // The window's tab list is fixed for this batch. Page events often
         // arrive together, so only scan it once per run of the same tab.
         let mut last_owned = None;
+        let deleted = self.updates.deleted();
         while let Some(update) = pending.pop_front() {
             if let Update::ExtensionBindings(bindings) = update {
                 *self
@@ -842,6 +849,11 @@ impl Engine {
             if let Update::Restarted(restarts) = update {
                 self.updates
                     .settle_forgetting(|_, requests| requests.retain(|asked| *asked >= restarts));
+                continue;
+            }
+            if let Some(origin) = update.origin()
+                && deleted.contains(&origin.profile())
+            {
                 continue;
             }
             if let Some(ContextKey::Private(profile)) = update.origin()
@@ -935,6 +947,30 @@ impl Engine {
         }
     }
 
+    /// Drops what is queued of a deleted profile's transfers and whatever is reported of it later,
+    /// as none of its windows will read either.
+    fn forget_profile(&self, profile: ProfileId) {
+        #[cfg(feature = "ladybird-bridge")]
+        self.updates.interrupted.forget_profile(profile);
+        let mut pending = self
+            .updates
+            .pending
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let receiver = self
+            .updates
+            .receiver
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        pending.extend(receiver.try_iter());
+        self.updates.deleted().insert(profile);
+        pending.retain(|update| {
+            update
+                .origin()
+                .is_none_or(|origin| origin.profile() != profile)
+        });
+    }
+
     /// How many times the engine has restarted after failing. A restart leaves every view closed,
     /// so a browser that sees this change opens its tabs again.
     pub(crate) fn restarts(&self) -> u64 {
@@ -1019,6 +1055,7 @@ impl Engine {
                 restarts: Mutex::default(),
                 failure: Mutex::default(),
                 forgetting: Mutex::default(),
+                deleted: Mutex::default(),
                 #[cfg(feature = "ladybird-bridge")]
                 interrupted: Default::default(),
             }),

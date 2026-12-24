@@ -313,6 +313,46 @@ fn forgotten_private_downloads_stay_gone_until_the_engine_answers() {
     assert_eq!(listed(&second), 1, "a new private window lists its own");
 }
 
+/// A deleted profile has no window to read what was reported of its transfers, so nothing of them
+/// is held, whether already looked at by another window, still unread or reported later.
+#[test]
+fn a_deleted_profiles_updates_are_dropped_and_later_ones_refused() {
+    let (_dir, first, second, fake) = two_profiles();
+    let deleted = second.owner.profile;
+    let held = || first.updates.pending.lock().unwrap().len();
+    let report = |origin| {
+        let id = DownloadId::next().unwrap();
+        let mut failed = download(matches!(origin, ContextKey::Private(_)));
+        failed.status = elaris_core::downloads::Status::Failed;
+        for update in [
+            Update::Download(id, failed, origin),
+            Update::DownloadStartFailed(id, "lost".into(), origin),
+        ] {
+            fake.updates.send(update).unwrap();
+        }
+    };
+    let kept = ContextKey::Private(ProfileId::DEFAULT);
+    let report_all = || {
+        report(second.owner.key());
+        report(ContextKey::Private(deleted));
+        report(kept);
+    };
+
+    report_all();
+    assert!(first.updates_for(Vec::new, false).is_empty());
+    assert_eq!(held(), 6);
+    report_all();
+    first.forget_profile(deleted);
+    assert_eq!(held(), 4, "only the other owner's are kept");
+
+    first.fake_restart();
+    report_all();
+    assert!(first.updates_for(Vec::new, false).is_empty());
+    assert_eq!(held(), 6);
+    assert_eq!(first.in_mode(true).updates_for(Vec::new, true).len(), 6);
+    assert_eq!(held(), 0);
+}
+
 /// A download update goes only to the windows of the context its session belongs to. It
 /// waits for them, and closing a window never hands it to another.
 #[test]

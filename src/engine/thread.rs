@@ -106,6 +106,7 @@ pub(super) fn start<B: Backend>(
         restarts: Mutex::default(),
         failure: Mutex::default(),
         forgetting: Mutex::default(),
+        deleted: Mutex::default(),
         interrupted: startup.interrupted.clone(),
     });
     let thread = {
