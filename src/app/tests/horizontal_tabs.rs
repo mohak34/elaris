@@ -612,11 +612,7 @@ fn making_a_space_opens_the_creator_in_a_dialog() {
             && x + w <= left + width + 0.5
             && y + h <= top + height + 0.5
     };
-    for size in [
-        theme::WINDOW_MIN_SIZE,
-        theme::WINDOW_SIZE,
-        (2560.0, 1440.0),
-    ] {
+    for size in [theme::WINDOW_MIN_SIZE, theme::WINDOW_SIZE, (2560.0, 1440.0)] {
         window.set_viewport(size, 1.0);
         settle(&mut window);
         window.key(new_space());
