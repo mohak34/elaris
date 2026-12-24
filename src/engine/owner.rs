@@ -6,8 +6,10 @@
 //! Every window sends through its own [`Engine`](super::Engine) handle, which carries the owner it
 //! was given. Opening a view registers the tab to that owner. A later command for the tab from any
 //! other owner is refused before it is queued, so it cannot reach another profile's page, and a
-//! view cannot open in a session its window does not belong to. Tab identities are never reused,
-//! so a command for a tab that has closed finds no entry and is left for the engine to drop.
+//! view cannot open in a session its window does not belong to. A tab stays its owner's while it
+//! sleeps, resets or moves between windows, until the browser releases its identity as it closes
+//! for good. Identities are never reused, so a released one cannot open again, and a command for it
+//! that finds no entry is left for the engine to drop.
 
 use std::collections::HashMap;
 use std::sync::Mutex;
@@ -152,8 +154,8 @@ pub(super) struct Caller {
 
 #[derive(Default)]
 pub(super) struct Ownership {
-    /// Every tab that has opened a view, closed or not, and who it belongs to. An identity is
-    /// never reused, so it stays its owner's for good, which is what lets a sleeping tab wake.
+    /// Every tab that has opened a view and who it belongs to. A view that closed keeps its entry
+    /// while the browser keeps the tab, which is what lets a sleeping tab wake.
     tabs: Mutex<Registry>,
 }
 
@@ -179,9 +181,21 @@ impl Registry {
     fn claimable(&self, owner: Owner, tab: &TabId) -> bool {
         tab.is_live() && self.owner(tab).is_none_or(|current| current == owner)
     }
+
+    /// Gives `tab` to `owner`, and forgets the tabs released since the last claim.
+    fn claim(&mut self, owner: Owner, tab: TabId) {
+        self.owners.retain(|tab, _| tab.is_live());
+        self.owners.insert(tab, owner);
+    }
 }
 
 impl Ownership {
+    /// The tabs the registry holds.
+    #[cfg(test)]
+    pub(super) fn tabs(&self) -> Vec<TabId> {
+        self.tabs.lock().unwrap().owners.keys().copied().collect()
+    }
+
     /// Whether the caller may send `command`. Registers tabs as they open.
     pub(super) fn admit(&self, caller: Caller, command: &Command) -> bool {
         let Caller { owner, application } = caller;
@@ -199,19 +213,22 @@ impl Ownership {
                 let admitted =
                     context.key == owner.key() && leased && registry.claimable(owner, tab);
                 if admitted {
-                    registry.owners.insert(*tab, owner);
+                    registry.claim(owner, *tab);
                 }
                 admitted
             }
             Command::AdoptPopup { source, tab, .. }
             | Command::AdoptExtensionSidebar { source, tab, .. } => {
                 // A popup joins its opener's session, so the opener has to be this owner's, and
-                // the popup's identity must be a new one.
-                let admitted = registry.owners.get(source) == Some(&owner)
-                    && tab.is_live()
-                    && registry.owner(tab).is_none();
+                // the popup's identity must be a new one. An opener that is released and forgotten
+                // has no view either, and the engine answers by closing the popup.
+                let joins = match registry.owner(source) {
+                    Some(opener) => opener == owner,
+                    None => !source.is_live(),
+                };
+                let admitted = joins && tab.is_live() && registry.owner(tab).is_none();
                 if admitted {
-                    registry.owners.insert(*tab, owner);
+                    registry.claim(owner, *tab);
                 }
                 admitted
             }

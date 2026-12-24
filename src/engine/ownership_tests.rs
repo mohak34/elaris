@@ -759,6 +759,43 @@ fn a_forged_or_released_tab_cannot_open() {
     assert!(!first.admit(&open_command(released)));
 }
 
+/// A tab keeps its owner until the browser releases it, however its view closed, and the registry
+/// holds none that is gone.
+#[test]
+fn released_tabs_leave_the_registry_and_cannot_come_back() {
+    let (_dir, first, second, _fake) = two_profiles();
+    let (asleep, closed) = (TabId::next(), TabId::next());
+    for tab in [asleep, closed] {
+        assert!(first.admit(&open_command(tab)));
+        assert!(first.admit(&Command::Close(tab)));
+    }
+    closed.release();
+    assert!(first.admit(&Command::ForgetSleep(closed)));
+
+    for _ in 0..8 {
+        let fetched = TabId::next();
+        assert!(first.admit(&open_command(fetched)));
+        fetched.release();
+    }
+    // The last fetch goes with the next claim.
+    let held = first.ownership.tabs();
+    assert_eq!(held.len(), 2);
+    assert!(held.contains(&asleep) && !held.contains(&closed));
+
+    assert!(!first.admit(&open_command(closed)));
+    assert!(!second.admit(&reload(asleep)));
+    assert!(first.admit(&open_command(asleep)), "a sleeping tab wakes");
+
+    // The engine finds no view for this opener, and closes the popup it was asked to adopt.
+    assert!(first.admit(&Command::AdoptPopup {
+        source: closed,
+        request: 1,
+        tab: TabId::next(),
+        surface: Surface::default(),
+        display: 60.0.into(),
+    }));
+}
+
 fn open_command(tab: TabId) -> Command {
     Command::Open(
         tab,
