@@ -1919,6 +1919,9 @@ fn closing_a_profiles_last_private_window_forgets_only_its_own_private_downloads
         window.discard_startup_tab();
         window.make_private();
         let owner = window.engine_owner();
+        // Test windows keep a list of their own unless asked to list their profile's.
+        let downloads = window.shared.downloads();
+        window.browser.share_downloads(owner.profile, downloads);
         window.browser.connect(engine.owned_by(owner));
         window
     };

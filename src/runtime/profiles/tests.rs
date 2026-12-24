@@ -240,9 +240,10 @@ pub(crate) fn close_with_queued_session(
     let storage = services.storage();
     let (paused, reached) = mpsc::channel();
     let (resume, resumed) = mpsc::channel::<()>();
-    // The second launch is an upgrade, whose callback runs on the storage worker.
-    storage.record_launch("0.1.0", || {});
-    storage.record_launch("0.2.0", move || {
+    // The second launch is an upgrade, whose callback runs on the storage worker. Both versions are
+    // newer than this build's, which an application window may already have recorded.
+    storage.record_launch("9998.0.0", || {});
+    storage.record_launch("9999.0.0", move || {
         paused.send(()).unwrap();
         let _ = resumed.recv();
     });
