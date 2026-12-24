@@ -1450,7 +1450,7 @@ mod tests {
             Some(Arc::new(SessionFavicon {
                 width: 1,
                 height: 1,
-                rgba: vec![shade; 4],
+                rgba: Arc::from([shade; 4]),
             }))
         };
         let visited = SessionTab {
