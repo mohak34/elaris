@@ -218,7 +218,8 @@ background tab’s initial load stays pending until its first appearance.
 
 After a failure the engine restarts with an empty command queue. Each window then sends its
 profiles’ settings before its tabs open again. Commands for views and downloads from a window that
-has not noticed the restart are dropped, so no page loads before those settings arrive.
+has not noticed the restart are dropped, so no page loads before those settings arrive. A window
+that notices also drops what the old engine reported of its tabs.
 
 ## Navigation and history
 

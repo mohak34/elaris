@@ -3,6 +3,7 @@
 use super::*;
 use crate::engine::{TabUpdate, Update};
 use crate::tab::Tab;
+use elaris_core::context::ProfileId;
 use elaris_ui::{Key as RuneKey, KeyEvent, Mods};
 
 #[test]
@@ -572,6 +573,44 @@ fn a_restart_is_noticed_before_any_page_opens_and_reported_once() {
     assert!(!opens(sent(&fake)));
     assert!(browser.poll_noticed().engine_restarted);
     assert!(opens(sent(&fake)));
+}
+
+/// The old engine's reports can still be on their way as the window notices the restart, or wait
+/// from when another window read them.
+#[test]
+fn a_reopened_tab_hears_nothing_the_engine_before_a_restart_said_of_its_view() {
+    for read_by_another_window in [false, true] {
+        let (mut browser, fake) = ready();
+        let mut other = Browser::default();
+        other.connect(browser.engine.clone().unwrap());
+        let tab = browser.open_tab("example.com").unwrap();
+        browser.poll();
+        let url = browser.tab(tab).unwrap().url.clone();
+        let title = |title: &str| Update::Tab(tab, TabUpdate::Title(title.into()));
+
+        let moved = TabUpdate::Navigation("https://stale.example".into());
+        fake.updates.send(Update::Tab(tab, moved)).unwrap();
+        fake.updates.send(title("Stale")).unwrap();
+        if read_by_another_window {
+            other.poll();
+        }
+        let failed = Update::DownloadDirectoryFailed("kept".into(), ContextKey::DEFAULT);
+        fake.updates.send(failed).unwrap();
+        browser.engine.as_ref().unwrap().fake_restart();
+        fake.updates.send(Update::Restarted(1)).unwrap();
+        let polled = browser.poll();
+        assert!(polled.engine_restarted);
+        assert_eq!(
+            polled.download_directory_errors,
+            [(ProfileId::DEFAULT, "kept".to_owned())]
+        );
+        assert_eq!(browser.tab(tab).unwrap().url, url);
+        assert_ne!(browser.tab(tab).unwrap().title, "Stale");
+
+        fake.updates.send(title("Fresh")).unwrap();
+        browser.poll();
+        assert_eq!(browser.tab(tab).unwrap().title, "Fresh");
+    }
 }
 
 #[test]

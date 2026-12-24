@@ -868,13 +868,21 @@ impl Engine {
         (failure.0 != seen).then(|| failure.clone())
     }
 
-    /// Drops queued notifications for a view that its owning window has destroyed.
+    /// Drops every notification reported so far for a view that its owning window has destroyed or
+    /// lost. A restart is counted after the old engine's last report, so for a window that has
+    /// noticed one this is all the old engine said of the tab.
     pub(crate) fn discard_tab_updates(&self, tab: TabId) {
         let mut pending = self
             .updates
             .pending
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let receiver = self
+            .updates
+            .receiver
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        pending.extend(receiver.try_iter());
         pending.retain(|update| update_tab(update) != Some(tab));
     }
 
