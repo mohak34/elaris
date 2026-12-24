@@ -1594,6 +1594,51 @@ fn a_restarted_engine_takes_every_profiles_settings_before_its_pages_open() {
     crate::app::unregister_window(state.window_id);
 }
 
+#[cfg(feature = "ladybird-bridge")]
+#[test]
+fn a_window_replays_what_another_window_revoked_before_the_engine_restarted() {
+    use crate::engine::{Command, Engine};
+    let profile = ProfileShared::detached();
+    let mut first = AppState::new_in(&profile, None);
+    let mut second = AppState::new_in(&profile, None);
+    first.save_permission_choice(
+        ORIGIN.into(),
+        PermissionKind::Camera,
+        PermissionState::Allow,
+    );
+    assert!(second.sync_shared_permissions());
+    let (engine, fake) = Engine::fake();
+    second.browser.connect(engine);
+    fake.commands.try_iter().for_each(drop);
+    first.save_permission_choice(
+        ORIGIN.into(),
+        PermissionKind::Camera,
+        PermissionState::Block,
+    );
+    first.set_keep_spare_renderer(true);
+
+    second.set_up_restarted_engine();
+
+    let commands: Vec<_> = fake.commands.try_iter().collect();
+    let replayed = commands
+        .iter()
+        .find_map(|command| match command {
+            Command::SetPermissions(permissions) => Some(permissions),
+            _ => None,
+        })
+        .expect("the window hands over its permissions");
+    assert_eq!(
+        replayed.state(ORIGIN, PermissionKind::Camera),
+        PermissionState::Block
+    );
+    assert!(commands.contains(&Command::SetSpareRenderer(true)));
+    // The window still takes the changes up itself, so its own controls redraw.
+    assert!(second.sync_shared_permissions());
+    assert!(second.sync_shared_settings());
+    crate::app::unregister_window(first.window_id);
+    crate::app::unregister_window(second.window_id);
+}
+
 #[test]
 fn a_tab_left_out_of_the_save_after_a_clear_still_names_itself_on_deletion() {
     let root = tempfile::tempdir().unwrap();

@@ -207,17 +207,33 @@ impl AppState {
         }
     }
 
+    /// Runs `send` with the settings and permissions the window's profile has now. What another
+    /// window changed reaches this one's own copy later in the frame, with the redraw it needs,
+    /// so a window that hands the engine its preferences before then reads them here.
+    #[cfg(feature = "ladybird-bridge")]
+    pub(super) fn with_shared_preferences(&mut self, send: impl FnOnce(&mut Self)) {
+        let (settings, _) = self.shared.settings(self.settings.clone());
+        let (permissions, _) = self.shared.permissions(self.permission_store.clone());
+        let settings = std::mem::replace(&mut self.settings, settings);
+        let permissions = std::mem::replace(&mut self.permission_store, permissions);
+        send(self);
+        self.permission_store = permissions;
+        self.settings = settings;
+    }
+
     /// Gives an engine that restarted everything [`Self::send_all_preferences`] and the start
     /// gave the one before it. Its pages open again after this. The engine itself remembers which
     /// sessions were open, so only the cookies that restored tabs still wait for are asked again.
     #[cfg(feature = "ladybird-bridge")]
     pub(super) fn set_up_restarted_engine(&mut self) {
         self.follow_space_profile();
-        if let Some(engine) = self.browser.engine() {
-            self.send_all_preferences(engine, self.restored_session_tabs);
-        }
-        self.sync_custom_filters();
-        self.sync_engine_spare_renderer();
+        self.with_shared_preferences(|state| {
+            if let Some(engine) = state.browser.engine() {
+                state.send_all_preferences(engine, state.restored_session_tabs);
+            }
+            state.sync_custom_filters();
+            state.sync_engine_spare_renderer();
+        });
     }
 
     /// Has the storage of every profile this window browses with wake it once results are ready.
