@@ -17,6 +17,7 @@ use std::collections::{HashMap, HashSet};
 
 use super::AppState;
 use crate::browser::folders::IncomingTab;
+use crate::storage::Storage;
 use crate::tab::TabSection;
 use load::Loaded;
 
@@ -101,13 +102,30 @@ impl AppState {
     }
 
     pub(super) fn import_browser_data(&mut self, source: Source, include_history: bool) {
-        let storage = self.storage.clone();
         let tabs = !self.bookmark_import.skip_tabs;
         let profile = self.window_profile();
+        let read = self.storage_job(move |storage| {
+            Loaded::browser(source, tabs, include_history, storage)
+        });
         self.bookmark_import
-            .start(source.label(), false, profile, move || {
-                Loaded::browser(source, tabs, include_history, storage.as_deref())
-            });
+            .start(source.label(), false, profile, read);
+    }
+
+    /// A background job over the window's storage. It keeps the profile open until it is done:
+    /// holding the storage alone would leave the profile unable to open again meanwhile.
+    fn storage_job<R, F>(&self, job: F) -> impl FnOnce() -> R + Send + use<R, F>
+    where
+        F: FnOnce(Option<&Storage>) -> R + Send,
+    {
+        let profile = self._profile.clone();
+        let storage = self.storage.clone();
+        move || {
+            let result = job(storage.as_deref());
+            // The storage goes first, so the profile's handle is the last to let go of it.
+            drop(storage);
+            drop(profile);
+            result
+        }
     }
 
     pub(super) fn poll_bookmark_import(&mut self, tx: &mut Tx) -> bool {
@@ -234,5 +252,35 @@ impl AppState {
         let _ = std::process::Command::new("open")
             .arg("x-apple.systempreferences:com.apple.preference.security?Privacy_AllFiles")
             .spawn();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::Arc;
+
+    #[test]
+    fn an_import_keeps_its_profile_open_until_it_finishes() {
+        let root = tempfile::tempdir().unwrap();
+        let host = crate::profiles::host(elaris_core::paths::Paths::for_profile_root(root.path()))
+            .unwrap();
+        let work = host.create("Work").unwrap();
+        let services = host.services(work).unwrap();
+        let storage = Arc::downgrade(services.storage());
+        let mut state = AppState::new(None);
+        state.storage = Some(Arc::clone(services.storage()));
+        state._profile = Some(services);
+        let job = state.storage_job(|storage| storage.is_some());
+        crate::app::unregister_window(state.window_id);
+        drop(state);
+
+        assert!(!host.saving(work));
+        let reopened = host.services(work).unwrap();
+        assert!(Arc::ptr_eq(reopened.storage(), &storage.upgrade().unwrap()));
+        drop(reopened);
+        assert!(job());
+        assert!(storage.upgrade().is_none());
+        host.delete(work).unwrap();
     }
 }
