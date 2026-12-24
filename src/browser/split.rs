@@ -363,7 +363,17 @@ impl Browser {
         }
         let side = self.link_side(source);
         self.send(source, super::ViewCommand::PrepareContext(request));
-        let tab = self.insert_tab(url);
+        // The prepared navigation loads only in the session of the page that prepared it.
+        let space = self.opener_space(source).unwrap_or(self.active_space);
+        let profile = self.tab(source)?.profile();
+        let tab = self.insert_tab_in(
+            url,
+            String::new(),
+            false,
+            TabSection::Regular,
+            (space, profile),
+            None,
+        );
         if let Some(page) = self.tab_mut(tab) {
             page.engine.pending_load = None;
         }

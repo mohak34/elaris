@@ -215,6 +215,29 @@ fn a_private_window_of_another_profile_opens_its_pages() {
 }
 
 #[test]
+fn a_link_opened_in_split_view_keeps_its_pages_profile_and_space() {
+    let (mut browser, _, other) = space_of_other_profile();
+    let home = browser.active_space();
+    let source = browser
+        .restore_tab_into(
+            "https://work.example/",
+            "",
+            false,
+            TabSection::Regular,
+            home,
+            other,
+        )
+        .unwrap();
+    browser.activate_tab(source);
+    let link = browser
+        .split_context_link(source, "https://link.example/".into(), 3)
+        .unwrap();
+    let link = browser.tab(link).unwrap();
+    assert_eq!(link.profile(), other);
+    assert_eq!(link.space(), home);
+}
+
+#[test]
 fn a_split_keeps_the_panes_its_own_profile_allows() {
     let (mut browser, work, other) = space_of_other_profile();
     browser.set_other_split_limit(other, 4);
