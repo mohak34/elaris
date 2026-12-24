@@ -4,6 +4,7 @@
 
 use super::split::Split;
 use super::{Browser, Command, Tab, TabId, ViewCommand};
+use elaris_core::context::ProfileId;
 
 pub(crate) const OUTSET: f32 = 4.0;
 pub(crate) const ACTION_SIZE: f32 = 32.0;
@@ -209,14 +210,18 @@ impl Browser {
         request: u64,
         name: String,
     ) -> bool {
-        let Some(profile) = self.tab(source).map(Tab::profile) else {
+        let Some(profile) = self.page(source).map(Tab::profile) else {
             return false;
         };
         let Some(engine) = self.engines.get(&profile).cloned() else {
             return false;
         };
-        self.dismiss_peek();
-        self.reset_input();
+        // Extensions run only in the default profile.
+        let shown = profile == ProfileId::DEFAULT && self.selection.active() == Some(source);
+        if shown {
+            self.dismiss_peek();
+            self.reset_input();
+        }
         let id = TabId::next();
         let mut page = Box::new(Tab::new(id, "about:blank".into()));
         page.engine.pending_load = None;
@@ -225,8 +230,8 @@ impl Browser {
         page.set_space(self.active_space);
         self.view_setup()
             .open(&engine.batch(), &mut page, Some((source, request)));
-        // A late reply must release its native view without stealing focus from a new tab.
-        if self.selection.active() != Some(source) {
+        // The engine has no way to refuse a popup: adopting and closing it releases its native view.
+        if !shown {
             engine.send(Command::Close(id));
             id.release();
             return false;
@@ -445,9 +450,8 @@ mod tests {
         assert_eq!(browser.tabs().len(), 1);
     }
 
-    #[test]
-    fn browses_with_the_profile_of_the_page_it_came_from() {
-        let (mut browser, fake, _) = browser();
+    /// A shown tab of another profile, in the default profile's space.
+    fn foreign_source(browser: &mut Browser) -> (TabId, ProfileId) {
         let other = crate::profiles::other_profile_id();
         browser.add_profile(other, None);
         let space = browser.active_space();
@@ -463,8 +467,95 @@ mod tests {
             .unwrap();
         browser.activate_tab(source);
         browser.poll();
+        (source, other)
+    }
+
+    #[test]
+    fn browses_with_the_profile_of_the_page_it_came_from() {
+        let (mut browser, fake, _) = browser();
+        let (source, other) = foreign_source(&mut browser);
         let preview = open(&mut browser, &fake, source, 1);
         assert_eq!(browser.page(preview).unwrap().profile(), other);
+    }
+
+    #[test]
+    fn pages_opened_from_a_foreign_preview_keep_its_profile_and_its_tabs_space() {
+        let (mut browser, fake, _) = browser();
+        let (source, other) = foreign_source(&mut browser);
+        let space = browser.tab(source).unwrap().space();
+        let preview = open(&mut browser, &fake, source, 1);
+        let before: Vec<_> = browser.tabs().iter().map(Tab::id).collect();
+        fake.commands.try_iter().for_each(drop);
+        for update in [
+            Update::NewTab(preview, "https://new.example/".into(), 2, false),
+            Update::Popup(preview, 3, false),
+            Update::SourceTab(preview, 4, false),
+        ] {
+            fake.updates.send(update).unwrap();
+        }
+        browser.poll();
+
+        let opened: Vec<_> = browser
+            .tabs()
+            .iter()
+            .filter(|tab| !before.contains(&tab.id()))
+            .collect();
+        assert_eq!(opened.len(), 3);
+        for tab in &opened {
+            assert_eq!((tab.space(), tab.profile()), (space, other));
+        }
+        let link = opened
+            .iter()
+            .find(|tab| tab.url == "https://new.example/")
+            .unwrap();
+        assert_eq!(
+            link.link_source,
+            Some(source),
+            "Back returns to a tab that outlives the preview"
+        );
+        let commands: Vec<_> = fake.commands.try_iter().collect();
+        assert!(commands.contains(&Command::View(
+            link.id(),
+            ViewCommand::LoadPrepared {
+                source: preview,
+                request: 2
+            }
+        )));
+        for expected in [3, 4] {
+            assert!(commands.iter().any(|command| matches!(
+                command,
+                Command::AdoptPopup { source, request, .. }
+                    if *source == preview && *request == expected
+            )));
+        }
+    }
+
+    #[test]
+    fn an_unwanted_extension_popup_is_released_and_leaves_the_preview_open() {
+        let (mut browser, fake, late) = browser();
+        let (foreign, _) = foreign_source(&mut browser);
+        let preview = open(&mut browser, &fake, foreign, 1);
+        // One from another profile's page, and one whose tab is no longer the active one.
+        for (source, request) in [(foreign, 2), (late, 3)] {
+            fake.commands.try_iter().for_each(drop);
+            fake.updates
+                .send(Update::ExtensionPopup(source, request, "Example".into()))
+                .unwrap();
+            browser.poll();
+            assert!(browser.extension_popup().is_none());
+            assert_eq!(browser.input_page(), Some(preview));
+            let commands: Vec<_> = fake.commands.try_iter().collect();
+            let adopted = commands
+                .iter()
+                .find_map(|command| match command {
+                    Command::AdoptPopup {
+                        source: from, tab, ..
+                    } if *from == source => Some(*tab),
+                    _ => None,
+                })
+                .unwrap();
+            assert!(commands.contains(&Command::Close(adopted)));
+        }
     }
 
     #[test]

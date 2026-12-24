@@ -341,7 +341,7 @@ impl Browser {
                     // The new tab browses with its opener's profile, in the opener's space,
                     // whichever space is on screen by the time the engine asks.
                     let owner = self
-                        .tab(source)
+                        .page(source)
                         .filter(|tab| !tab.is_internal())
                         .map(Tab::profile)
                         .zip(self.opener_space(source));
@@ -358,12 +358,13 @@ impl Browser {
                             (owner.1, owner.0),
                             None,
                         );
+                        let opener = self.opener_tab(source);
                         if let Some(tab) = self.tab_mut(tab) {
                             tab.engine.pending_load = None;
-                            tab.link_source = Some(source);
+                            tab.link_source = Some(opener);
                         }
                         self.send(tab, ViewCommand::LoadPrepared { source, request });
-                        self.join_source_folder(tab, source);
+                        self.join_source_folder(tab, opener);
                         if activate {
                             self.activate_tab(tab);
                         } else if self.selection.active() != Some(tab) {

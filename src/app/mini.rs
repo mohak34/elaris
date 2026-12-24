@@ -55,7 +55,7 @@ impl AppState {
 
     /// Ladybird adopts the view in the opener's session. Its UI must use the same profile.
     pub(super) fn popup_window(&self, source: TabId, request: u64) -> Option<Self> {
-        let profile = self.browser.tab(source)?.profile();
+        let profile = self.browser.page(source)?.profile();
         let window = if profile == self.window_profile() {
             self.new_window_for_detach()?
         } else {
@@ -214,6 +214,43 @@ mod tests {
             crate::app::unregister_window(popup.window_id);
             crate::app::unregister_window(opener.window_id);
         }
+    }
+
+    #[test]
+    fn a_popup_from_a_foreign_preview_opens_in_that_profiles_window() {
+        use crate::engine::{Engine, Update};
+        let root = tempfile::tempdir().unwrap();
+        let host =
+            crate::profiles::host(crate::storage::Paths::for_profile_root(root.path())).unwrap();
+        let work = host.create("Work").unwrap();
+        let mut opener = AppState::new(None);
+        opener.represent_profile(work.raw()).unwrap();
+        let (engine, fake) = Engine::fake();
+        opener.browser.connect(engine);
+        let space = opener.browser.active_space();
+        let source = opener
+            .browser
+            .restore_tab_into(
+                "https://work.example/",
+                "",
+                false,
+                TabSection::Regular,
+                space,
+                work,
+            )
+            .unwrap();
+        opener.browser.activate_tab(source);
+        opener.browser.poll();
+        fake.updates
+            .send(Update::Peek(source, "https://preview.example/".into(), 1))
+            .unwrap();
+        opener.browser.poll();
+        let preview = opener.browser.peek.as_ref().unwrap().page.id();
+        let popup = opener.popup_window(preview, 2).unwrap();
+        assert!(popup.is_mini());
+        assert_eq!(popup.window_profile(), work);
+        crate::app::unregister_window(popup.window_id);
+        crate::app::unregister_window(opener.window_id);
     }
 
     #[test]

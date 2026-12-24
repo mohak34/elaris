@@ -225,16 +225,24 @@ impl Browser {
             (space, profile),
             Some((source, request)),
         );
-        self.join_source_folder(tab, source);
+        self.join_source_folder(tab, self.opener_tab(source));
         if activate {
             self.activate_tab(tab);
         }
     }
 
-    /// The space a page `source` opens goes in: the opener's own, or for a favourite the last
+    /// The tab a page `source` belongs to: the one a Peek page opened from, else itself.
+    pub(super) fn opener_tab(&self, source: TabId) -> TabId {
+        self.peek
+            .as_ref()
+            .filter(|peek| peek.page.id() == source)
+            .map_or(source, |peek| peek.source)
+    }
+
+    /// The space a page `source` opens goes in: its tab's own, or for a favourite the last
     /// space of its profile on screen.
     pub(super) fn opener_space(&self, source: TabId) -> Option<SpaceId> {
-        let opener = self.tab(source)?;
+        let opener = self.tab(self.opener_tab(source))?;
         if opener.section() == TabSection::Favourite {
             self.last_space_of(opener.profile())
         } else {
