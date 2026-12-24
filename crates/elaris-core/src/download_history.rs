@@ -4,8 +4,10 @@
 //! downloads; this keeps the list a user saw: completed, failed and cancelled records from
 //! ordinary windows. Private downloads are never written.
 
+use std::hash::{BuildHasher, RandomState};
 use std::io;
 use std::path::{Path, PathBuf};
+use std::sync::LazyLock;
 use std::time::{Duration, UNIX_EPOCH};
 
 use crate::downloads::{Download, DownloadId, Request, Status};
@@ -13,6 +15,9 @@ use serde::{Deserialize, Serialize};
 
 /// The most records kept; older ones fall off.
 const LIMIT: usize = 200;
+
+/// Tells the records this process wrote from those of any other.
+static RUN: LazyLock<u64> = LazyLock::new(|| RandomState::new().hash_one(std::process::id()));
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 struct Record {
@@ -26,6 +31,10 @@ struct Record {
     total_bytes: Option<u64>,
     error: Option<String>,
     started_at: u64,
+    /// The process that wrote the record and the download's identifier there. A profile loaded
+    /// again by that process keeps its identifiers, which the engine may still report under.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    listed_as: Option<(u64, u64)>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -49,7 +58,8 @@ pub fn encode(downloads: &[Download]) -> String {
     serde_json::to_string(&records).unwrap_or_else(|_| "[]".to_owned())
 }
 
-/// Reads the kept records as finished downloads with fresh ids. A missing file is no history.
+/// Reads the kept records as finished downloads. Those another process wrote get fresh ids. A
+/// missing file is no history.
 pub fn load(path: &Path) -> io::Result<Vec<Download>> {
     let contents = match std::fs::read_to_string(path) {
         Ok(contents) => contents,
@@ -80,11 +90,15 @@ fn record(download: &Download) -> Option<Record> {
             .started_at
             .duration_since(UNIX_EPOCH)
             .map_or(0, |since| since.as_secs()),
+        listed_as: Some((*RUN, download.id.get())),
     })
 }
 
 fn download(record: Record) -> Option<Download> {
-    let id = DownloadId::next().ok()?;
+    let id = match record.listed_as {
+        Some((run, id)) if run == *RUN => DownloadId::from_this_process(id),
+        _ => DownloadId::next().ok()?,
+    };
     let mut download = Download::pending(id, &Request::new(&record.source_url), record.source_url);
     download.from_previous_session = true;
     download.browser_generated = record.browser_generated;
@@ -162,10 +176,57 @@ mod tests {
             Some(Path::new("/tmp/a.zip"))
         );
         assert_eq!(loaded[0].started_at, downloads[0].started_at);
-        assert_ne!(
-            loaded[0].id, downloads[0].id,
-            "restored records get fresh ids"
+    }
+
+    #[test]
+    fn a_transfer_resumed_after_its_profile_reloads_takes_only_its_own_row() {
+        use crate::downloads::{DownloadList, Update};
+
+        let failed = finished(Status::Failed, false);
+        // An unrelated failure of the same address and file.
+        let other = finished(Status::Failed, false);
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("downloads.json");
+        std::fs::write(&path, encode(&[failed.clone(), other.clone()])).unwrap();
+
+        let mut list = DownloadList::default();
+        list.prepend_history(load(&path).unwrap());
+        let restored = Update {
+            filename: failed.filename.clone(),
+            source_url: failed.source_url.clone(),
+            destination: failed.destination.clone(),
+            status: Status::Paused,
+            bytes_downloaded: 5,
+            total_bytes: None,
+            error: None,
+            private: false,
+            can_resume: true,
+            retrying: false,
+            announced: false,
+            native_id: 1,
+        };
+        list.apply(failed.id, restored, false);
+        let rows: Vec<_> = list
+            .all()
+            .iter()
+            .map(|item| (item.id, item.status))
+            .collect();
+        assert_eq!(
+            rows,
+            [(failed.id, Status::Paused), (other.id, Status::Failed)]
         );
+    }
+
+    #[test]
+    fn records_of_another_run_get_fresh_ids() {
+        let download_kept = finished(Status::Completed, false);
+        let mut foreign = record(&download_kept).unwrap();
+        foreign.listed_as = Some((RUN.wrapping_add(1), download_kept.id.get()));
+        let mut unmarked = foreign.clone();
+        unmarked.listed_as = None;
+        for record in [foreign, unmarked] {
+            assert_ne!(download(record).unwrap().id, download_kept.id);
+        }
     }
 
     #[test]
