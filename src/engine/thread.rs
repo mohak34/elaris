@@ -173,10 +173,7 @@ fn run<B: Backend>(
                     if restarting { " after a restart" } else { "" }
                 );
                 if let Some(error) = download_directory_error {
-                    report(Update::DownloadDirectoryFailed(
-                        error,
-                        ContextKey::DEFAULT,
-                    ));
+                    report(Update::DownloadDirectoryFailed(error, ContextKey::DEFAULT));
                 }
                 if restarting {
                     if !begin_generation(commands, shared, &report) {
@@ -460,7 +457,9 @@ mod tests {
             startup: &crate::engine::backend::Startup,
         ) -> Result<(Self, Option<String>), String> {
             SCRIPT.with_borrow_mut(|script| {
-                script.restored_cookies.push(startup.restore_session_cookies);
+                script
+                    .restored_cookies
+                    .push(startup.restore_session_cookies);
                 match script.restored_cookies.len() {
                     1 => Err("no launch".to_owned()),
                     _ => Ok((Self, None)),

@@ -1689,7 +1689,9 @@ fn a_private_window_gives_the_engine_its_profiles_folder_and_blocked_permissions
             .collect()
     };
 
-    state.permission_store.block_by_default(PermissionKind::Camera);
+    state
+        .permission_store
+        .block_by_default(PermissionKind::Camera);
     let blocked = || -> Vec<_> {
         fake.commands
             .try_iter()

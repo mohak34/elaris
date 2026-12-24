@@ -104,9 +104,8 @@ impl AppState {
     pub(super) fn import_browser_data(&mut self, source: Source, include_history: bool) {
         let tabs = !self.bookmark_import.skip_tabs;
         let profile = self.window_profile();
-        let read = self.storage_job(move |storage| {
-            Loaded::browser(source, tabs, include_history, storage)
-        });
+        let read = self
+            .storage_job(move |storage| Loaded::browser(source, tabs, include_history, storage));
         self.bookmark_import
             .start(source.label(), false, profile, read);
     }
