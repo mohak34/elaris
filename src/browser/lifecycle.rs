@@ -55,31 +55,45 @@ impl Browser {
         self.extension_new_tab_of(self.active_profile())
     }
 
-    fn extension_new_tab_of(&self, profile: ProfileId) -> Option<String> {
+    /// The extension page a New Tab browsing with `profile` opens on.
+    pub(crate) fn extension_new_tab_of(&self, profile: ProfileId) -> Option<String> {
         self.engines
             .get(&profile)
             .filter(|_| !self.private && self.engine_error.is_none())?
             .extension_new_tab()
     }
 
-    pub(crate) fn finish_initial_new_tab(&mut self, id: TabId) -> bool {
-        let Some(url) = self.extension_new_tab_of(ProfileId::DEFAULT) else {
-            return false;
-        };
-        let Some(tab) = self.active_tab().filter(|tab| {
-            tab.id() == id
-                && tab.profile() == ProfileId::DEFAULT
+    /// Whether `id` is still a New Tab of the default profile that has gone nowhere else, which an
+    /// extension's page can replace.
+    pub(crate) fn is_fresh_default_new_tab(&self, id: TabId) -> bool {
+        self.tab(id).is_some_and(|tab| {
+            tab.profile() == ProfileId::DEFAULT
                 && tab.internal.as_ref().is_some_and(InternalRoute::is_new_tab)
                 && tab.section() == TabSection::Regular
                 && !tab.can_go_back
                 && !tab.can_go_forward
-        }) else {
+        })
+    }
+
+    /// Replaces the New Tab `id`, which is on screen, with the extension's page.
+    pub(crate) fn finish_initial_new_tab(&mut self, id: TabId) -> bool {
+        let Some(url) = self.extension_new_tab_of(ProfileId::DEFAULT) else {
+            return false;
+        };
+        let Some(tab) = self
+            .active_tab()
+            .filter(|tab| tab.id() == id && self.is_fresh_default_new_tab(id))
+        else {
             return false;
         };
         self.decline_pending_install(tab);
         let mut page = Tab::new(id, url);
         page.set_space(tab.space());
+        page.set_favourite_space(tab.favourite_space());
         page.set_folder(tab.folder());
+        page.set_custom_title(tab.custom_title());
+        page.muted = tab.muted;
+        page.zoom_override = tab.zoom_override;
         *self.tab_mut(id).unwrap() = page;
         self.bump_tabs_revision();
         self.mark_session_changed();

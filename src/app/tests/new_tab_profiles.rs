@@ -406,7 +406,7 @@ fn a_picked_default_profile_opens_the_extension_new_tab_in_any_space() {
     fake.updates.send(new_tab_bindings()).unwrap();
     state.browser.poll();
     let space = state.browser.active_space();
-    state.extensions_page.pending_new_tab = None;
+    state.extensions_page.pending_new_tabs.clear();
     let mut tx = Tx::default();
     for space_profile in [ProfileId::DEFAULT, work] {
         state.browser.set_space_profile(space, space_profile);
@@ -419,7 +419,7 @@ fn a_picked_default_profile_opens_the_extension_new_tab_in_any_space() {
         state.new_tab_in_profile(work, &mut tx);
         assert!(state.browser.active_tab().unwrap().is_internal());
         assert_eq!(active_owner(state), (space, work));
-        assert_eq!(state.extensions_page.pending_new_tab, None);
+        assert!(state.extensions_page.pending_new_tabs.is_empty());
     }
 }
 
@@ -435,9 +435,9 @@ fn a_picked_default_profile_waits_for_the_extension_new_tab_in_any_space() {
             state.browser.set_space_profile(space, work);
         }
         let mut tx = Tx::default();
-        state.extensions_page.pending_new_tab = None;
+        state.extensions_page.pending_new_tabs.clear();
         state.new_tab_in_profile(work, &mut tx);
-        assert_eq!(state.extensions_page.pending_new_tab, None);
+        assert!(state.extensions_page.pending_new_tabs.is_empty());
 
         state.new_tab_in_profile(ProfileId::DEFAULT, &mut tx);
         let tab = state.browser.active_tab().unwrap();
@@ -453,4 +453,90 @@ fn a_picked_default_profile_waits_for_the_extension_new_tab_in_any_space() {
         assert_eq!(active_owner(state), (space, ProfileId::DEFAULT));
         assert!(!state.omnibox.open);
     }
+}
+
+/// Every New Tab of the default profile left waiting gets the extension's page when it is next
+/// shown, keeping its name and place. The tabs of other profiles keep their own page.
+#[test]
+fn new_tabs_left_waiting_open_the_extension_page_once_shown() {
+    let (mut runtime, work) = window();
+    let (engine, fake) = crate::engine::Engine::fake();
+    let state = &mut runtime.state;
+    state.browser.connect(engine);
+    let space = state.browser.active_space();
+    state.browser.set_space_profile(space, work);
+    state.extensions_page.pending_new_tabs.clear();
+    let mut tx = Tx::default();
+    let mut open = |state: &mut AppState, profile| {
+        state.new_tab_in_profile(profile, &mut tx);
+        state.browser.active_tab().unwrap().id()
+    };
+    let first = open(state, ProfileId::DEFAULT);
+    let second = open(state, ProfileId::DEFAULT);
+    let other = open(state, work);
+    state.browser.rename_tab(first, "Mine");
+
+    let mut tx = Tx::default();
+    fake.updates.send(new_tab_bindings()).unwrap();
+    crate::app::poll(state, 0.0, &mut tx);
+    // Typed in the tab on screen, not in the ones waiting.
+    state.omnibox.input.replace_text("query");
+    crate::app::poll(state, 0.0, &mut tx);
+    assert!(state.browser.tab(other).unwrap().is_internal());
+    assert_eq!(state.extensions_page.pending_new_tabs, [first, second]);
+
+    for id in [first, second] {
+        assert!(state.browser.tab(id).unwrap().is_internal());
+        state.browser.activate_tab(id);
+        crate::app::poll(state, 0.0, &mut tx);
+        let tab = state.browser.active_tab().unwrap();
+        assert_eq!((tab.id(), tab.url.as_str()), (id, EXTENSION_PAGE));
+        assert_eq!(active_owner(state), (space, ProfileId::DEFAULT));
+        assert!(!state.omnibox.open);
+    }
+    let named = state.browser.tab(first).unwrap();
+    assert_eq!(named.custom_title(), Some("Mine"));
+    assert_eq!(state.browser.tab(second).unwrap().custom_title(), None);
+    assert!(state.extensions_page.pending_new_tabs.is_empty());
+}
+
+#[test]
+fn a_waiting_new_tab_that_was_used_or_closed_keeps_its_own_page() {
+    let (mut runtime, _) = window();
+    let (engine, fake) = crate::engine::Engine::fake();
+    let state = &mut runtime.state;
+    state.browser.connect(engine);
+    state.extensions_page.pending_new_tabs.clear();
+    let mut tx = Tx::default();
+    let mut open = |state: &mut AppState| {
+        state.new_tab_in_profile(ProfileId::DEFAULT, &mut tx);
+        state.browser.active_tab().unwrap().id()
+    };
+    let typed = open(state);
+    state.omnibox.input.replace_text("query");
+    crate::app::poll(state, 0.0, &mut Tx::default());
+    let navigated = open(state);
+    let address = "https://site.example/";
+    state.browser.navigate(navigated, address).unwrap();
+    let closed = open(state);
+    state.close(closed);
+
+    fake.updates.send(new_tab_bindings()).unwrap();
+    for id in [typed, navigated] {
+        state.browser.activate_tab(id);
+        crate::app::poll(state, 0.0, &mut Tx::default());
+    }
+    assert!(state.browser.tab(typed).unwrap().is_internal());
+    assert_eq!(state.browser.tab(navigated).unwrap().url, address);
+    assert!(state.browser.tab(closed).is_none());
+    assert!(state.extensions_page.pending_new_tabs.is_empty());
+}
+
+#[test]
+fn a_private_new_tab_never_waits_for_the_extension_page() {
+    let mut state = AppState::new_private_window();
+    state.extensions_page.pending_new_tabs.clear();
+    crate::app::new_tab(&mut state, &mut Tx::default());
+    assert!(state.browser.active_tab().unwrap().is_internal());
+    assert!(state.extensions_page.pending_new_tabs.is_empty());
 }

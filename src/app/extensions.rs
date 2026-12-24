@@ -24,7 +24,8 @@ use crate::tab::TabId;
 #[derive(Default)]
 pub(crate) struct ExtensionsPage {
     pub(crate) pin_launch: Option<(TabId, String)>,
-    pub(super) pending_new_tab: Option<TabId>,
+    /// New Tabs opened before the engine named an extension's page for them.
+    pub(super) pending_new_tabs: Vec<TabId>,
     pub(crate) catalog: catalog::Catalog,
     /// The installed extensions, once the engine has listed them.
     pub(crate) list: Option<Vec<InstalledExtension>>,
@@ -41,6 +42,35 @@ pub(crate) struct ExtensionsPage {
 }
 
 impl AppState {
+    /// Gives the pending New Tab on screen the extension's page once the engine has named it. The
+    /// others wait until they are shown, and one the user typed in or navigated keeps its own page.
+    pub(super) fn finish_pending_new_tab(&mut self) -> bool {
+        if self.extensions_page.pending_new_tabs.is_empty() {
+            return false;
+        }
+        // The omnibox can still hold what was typed in the tab shown before.
+        self.sync_omnibox_tab();
+        let active = self.browser.active_tab().map(|tab| tab.id());
+        let typed = self.omnibox.open && !self.omnibox.input.text.is_empty();
+        let browser = &self.browser;
+        let pending = &mut self.extensions_page.pending_new_tabs;
+        pending.retain(|&id| {
+            !(typed && active == Some(id)) && browser.is_fresh_default_new_tab(id)
+        });
+        if browser.awaiting_extension_bindings(ProfileId::DEFAULT) {
+            return false;
+        }
+        if browser.extension_new_tab_of(ProfileId::DEFAULT).is_none() {
+            pending.clear();
+            return false;
+        }
+        let Some(index) = pending.iter().position(|&id| active == Some(id)) else {
+            return false;
+        };
+        let id = pending.remove(index);
+        self.browser.finish_initial_new_tab(id)
+    }
+
     pub(crate) fn open_toolbar_extensions(&mut self) {
         self.open_keyed_dropdown("toolbar-extensions");
         if self.extensions_manageable()
