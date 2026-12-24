@@ -286,15 +286,11 @@ fn retry_starts_the_address_again_in_place_of_the_failed_record() {
 fn a_profiles_private_window_acts_on_its_own_downloads() {
     let (engine, fake) = Engine::fake();
     let work = crate::profiles::other_profile_id();
-    let engine = engine
-        .owned_by(crate::engine::Owner {
-            profile: work,
-            ..crate::engine::Owner::DEFAULT
-        })
-        .in_mode(true);
     let mut browser = Browser::default();
+    browser.start_in_profile(work, None);
+    browser.share_downloads(work, browser.downloads.clone());
+    browser.enter_private_mode();
     browser.connect(engine);
-    browser.private = true;
     let running = record(&browser, DownloadStatus::Downloading, true);
     let paused = record(&browser, DownloadStatus::Paused, true);
     let done = record(&browser, DownloadStatus::Completed, false);

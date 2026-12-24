@@ -137,15 +137,15 @@ impl Browser {
         let engine = engine.in_mode(self.private).for_browser();
         self.engine_error = None;
         self.engine_failure_revision = 0;
-        self.engines = if self.private {
-            std::collections::HashMap::from([(self.active_profile(), engine.clone())])
-        } else {
-            self.profiles
-                .iter()
-                .map(|(profile, lease)| (*profile, engine.for_profile(*profile, lease.clone())))
-                .collect()
-        };
-        self.engine = self.engines.get(&self.active_profile()).cloned();
+        let active = self.active_profile();
+        // A private window reaches only its own profile.
+        self.engines = self
+            .profiles
+            .iter()
+            .filter(|(profile, _)| !self.private || *profile == active)
+            .map(|(profile, lease)| (*profile, engine.for_profile(*profile, lease.clone())))
+            .collect();
+        self.engine = self.engines.get(&active).cloned();
         // Ladybird creates each view with its current global appearance. Set it before creating
         // any views, so their initial surface uses the interface's scheme too.
         self.send_color_scheme();
