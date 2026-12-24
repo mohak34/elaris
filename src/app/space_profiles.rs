@@ -567,9 +567,8 @@ impl AppState {
             Ok(Some(services)) => services,
             Err(()) => return None,
         };
-        let (settings, permissions) = preferences(&services);
-        let (settings, settings_revision) = services.shared().settings(settings);
-        let (permissions, permissions_revision) = services.shared().permissions(permissions);
+        let ((settings, settings_revision), (permissions, permissions_revision)) =
+            revised_preferences(&services);
         let settings = std::mem::replace(&mut self.settings, settings);
         let settings_revision =
             std::mem::replace(&mut self.shared_settings_revision, settings_revision);
@@ -610,15 +609,16 @@ impl AppState {
         self.browser.cancel_fetches();
         // What went wrong with one profile's configuration can name its files.
         self.configuration_issue = None;
-        let (settings, permissions) = preferences(&services);
+        let ((settings, settings_revision), (permissions, permissions_revision)) =
+            revised_preferences(&services);
         let shared = Arc::clone(services.shared());
         self.browser.follow_split_limit(
             self.window_profile(),
             services.id(),
             settings.split_view_limit,
         );
-        self.shared_settings_revision = shared.settings(Settings::default()).1;
-        self.shared_permissions_revision = shared.permissions(PermissionStore::default()).1;
+        self.shared_settings_revision = settings_revision;
+        self.shared_permissions_revision = permissions_revision;
         self.storage = Some(Arc::clone(services.storage()));
         self.config_file = Some(services.paths().config_file.clone());
         self.shared = shared;
@@ -721,16 +721,20 @@ impl AppState {
 /// A profile's settings and permissions as its windows see them, read from its configuration the
 /// first time anything asks.
 fn preferences(services: &ProfileServices) -> (Settings, PermissionStore) {
+    let ((settings, _), (permissions, _)) = revised_preferences(services);
+    (settings, permissions)
+}
+
+/// [`preferences`], each with the revision it was read at. A window that keeps a copy keeps this
+/// revision: one read later can belong to a change the copy lacks, which it would then never see.
+fn revised_preferences(services: &ProfileServices) -> ((Settings, u64), (PermissionStore, u64)) {
     let load = services.storage().take_config_load().and_then(Result::ok);
     let shared = services.shared();
     let settings = load
         .as_ref()
         .map_or_else(Settings::default, |load| load.settings.clone());
     let permissions = load.map_or_else(PermissionStore::default, |load| load.permissions);
-    (
-        shared.settings(settings).0,
-        shared.permissions(permissions).0,
-    )
+    (shared.settings(settings), shared.permissions(permissions))
 }
 
 /// What keeps a profile from being deleted. Each list holds names, sorted, each once.
