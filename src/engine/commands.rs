@@ -51,9 +51,9 @@ pub(crate) enum Command {
     PreflightClose(TabId),
     /// Starts a browser-owned transfer through Ladybird (a retry, Save Link As).
     StartDownload(DownloadId, DownloadRequest),
-    /// Applies a browser-owned download action on the engine thread. The flag is whether the
-    /// download is a private one, which only a private window may act on, and the reverse.
-    DownloadAction(DownloadId, DownloadAction, bool),
+    /// Applies a browser-owned download action on the engine thread. The context is the sender's,
+    /// which must be the one the download belongs to.
+    DownloadAction(DownloadId, DownloadAction, elaris_core::context::ContextKey),
     /// The profile's last private window has closed. Nothing more is reported of its private
     /// downloads, and the engine answers so its next private window hears of its own.
     ForgetPrivateDownloads(elaris_core::context::ProfileId),

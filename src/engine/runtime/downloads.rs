@@ -79,6 +79,29 @@ impl Runtime {
         }
     }
 
+    /// An action on a transfer of the engine's own sessions, from a window of `key`. It reaches
+    /// only transfers of that context, whichever identifier it names.
+    pub(super) fn engine_download_action(
+        &mut self,
+        id: DownloadId,
+        action: DownloadAction,
+        key: ContextKey,
+    ) -> Result<(), String> {
+        let owner = match self.native_ids_by_download.get(&id) {
+            Some((Some(session), _)) => Some(*session),
+            Some((None, native)) => match self.private_transfers.get(native) {
+                Some(profile) => profile.map(ContextKey::Private),
+                None => Some(ContextKey::DEFAULT),
+            },
+            // Not running, so there is nothing of another context's to reach.
+            None => Some(key),
+        };
+        if owner != Some(key) {
+            return Err("download belongs to another session".to_owned());
+        }
+        self.download_action(None, id, action)
+    }
+
     /// Applies a download command in one profile's session, opening the session if this is its
     /// first use.
     pub(super) fn session_download(

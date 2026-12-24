@@ -912,25 +912,31 @@ mod two_profiles {
             assert!(runtime.session_download_update(native, stale()).is_none());
         }
         assert_eq!(runtime.downloads.len(), known);
-        // An action on the engine's own transfers needs the window kind that owns them: a private
-        // download is out of reach of an ordinary window, and an ordinary one of a private window.
-        for private in [false, true] {
+        // An action on the engine's own transfers needs the context that owns them: a private
+        // download is out of reach of an ordinary window and of another profile's private one.
+        let owners = [
+            ContextKey::DEFAULT,
+            ContextKey::Private(ProfileId::DEFAULT),
+            ContextKey::Private(profiles[0]),
+        ];
+        for (owner, native) in owners.into_iter().zip(1_000_000..) {
             let id = DownloadId::next().unwrap();
-            runtime.downloads.insert(
-                id,
-                elaris_core::downloads::Update { private, ..stale() }.into_download(id),
-            );
-            let cancel = || crate::engine::DownloadAction::Cancel;
-            assert!(
-                runtime
-                    .engine_download_action(id, cancel(), !private)
-                    .is_err()
-            );
-            assert!(
-                runtime
-                    .engine_download_action(id, cancel(), private)
-                    .is_ok()
-            );
+            runtime.native_ids_by_download.insert(id, (None, native));
+            if let ContextKey::Private(profile) = owner {
+                runtime.private_transfers.insert(native, Some(profile));
+            }
+            for sender in owners {
+                let cancel = crate::engine::DownloadAction::Cancel;
+                let result = runtime.engine_download_action(id, cancel, sender);
+                assert_eq!(result.is_ok(), sender == owner);
+            }
+            // Nobody reaches one its profile has forgotten.
+            if let ContextKey::Private(profile) = owner {
+                runtime.forget_private_downloads(profile);
+                let cancel = crate::engine::DownloadAction::Cancel;
+                let result = runtime.engine_download_action(id, cancel, owner);
+                assert!(result.is_err());
+            }
         }
         drop(handles);
         for profile in profiles {

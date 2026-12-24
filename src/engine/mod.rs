@@ -568,6 +568,11 @@ impl Engine {
         }
     }
 
+    /// The context this handle acts for.
+    pub(crate) fn context(&self) -> ContextKey {
+        self.owner.key()
+    }
+
     /// The session this owner's downloads run in, when it is not the engine's own.
     pub(crate) fn session_scope(&self) -> Option<SessionScope> {
         if self.owner.is_engine_default() || self.owner.private {

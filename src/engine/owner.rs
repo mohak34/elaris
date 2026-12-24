@@ -249,10 +249,11 @@ impl Ownership {
                 }
                 Scope::DefaultSession => owner.default_session(),
                 // The default profile starts and acts on its own transfers, and a private window
-                // only on private ones, whichever identifier it names.
+                // acts on those of its profile's private session. The engine then checks whose
+                // the identifier names.
                 Scope::Transfer => match command {
-                    Command::DownloadAction(_, _, private) => {
-                        owner.is_engine_default() && *private == owner.private
+                    Command::DownloadAction(_, _, key) => {
+                        *key == owner.key() && (owner.private || owner.is_engine_default())
                     }
                     Command::ForgetPrivateDownloads(profile) => {
                         owner.private && *profile == owner.profile

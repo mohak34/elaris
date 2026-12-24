@@ -239,27 +239,36 @@ fn download(private: bool) -> DownloadUpdate {
     }
 }
 
-/// Actions on transfers stay with the window kind that owns them, whichever identifier is
-/// named, and a profile's session transfers only with its own scope.
+/// Actions on transfers name the sender's own context, whichever identifier they name, and a
+/// profile's session transfers only with its own scope.
 #[test]
 fn download_actions_stay_with_their_own_kind_of_window() {
     let (_dir, first, second, fake) = two_profiles();
-    let private = first.in_mode(true);
+    let (private, other_private) = (first.in_mode(true), second.in_mode(true));
     let id = DownloadId::next().unwrap();
-    let act = |private| Command::DownloadAction(id, DownloadAction::Cancel, private);
-    private.send(act(false));
-    first.send(act(true));
-    second.send(act(false));
-    second.send(act(true));
-    private.send(Command::StartDownload(
-        id,
-        DownloadRequest::new("https://example.com/"),
-    ));
+    let act = |engine: &Engine| {
+        Command::DownloadAction(id, DownloadAction::Cancel, engine.owner.key())
+    };
+    let windows = [&first, &private, &second, &other_private];
+    for (index, sender) in windows.iter().enumerate() {
+        for (other, owner) in windows.iter().enumerate() {
+            assert!(index == other || !sender.try_send(act(owner)));
+        }
+    }
+    // An ordinary window of another profile acts in that profile's own session instead.
+    assert!(!second.try_send(act(&second)));
+    for private in [&private, &other_private] {
+        assert!(!private.try_send(Command::StartDownload(
+            id,
+            DownloadRequest::new("https://example.com/"),
+        )));
+    }
     assert!(queued(&fake).is_empty());
     // Negative controls: each window's own.
-    first.send(act(false));
-    private.send(act(true));
-    assert_eq!(queued(&fake).len(), 2);
+    for sender in [&first, &private, &other_private] {
+        assert!(sender.try_send(act(sender)));
+    }
+    assert_eq!(queued(&fake).len(), 3);
 }
 
 /// Forgetting a profile's private downloads drops what is queued of them and what the engine still

@@ -241,12 +241,15 @@ impl Browser {
         }
         request.normalize().map_err(Error::Download)?;
         let id = DownloadId::next().map_err(Error::Download)?;
-        self.downloads_of(profile)
-            .push(Download::pending(id, &request, request.url.clone()));
-        engine.send(match scope {
+        let download = Download::pending(id, &request, request.url.clone());
+        let sent = engine.try_send(match scope {
             Some(scope) => Command::InSession(scope, SessionCommand::Start(id, request)),
             None => Command::StartDownload(id, request),
         });
+        if !sent {
+            return Err(Error::Download(downloads::Error::EngineUnavailable));
+        }
+        self.downloads_of(profile).push(download);
         Ok(id)
     }
 
@@ -326,11 +329,15 @@ impl Browser {
 
     fn send_download_action(&self, id: DownloadId, action: DownloadAction) -> Result<(), Error> {
         let engine = self.download_engine(self.downloads_owner)?;
-        engine.send(match engine.session_scope() {
+        let sent = engine.try_send(match engine.session_scope() {
             Some(scope) => Command::InSession(scope, SessionCommand::Action(id, action)),
-            None => Command::DownloadAction(id, action, self.private),
+            None => Command::DownloadAction(id, action, engine.context()),
         });
-        Ok(())
+        if sent {
+            Ok(())
+        } else {
+            Err(Error::Download(downloads::Error::EngineUnavailable))
+        }
     }
 
     /// Forgets finished downloads that started at or after `since`, or all of them.

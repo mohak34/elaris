@@ -275,18 +275,10 @@ impl Backend for Runtime {
                 .err()
                 .map(|error| Update::DownloadStartFailed(id, error, ContextKey::DEFAULT)),
             Command::InSession(scope, operation) => self.session_download(scope, operation),
-            Command::DownloadAction(id, action, private) => self
-                .engine_download_action(id, action, private)
+            Command::DownloadAction(id, action, key) => self
+                .engine_download_action(id, action, key)
                 .err()
-                .map(|error| {
-                    let owner = self.private_owner.unwrap_or(ProfileId::DEFAULT);
-                    let origin = if private {
-                        ContextKey::Private(owner)
-                    } else {
-                        ContextKey::DEFAULT
-                    };
-                    Update::DownloadActionFailed(id, error, origin)
-                }),
+                .map(|error| Update::DownloadActionFailed(id, error, key)),
             Command::ForgetPrivateDownloads(profile) => {
                 self.forget_private_downloads(profile);
                 Some(Update::PrivateDownloadsForgotten(profile))
@@ -1466,24 +1458,6 @@ impl Runtime {
         } else {
             Err(failures.join("; "))
         }
-    }
-
-    /// An action on a transfer of the engine's own sessions. A private window reaches only
-    /// private transfers and an ordinary one only ordinary ones, whichever identifier it names.
-    fn engine_download_action(
-        &mut self,
-        id: DownloadId,
-        action: super::DownloadAction,
-        private: bool,
-    ) -> Result<(), String> {
-        if self
-            .downloads
-            .get(&id)
-            .is_some_and(|download| download.private != private)
-        {
-            return Err("download belongs to another session".to_owned());
-        }
-        self.download_action(None, id, action)
     }
 
     /// The browsing contexts of the tabs a process hosts, without repeats.

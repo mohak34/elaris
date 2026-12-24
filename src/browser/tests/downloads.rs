@@ -58,7 +58,7 @@ fn downloads_are_queued_with_a_stable_id_and_can_be_cancelled() {
         .expect("pending download can be cancelled");
     assert_eq!(
         fake.commands.recv().expect("cancel command is queued"),
-        Command::DownloadAction(id, DownloadAction::Cancel, false)
+        Command::DownloadAction(id, DownloadAction::Cancel, ContextKey::DEFAULT)
     );
 }
 
@@ -233,10 +233,14 @@ fn pause_resume_open_and_remove_follow_each_downloads_state() {
     assert_eq!(
         sent(&fake),
         [
-            Command::DownloadAction(running, DownloadAction::Pause, false),
-            Command::DownloadAction(paused, DownloadAction::Resume, false),
-            Command::DownloadAction(paused, DownloadAction::Cancel, false),
-            Command::DownloadAction(done, DownloadAction::Open("/tmp/big.iso".into()), false),
+            Command::DownloadAction(running, DownloadAction::Pause, ContextKey::DEFAULT),
+            Command::DownloadAction(paused, DownloadAction::Resume, ContextKey::DEFAULT),
+            Command::DownloadAction(paused, DownloadAction::Cancel, ContextKey::DEFAULT),
+            Command::DownloadAction(
+                done,
+                DownloadAction::Open("/tmp/big.iso".into()),
+                ContextKey::DEFAULT,
+            ),
         ]
     );
 
@@ -275,6 +279,65 @@ fn retry_starts_the_address_again_in_place_of_the_failed_record() {
     ));
     let done = record(&browser, DownloadStatus::Completed, false);
     assert!(browser.retry_download(done).is_err());
+}
+
+/// A private window acts on its own profile's downloads, whichever profile that is.
+#[test]
+fn a_profiles_private_window_acts_on_its_own_downloads() {
+    let (engine, fake) = Engine::fake();
+    let work = crate::profiles::other_profile_id();
+    let engine = engine
+        .owned_by(crate::engine::Owner {
+            profile: work,
+            ..crate::engine::Owner::DEFAULT
+        })
+        .in_mode(true);
+    let mut browser = Browser::default();
+    browser.connect(engine);
+    browser.private = true;
+    let running = record(&browser, DownloadStatus::Downloading, true);
+    let paused = record(&browser, DownloadStatus::Paused, true);
+    let done = record(&browser, DownloadStatus::Completed, false);
+
+    browser.pause_download(running).unwrap();
+    browser.cancel_download(running).unwrap();
+    browser.resume_download(paused).unwrap();
+    browser.open_download(done).unwrap();
+    browser.reveal_download(done).unwrap();
+    let file = std::path::PathBuf::from("/tmp/big.iso");
+    let act = |id, action| Command::DownloadAction(id, action, ContextKey::Private(work));
+    assert_eq!(
+        sent(&fake),
+        [
+            act(running, DownloadAction::Pause),
+            act(running, DownloadAction::Cancel),
+            act(paused, DownloadAction::Resume),
+            act(done, DownloadAction::Open(file.clone())),
+            act(done, DownloadAction::Reveal(file)),
+        ]
+    );
+}
+
+/// What the engine does not take is reported, and leaves the list as it was.
+#[test]
+fn a_download_request_the_engine_does_not_take_fails() {
+    let (mut browser, fake) = connected();
+    let running = record(&browser, DownloadStatus::Downloading, true);
+    let failed = record(&browser, DownloadStatus::Failed, false);
+    drop(fake);
+
+    let unavailable = Error::Download(downloads::Error::EngineUnavailable);
+    let request = DownloadRequest::new("https://example.com/file.zip");
+    assert_eq!(browser.pause_download(running), Err(unavailable.clone()));
+    assert_eq!(browser.cancel_download(running), Err(unavailable.clone()));
+    assert_eq!(
+        browser.start_download(request, ProfileId::DEFAULT),
+        Err(unavailable.clone())
+    );
+    assert_eq!(browser.retry_download(failed), Err(unavailable));
+    let listed: Vec<_> = browser.downloads().iter().map(|item| item.id).collect();
+    assert_eq!(listed.len(), 2);
+    assert!(listed.contains(&running) && listed.contains(&failed));
 }
 
 #[test]
