@@ -1,6 +1,6 @@
 --- a/Libraries/LibWebView/WebContentPage.cpp
 +++ b/Libraries/LibWebView/WebContentPage.cpp
-@@ -189,9 +189,9 @@
+@@ -188,9 +188,9 @@
      return items;
  }
  
@@ -12,7 +12,7 @@
      if (destination.is_error()) {
          if (!destination.error().is_errno() || destination.error().code() != ECANCELED)
              Application::the().display_error_dialog(ByteString::formatted("Unable to download {}: {}", url, destination.error()));
-@@ -211,8 +211,14 @@
+@@ -210,8 +210,14 @@
  
  // https://html.spec.whatwg.org/multipage/links.html#handle-as-a-download
  // Returns whether a download adopted the response body that RequestServer holds.
@@ -28,7 +28,7 @@
      // 1. Let suggestedFilename be the result of getting the suggested filename for response.
      auto suggested_filename = Web::suggested_download_filename(response_url, header_list, proposed_filename, interface_origin);
  
-@@ -230,12 +236,12 @@
+@@ -229,12 +235,12 @@
      //    1. Run implementation-defined steps to save response for later use. If destinationFolder is not null, the user
      //       agent should save the file to that path. If the user agent needs a filename, the user agent should use the
      //       suggestedFilename.
@@ -43,7 +43,7 @@
      if (auto const* bytes = body.get_pointer<ReadonlyBytes>()) {
          auto download_id = file_downloader.start_download(is_private, response_url, destination.release_value(), bytes->size());
          if (!is_download_in_progress(file_downloader, download_id)) {
-@@ -262,13 +268,22 @@
+@@ -261,13 +267,22 @@
              u64 value { 0 };
          };
          auto downloaded_size = make_ref_counted<DownloadedSize>();
@@ -70,7 +70,7 @@
              if (succeeded)
                  file_downloader.finish_download(download_id);
              else
-@@ -4818,7 +4833,6 @@
+@@ -4802,7 +4817,6 @@
  
                  // 1. Handle as a download response with subject's node navigable and null.
                  auto internal_response = response->unsafe_response();
@@ -78,7 +78,7 @@
                  auto response_url = internal_response->url().value_or(request->url());
                  auto header_list = internal_response->header_list();
                  auto* bidi = WebDriverBiDi::the();
-@@ -4859,7 +4873,7 @@
+@@ -4843,7 +4857,7 @@
                          auto retry_credentials = request->response_tainting() == Web::Fetch::Infrastructure::Request::ResponseTainting::Basic
                              ? FileDownloader::RequestCredentials::SameOrigin
                              : FileDownloader::RequestCredentials::Omit;
@@ -87,7 +87,7 @@
                              handle->release_transfer_lease();
                              handle->stop();
                          }
-@@ -4869,18 +4883,19 @@
+@@ -4853,18 +4867,19 @@
  
                  auto const& delivered_body = body.get<Web::Fetch::Engine::Delivered<Web::Fetch::Engine::NonNullLocalBodyHandle>>();
                  if (auto const* bytes = delivered_body.handle().get_pointer<Core::ImmutableBytes>()) {
@@ -111,7 +111,7 @@
                  }); },
              // NB: Main fetch checks the request against its client's connect-src.
              .on_violation = [source_page = source->page, environment_id = fetch_client.id](Web::ContentSecurityPolicy::RequestViolation violation) {
-@@ -4938,11 +4953,11 @@
+@@ -4922,11 +4937,11 @@
  
      //          1. Handle as a download navigationParams's response with navigable and navigationId.
      if (auto const* bytes = navigation_params.response_body.get_pointer<ByteBuffer>()) {
@@ -125,7 +125,7 @@
          return;
      }
  
-@@ -4965,7 +4980,7 @@
+@@ -4949,7 +4964,7 @@
          retry_credentials = FileDownloader::RequestCredentials::Include;
  
      // NB: A download that failed before adopting the response body leaves the loader to stop it.

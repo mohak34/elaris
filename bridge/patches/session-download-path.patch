@@ -1,28 +1,23 @@
 --- a/Libraries/LibWebView/BrowsingSession.h
 +++ b/Libraries/LibWebView/BrowsingSession.h
-@@ -10,6 +10,7 @@
- #include <AK/Function.h>
- #include <AK/HashMap.h>
- #include <AK/HashTable.h>
-+#include <AK/LexicalPath.h>
+@@ -11,4 +11,5 @@
  #include <AK/NonnullOwnPtr.h>
  #include <AK/OwnPtr.h>
++#include <AK/LexicalPath.h>
  #include <AK/RefCounted.h>
-@@ -113,6 +114,10 @@
-     Optional<ContentBlockingPolicy> content_blocking_policy;
-     Optional<AutoplaySettings> autoplay_settings;
+ #include <AK/RefPtr.h>
+@@ -87,4 +88,8 @@
+     NonnullOwnPtr<ServiceWorkerRegistry> service_worker_registry;
  
 +    // Where the host saves what this session downloads without asking. The application's directory when unset.
 +    Function<ErrorOr<LexicalPath>(ByteString const&)> choose_download_path;
 +    ErrorOr<LexicalPath> default_path_for_downloaded_file(ByteString const& file) const;
 +
-     // Every RequestServer of the session accepts these, including those launched after the user trusted them.
-     Vector<CertificateException> trusted_certificates;
-     NonnullOwnPtr<ServiceWorkerRegistry> service_worker_registry;
+ private:
+     explicit BrowsingSession(IsPrivate);
 --- a/Libraries/LibWebView/BrowsingSession.cpp
 +++ b/Libraries/LibWebView/BrowsingSession.cpp
-@@ -90,6 +90,13 @@
-     return Application::the().file_downloader();
+@@ -64,3 +64,10 @@
  }
  
 +ErrorOr<LexicalPath> BrowsingSession::default_path_for_downloaded_file(ByteString const& file) const
@@ -32,6 +27,4 @@
 +    return Application::the().default_path_for_downloaded_file(file);
 +}
 +
- bool BrowsingSession::extensions_enabled() const
- {
-     return !retired() && (this == &Application::default_session() || (is_private() == IsPrivate::Yes && private_extensions_enabled));
+ }

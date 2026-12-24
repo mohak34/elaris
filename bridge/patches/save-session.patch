@@ -1,6 +1,6 @@
 --- a/Libraries/LibWebView/ViewImplementation.cpp
 +++ b/Libraries/LibWebView/ViewImplementation.cpp
-@@ -6199,7 +6199,7 @@
+@@ -6193,7 +6193,7 @@
      return {};
  }
  
@@ -9,7 +9,7 @@
  {
      if (!bitmap)
          return Core::Promise<LexicalPath>::rejected(Error::from_string_literal("Failed to take a screenshot"));
-@@ -6209,12 +6209,15 @@
+@@ -6203,12 +6203,15 @@
      if (encoded.is_error())
          return Core::Promise<LexicalPath>::rejected(encoded.release_error());
  
@@ -27,7 +27,7 @@
      }();
  
      auto promise = Core::Promise<LexicalPath>::construct();
-@@ -6260,7 +6263,7 @@
+@@ -6254,7 +6257,7 @@
          if (auto frame = m_backing_stores->displayed_frame(); frame.has_value() && frame->shared_image_buffer)
              visible_bitmap = frame->shared_image_buffer->bitmap_if_present();
          if (visible_bitmap)
@@ -36,7 +36,7 @@
  
          // GPU-shared backing stores have no CPU-visible pixels, so ask WebContent to paint a screenshot for us.
          break;
-@@ -6284,7 +6287,7 @@
+@@ -6278,7 +6281,7 @@
  // A screenshot the UI took itself, such as of the part of the page the user selected.
  void ViewImplementation::save_screenshot(Gfx::Bitmap const& bitmap)
  {
@@ -45,7 +45,7 @@
  }
  
  NonnullRefPtr<Core::Promise<LexicalPath>> ViewImplementation::take_dom_node_screenshot(Web::UniqueNodeID node_id)
-@@ -6321,7 +6324,7 @@
+@@ -6315,7 +6318,7 @@
      if (!m_pending_screenshot)
          return;
  
@@ -54,7 +54,7 @@
          ->when_resolved([pending_screenshot = m_pending_screenshot](auto const& path) {
              pending_screenshot->resolve(path);
          })
-@@ -6765,6 +6768,9 @@
+@@ -6759,6 +6762,9 @@
  
  void ViewImplementation::download_url(URL::URL const& url, PromptForPath prompt_for_path, Optional<String> const& image_mime_type)
  {
@@ -64,7 +64,7 @@
      // URLs with an opaque path, such as data: URLs, do not contain a usable filename, so the default filename is
      // used instead.
      auto suggested_filename = url.has_an_opaque_path() ? ByteString {} : url.basename();
-@@ -6772,17 +6778,20 @@
+@@ -6766,17 +6772,20 @@
          suggested_filename = image_filename_with_extension(move(suggested_filename), *image_mime_type);
  
      if (prompt_for_path == PromptForPath::No) {
