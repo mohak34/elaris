@@ -426,6 +426,11 @@ fn set_setting(document: &mut DocumentMut, change: &SettingsChange) -> Result<()
         SettingsChange::HorizontalConnectedTabs(value) => {
             ("appearance", "horizontal_connected_tabs", value.to_string())
         }
+        SettingsChange::CloseWindowWithLastTab(value) => (
+            "appearance",
+            "close_window_with_last_tab",
+            value.to_string(),
+        ),
         SettingsChange::SidebarSide(value) => {
             ("appearance", "sidebar_side", value.config_key().to_owned())
         }
@@ -553,6 +558,7 @@ fn set_setting(document: &mut DocumentMut, change: &SettingsChange) -> Result<()
         || key == "horizontal_full_pinned_tabs"
         || key == "bookmarks_bar"
         || key == "horizontal_connected_tabs"
+        || key == "close_window_with_last_tab"
         || key == "show_dock_tag"
         || key == "rune_compositor"
         || key == "all_titles"
