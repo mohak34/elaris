@@ -377,6 +377,7 @@ impl Browser {
     }
 
     /// Deletes a space, folders and all moving into its nearest neighbour so no page is lost.
+    /// Its splits then fit the pane limit of the neighbour's profile.
     /// That neighbour, or `None` for the last space, which stays.
     pub(crate) fn delete_space(&mut self, id: SpaceId) -> Option<SpaceId> {
         let target = self
@@ -407,6 +408,7 @@ impl Browser {
         self.space_memory.remove(&id);
         self.visited_spaces.retain(|space| *space != id);
         self.relayout();
+        self.trim_splits();
         self.bump_tab_membership_revision();
         self.mark_session_changed();
         Some(target)
@@ -457,7 +459,8 @@ impl Browser {
         tab.section() != TabSection::Favourite && tab.profile() != self.space_profile(tab.space())
     }
 
-    /// Makes new tabs in `space` open in `profile`. Its open tabs keep their own.
+    /// Makes new tabs in `space` open in `profile`. Its open tabs keep their own, and its splits
+    /// follow the new profile's pane limit.
     pub(crate) fn set_space_profile(&mut self, space: SpaceId, profile: ProfileId) {
         if self.private
             || self.profile_by_raw(profile.raw()).is_none()
@@ -470,6 +473,7 @@ impl Browser {
             self.engine = self.engines.get(&profile).cloned();
         }
         self.favourites_moved();
+        self.trim_splits();
     }
 
     pub(super) fn reconcile_visible_selection(&mut self) {

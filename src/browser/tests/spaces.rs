@@ -260,6 +260,55 @@ fn a_split_keeps_the_panes_its_own_profile_allows() {
     assert_eq!(panes(&browser), 2);
 }
 
+/// A space of another profile allowing four panes, with one split of four on screen and another
+/// parked, beside a space of Default, which allows two.
+fn two_wide_splits() -> (Browser, elaris_session::spaces::SpaceId, [TabId; 8]) {
+    let (mut browser, work, other) = space_of_other_profile();
+    browser.set_split_view_limit(2);
+    browser.set_other_split_limit(other, 4);
+    browser.focus_space(work);
+    let tabs = ["a", "b", "c", "d", "e", "f", "g", "h"]
+        .map(|name| browser.open_tab(&format!("{name}.example")).unwrap());
+    browser.activate_tab(tabs[0]);
+    browser.split = Split::of(&tabs[..4], 0.5);
+    browser
+        .parked_splits
+        .push(Split::of(&tabs[4..], 0.5).unwrap());
+    assert!(browser.splits().all(|split| split.pane_count == 4));
+    (browser, work, tabs)
+}
+
+fn assert_splits_trimmed(browser: &Browser, tabs: &[TabId]) {
+    let panes: Vec<_> = browser.splits().map(|split| split.pane_count).collect();
+    assert_eq!(panes, [2, 2]);
+    assert!(tabs.iter().all(|tab| browser.tab(*tab).is_some()));
+}
+
+#[test]
+fn reassigning_a_space_trims_its_shown_and_parked_splits() {
+    let (mut browser, work, tabs) = two_wide_splits();
+    browser.set_space_profile(work, ProfileId::DEFAULT);
+    assert_splits_trimmed(&browser, &tabs);
+    assert_eq!(browser.active_tab().map(Tab::id), Some(tabs[0]));
+
+    // A space that is not on screen is trimmed too.
+    let (mut browser, work, tabs) = two_wide_splits();
+    browser.focus_space(browser.spaces().first());
+    browser.set_space_profile(work, ProfileId::DEFAULT);
+    assert_splits_trimmed(&browser, &tabs);
+}
+
+#[test]
+fn deleting_a_space_trims_its_splits_to_its_neighbours_limit() {
+    let (mut browser, work, tabs) = two_wide_splits();
+    assert_eq!(
+        browser.delete_space(work),
+        Some(browser.spaces().first()),
+        "Default's space takes the tabs"
+    );
+    assert_splits_trimmed(&browser, &tabs);
+}
+
 #[test]
 fn placing_and_restoring_a_split_follow_its_own_profiles_pane_limit() {
     let (mut browser, work, other) = space_of_other_profile();
