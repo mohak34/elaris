@@ -1220,5 +1220,7 @@ fn unsaved_sessions_yield_only_to_newer_saved_state() {
     fs::remove_dir(&path).unwrap();
     writable.store(false, Ordering::Release);
     saves.retry().unwrap_err();
+    saves.commit(&snapshot("queued commit")).unwrap_err();
+    saves.save(snapshot("queued save")).unwrap_err();
     assert!(!path.exists());
 }

@@ -65,6 +65,9 @@ impl SessionSaves {
     /// Writes a snapshot whose caller undoes its change on failure. A failed one is therefore
     /// never retried, and an older unsaved snapshot stays the latest.
     pub(super) fn commit(&mut self, snapshot: &Snapshot) -> Result<(), String> {
+        if !self.writable.load(Ordering::Acquire) {
+            return Err("cannot save session: the existing session file is being kept".to_owned());
+        }
         let result =
             write_sessions_atomic(&self.path, &snapshot.sessions, snapshot.restore_on_launch)
                 .map_err(|error| format!("cannot save session: {error}"));
@@ -87,13 +90,6 @@ impl SessionSaves {
         let Some(unsaved) = self.unsaved.take() else {
             return Ok(());
         };
-        if self.writable.load(Ordering::Acquire) {
-            return self.save(unsaved.snapshot);
-        }
-        self.unsaved = Some(Unsaved {
-            retry_at: Instant::now() + RETRY_INTERVAL,
-            ..unsaved
-        });
-        Err("cannot save session: the existing session file is being kept".to_owned())
+        self.save(unsaved.snapshot)
     }
 }
