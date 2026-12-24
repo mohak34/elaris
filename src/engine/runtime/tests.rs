@@ -555,9 +555,34 @@ mod two_profiles {
         let (mut handle_a, handle_b) = (Some(handle(a)), handle(b));
         let (tab_a, tab_b) = (TabId::next(), TabId::next());
 
+        // Each profile lost a transfer with an earlier engine, and neither session restores it.
+        let lost = elaris_core::downloads::Update {
+            filename: "lost.bin".into(),
+            source_url: "http://127.0.0.1/lost".into(),
+            destination: None,
+            status: elaris_core::downloads::Status::Paused,
+            bytes_downloaded: 1,
+            total_bytes: None,
+            error: None,
+            private: false,
+            can_resume: true,
+            retrying: false,
+            announced: false,
+            native_id: 1,
+        };
+        let lost_id = elaris_core::downloads::DownloadId::next().unwrap();
+        for profile in [a, b] {
+            runtime.interrupted.insert(key(profile), lost_id, &lost);
+        }
+
         // 1. Two independent profiles open lazily and both operate.
         assert!(!is_open(runtime, key(a)) && !is_open(runtime, key(b)));
         open_tab(handle_a.as_ref().unwrap(), tab_a);
+        assert!(deliver(runtime, fake).is_empty());
+        // A has reported what it restored, so only the session still closed is waited for.
+        runtime.handle_events();
+        assert_eq!(runtime.interrupted.take(key(a), &lost), None);
+        assert_eq!(runtime.interrupted.take(key(b), &lost), Some(lost_id));
         open_tab(&handle_b, tab_b);
         assert!(deliver(runtime, fake).is_empty());
         assert!(is_open(runtime, key(a)) && is_open(runtime, key(b)));

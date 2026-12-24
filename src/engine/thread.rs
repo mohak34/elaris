@@ -678,6 +678,28 @@ mod tests {
         assert_eq!(take(ContextKey::DEFAULT, restored(5)), None);
     }
 
+    /// A transfer whose session did not bring it back is not waited for once that session has
+    /// reported, while another profile's still is.
+    #[test]
+    fn an_unmatched_transfer_is_forgotten_with_its_own_session_only() {
+        use elaris_core::context::ContainerId;
+
+        let work =
+            ContextKey::Persistent(crate::profiles::other_profile_id(), ContainerId::DEFAULT);
+        let restored = DownloadUpdate {
+            status: Status::Paused,
+            ..transfer(Status::Downloading)
+        };
+        let ids = [(); 2].map(|()| DownloadId::next().unwrap());
+        let interrupted = Interrupted::default();
+        for (key, id) in [ContextKey::DEFAULT, work].into_iter().zip(ids) {
+            interrupted.insert(key, id, &transfer(Status::Downloading));
+        }
+        interrupted.settle(ContextKey::DEFAULT);
+        assert_eq!(interrupted.take(ContextKey::DEFAULT, &restored), None);
+        assert_eq!(interrupted.take(work, &restored), Some(ids[1]));
+    }
+
     #[test]
     fn a_restart_answers_the_downloads_it_drops_to_their_own_context() {
         let (engine, fake) = Engine::fake();

@@ -97,6 +97,9 @@ pub(super) struct Runtime {
     download_dirs: HashMap<ContextKey, PathBuf>,
     cookie_sessions: super::backend::CookieSessions,
     interrupted: super::backend::Interrupted,
+    /// Sessions that opened since the last pass. Opening one queues a report of every transfer it
+    /// restored, so the next pass has seen them all.
+    restoring: Vec<ContextKey>,
     /// What each profile chose for its own session, applied whenever that session opens.
     session_settings: HashMap<ContextKey, session_settings::SessionSettings>,
     downloads: HashMap<DownloadId, Download>,
@@ -213,6 +216,7 @@ impl Backend for Runtime {
                 download_dirs: HashMap::new(),
                 cookie_sessions: cookie_sessions.clone(),
                 interrupted: interrupted.clone(),
+                restoring: vec![ContextKey::DEFAULT],
                 session_settings: HashMap::new(),
                 downloads: HashMap::new(),
                 private_owner: None,
@@ -536,6 +540,9 @@ impl Backend for Runtime {
 
     fn handle_events(&mut self) -> Vec<Update> {
         let updates = self.collect_updates();
+        for key in self.restoring.drain(..) {
+            self.interrupted.settle(key);
+        }
         self.retire_idle();
         updates
     }
@@ -851,6 +858,7 @@ impl Runtime {
         self.ladybird
             .open_context_with_session(key, &roots, self.cookie_sessions.contains(key))?;
         self.cookie_sessions.insert(key);
+        self.restoring.push(key);
         // A session never runs without what its profile chose for it. One that cannot be set up
         // is closed again rather than left to run on the engine's own defaults.
         self.sessions.insert(key, lease);

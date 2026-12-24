@@ -84,6 +84,15 @@ impl Interrupted {
             .unwrap_or_else(PoisonError::into_inner)
             .remove(&(key, native));
     }
+
+    /// Ends every wait on a session that has reported all it restored, so the address and path of
+    /// a transfer it could not restore are not kept. Other sessions may still have to open.
+    pub fn settle(&self, key: ContextKey) {
+        self.0
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .retain(|(session, _), _| *session != key);
+    }
 }
 
 pub(super) trait Backend: Sized {
