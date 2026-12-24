@@ -941,6 +941,8 @@ fn a_pin_removed_in_another_window_never_runs_its_neighbour() {
         window.pointer_move(x + w / 2.0, y + h / 2.0);
         window.pointer_down(x + w / 2.0, y + h / 2.0);
         window.pointer_up(x + w / 2.0, y + h / 2.0);
+        // The release only queues the press; the next frame runs its handler.
+        window.frame(0.0);
         fake.commands
             .try_iter()
             .filter_map(|command| match command {
@@ -950,6 +952,10 @@ fn a_pin_removed_in_another_window_never_runs_its_neighbour() {
             .collect::<Vec<_>>()
     };
 
+    assert_eq!(press(&mut window, "a"), [ExtensionCommand::Click(7)]);
+    window.frame(1.0);
+
+    // No frame runs in between, so the button pressed is still the one drawn for the lost pin.
     let home = host.services(ProfileId::DEFAULT).unwrap();
     let (mut settings, _) = home.shared().settings(Settings::default());
     assert!(settings.pinned_extensions.set_pinned("a", "", false));
@@ -958,6 +964,7 @@ fn a_pin_removed_in_another_window_never_runs_its_neighbour() {
 
     window.frame(2.0);
     window.frame(3.0);
+    assert!(window.presented("toolbar-pinned-extension-a").is_none());
     assert_eq!(press(&mut window, "b"), [ExtensionCommand::Click(8)]);
     crate::app::unregister_window(window.state.window_id);
 }
