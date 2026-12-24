@@ -664,3 +664,141 @@ fn an_import_never_lands_in_a_profile_switched_to_while_it_read() {
     assert!(state.bookmark_import.status.as_ref().unwrap().failed);
     assert_eq!(state.bookmarks().links().count(), 0);
 }
+
+/// A window of the default profile whose space also holds a tab of Work, which is on screen.
+fn with_a_work_tab(
+    dir: &tempfile::TempDir,
+) -> (
+    AppState,
+    crate::tab::TabId,
+    Arc<crate::profiles::ProfileServices>,
+) {
+    let profiles =
+        crate::profiles::Profiles::open(crate::storage::Paths::for_profile_root(dir.path()))
+            .unwrap();
+    let other = profiles.create("Work").unwrap();
+    let home = profiles
+        .services(elaris_core::context::ProfileId::DEFAULT)
+        .unwrap();
+    let work = profiles.services(other).unwrap();
+    for services in [&home, &work] {
+        services
+            .shared()
+            .bookmarks(true)
+            .apply_startup(Default::default());
+    }
+    let mut state = AppState::new_in(home.shared(), Some("https://home.example/"));
+    state._profile = Some(home);
+    state.adopt_window_profile();
+    state.browser.add_profile(other, None);
+    state.represented.insert(other, Arc::clone(&work));
+    let space = state.browser.active_space();
+    let tab = state
+        .browser
+        .restore_tab_into(
+            "https://work.example/",
+            "",
+            true,
+            TabSection::Regular,
+            space,
+            other,
+        )
+        .unwrap();
+    state.activate(tab);
+    (state, tab, work)
+}
+
+fn urls(bookmarks: &elaris_core::bookmarks::Bookmarks) -> Vec<String> {
+    bookmarks
+        .links()
+        .filter_map(|link| link.url().map(str::to_owned))
+        .collect()
+}
+
+#[test]
+fn bookmarking_a_page_of_another_profile_saves_it_there_without_the_editor() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut state, tab, work) = with_a_work_tab(&dir);
+    let list = work.shared().bookmarks(true);
+    let mut tx = Tx::default();
+    state.bookmark_active_tab_with_toast(&mut tx);
+    assert_eq!(urls(&list.lock()), ["https://work.example/"]);
+    assert!(urls(&state.bookmarks()).is_empty());
+    assert!(state.bookmarks.editor.is_none());
+    assert!(state.is_bookmarked(state.browser.tab(tab).unwrap()));
+
+    // Asking again neither adds a second one nor opens an editor on the wrong list.
+    state.bookmark_active_tab_with_toast(&mut tx);
+    assert_eq!(list.lock().links().count(), 1);
+    assert!(state.bookmarks.editor.is_none());
+
+    // The window's own bookmark of the same page stays when the tab's is removed.
+    state
+        .change_bookmarks(|bookmarks| {
+            bookmarks.add_link(BookmarkId::BAR, "Mine", "https://work.example/", 0)
+        })
+        .unwrap();
+    state.remove_tab_bookmark(tab, "https://work.example/", &mut tx);
+    assert!(urls(&list.lock()).is_empty());
+    assert_eq!(urls(&state.bookmarks()), ["https://work.example/"]);
+    assert!(!state.is_bookmarked(state.browser.tab(tab).unwrap()));
+}
+
+#[test]
+fn a_page_whose_profile_is_not_open_is_never_bookmarked_elsewhere() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut state, tab, work) = with_a_work_tab(&dir);
+    state.represented.remove(&work.id());
+    let mut tx = Tx::default();
+    state.bookmark_active_tab_with_toast(&mut tx);
+    state.remove_tab_bookmark(tab, "https://work.example/", &mut tx);
+    assert!(urls(&state.bookmarks()).is_empty());
+    assert!(urls(&work.shared().bookmarks(true).lock()).is_empty());
+    assert!(state.bookmarks.editor.is_none());
+    assert!(!state.is_bookmarked(state.browser.tab(tab).unwrap()));
+}
+
+#[test]
+fn an_editor_open_on_the_windows_bookmark_does_not_show_over_a_page_of_another_profile() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut state, foreign, _work) = with_a_work_tab(&dir);
+    let mine = state
+        .browser
+        .tabs()
+        .iter()
+        .find(|tab| tab.url == "https://home.example/")
+        .unwrap()
+        .id();
+    state.activate(mine);
+    state.bookmark_active_tab();
+    assert!(state.address_bookmark_editor_open());
+    state.activate(foreign);
+    assert!(!state.address_bookmark_editor_open());
+}
+
+#[test]
+fn bookmarking_all_tabs_leaves_out_those_of_other_profiles() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut state, _tab, work) = with_a_work_tab(&dir);
+    state.bookmark_all_tabs(&mut Tx::default());
+    assert_eq!(urls(&state.bookmarks()), ["https://home.example/"]);
+    assert!(urls(&work.shared().bookmarks(true).lock()).is_empty());
+}
+
+#[test]
+fn bookmarking_all_tabs_right_after_a_space_switch_saves_that_spaces_profile() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut state, _tab, work) = with_a_work_tab(&dir);
+    let home = state.shared.bookmarks(true);
+    let space = state
+        .browser
+        .create_space("Work", None, None, work.id())
+        .unwrap();
+    state.browser.focus_space(space);
+    state.bookmark_all_tabs(&mut Tx::default());
+    assert_eq!(
+        urls(&work.shared().bookmarks(true).lock()),
+        ["https://work.example/"]
+    );
+    assert!(urls(&home.lock()).is_empty());
+}

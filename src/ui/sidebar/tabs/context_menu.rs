@@ -118,9 +118,8 @@ pub(crate) fn context_menu(
             .filter(|candidate| !candidate.is_internal() && !candidate.asleep)
         {
             let bookmarked = state
-                .bookmarks()
-                .find_url(&sleepable.url)
-                .map(|bookmark| bookmark.id);
+                .is_bookmarked(sleepable)
+                .then(|| sleepable.url.clone());
             menu = menu
                 .item(
                     MenuItem::new(if bookmarked.is_some() {
@@ -130,8 +129,8 @@ pub(crate) fn context_menu(
                     })
                     .on_select_tx(move |state: &mut AppState, tx| {
                         state.dismiss_context_menu();
-                        match bookmarked {
-                            Some(id) => state.remove_bookmark_with_toast(id, tx),
+                        match &bookmarked {
+                            Some(url) => state.remove_tab_bookmark(tab, url, tx),
                             None => state.bookmark_tab_with_toast(tab, false, tx),
                         }
                     }),

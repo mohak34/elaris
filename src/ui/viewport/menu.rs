@@ -559,10 +559,12 @@ fn link_destinations(menu: Menu, state: &AppState, id: TabId, request: u64, url:
 /// Bookmarks the page, or removes its bookmark, as the tab menu does.
 fn bookmark_item(menu: Menu, state: &AppState, tab: &Tab) -> Menu {
     let id = tab.id();
-    let bookmarked = state
-        .bookmarks()
-        .find_url(&tab.url)
-        .map(|bookmark| bookmark.id);
+    let bookmarked = state.is_bookmarked(tab).then(|| tab.url.clone());
+    let glyph = if bookmarked.is_some() {
+        &icons::STAR_FILLED
+    } else {
+        &icons::STAR
+    };
     menu.item(
         item(
             id,
@@ -571,15 +573,11 @@ fn bookmark_item(menu: Menu, state: &AppState, tab: &Tab) -> Menu {
             } else {
                 "Bookmark Page"
             },
-            move |s, tx| match bookmarked {
-                Some(bookmark) => s.remove_bookmark_with_toast(bookmark, tx),
+            move |s, tx| match &bookmarked {
+                Some(url) => s.remove_tab_bookmark(id, url, tx),
                 None => s.bookmark_tab_with_toast(id, false, tx),
             },
         )
-        .icon(if bookmarked.is_some() {
-            &icons::STAR_FILLED
-        } else {
-            &icons::STAR
-        }),
+        .icon(glyph),
     )
 }

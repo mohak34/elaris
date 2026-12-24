@@ -12,7 +12,7 @@ use crate::ui::icons;
 use crate::ui::theme::{self, Theme};
 use elaris_core::bookmarks::Bookmark;
 
-use super::editor::EDITOR_TITLE;
+use super::editor::bookmark_page;
 
 fn glyph(glyph: &'static elaris_ui::Icon, theme: &Theme) -> El {
     icon(glyph, theme::ICON).color(theme.icon).a11y_hidden()
@@ -169,8 +169,7 @@ pub(in crate::ui) fn toolbar_button(
                 .disabled(!has_page)
                 .on_select_tx(move |state: &mut AppState, tx| {
                     close(state);
-                    state.bookmark_active_tab_with_toast(tx);
-                    tx.focus(EDITOR_TITLE, false);
+                    bookmark_page(state, tx);
                 }),
         )
         .item(
