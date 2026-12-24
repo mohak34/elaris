@@ -288,6 +288,17 @@ impl AppState {
                             .iter()
                             .any(|profile| *profile != self.browser.active_profile());
                     if transfer.window_index {
+                        // Extensions address only windows that use the Default profile, which
+                        // this one may have stopped using since they asked.
+                        if self
+                            .browser
+                            .profile_by_raw(elaris_core::context::ProfileId::DEFAULT.raw())
+                            .is_none()
+                        {
+                            super::cross_window_drag::clear(id);
+                            retire = true;
+                            return true;
+                        }
                         let start = transfer
                             .section
                             .range(self.browser.shown_tabs(), crate::tab::Tab::section)
@@ -422,8 +433,10 @@ impl AppState {
         source_session: &Session,
         source_taken: std::time::Instant,
     ) -> Result<(), String> {
-        // Both windows belong to the same browsing mode. Private handoffs are memory-only.
-        if self.browser.private {
+        // Both windows belong to the same browsing mode. Private handoffs are memory-only, and
+        // mini windows are never saved.
+        let from_mini = super::is_mini_window(source);
+        if self.browser.private || (from_mini && self.is_mini()) {
             return Ok(());
         }
         let Some(storage) = self.session_storage() else {
@@ -444,9 +457,12 @@ impl AppState {
                 cleared.get(&owner).is_some_and(|time| *time > source_taken)
             });
         }
-        let source_session = &source_session;
-        let updated =
-            registry.transferred(source, source_session, self.window_id, &destination_session);
+        let updated = registry.transferred(
+            source,
+            (!from_mini).then_some(&source_session),
+            self.window_id,
+            (!self.is_mini()).then_some(&destination_session),
+        );
         // A write that fails later than this could no longer undo the move.
         storage.commit_merged_session(&updated)?;
         *registry = updated;

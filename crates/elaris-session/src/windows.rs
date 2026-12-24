@@ -120,12 +120,19 @@ impl WindowSessions {
         }
     }
 
-    /// Stage both sides together. Publish this value only after a successful write.
-    pub fn transferred(&self, source: u64, from: &Session, destination: u64, to: &Session) -> Self {
+    /// Stage both sides together. Publish this value only after a successful write. A
+    /// side is None when its window is never saved.
+    pub fn transferred(
+        &self,
+        source: u64,
+        from: Option<&Session>,
+        destination: u64,
+        to: Option<&Session>,
+    ) -> Self {
         let mut staged = self.clone();
         staged.replace([
-            (source, (!from.is_empty()).then(|| from.clone())),
-            (destination, Some(to.clone())),
+            (source, from.filter(|from| !from.is_empty()).cloned()),
+            (destination, to.cloned()),
         ]);
         staged
     }
@@ -180,11 +187,22 @@ mod tests {
         windows.close_final(1);
         windows.store(2, blank.clone());
         assert_eq!(windows.snapshot(), std::slice::from_ref(&page));
-        let staged = windows.transferred(2, &blank, 3, &page);
+        let staged = windows.transferred(2, Some(&blank), 3, Some(&page));
         assert_eq!(windows.get(1), Some(&page));
         assert_eq!(staged.get(1), None);
         assert_eq!(staged.get(2), None);
         assert_eq!(staged.get(3), Some(&page));
-        assert_eq!(windows.transferred(2, &blank, 3, &blank).snapshot(), [page]);
+        assert_eq!(
+            windows
+                .transferred(2, Some(&blank), 3, Some(&blank))
+                .snapshot(),
+            std::slice::from_ref(&page)
+        );
+        let to_unsaved = windows.transferred(2, Some(&page), 3, None);
+        assert_eq!(to_unsaved.get(2), Some(&page));
+        assert_eq!(to_unsaved.get(3), None);
+        let from_unsaved = windows.transferred(2, None, 3, Some(&page));
+        assert_eq!(from_unsaved.get(2), None);
+        assert_eq!(from_unsaved.get(3), Some(&page));
     }
 }

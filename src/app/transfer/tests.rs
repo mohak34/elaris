@@ -1692,3 +1692,81 @@ fn a_moved_new_tab_ignores_an_extension_installed_after_the_first_answer() {
         crate::tab::ExtensionPageWait::None
     );
 }
+
+#[test]
+fn an_extension_move_never_reopens_the_default_profile_in_the_destination() {
+    let (_host, _root, work, source, mut destination, _) = work_tab_between_default_windows();
+    let keep = source.browser.tabs()[0].id();
+    assert_eq!(
+        source.browser.tab(keep).unwrap().profile(),
+        ProfileId::DEFAULT
+    );
+    destination.represent_profile(work.raw()).unwrap();
+    let space = destination.browser.active_space();
+    let first = destination.browser.active_tab().unwrap().id();
+    destination.browser.set_space_profile(space, work);
+    destination.follow_space_profile();
+    destination
+        .browser
+        .open_tab("https://office.example/")
+        .unwrap();
+    destination.browser.close_tab(first);
+
+    request(&source, &destination, &[keep], 0);
+    TRANSFER.with_borrow_mut(|pending| pending.as_mut().unwrap().window_index = true);
+    // The window stops using the profile between the request and its own turn.
+    destination.browser.retire_unused_profiles(|_| false);
+    let default = ProfileId::DEFAULT.raw();
+    assert!(destination.browser.profile_by_raw(default).is_none());
+
+    assert!(destination.advance_tab_transfer(&mut Tx::default()));
+    assert!(!in_progress());
+    assert!(destination.browser.profile_by_raw(default).is_none());
+    assert!(destination.browser.tab(keep).is_none());
+    assert!(source.browser.tab(keep).is_some());
+}
+
+#[test]
+fn a_move_from_or_to_a_mini_window_saves_only_the_ordinary_one() {
+    let _registry = crate::app::tests::session_registry_guard();
+    let root = tempfile::tempdir().unwrap();
+    let _host =
+        crate::profiles::host(crate::storage::Paths::for_profile_root(root.path())).unwrap();
+    for to_mini in [false, true] {
+        let mut source = AppState::new(Some("https://keep.example/"));
+        let tab = source.browser.open_tab("https://moved.example/").unwrap();
+        let mut destination = AppState::new(Some("https://two.example/"));
+        destination.workers_started = true;
+        if to_mini {
+            destination.make_mini();
+        } else {
+            source.make_mini();
+        }
+        request(&source, &destination, &[tab], 1);
+        let tx = &mut Tx::default();
+        assert!(destination.advance_tab_transfer(tx));
+        assert!(source.advance_tab_transfer(tx));
+        assert!(destination.advance_tab_transfer(tx));
+        assert!(source.advance_tab_transfer(tx));
+        assert!(!in_progress());
+
+        let (mini, ordinary, expected) = if to_mini {
+            (&destination, &source, vec!["https://keep.example/"])
+        } else {
+            let both = vec!["https://moved.example/", "https://two.example/"];
+            (&source, &destination, both)
+        };
+        ordinary.session_storage().unwrap().flush_on_close().unwrap();
+        let shared = ordinary.session_shared();
+        let sessions = shared.sessions();
+        assert!(sessions.get(mini.window_id).is_none(), "{to_mini}");
+        let saved = sessions.get(ordinary.window_id).unwrap();
+        let mut urls: Vec<_> = saved.tabs.iter().map(|tab| tab.url.as_str()).collect();
+        urls.sort_unstable();
+        assert_eq!(urls, expected, "{to_mini}");
+        drop(sessions);
+        for id in [mini.window_id, ordinary.window_id] {
+            crate::app::unregister_window(id);
+        }
+    }
+}
