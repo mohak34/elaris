@@ -109,6 +109,7 @@ impl super::AppState {
 
     /// The provider a plain search uses here: the one the space on screen chose, or else the
     /// browser's. A space whose provider was removed since follows the browser's too.
+    #[cfg(test)]
     pub(crate) fn default_search_engine(&self) -> SearchEngine {
         self.space_search_engine(&self.settings)
     }
@@ -122,14 +123,48 @@ impl super::AppState {
             .unwrap_or(settings.search_engine)
     }
 
-    /// The engine a plain search from the omnibox uses, one of `settings`, its profile's own. The
-    /// space's choice is for pages of the space's profile.
+    /// The engine a plain search from the omnibox uses, one of `settings`, its profile's own.
     fn omnibox_default_engine(&self, settings: &Settings) -> SearchEngine {
-        if self.omnibox_profile() == self.browser.active_profile() {
+        self.default_engine_of(self.omnibox_profile(), settings)
+    }
+
+    /// The engine a plain search in `profile` uses, one of `settings`, that profile's own. The
+    /// space's choice is for pages of the space's profile.
+    fn default_engine_of(&self, profile: ProfileId, settings: &Settings) -> SearchEngine {
+        if profile == self.browser.active_profile() {
             self.space_search_engine(settings)
         } else {
             settings.search_engine
         }
+    }
+
+    /// The name of the provider [`Self::search_from_page`] uses for the page in `source`.
+    pub(crate) fn page_search_label(&self, source: TabId) -> String {
+        let profile = self.page_profile(source);
+        let settings = self.settings_of(profile);
+        settings
+            .search_engine_label(self.default_engine_of(profile, &settings))
+            .to_owned()
+    }
+
+    /// Searches for text selected on the page in `source`, with its profile's provider, in a new
+    /// tab of that profile.
+    pub(crate) fn search_from_page(
+        &mut self,
+        source: TabId,
+        query: &str,
+    ) -> Result<TabId, crate::browser::Error> {
+        let profile = self.page_profile(source);
+        let settings = self.settings_of(profile);
+        let url = settings.search_url_with(self.default_engine_of(profile, &settings), query);
+        self.open_tab_in_front_as(&url, profile)
+    }
+
+    /// The profile the page in `source` browses with, or the space's once it has closed.
+    fn page_profile(&self, source: TabId) -> ProfileId {
+        self.browser
+            .page(source)
+            .map_or_else(|| self.browser.active_profile(), Tab::profile)
     }
 
     /// The engine the omnibox searches with, one of `settings`: the one whose keyword was typed,

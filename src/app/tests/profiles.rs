@@ -1403,6 +1403,24 @@ fn a_link_opens_in_a_window_of_its_pages_profile() {
 }
 
 #[test]
+fn selected_text_is_searched_with_its_pages_profile() {
+    use elaris_core::address::SearchEngine;
+    let root = tempfile::tempdir().unwrap();
+    let host =
+        crate::profiles::host(elaris_core::paths::Paths::for_profile_root(root.path())).unwrap();
+    let (mut state, tab) = with_a_work_page(&host);
+    let work = state.browser.tab(tab).unwrap().profile();
+    assert_ne!(state.settings.search_engine, SearchEngine::Brave);
+    assert_eq!(state.page_search_label(tab), SearchEngine::Brave.label(&[]));
+
+    let found = state.search_from_page(tab, "cats").unwrap();
+    let found = state.browser.tab(found).unwrap();
+    assert_eq!(found.profile(), work);
+    assert!(found.url.contains("brave"), "{}", found.url);
+    crate::app::unregister_window(state.window_id);
+}
+
+#[test]
 fn a_tab_left_out_of_the_save_after_a_clear_still_names_itself_on_deletion() {
     let root = tempfile::tempdir().unwrap();
     let paths = elaris_core::paths::Paths::for_profile_root(root.path());
