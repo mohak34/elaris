@@ -8,12 +8,13 @@ use std::sync::{Arc, Mutex, Once};
 use std::thread::JoinHandle;
 
 use elaris_core::bookmarks::Bookmarks;
+use elaris_core::config::ConfigChange;
 use elaris_core::history::{Cursor, History};
 use elaris_core::paths::{Paths, display_path};
 
 use super::bookmarks::{BookmarkFile, SaveError};
 use super::browsing_data;
-use super::config_saves::{ConfigChange, ConfigSaves};
+use super::config_saves::ConfigSaves;
 use super::history::{HistoryEvent, HistoryMutation};
 use super::history_cache::{
     SharedHistory, notify, publish_history, refresh_history, update_search_cache,

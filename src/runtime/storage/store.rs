@@ -8,14 +8,14 @@ use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{Arc, Mutex};
 
 use elaris_core::bookmarks::Bookmarks;
-use elaris_core::config::ConfigLoad;
+use elaris_core::config::{ConfigChange, ConfigLoad};
 use elaris_core::passport::{Passport, PassportId};
 use elaris_core::paths::{Paths, display_path};
 use elaris_core::permissions::{PermissionKind, PermissionState};
 use elaris_core::settings::SettingsChange;
 
 use super::bookmarks::SaveError;
-use super::config_saves::{ConfigChange, ConfigSaves, UnsavedConfig};
+use super::config_saves::{ConfigSaves, UnsavedConfig};
 use super::history::HistoryHandle;
 use super::history_cache::{Notify, SharedHistory};
 use super::queue::QueueMetrics;
@@ -107,8 +107,8 @@ impl Storage {
     }
 
     /// Opens storage whose worker keeps `held` until every queued write has finished, which can be
-    /// after this handle drops. Configuration changes in `unsaved` are saved before the file loads,
-    /// and those that fail stay there.
+    /// after this handle drops. Configuration changes in `unsaved` are saved together before the
+    /// file loads. Those that fail stay there and count over what the file says.
     pub(crate) fn open_holding(
         paths: Paths,
         unsaved: Arc<UnsavedConfig>,

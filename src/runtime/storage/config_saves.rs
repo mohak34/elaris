@@ -5,28 +5,9 @@
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
-use elaris_core::config::{self, ConfigLoad, WriteError};
-use elaris_core::permissions::{AutoplayPolicy, PermissionKind, PermissionState, PermissionStore};
-use elaris_core::settings::{Settings, SettingsChange};
-
-pub(super) enum ConfigChange {
-    Setting(SettingsChange),
-    Permission(String, PermissionKind, PermissionState),
-    Autoplay(String, Option<AutoplayPolicy>),
-}
-
-impl ConfigChange {
-    fn replaces(&self, older: &Self) -> bool {
-        match (self, older) {
-            (Self::Setting(new), Self::Setting(old)) => new.replaces(old),
-            (Self::Permission(site, kind, _), Self::Permission(old_site, old_kind, _)) => {
-                site == old_site && kind == old_kind
-            }
-            (Self::Autoplay(site, _), Self::Autoplay(old_site, _)) => site == old_site,
-            _ => false,
-        }
-    }
-}
+use elaris_core::config::{self, ConfigChange, ConfigLoad, WriteError};
+use elaris_core::permissions::PermissionStore;
+use elaris_core::settings::Settings;
 
 /// What a profile's configuration file could not take yet. The profile keeps it from one storage
 /// worker to the next, so closing the profile never brings back what the file still says.
@@ -48,13 +29,14 @@ pub(crate) struct Preferences {
 }
 
 impl UnsavedConfig {
-    /// Keeps what the windows of a closing profile saw, for reopening it before its file is fixed.
+    /// Keeps what the windows of a closing profile saw, for reopening it while its file cannot be
+    /// read.
     pub(crate) fn remember(&self, last_seen: Preferences) {
         self.lock().last_seen = last_seen;
     }
 
-    /// What a reopened profile starts with instead of its file. Empty once the file holds every
-    /// change.
+    /// What a reopened profile starts with instead of its file. Empty when the file could be read, or
+    /// holds every change.
     pub(crate) fn take_last_seen(&self) -> Preferences {
         let mut unsaved = self.lock();
         let last_seen = std::mem::take(&mut unsaved.last_seen);
@@ -86,14 +68,19 @@ impl ConfigSaves {
         }
     }
 
-    /// Loads the file for a profile that opens. When it still cannot take an earlier change, it
-    /// loads as it is, and the profile starts with [`UnsavedConfig::take_last_seen`].
+    /// Loads the file for a profile that opens. An earlier change it still cannot take counts over
+    /// what it says, and everything else loads as it is. Only a file that cannot be read leaves the
+    /// profile to start with [`UnsavedConfig::take_last_seen`].
     pub(super) fn open(&mut self) -> Result<ConfigLoad, String> {
-        self.load().or_else(|unsaved| {
-            let mut load = config::load_or_create(&self.path)?;
-            load.issues.push(unsaved);
+        let load = self.load().or_else(|error| {
+            let mut load = config::load_with(&self.path, &self.unsaved.lock().changes)?;
+            load.issues.push(error);
             Ok(load)
-        })
+        });
+        if load.is_ok() {
+            self.unsaved.remember(Preferences::default());
+        }
+        load
     }
 
     /// Saves a change after every unsaved one. A failed change is kept, so the file is never
@@ -115,35 +102,28 @@ impl ConfigSaves {
         }
     }
 
-    /// Writes the unsaved changes, stopping while the file cannot be written at all. One the file
+    /// Writes the unsaved changes, keeping all of them while the file cannot be written. One the file
     /// has no place for stays unsaved without holding back the others. Fails while any remains.
     fn save_unsaved(&mut self) -> Result<(), String> {
         let mut unsaved = self.unsaved.lock();
-        let changes = &mut unsaved.changes;
-        let mut blocked = None;
-        let mut next = 0;
-        while let Some(change) = changes.get(next) {
-            let written = match change {
-                ConfigChange::Setting(change) => config::write_change(&self.path, change),
-                ConfigChange::Permission(origin, kind, state) => {
-                    config::write_permission(&self.path, origin, *kind, *state)
-                }
-                ConfigChange::Autoplay(origin, policy) => {
-                    config::write_autoplay(&self.path, origin, *policy)
-                }
-            };
-            match written {
-                Ok(()) => {}
-                Err(WriteError::File(error)) => return Err(error),
-                Err(WriteError::Structure(error)) => {
-                    blocked.get_or_insert(error);
-                    next += 1;
-                    continue;
-                }
-                Err(WriteError::Refused(error)) => self.refused = Some(error),
-            }
-            changes.remove(next);
+        if unsaved.changes.is_empty() {
+            return Ok(());
         }
+        let mut written = config::write_changes(&self.path, &unsaved.changes)
+            .map_err(WriteError::into_message)?
+            .into_iter();
+        let mut blocked = None;
+        unsaved.changes.retain(|_| match written.next() {
+            Some(Err(WriteError::Refused(error))) => {
+                self.refused = Some(error);
+                false
+            }
+            Some(Err(error)) => {
+                blocked.get_or_insert(error.into_message());
+                true
+            }
+            Some(Ok(())) | None => false,
+        });
         blocked.map_or(Ok(()), Err)
     }
 
@@ -168,11 +148,7 @@ impl ConfigSaves {
     /// Restores the default settings and loads the result.
     pub(super) fn reset(&mut self) -> Result<ConfigLoad, String> {
         self.save_unsaved()?;
-        config::reset_settings(&self.path).map_err(
-            |(WriteError::File(error)
-             | WriteError::Structure(error)
-             | WriteError::Refused(error))| error,
-        )?;
+        config::reset_settings(&self.path).map_err(WriteError::into_message)?;
         self.load()
     }
 }

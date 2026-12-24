@@ -8,8 +8,8 @@ mod write;
 #[cfg(test)]
 mod tests;
 
-pub use load::{ConfigLoad, load_or_create, parse};
-pub use write::{WriteError, reset_settings, write_autoplay, write_change, write_permission};
+pub use load::{ConfigLoad, load_or_create, load_with, parse};
+pub use write::{ConfigChange, WriteError, reset_settings, write_changes};
 
 macro_rules! default_config {
     ($desktop_default:literal) => {

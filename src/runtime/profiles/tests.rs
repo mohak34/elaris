@@ -2,7 +2,7 @@
 
 use super::*;
 use elaris_core::permissions::{PermissionKind, PermissionState};
-use elaris_core::settings::Settings;
+use elaris_core::settings::{BrowsingDataKind, Settings, SettingsChange};
 use std::time::Duration;
 
 fn host_in(dir: &std::path::Path) -> Profiles {
@@ -403,4 +403,75 @@ fn a_reopened_profile_keeps_the_site_decisions_its_file_could_not_take() {
         .unwrap();
     drop(services);
     profiles.delete(work).unwrap();
+}
+
+/// What the file says about anything else counts once it can be read, even edited meanwhile.
+#[test]
+fn a_reopened_profile_puts_only_its_outstanding_changes_over_an_edited_file() {
+    let dir = tempfile::tempdir().unwrap();
+    let profiles = host_in(dir.path());
+    let work = profiles.create("Work").unwrap();
+    let (first, second) = ("https://a.example", "https://b.example");
+    let camera = PermissionKind::Camera;
+    let services = profiles.services(work).unwrap();
+    let config = services.paths().config_file.clone();
+    drop(services);
+    let file = |second: &str| {
+        format!(
+            "privacy = false\n[permissions]\n\"https://A.example\" = false\n\
+             [permissions.\"https://a.example\"]\ncamera = \"allow\"\n\
+             [permissions.\"https://b.example\"]\ncamera = \"{second}\"\n"
+        )
+    };
+    std::fs::write(&config, file("allow")).unwrap();
+
+    let services = profiles.services(work).unwrap();
+    let load = services.storage().take_config_load().unwrap().unwrap();
+    services.shared().settings(load.settings);
+    services.shared().permissions(load.permissions);
+    let clear = SettingsChange::ClearOnQuit([BrowsingDataKind::History].into());
+    services.storage().save_setting(clear).unwrap();
+    services
+        .storage()
+        .save_permission(first.into(), camera, PermissionState::Ask)
+        .unwrap();
+    drop(services);
+
+    // Closing already saved what the file has a place for. The user blocks the other site.
+    let closed = || {
+        let deadline = std::time::Instant::now() + Duration::from_secs(5);
+        while profiles.saving(work) {
+            assert!(std::time::Instant::now() < deadline, "the profile closes");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    };
+    closed();
+    assert_eq!(
+        std::fs::read_to_string(&config)
+            .unwrap()
+            .matches("allow")
+            .count(),
+        1
+    );
+    std::fs::write(&config, file("block")).unwrap();
+
+    let services = profiles.services(work).unwrap();
+    let load = services.storage().take_config_load().unwrap().unwrap();
+    let (settings, _) = services.shared().settings(load.settings);
+    let (store, _) = services.shared().permissions(load.permissions);
+    assert_eq!(settings.clear_on_quit, [BrowsingDataKind::History].into());
+    assert_eq!(store.state(first, camera), PermissionState::Ask);
+    assert_eq!(store.state(second, camera), PermissionState::Block);
+    drop(services);
+    closed();
+
+    // Once the tables are mended, the file takes both.
+    std::fs::write(&config, "").unwrap();
+    drop(profiles.services(work).unwrap());
+    closed();
+    let load = elaris_core::config::load_or_create(&config).unwrap();
+    assert_eq!(
+        load.settings.clear_on_quit,
+        [BrowsingDataKind::History].into()
+    );
 }

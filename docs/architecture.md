@@ -177,16 +177,20 @@ Elaris stores:
   metadata.
 - `config.toml` ([reference](configuration.md)): appearance, split view limit, search provider, custom
   search engines and search keywords, keyboard shortcut overrides, download directory, startup mode and per-origin
-  website permission overrides. The storage worker edits one value at a time, preserves unrelated
-  TOML comments and keys, and replaces the file atomically. Website permission defaults are Ask;
+  website permission overrides. The storage worker changes only the values that were edited,
+  preserves unrelated TOML comments and keys, and replaces the file atomically. Website permission
+  defaults are Ask;
   internal Elaris pages are excluded. A malformed file is reported and never replaced by defaults.
   Reloading from the settings page reads the file again without restarting the browser.
   A setting or site decision changed after the reload was asked for is kept: the file is read
   again once that change is saved. A change that could not be saved also stays in use. It is
   written before the next change, reload or reset, and when the profile closes or opens again, and
   until then a reload reports the error instead of applying the older file. Such changes are kept
-  per profile for as long as Elaris runs. One the file has no place for, such as a site decision
-  while `permissions` is not a table, doesn't hold back the others.
+  per profile for as long as Elaris runs, and all of them are written to the file at once. One the
+  file has no place for, such as Clear on quit while `privacy` is not a table, doesn't hold back the
+  others. A profile that opens before its file is mended puts these changes over what the file says
+  and takes everything else from it. If the file can't be read at all, the profile starts with the
+  settings and site decisions its windows last had.
 
 The storage worker owns the database connection. It serves recent and frequent snapshots and
 search results to the UI from memory; searches are sent to SQLite off the UI thread. The local
@@ -459,7 +463,8 @@ session, not the ordinary configuration store.
 `PermissionStore` keys overrides by normalized HTTP(S) origin; Ask removes an override, while
 Allow and Block are persisted under `[permissions."https://example.com"]` in `config.toml`. A
 change also updates tables that spell the same origin another way, such as
-`https://EXAMPLE.com:443`.
+`https://EXAMPLE.com:443`. An entry for the site that is not a table stays as it is: the change
+reaches the site's other tables and remains unsaved until that entry is mended.
 `AppState::permission_decision` is the request-facing boundary and returns Prompt for Ask. Saved
 Allow and Block choices are pushed into Ladybird through the bridge, and Ladybird's permission
 prompts reach the host as `PermissionPrompt` events that the host answers with
