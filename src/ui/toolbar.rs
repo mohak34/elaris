@@ -985,18 +985,22 @@ fn ghost(theme: &Theme, item: ToolbarItem, x: f32, y: f32) -> El {
     }
 }
 
-fn visible_pins(state: &AppState, address_bar: bool) -> impl Iterator<Item = usize> + '_ {
-    state
-        .settings
-        .pinned_extensions
+fn visible_pins(state: &AppState, address_bar: bool) -> impl Iterator<Item = usize> {
+    let pins = if state.extension_actions_allowed() {
+        state.pinned_extensions()
+    } else {
+        Default::default()
+    };
+    let shown: Vec<_> = pins
         .iter()
         .enumerate()
-        .filter(move |(index, pin)| {
+        .filter(|(index, pin)| {
             (pin.address_bar && !state.horizontal_tabs()) == address_bar
-                && state.extension_actions_allowed()
                 && (!state.browser.private || state.pinned_extension_target(*index).is_some())
         })
         .map(|(index, _)| index)
+        .collect();
+    shown.into_iter()
 }
 
 pub(super) fn address_pins<'a>(
@@ -1007,7 +1011,8 @@ pub(super) fn address_pins<'a>(
 }
 
 fn pinned_extension_button(state: &AppState, theme: &Theme, index: usize) -> El {
-    let Some(pin) = state.settings.pinned_extensions.get(index) else {
+    let pins = state.pinned_extensions();
+    let Some(pin) = pins.get(index) else {
         return el();
     };
     let live = state

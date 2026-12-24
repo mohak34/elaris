@@ -847,6 +847,70 @@ fn a_removed_extension_loses_its_pin() {
     assert!(state.is_extension_pinned("b"));
 }
 
+/// A window in a space of "Work" with the default profile's page on screen, and the host that keeps
+/// both profiles.
+fn default_page_in_a_work_space(
+    root: &std::path::Path,
+) -> (
+    AppState,
+    std::sync::Arc<crate::profiles::Profiles>,
+    elaris_core::context::ProfileId,
+) {
+    use elaris_core::context::ProfileId;
+    let paths = elaris_core::paths::Paths::for_profile_root(root);
+    let host = crate::profiles::host(paths).unwrap();
+    let work = host.create("Work").unwrap();
+    let mut state = AppState::new(None);
+    state.represent_profile(work.raw()).unwrap();
+    let office = state
+        .browser
+        .create_space("Office", None, None, work)
+        .unwrap();
+    state.browser.focus_space(office);
+    state.follow_space_profile();
+    assert_eq!(state.window_profile(), work);
+    let page = state
+        .browser
+        .restore_tab_into(
+            "https://personal.example/",
+            "",
+            false,
+            TabSection::Regular,
+            office,
+            ProfileId::DEFAULT,
+        )
+        .unwrap();
+    state.browser.activate_tab(page);
+    assert!(state.extension_controls_allowed());
+    (state, host, work)
+}
+
+#[test]
+fn pins_are_the_default_profiles_in_a_space_of_another() {
+    use elaris_core::context::ProfileId;
+    let root = tempfile::tempdir().unwrap();
+    let (mut state, host, work) = default_page_in_a_work_space(root.path());
+    let pinned = |profile: ProfileId| {
+        let services = host.services(profile).unwrap();
+        let (settings, _) = services.shared().settings(Default::default());
+        settings.pinned_extensions.is_pinned("a")
+    };
+
+    state.set_address_pin("a", "Extension a", true);
+    assert!(state.is_extension_pinned("a"));
+    assert!(pinned(ProfileId::DEFAULT));
+    assert!(!pinned(work));
+    let site = crate::site_controls::SiteControlPresentation::from_state(&state);
+    assert!(site.pins.in_address_bar("a"));
+
+    // The engine lists the default profile's extensions, so a removed one loses its pin here too.
+    state.extensions_page.list = Some(vec![extension("b", true)]);
+    state.sync_pinned_extensions();
+    assert!(!state.is_extension_pinned("a"));
+    assert!(!pinned(ProfileId::DEFAULT));
+    crate::app::unregister_window(state.window_id);
+}
+
 #[test]
 fn installed_icon_is_available_before_a_website_or_pin_exists() {
     let mut page = Page::open();

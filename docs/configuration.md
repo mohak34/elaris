@@ -192,8 +192,9 @@ it in Site Control Center and choose **Pin to Address Bar**. Choose **Unpin from
 to remove it. Address bar pins have `location = "address-bar"` in the same list.
 A pinned extension's button runs the extension on the active website tab, and
 opens the Extensions page where that website has no button for it. On Elaris pages the icon is
-dimmed and inactive. Buttons are matched to pins by extension ID. Pins are kept in `[extensions]` and
-drop out when the extension is removed:
+dimmed and inactive. Buttons are matched to pins by extension ID. Pins are kept in `[extensions]` of
+the default profile, whichever profile's space you pin from, and drop out when the extension is
+removed:
 
 ```toml
 [extensions]

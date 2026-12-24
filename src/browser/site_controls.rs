@@ -186,7 +186,7 @@ impl SiteControlPresentation {
             autoplay_default: settings.autoplay,
             force_dark,
             horizontal: state.horizontal_tabs(),
-            pins: state.settings.pinned_extensions.clone(),
+            pins: state.pinned_extensions(),
             extensions: state
                 .extension_actions_allowed()
                 .then(|| {
