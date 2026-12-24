@@ -22,8 +22,8 @@ pub(crate) struct Polled {
     pub(crate) changed: bool,
     /// The profiles whose download lists changed, so their kept history may need saving.
     pub(crate) downloads_changed: Vec<ProfileId>,
-    /// File names of downloads that started in this poll.
-    pub(crate) started_downloads: Vec<String>,
+    /// File names of downloads that started in this poll, with the profile that lists each.
+    pub(crate) started_downloads: Vec<(ProfileId, String)>,
     /// Permission choices pages asked to keep, with the profile whose page asked.
     pub(crate) permission_choices: Vec<(
         ProfileId,
@@ -63,10 +63,9 @@ pub(crate) struct Polled {
     pub(crate) fetched: Vec<super::Fetched>,
     /// Tabs that fell asleep, for Memory Saver to count the memory they freed.
     pub(crate) slept: Vec<TabId>,
-    /// Whether a screenshot this window asked for was saved, or failed, and listed.
-    pub(crate) screenshot_saved: bool,
-    /// One of those could not be saved, which its entry in the list says too.
-    pub(crate) screenshot_failed: bool,
+    /// The finished screenshots this window asked for: the profile that lists each, and whether
+    /// it was saved.
+    pub(crate) screenshots: Vec<(ProfileId, bool)>,
     /// The engine's processes, for the Task Manager in this tab.
     pub(crate) processes: Option<(TabId, Result<Vec<elaris_core::processes::Process>, String>)>,
     /// Why a process the Task Manager in this tab asked to end could not be ended.

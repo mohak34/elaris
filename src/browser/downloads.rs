@@ -137,6 +137,11 @@ impl Browser {
         self.downloads_owner = profile;
     }
 
+    /// The profile whose downloads this window lists.
+    pub(crate) fn downloads_owner(&self) -> ProfileId {
+        self.downloads_owner
+    }
+
     /// The handle that reaches `profile`'s transfers: its own once connected, else the only one.
     fn download_engine(&self, profile: ProfileId) -> Result<&crate::engine::Engine, Error> {
         if self.engines.is_empty() {
@@ -149,10 +154,7 @@ impl Browser {
 
     pub(crate) fn set_download_directory(&self, directory: Option<std::path::PathBuf>) {
         if let Some(engine) = &self.engine {
-            engine.send(match engine.session_scope() {
-                Some(scope) => Command::InSession(scope, SessionCommand::Directory(directory)),
-                None => Command::SetDownloadDirectory(directory),
-            });
+            engine.send(Command::SetDownloadDirectory(directory));
         }
     }
 

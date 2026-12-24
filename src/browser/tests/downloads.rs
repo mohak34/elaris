@@ -318,7 +318,7 @@ fn screenshots_are_listed_among_the_downloads() {
         .send(Update::Screenshot(tab, Ok(path.clone())))
         .unwrap();
     let polled = browser.poll();
-    assert!(polled.screenshot_saved);
+    assert_eq!(polled.screenshots, [(ProfileId::DEFAULT, true)]);
     assert_eq!(polled.downloads_changed, [ProfileId::DEFAULT]);
     browser.take_screenshot(tab, false);
     fake.updates
@@ -345,7 +345,7 @@ fn a_screenshot_of_a_page_closed_before_it_finished_is_dropped() {
     fake.updates
         .send(Update::Screenshot(tab, Err("closed".into())))
         .unwrap();
-    assert!(!browser.poll().screenshot_saved);
+    assert!(browser.poll().screenshots.is_empty());
     assert!(browser.downloads().is_empty());
 }
 
@@ -372,7 +372,7 @@ fn a_screenshot_asked_for_before_a_move_finishes_in_the_destination() {
     fake.updates
         .send(Update::Screenshot(tab, Ok(path)))
         .unwrap();
-    assert!(destination.poll().screenshot_saved);
+    assert_eq!(destination.poll().screenshots, [(ProfileId::DEFAULT, true)]);
     assert_eq!(destination.downloads()[0].source_url, "https://example.com");
     destination.take_screenshot(tab, true);
     assert!(sent(&fake).contains(&view(tab, ViewCommand::Screenshot { full: true })));
@@ -485,8 +485,14 @@ fn download_announcements_follow_window_privacy_in_either_poll_order() {
         } else {
             (ordinary.poll(), private.poll())
         };
-        assert_eq!(ordinary_polled.started_downloads, ["ordinary.zip"]);
-        assert_eq!(private_polled.started_downloads, ["private.zip"]);
+        assert_eq!(
+            ordinary_polled.started_downloads,
+            [(ProfileId::DEFAULT, "ordinary.zip".to_owned())]
+        );
+        assert_eq!(
+            private_polled.started_downloads,
+            [(ProfileId::DEFAULT, "private.zip".to_owned())]
+        );
         assert_eq!(ordinary.downloads().len(), 1);
         assert_eq!(private.downloads().len(), 1);
     }
@@ -563,7 +569,10 @@ fn a_private_download_that_finishes_before_its_window_polls_still_appears() {
             .unwrap();
     }
     assert!(ordinary.poll().started_downloads.is_empty());
-    assert_eq!(private.poll().started_downloads, ["private.zip"]);
+    assert_eq!(
+        private.poll().started_downloads,
+        [(ProfileId::DEFAULT, "private.zip".to_owned())]
+    );
     assert_eq!(private.downloads().len(), 1);
     assert_eq!(private.downloads()[0].status, DownloadStatus::Completed);
 }
@@ -646,7 +655,10 @@ fn private_progress_reported_after_its_session_closed_stays_gone() {
     fake.updates
         .send(update(DownloadStatus::Downloading, true))
         .unwrap();
-    assert_eq!(closing.poll().started_downloads, ["private.zip"]);
+    assert_eq!(
+        closing.poll().started_downloads,
+        [(ProfileId::DEFAULT, "private.zip".to_owned())]
+    );
     closing.forget_private_downloads();
     drop(closing);
     // The engine reports more before it resets the private session.

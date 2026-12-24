@@ -193,23 +193,7 @@ pub(crate) fn poll(state: &mut AppState, clock: f64, tx: &mut Tx) -> bool {
             tx.wake_after(std::time::Duration::ZERO);
         }
     }
-    if polled.screenshot_saved {
-        if state.omnibox.open
-            || state.shortcut_cheatsheet_open
-            || state.tab_switcher.is_some()
-            || state.browser.peek.is_some()
-        {
-            let message = if polled.screenshot_failed {
-                "Could not save screenshot"
-            } else {
-                "Screenshot saved"
-            };
-            state.toasts.show(tx, message);
-            tx.announce(message, elaris_ui::LiveRegion::Polite);
-        } else if !state.downloads_open {
-            crate::ui::toggle_downloads(state, tx);
-        }
-    }
+    present_screenshots(state, &polled, tx);
     if !polled.downloads_changed.is_empty() && state.downloads_open {
         crate::ui::reconcile_downloads_panel(state, tx);
     }
@@ -477,9 +461,15 @@ fn recover_from_crashes(state: &mut AppState, polled: &mut crate::browser::Polle
 }
 
 /// Confirms started downloads to a screen reader always, and with a toast when the downloads
-/// button is out of sight.
+/// button is out of sight. Another profile's are named only while its page is on screen.
 fn announce_downloads(state: &mut AppState, polled: &mut crate::browser::Polled, tx: &mut Tx) {
-    let started = std::mem::take(&mut polled.started_downloads);
+    let listed = state.browser.downloads_owner();
+    let on_screen = state.browser.active_tab().map(Tab::profile);
+    let started: Vec<_> = std::mem::take(&mut polled.started_downloads)
+        .into_iter()
+        .filter(|(owner, _)| *owner == listed || Some(*owner) == on_screen)
+        .map(|(_, filename)| filename)
+        .collect();
     if let Some(message) = started_message(&started) {
         tx.announce(message, elaris_ui::LiveRegion::Polite);
     }
@@ -488,6 +478,33 @@ fn announce_downloads(state: &mut AppState, polled: &mut crate::browser::Polled,
     }
     for filename in started {
         state.toasts.show(
+/// Shows finished screenshots in the downloads panel. One the panel does not list, or cannot show
+/// over what is open, is confirmed with a toast.
+fn present_screenshots(state: &mut AppState, polled: &crate::browser::Polled, tx: &mut Tx) {
+    if polled.screenshots.is_empty() {
+        return;
+    }
+    let saved = polled.screenshots.iter().all(|(_, saved)| *saved);
+    let shown = state.browser.downloads_owner();
+    let listed = polled.screenshots.iter().any(|(owner, _)| *owner == shown);
+    if !listed
+        || state.omnibox.open
+        || state.shortcut_cheatsheet_open
+        || state.tab_switcher.is_some()
+        || state.browser.peek.is_some()
+    {
+        let message = if saved {
+            "Screenshot saved"
+        } else {
+            "Could not save screenshot"
+        };
+        state.toasts.show(tx, message);
+        tx.announce(message, elaris_ui::LiveRegion::Polite);
+    } else if !state.downloads_open {
+        crate::ui::toggle_downloads(state, tx);
+    }
+}
+
             tx,
             crate::toast::Toast::new("Downloading")
                 .icon(&crate::ui::icons::DOWNLOAD)
@@ -843,7 +860,14 @@ mod tests {
         );
         runtime.update(|state, tx| {
             let mut polled = crate::browser::Polled::default();
-            polled.started_downloads.push("report.pdf".to_owned());
+            let owner = state.browser.downloads_owner();
+            polled
+                .started_downloads
+                .push((owner, "report.pdf".to_owned()));
+            let elsewhere = crate::profiles::other_profile_id();
+            polled
+                .started_downloads
+                .push((elsewhere, "payslip.pdf".to_owned()));
             announce_downloads(state, &mut polled, tx);
         });
         runtime.frame(1.0 / 60.0);
@@ -866,4 +890,31 @@ mod tests {
             collect(child, out);
         }
     }
+        assert!(
+            !spoken.iter().any(|name| name.contains("payslip")),
+            "{spoken:?}"
+        );
+    }
+
+    #[test]
+    fn a_screenshot_opens_the_downloads_panel_only_for_the_profile_it_lists() {
+        let mut runtime = Runtime::new(
+            AppState::new(Some("example.com")),
+            crate::ui::view,
+            (1280.0, 800.0),
+            Env::new(false, 1.0),
+        );
+        runtime.frame(0.0);
+        let own = runtime.state.browser.downloads_owner();
+        for (owner, opens) in [(crate::profiles::other_profile_id(), false), (own, true)] {
+            runtime.update(|state, tx| {
+                state.omnibox.close();
+                let polled = crate::browser::Polled {
+                    screenshots: vec![(owner, true)],
+                    ..Default::default()
+                };
+                present_screenshots(state, &polled, tx);
+            });
+            assert_eq!(runtime.state.downloads_open, opens);
+        }
 }

@@ -320,11 +320,10 @@ impl Browser {
                     }
                 }
                 Update::Screenshot(id, result) => {
-                    let failed = result.is_err();
+                    let saved = result.is_ok();
                     if let Some(owner) = self.finish_screenshot(id, result) {
                         polled.downloads_changed.push(owner);
-                        polled.screenshot_saved = true;
-                        polled.screenshot_failed |= failed;
+                        polled.screenshots.push((owner, saved));
                         polled.changed = true;
                     }
                 }
@@ -401,7 +400,9 @@ impl Browser {
                 Update::Failed(_) => unreachable!("terminal failures are shared by the engine"),
                 Update::Download(id, update, _) => {
                     let started = self.downloads_of(profile).apply(id, update, self.private);
-                    polled.started_downloads.extend(started);
+                    polled
+                        .started_downloads
+                        .extend(started.map(|filename| (profile, filename)));
                     polled.downloads_changed.push(profile);
                     polled.changed = true;
                 }
