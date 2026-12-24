@@ -1442,6 +1442,25 @@ fn selected_text_is_searched_with_its_pages_profile() {
 }
 
 #[test]
+fn every_profile_a_window_browses_with_wakes_it() {
+    let root = tempfile::tempdir().unwrap();
+    let host =
+        crate::profiles::host(elaris_core::paths::Paths::for_profile_root(root.path())).unwrap();
+    let [early, late] = ["Work", "Side"].map(|name| host.create(name).unwrap());
+    let mut state = AppState::new(None);
+    state.represent_profile(early.raw()).unwrap();
+    let notifies = |state: &AppState, profile| state.represented[&profile].storage().notifies();
+    assert!(!notifies(&state, early));
+
+    state.workers_started = true;
+    state.wake_on_storage_results();
+    assert!(notifies(&state, early));
+    state.represent_profile(late.raw()).unwrap();
+    assert!(notifies(&state, late));
+    crate::app::unregister_window(state.window_id);
+}
+
+#[test]
 fn an_unfinished_quit_cleanup_is_noticed_from_a_space_of_another_profile() {
     let root = tempfile::tempdir().unwrap();
     let paths = elaris_core::paths::Paths::for_profile_root(root.path());

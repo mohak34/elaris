@@ -138,6 +138,9 @@ impl AppState {
         self.browser
             .share_profile_downloads(id, services.shared().downloads());
         self.represented.insert(id, services);
+        if self.workers_started {
+            self.wake_on_storage_results();
+        }
         Some(id)
     }
         self.browser
@@ -196,6 +199,13 @@ impl AppState {
                 restore_cookies(&handle);
                 send_preferences(&handle, &settings, &permissions);
             }
+        }
+    }
+
+    /// Has the storage of every profile this window browses with wake it once results are ready.
+    pub(super) fn wake_on_storage_results(&self) {
+        for (_, storage) in self.history_storages() {
+            storage.set_notify(Arc::new(crate::engine::wake_all_windows));
         }
     }
 

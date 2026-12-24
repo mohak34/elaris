@@ -61,9 +61,7 @@ pub(crate) fn start_workers(state: &mut AppState, waker: elaris_ui::Waker) {
     if std::mem::replace(&mut state.workers_started, true) {
         return;
     }
-    if let Some(storage) = &state.storage {
-        storage.set_notify(std::sync::Arc::new(crate::engine::wake_all_windows));
-    }
+    state.wake_on_storage_results();
     // List fonts after the first frame so the picker usually opens with them ready.
     super::fonts::scan();
     #[cfg(feature = "ladybird-bridge")]

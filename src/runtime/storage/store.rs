@@ -605,6 +605,11 @@ impl Storage {
             .map_err(|error| format!("waiting for browsing data storage: {error}"))?
     }
 
+    #[cfg(test)]
+    pub(crate) fn notifies(&self) -> bool {
+        self.history.shared.notify.get().is_some()
+    }
+
     pub(crate) fn set_notify(&self, notify: Notify) {
         let _ = self.history.shared.notify.set(notify);
         let ready = self
