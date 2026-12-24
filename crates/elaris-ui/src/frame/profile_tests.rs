@@ -53,9 +53,13 @@ fn phases_are_timed_only_while_something_reads_them() {
     assert!(take()[Phase::Paint as usize] >= 2.0, "a caller of take() is always timed");
 
     enabled::set_collecting(false);
-    run();
-    assert_eq!(enter_text_phase(), 0, "an unread text phase opens no scope");
-    assert_eq!(take(), [0.0; 2 * PHASES], "nothing read these phases");
+    // `RUNE_COMMIT_BUDGET_MS` in the environment reads every phase, so then none go untimed.
+    if !timed() {
+        run();
+        assert_eq!(enter_text_phase(), 0, "an unread text phase opens no scope");
+        assert_eq!(take(), [0.0; 2 * PHASES], "nothing read these phases");
+    }
+    take();
 
     run();
     assert!(take()[Phase::Paint as usize] >= 2.0, "take() turns timing back on");
