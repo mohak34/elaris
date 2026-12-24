@@ -1835,7 +1835,8 @@ fn a_picked_element_opens_the_rules_of_its_pages_profile() {
         })
         .unwrap();
     let mut polled = crate::browser::Polled::default();
-    let path = r#"[{"index":1,"tag":"IMG","id":"ad"},{"index":1,"tag":"BODY"},{"index":1,"tag":"HTML"}]"#;
+    let path =
+        r#"[{"index":1,"tag":"IMG","id":"ad"},{"index":1,"tag":"BODY"},{"index":1,"tag":"HTML"}]"#;
     polled.picked_elements.push((tab, request, path.into()));
     assert!(state.poll_shields_picker(&polled, &mut tx));
 

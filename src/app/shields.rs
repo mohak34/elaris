@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
-use super::space_profiles::preferences;
 use super::AppState;
+use super::space_profiles::preferences;
 use crate::engine::{Command, Engine};
 #[cfg(feature = "ladybird-bridge")]
 use crate::profiles::ProfileServices;
@@ -234,8 +234,10 @@ impl AppState {
     pub(super) fn open_page_shields_settings(&mut self, tx: &mut Tx) -> bool {
         if let Some(profile) = self.foreign_page_profile() {
             let Some(space) = self.browser.last_space_of(profile) else {
-                self.toasts
-                    .show(tx, "Create a space with this page’s profile to change its Shields");
+                self.toasts.show(
+                    tx,
+                    "Create a space with this page’s profile to change its Shields",
+                );
                 return false;
             };
             self.switch_space(space, tx);
