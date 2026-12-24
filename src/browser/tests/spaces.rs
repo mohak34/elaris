@@ -261,6 +261,38 @@ fn a_split_keeps_the_panes_its_own_profile_allows() {
 }
 
 #[test]
+fn placing_and_restoring_a_split_follow_its_own_profiles_pane_limit() {
+    let (mut browser, work, other) = space_of_other_profile();
+    browser.set_split_view_limit(2);
+    browser.set_other_split_limit(other, 3);
+    browser.focus_space(work);
+    let tabs = ["a.example", "b.example", "c.example"].map(|url| browser.open_tab(url).unwrap());
+    browser.activate_tab(tabs[0]);
+    browser.split = Split::of(&tabs[..2], 0.5);
+    let panes = |browser: &Browser| browser.splits().next().map(|split| split.pane_count);
+    assert_eq!(browser.link_side(tabs[0]), 2);
+    browser.place_split(tabs[2], 2);
+    assert_eq!(panes(&browser), Some(3));
+    assert!(!browser.add_split_pane(false));
+
+    let folder = browser.create_folder(&tabs, "Folder").unwrap();
+    let snapshot = browser.snapshot_folder(folder).unwrap();
+    for tab in tabs {
+        browser.close_tab(tab);
+    }
+    assert_eq!(panes(&browser), None);
+    browser.build_folder(&snapshot).unwrap();
+    assert_eq!(panes(&browser), Some(3));
+
+    // The other way round, a stricter profile holds in a window that allows more.
+    browser.set_split_view_limit(4);
+    browser.set_other_split_limit(other, 2);
+    assert_eq!(panes(&browser), Some(2));
+    browser.build_folder(&snapshot).unwrap();
+    assert!(browser.splits().all(|split| split.pane_count == 2));
+}
+
+#[test]
 fn a_foreign_favourite_needs_a_destination_and_cannot_stay_selected_when_hidden() {
     let (mut browser, work, other) = space_of_other_profile();
     let home = browser.spaces().first();

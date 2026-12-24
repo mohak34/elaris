@@ -79,10 +79,9 @@ impl Browser {
         self.split_view_limit = limit;
     }
 
-    /// The limit of the profile whose space `split` is in.
-    fn limit_of(&self, split: &Split) -> usize {
-        split
-            .tabs()
+    /// The Maximum panes limit of the profile whose space a split of `tabs` is in.
+    pub(crate) fn split_limit(&self, tabs: impl IntoIterator<Item = TabId>) -> usize {
+        tabs.into_iter()
             .find_map(|tab| self.tab(tab))
             .map(|tab| match tab.section() {
                 TabSection::Favourite => tab.profile(),
@@ -102,7 +101,7 @@ impl Browser {
         let current = self.split.take();
         let parked = std::mem::take(&mut self.parked_splits);
         let mut trim = |split: Split| {
-            let limit = self.limit_of(&split);
+            let limit = self.split_limit(split.tabs());
             if split.pane_count <= limit {
                 return Some(split);
             }
@@ -256,12 +255,13 @@ impl Browser {
             };
             self.begin_split(partner, usize::from(side == 0));
         }
-        if let Some(split) = &mut self.split {
+        if let Some(mut split) = self.split {
             if split.panes().contains(&Some(id)) && split.panes().get(side) == Some(&None) {
                 return;
             }
-            while side >= split.pane_count && side < self.split_view_limit.min(MAX_PANES) {
-                *split = split.grown();
+            let limit = self.split_limit(split.tabs());
+            while side >= split.pane_count && side < limit {
+                split = split.grown();
             }
             let side = side.min(split.pane_count.saturating_sub(1));
             if let Some(existing) = split.panes.iter().position(|pane| *pane == Some(id)) {
@@ -269,6 +269,7 @@ impl Browser {
             } else {
                 split.panes[side] = Some(id);
             }
+            self.split = Some(split);
         }
         self.release_parked(id);
         self.mark_session_changed();
@@ -282,11 +283,11 @@ impl Browser {
         if self.tab(id).is_none() {
             return;
         }
-        let limit = self.split_view_limit.min(MAX_PANES);
         let Some(split) = self.displayed_split() else {
             self.place_split(id, usize::from(!left));
             return;
         };
+        let limit = self.split_limit(split.tabs());
         let edge = if left {
             split.panes().first()
         } else {
@@ -392,7 +393,7 @@ impl Browser {
 
     /// [`Self::link_side`] in `split`.
     pub(super) fn link_side_in(&self, split: &Split, source: TabId) -> usize {
-        let limit = self.split_view_limit.min(MAX_PANES);
+        let limit = self.split_limit(split.tabs());
         let panes = split.panes();
         let at = panes.iter().position(|pane| *pane == Some(source));
         if let Some(empty) = panes.iter().position(Option::is_none) {
@@ -421,20 +422,18 @@ impl Browser {
     /// Adds an empty pane for the split picker, at the end of the last row or in a new row
     /// below, unless one already waits for a tab.
     pub(crate) fn add_split_pane(&mut self, below: bool) -> bool {
-        let Some(split) = &mut self.split else {
+        let Some(before) = self.split else {
             return false;
         };
-        if split.pane_count >= self.split_view_limit.min(MAX_PANES) || split.panes().contains(&None)
-        {
+        if before.pane_count >= self.split_limit(before.tabs()) || before.panes().contains(&None) {
             return false;
         }
-        let before = *split;
-        *split = if below {
-            split.grown_below()
+        let added = if below {
+            before.grown_below()
         } else {
-            split.grown()
+            before.grown()
         };
-        let added = *split;
+        self.split = Some(added);
         self.added_pane = Some((added, before));
         self.mark_session_changed();
         true
@@ -587,7 +586,7 @@ impl Browser {
             current,
             active,
         } = undo;
-        if !self.shows_all(&before) || before.panes().len() > self.split_view_limit.min(MAX_PANES) {
+        if !self.shows_all(&before) || before.panes().len() > self.split_limit(before.tabs()) {
             return false;
         }
         let parked = after.and_then(|after| self.parked_splits.iter().position(|s| *s == after));

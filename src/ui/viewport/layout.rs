@@ -372,7 +372,7 @@ fn anchored_frame(frame: El) -> El {
 
 fn add_split_pane_button(state: &AppState, theme: &Theme) -> Option<El> {
     let split = state.browser.displayed_split()?;
-    let room = split.pane_count < state.browser.split_view_limit.min(split::MAX_PANES);
+    let room = split.pane_count < state.browser.split_limit(split.tabs());
     (room && !split.panes().contains(&None)).then(|| {
         crate::ui::components::controls::floating_icon_button(
             "add-split-pane",

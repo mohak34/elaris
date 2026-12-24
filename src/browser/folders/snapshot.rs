@@ -9,7 +9,7 @@ use std::sync::Arc;
 
 use super::{Folder, MAX_FOLDER_DEPTH, Node};
 use crate::browser::Browser;
-use crate::browser::split::{MAX_PANES, Split};
+use crate::browser::split::Split;
 use crate::tab::{FolderId, TabId, TabSection};
 use elaris_core::context::ProfileId;
 use elaris_session::{PinnedPage, SessionFavicon};
@@ -213,15 +213,18 @@ impl Browser {
         container.insert(slot, Node::Folder(id));
         // Maximum panes may have dropped since the close. Panes past it stay where the folder
         // put them, as plain tabs.
-        let limit = self.split_view_limit.min(MAX_PANES);
-        self.parked_splits
-            .extend(snapshot.splits.iter().filter_map(|split| {
+        let splits: Vec<_> = snapshot
+            .splits
+            .iter()
+            .filter_map(|split| {
                 let mut split = *split;
                 for pane in split.panes.iter_mut().flatten() {
                     *pane = *copies.get(pane)?;
                 }
-                split.trimmed(limit).0
-            }));
+                split.trimmed(self.split_limit(split.tabs())).0
+            })
+            .collect();
+        self.parked_splits.extend(splits);
         self.folders_changed();
         Some((id, copies))
     }

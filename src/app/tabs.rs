@@ -157,10 +157,7 @@ impl super::AppState {
             .map(Tab::id)
             .filter(|id| self.tab_selected(*id))
             .collect();
-        let limit = self
-            .browser
-            .split_view_limit
-            .min(crate::browser::split::MAX_PANES);
+        let limit = self.browser.split_limit(tabs.iter().copied());
         (2..=limit).contains(&tabs.len()).then_some(tabs)
     }
 
