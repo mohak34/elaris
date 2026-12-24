@@ -394,3 +394,75 @@ fn fullscreen_answers_once_when_the_target_size_is_known() {
         assert!(resizes().is_empty());
     }
 }
+
+#[test]
+fn making_a_space_over_a_fullscreen_page_opens_the_creator_in_a_dialog() {
+    let plain = |key| KeyEvent {
+        key,
+        mods: Mods::default(),
+    };
+    let new_space = |runtime: &mut elaris_ui::Runtime<crate::app::AppState>| {
+        runtime.update(|state, tx| {
+            crate::shortcuts::dispatch(state, crate::shortcuts::Shortcut::NewSpace, tx);
+        });
+        settle(runtime);
+    };
+    for collapsed in [false, true] {
+        let (mut runtime, fake) = super::page_undo::window();
+        runtime.poll = Some(crate::app::poll);
+        let id = runtime.state.browser.active_tab().unwrap().id();
+        runtime.update(|state, _| state.sidebar.collapsed = collapsed);
+        let show_fullscreen = |runtime: &mut elaris_ui::Runtime<crate::app::AppState>, full| {
+            fake.updates
+                .send(Update::Tab(id, TabUpdate::WebFullscreen(full)))
+                .unwrap();
+            settle(runtime);
+        };
+        show_fullscreen(&mut runtime, true);
+        assert!(runtime.state.browser.fullscreen_tab().is_some());
+
+        new_space(&mut runtime);
+        assert!(runtime.presented("space-editor-layer").is_some());
+        assert_eq!(creators(&runtime), 1, "collapsed={collapsed}");
+        assert!(
+            runtime
+                .elements()
+                .iter()
+                .any(|el| el.focused && el.key.as_deref() == Some("space-name"))
+        );
+        runtime.key(plain(Key::Escape));
+        settle(&mut runtime);
+        assert!(!runtime.state.making_space());
+        assert_eq!(creators(&runtime), 0, "collapsed={collapsed}");
+        assert!(
+            runtime.state.browser.fullscreen_tab().is_some(),
+            "Escape closes the dialog, not the fullscreen page"
+        );
+
+        // Leaving fullscreen brings the sidebar back, which takes the draft over.
+        new_space(&mut runtime);
+        runtime.key(plain(Key::Text("Reading".into())));
+        runtime.frame(0.016);
+        show_fullscreen(&mut runtime, false);
+        assert!(runtime.presented("space-editor-layer").is_none());
+        assert_eq!(creators(&runtime), 1, "collapsed={collapsed}");
+        assert!(!runtime.state.sidebar.collapsed);
+        let editor = runtime.state.spaces_ui.editor.as_ref().unwrap();
+        assert_eq!(editor.name.text, "Reading");
+    }
+}
+
+fn settle(runtime: &mut elaris_ui::Runtime<crate::app::AppState>) {
+    for _ in 0..60 {
+        runtime.frame(0.016);
+    }
+}
+
+/// How many pages that make a space are on screen.
+fn creators(runtime: &elaris_ui::Runtime<crate::app::AppState>) -> usize {
+    runtime
+        .elements()
+        .iter()
+        .filter(|el| !el.exiting && el.key.as_deref() == Some("space-creator"))
+        .count()
+}

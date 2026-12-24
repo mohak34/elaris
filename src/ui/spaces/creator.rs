@@ -3,7 +3,8 @@
 //! The page that makes a space: it covers the sidebar, tinted the colour being chosen, with the
 //! space's name and icon, the profile it lives in, and the search engine it uses.
 //! Pulling past the last space opens it, and so does "New Space" in the dock's menu. With
-//! horizontal tabs there is no sidebar to cover, so the same page opens in a dialog.
+//! horizontal tabs, or while a page is fullscreen, there is no sidebar to cover, so the same page
+//! opens in a dialog.
 
 use elaris_ui::tok::{space, type_};
 use elaris_ui::{Align, Color, El, Transition, col, el, icon, row, text};

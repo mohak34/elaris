@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
-//! Edit an existing space in a window-centered dialog.
+//! Edit an existing space in a window-centered dialog, which also holds the page that makes a
+//! space while the window shows no sidebar.
 
 use elaris_ui::tok::{space, type_};
 use elaris_ui::{El, ScrollSpec, col, el, row, text};
@@ -18,8 +19,9 @@ pub(in crate::ui) fn view(state: &AppState, theme: &Theme, overlays: &mut Vec<El
         return;
     };
     if state.making_space() {
-        // The sidebar holds the page that makes a space; with horizontal tabs there is none.
-        if state.horizontal_tabs() {
+        // The sidebar holds the page that makes a space; horizontal tabs and a fullscreen page
+        // leave the window without one.
+        if state.horizontal_tabs() || state.browser.fullscreen_tab().is_some() {
             overlays.extend(super::creator::dialog(state, theme));
         }
         return;
