@@ -554,7 +554,7 @@ impl super::AppState {
         self.request_window_unload(false, tx);
     }
 
-    fn request_window_unload(&mut self, quit: bool, tx: &mut Tx) {
+    pub(super) fn request_window_unload(&mut self, quit: bool, tx: &mut Tx) {
         self.replaced_by_window = false;
         let targets = self.browser.tabs().iter().map(Tab::id).collect();
         if !self.closing_tabs.is_empty() {
@@ -618,7 +618,8 @@ impl super::AppState {
     }
 
     #[cfg_attr(not(target_os = "macos"), allow(unused_variables))]
-    fn close_window_cancelled(&self, quit: bool) {
+    fn close_window_cancelled(&mut self, quit: bool) {
+        self.cancel_extension_close();
         #[cfg(all(target_os = "linux", feature = "linux-updates"))]
         if quit {
             super::linux_updates::cancel_preflight();
@@ -736,7 +737,9 @@ impl super::AppState {
             self.activate(keep);
         }
         self.sync_find_tab();
-        if self.browser.tabs().is_empty() {
+        if self.horizontal_tabs() {
+            self.ensure_horizontal_start_tab();
+        } else if self.browser.tabs().is_empty() {
             self.open_omnibox(omnibox::Mode::New);
         }
         false

@@ -118,14 +118,19 @@ impl Browser {
         address: &str,
         profile: ProfileId,
     ) -> Result<TabId, Error> {
-        let (space, section) = (self.active_space, TabSection::Regular);
         if address == InternalPage::NewTab.address()
             && let Some(url) = self.extension_new_tab_of(profile)
         {
-            let owner = (space, profile);
-            return Ok(self.insert_tab_in(url, String::new(), false, section, owner, None));
+            return Ok(self.insert_tab(url, profile));
         }
+        let (space, section) = (self.active_space, TabSection::Regular);
         self.restore_tab_into(address, "", false, section, space, profile)
+    }
+
+    /// Opens `url` exactly as given in a new tab of the active space, browsing with `profile`.
+    pub(crate) fn insert_tab(&mut self, url: String, profile: ProfileId) -> TabId {
+        let owner = (self.active_space, profile);
+        self.insert_tab_in(url, String::new(), false, TabSection::Regular, owner, None)
     }
 
     /// Restores a tab without starting a background page until it becomes active.

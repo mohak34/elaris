@@ -127,6 +127,7 @@ type BookmarkHintCache = ((ProfileId, u64), Rc<[omnibox::BookmarkHint]>);
 /// State for one Rune window. Its Browser owns its tabs; process services are shared separately.
 pub(crate) struct AppState {
     pub(crate) window_id: u64,
+    pub(super) extension_window: super::extension_windows::Window,
     /// The window a profile switch opened, and since when this one waits for it to be ready
     /// before it closes.
     pub(super) profile_switch: Option<(elaris_ui::WindowHandle, std::time::Instant)>,

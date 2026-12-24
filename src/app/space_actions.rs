@@ -27,8 +27,6 @@ pub(crate) struct SpaceEditor {
     pub(crate) profile: ProfileId,
     /// `profile`'s settings when it is not the window's own, for its search providers.
     pub(crate) settings: Option<Box<Settings>>,
-    /// The icon choices are showing.
-    pub(crate) look_open: bool,
     /// Delete was pressed and awaits its confirmation.
     pub(crate) confirm_delete: bool,
     pub(crate) error: Option<String>,
@@ -285,17 +283,9 @@ impl AppState {
                 .as_ref()
                 .and_then(|space| space.search_engine.clone()),
             icon: existing.and_then(|space| space.icon),
-            look_open: false,
             confirm_delete: false,
             error: None,
         });
-    }
-
-    /// Shows or hides the icon choices in the editor.
-    pub(crate) fn toggle_space_look(&mut self) {
-        if let Some(editor) = self.spaces_ui.editor.as_mut() {
-            editor.look_open = !editor.look_open;
-        }
     }
 
     /// Picks the provider the space being made or edited searches with.
@@ -400,7 +390,7 @@ impl AppState {
                 self.browser.set_space_search_engine(id, engine);
                 self.close_space_editor();
             }
-            None => match self.browser.create_space(&name, color, icon, profile) {
+            None => match self.browser.create_space(&name, color, None, profile) {
                 Some(id) => {
                     self.browser.set_space_search_engine(id, engine);
                     self.switch_space(id, tx);

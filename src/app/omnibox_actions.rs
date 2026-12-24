@@ -726,7 +726,10 @@ impl super::AppState {
     /// Shows `tab`, moved to the top first when it was `added` and new tabs go there. A New Tab
     /// opened before the engine named the extension page for it waits to be replaced by that page.
     fn bring_to_front(&mut self, tab: TabId, added: bool) -> Result<TabId, crate::browser::Error> {
-        if added && self.settings.new_tab_position == NewTabPosition::Top {
+        if added
+            && !self.horizontal_tabs()
+            && self.settings.new_tab_position == NewTabPosition::Top
+        {
             self.browser.move_tab_to(tab, TabSection::Regular, 0)?;
         }
         if let Some(page) = self.browser.tab(tab)

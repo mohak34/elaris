@@ -214,6 +214,11 @@ impl Ownership {
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         match command {
+            // Extensions, which run only in the default profile, see and change windows through it.
+            Command::ReportWindow(report) => {
+                application && owner.is_engine_default() && owner.private == report.private
+            }
+            Command::WindowRequestDone(..) => application && owner.is_engine_default(),
             Command::Open(tab, _, context, ..) => {
                 // The lease must be of the profile the context is in, or it protects another's.
                 let leased = context

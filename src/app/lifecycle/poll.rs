@@ -146,7 +146,6 @@ pub(crate) fn poll(state: &mut AppState, clock: f64, tx: &mut Tx) -> bool {
     let previous_fullscreen = state.browser.fullscreen_tab().is_some();
     state.browser.expire_fullscreen_resize(clock);
     // A restarted engine starts from nothing, so it takes the settings before its pages open.
-    #[cfg_attr(not(feature = "ladybird-bridge"), allow(unused_variables))]
     let restarted = state.browser.notice_restart();
     #[cfg(feature = "ladybird-bridge")]
     if restarted {
@@ -155,6 +154,7 @@ pub(crate) fn poll(state: &mut AppState, clock: f64, tx: &mut Tx) -> bool {
     let mut polled = state.browser.poll_noticed();
     // A prepared foreground link can activate its opener's space inside poll.
     state.follow_space_profile();
+    polled.changed |= state.poll_extension_windows(restarted, tx);
     if state.finish_pending_new_tab() {
         state.omnibox.close();
         state.focus_after_navigation(tx);

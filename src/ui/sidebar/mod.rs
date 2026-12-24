@@ -334,8 +334,13 @@ pub(crate) fn peek(
     let mut panel = col()
         .key("sidebar-peek")
         .on_layout_tx(|state: &mut AppState, rect, tx| {
+            let changed = state.sidebar.peek_rect != rect;
             state.sidebar.peek_rect = rect;
-            tx.live_only();
+            // An open Customize popover reads this anchor. Relayout it when the floating
+            // sidebar's geometry changes instead of leaving the previous anchor on screen.
+            if !changed || state.customize.is_none() {
+                tx.live_only();
+            }
         })
         .w_full()
         .h_full()
@@ -438,6 +443,7 @@ pub(crate) fn peek(
         false,
         Some(cx),
     )))
+    .child(resize::handle(state, area_width, inset))
 }
 
 /// Watches pointer moves across the whole window, without putting a hit target above page

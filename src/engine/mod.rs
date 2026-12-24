@@ -801,6 +801,10 @@ impl Engine {
         let mut last_owned = None;
         let deleted = self.updates.deleted();
         while let Some(update) = pending.pop_front() {
+            if matches!(update, Update::WindowRequest(..)) {
+                retained.push_back(update);
+                continue;
+            }
             if let Update::ExtensionBindings(bindings) = update {
                 *self
                     .updates
@@ -882,6 +886,27 @@ impl Engine {
         }
         *pending = retained;
         owned
+    }
+
+    pub(crate) fn take_window_request(
+        &self,
+        accepts: impl Fn(&elaris::ladybird::WindowRequest) -> bool,
+    ) -> Option<(u64, Box<elaris::ladybird::WindowRequest>)> {
+        if !self.owner.is_engine_default() {
+            return None;
+        }
+        let mut pending = self
+            .updates
+            .pending
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let index = pending.iter().position(
+            |update| matches!(update, Update::WindowRequest(_, request) if accepts(request)),
+        )?;
+        let Update::WindowRequest(id, request) = pending.remove(index)? else {
+            unreachable!()
+        };
+        Some((id, request))
     }
 
     /// Returns a terminal failure once for each window's observed revision.

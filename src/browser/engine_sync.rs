@@ -453,7 +453,8 @@ impl Browser {
                 Update::EndProcessFailed(id, error) => {
                     polled.processes_error = Some((id, error));
                 }
-                Update::ExtensionIcon(_)
+                Update::WindowRequest(..)
+                | Update::ExtensionIcon(_)
                 | Update::ExtensionBindings(_)
                 | Update::PrivateDownloadsForgotten(_)
                 | Update::Restarted(_) => {
@@ -538,6 +539,14 @@ impl Browser {
                 ))
             })
             .is_some()
+    }
+
+    /// The Default profile's handle, whose extensions see and change windows, private ones too.
+    /// None in a window that does not use that profile.
+    pub(crate) fn extension_window_engine(&self) -> Option<&Engine> {
+        self.engines
+            .get(&ProfileId::DEFAULT)
+            .filter(|_| self.engine_error.is_none())
     }
 
     /// The Default profile's handle, for its own extension controls in `tab`. None for a tab of

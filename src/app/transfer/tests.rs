@@ -14,6 +14,7 @@ fn request(source: &AppState, destination: &AppState, tabs: &[TabId], index: usi
             tabs: tabs.to_vec(),
             section: TabSection::Regular,
             index,
+            window_index: false,
             slot: None,
             phase: Phase::Requested {
                 runtime: Box::new(source.browser.transfer_buffer()),

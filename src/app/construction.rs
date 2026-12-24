@@ -190,6 +190,7 @@ impl AppState {
             .map_or(ProfileId::DEFAULT, |services| services.id());
         let mut state = Self {
             window_id: NEXT_WINDOW_ID.fetch_add(1, Ordering::Relaxed),
+            extension_window: Default::default(),
             profile_switch: None,
             profile_deletion: None,
             replaced_by_window: false,
@@ -400,6 +401,9 @@ impl AppState {
         state.adopt_window_profile();
         state.sync_separate_favourites();
         state.open_start_page(start, initial_session.as_ref());
+        if restore && start.is_none() && state.launch_link.is_none() {
+            state.ensure_horizontal_start_tab();
+        }
         if let Some(start) = start {
             // The page opens in one window. The others stay saved for the next launch.
             let mut kept = state.take_restored_windows();
@@ -710,8 +714,17 @@ impl AppState {
         state.omnibox.close();
         restore(&mut state, &session);
         state.last_saved_session = Some(session.clone());
+        state.ensure_horizontal_start_tab();
         seed_window_session(&state.session_shared(), state.window_id, session);
         Some(state)
+    }
+
+    pub(super) fn ensure_horizontal_start_tab(&mut self) {
+        if self.horizontal_tabs() && self.browser.active_tab().is_none() {
+            self.open_tab_in_front(InternalPage::NewTab.address())
+                .expect("valid built-in New Tab route");
+            self.sync_omnibox_tab();
+        }
     }
 
     pub(crate) fn take_restored_windows(&mut self) -> Vec<Session> {

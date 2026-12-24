@@ -669,6 +669,30 @@ fn only_the_default_sessions_application_handle_can_set_the_spare_renderer() {
     );
 }
 
+#[test]
+fn only_the_default_profiles_application_handle_reports_and_answers_for_windows() {
+    let (_dir, first, second, fake) = two_profiles();
+    let report = |private| {
+        Command::ReportWindow(Box::new(elaris::ladybird::WindowReport {
+            private,
+            ..Default::default()
+        }))
+    };
+    let done = || Command::WindowRequestDone(1, Ok(None));
+    for handle in [first.clone(), second.application()] {
+        handle.send(report(false));
+        handle.send(done());
+    }
+    // A window reports its own privacy mode only.
+    first.application().send(report(true));
+    first.in_mode(true).application().send(report(false));
+    assert!(queued(&fake).is_empty());
+    first.application().send(report(false));
+    first.in_mode(true).application().send(report(true));
+    first.in_mode(true).application().send(done());
+    assert_eq!(queued(&fake).len(), 3);
+}
+
 /// Installing and removing extensions changes the default profile, so only the application's
 /// own interface in that profile's ordinary window may, for a tab it owns.
 #[test]

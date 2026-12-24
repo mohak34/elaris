@@ -47,11 +47,46 @@ fn settle(runtime: &mut Runtime<AppState>) {
 }
 
 #[test]
+fn overflow_reveals_the_full_active_tab_including_connected_corners() {
+    for compact in [false, true] {
+        let mut state = AppState::new(Some("first.example"));
+        state.set_tab_layout(TabLayout::Horizontal);
+        state.set_horizontal_connected_tabs(true);
+        state.set_compact_tabs(compact);
+        for index in 0..32 {
+            state
+                .browser
+                .open_tab(&format!("tab-{index}.example"))
+                .unwrap();
+        }
+        let last = state.browser.active_tab().unwrap().id();
+        let mut window = runtime(state, 720.0);
+        window.update(|state, tx| {
+            crate::ui::reveal_active_tab(state, tx);
+        });
+        for _ in 0..60 {
+            window.frame(1.0 / 60.0);
+        }
+        let [left, _, width, _] = rect(&window, horizontal_tabs::SCROLL);
+        let [x, _, w, _] = rect(&window, &horizontal_tabs::key(last));
+        let edge = if compact {
+            0.0
+        } else {
+            theme::ICON_BUTTON_RADIUS
+        };
+        assert!(
+            x - edge >= left - 0.5 && x + w + edge <= left + width + 0.5,
+            "compact={compact}: {x} + {w} in {left} + {width}"
+        );
+    }
+}
+
+#[test]
 fn keyboard_selection_reveals_the_clipped_tab() {
     let mut state = AppState::new(Some("one.example"));
     let first = state.browser.active_tab().unwrap().id();
     let mut last = first;
-    for index in 0..14 {
+    for index in 0..24 {
         last = state
             .browser
             .open_tab(&format!("tab-{index}.example"))
@@ -65,7 +100,7 @@ fn keyboard_selection_reveals_the_clipped_tab() {
     assert!(rect(&window, &horizontal_tabs::key(last))[0] > new_tab[0]);
     assert_eq!(
         rect(&window, &horizontal_tabs::key(first))[2],
-        theme::HORIZONTAL_TAB_MIN
+        theme::HORIZONTAL_COMPACT_TAB
     );
     assert!(window.state.tab_drag.scroll_live().get()[1] > 0.0);
 
@@ -107,7 +142,7 @@ fn overflow_menu_lists_clipped_tabs_and_reveals_the_selection() {
     assert!(window.presented("tab-overflow").is_none());
 
     window.update(|state, _| {
-        for index in 0..8 {
+        for index in 0..24 {
             state
                 .browser
                 .open_tab(&format!("overflow-{index}.example"))
@@ -151,6 +186,68 @@ fn overflow_menu_lists_clipped_tabs_and_reveals_the_selection() {
     window.set_viewport((1800.0, 640.0), 1.0);
     settle(&mut window);
     assert!(window.presented("tab-overflow").is_none());
+}
+
+#[test]
+fn tabs_share_the_strip_down_to_square_icons_before_overflow() {
+    let mut state = AppState::new(Some("first.example"));
+    state.set_tab_layout(TabLayout::Horizontal);
+    let mut window = runtime(state, 640.0);
+    // Native window controls leave different amounts of room on each platform.
+    // Measure the strip's available room before adding tabs, rather than assuming
+    // a titlebar without Linux window controls.
+    let [_, _, scroll_width, _] = rect(&window, horizontal_tabs::SCROLL);
+    let [_, _, drag_width, _] = rect(&window, "horizontal-window-drag");
+    let [_, _, regular_width, _] = rect(&window, "horizontal-regular");
+    let available = scroll_width + drag_width - theme::ROW_PADDING;
+    let section_chrome = scroll_width - regular_width;
+    let last_fitting = (2..=20)
+        .rev()
+        .find(|&count| {
+            section_chrome
+                + count as f32 * theme::HORIZONTAL_COMPACT_TAB
+                + (count - 1) as f32 * theme::TAB_GAP
+                <= available + 0.5
+        })
+        .expect("several square tabs fit");
+    assert!(last_fitting < 20, "the test also needs to reach overflow");
+    for count in 2..=20 {
+        window.update(|state, _| {
+            state
+                .browser
+                .open_tab(&format!("tab-{count}.example"))
+                .unwrap();
+        });
+        settle(&mut window);
+        let [left, _, width, _] = rect(&window, horizontal_tabs::SCROLL);
+        let overflow = window.presented("tab-overflow").is_some();
+        assert_eq!(overflow, count > last_fitting, "{count} tabs at 640px");
+        for tab in window.state.browser.tabs() {
+            let [x, _, w, h] = rect(&window, &horizontal_tabs::key(tab.id()));
+            assert!(w >= h - 0.5, "{count}: {w} x {h}");
+            if !overflow {
+                assert!(
+                    x >= left - 0.5 && x + w <= left + width + 0.5,
+                    "{count}: {x} + {w} in {left} + {width}"
+                );
+            } else {
+                assert_eq!(w, h);
+            }
+        }
+        if count == last_fitting {
+            let id = window.state.browser.tabs()[0].id();
+            let tile = rect(&window, &horizontal_tabs::key(id));
+            let [x, y] = center(tile);
+            window.pointer_move(x, y);
+            settle(&mut window);
+            assert_eq!(rect(&window, &horizontal_tabs::key(id)), tile);
+            assert!(window.presented("tab-overflow").is_none());
+            window.update(|state, tx| state.start_tab_rename(id, tx));
+            settle(&mut window);
+            assert!(window.presented("tab-name-card").is_some());
+            window.update(|state, _| state.cancel_tab_rename());
+        }
+    }
 }
 
 #[test]
@@ -276,10 +373,111 @@ fn click(runtime: &mut Runtime<AppState>, key: &str) {
 }
 
 #[test]
+fn horizontal_address_controls_have_even_insets_and_stay_aligned_on_focus() {
+    let mut state = AppState::new(Some("https://example.org"));
+    state.set_tab_layout(TabLayout::Horizontal);
+    let mut window = runtime(state, 960.0);
+    let [x, y, w, h] = rect(&window, "toolbar-address-bar");
+    let site = rect(&window, "site-controls");
+    let star = rect(&window, "bookmark-star");
+    let inset = (h - theme::CLOSE_BUTTON) / 2.0;
+    assert_eq!(
+        site,
+        [
+            x + inset,
+            y + inset,
+            theme::CLOSE_BUTTON,
+            theme::CLOSE_BUTTON
+        ]
+    );
+    assert_eq!(star, [x + w - inset - site[2], site[1], site[2], site[3]]);
+    let text = rect(&window, "omnibox-launcher")[0];
+    assert_eq!(text, site[0] + site[2] + 6.0);
+    click(&mut window, "toolbar-address-bar");
+    assert_eq!(
+        rect(&window, "address-leading-icon")[1] + theme::ICON / 2.0,
+        y + h / 2.0
+    );
+    assert_eq!(rect(&window, "omnibox-input")[0], text);
+}
+
+#[test]
+fn empty_window_and_new_tab_share_the_blank_internal_page() {
+    let mut state = AppState::new(None);
+    state.set_tab_layout(TabLayout::Horizontal);
+    let mut window = runtime(state, 960.0);
+    assert!(window.state.browser.tabs().is_empty());
+    for count in 0..=1 {
+        if count == 1 {
+            window.update(crate::app::new_tab);
+            settle(&mut window);
+            window.update(|_, tx| assert_eq!(tx.focused(), Some("omnibox-input")));
+        }
+        assert_eq!(window.state.browser.tabs().len(), count);
+        assert_eq!(rect(&window, "new-tab-page"), rect(&window, "viewport"));
+        for key in ["ui-only-mode", "page-pixels-surface", "page-native-surface"] {
+            assert!(window.presented(key).is_none(), "{key} with {count} tabs");
+        }
+    }
+}
+
+#[test]
+fn horizontal_new_tab_takes_input_without_a_second_click() {
+    let profile = crate::profiles::ProfileShared::detached();
+    profile.publish_settings(&elaris_core::settings::Settings {
+        tab_layout: TabLayout::Horizontal,
+        ..Default::default()
+    });
+    let mut window = runtime(AppState::new_in(&profile, None), 960.0);
+    window.on_key = Some(crate::shortcuts::on_key);
+    for action in ["startup", "new-tab", "toolbar-address-bar"] {
+        if action != "startup" {
+            click(&mut window, action);
+        }
+        window.update(|_, tx| assert_eq!(tx.focused(), Some("omnibox-input"), "{action}"));
+        window.key(elaris_ui::KeyEvent {
+            key: elaris_ui::Key::Text("hello".into()),
+            mods: Mods::default(),
+        });
+        window.frame(0.016);
+        assert_eq!(window.state.omnibox.input.text, "hello", "{action}");
+        window.key(elaris_ui::KeyEvent {
+            key: elaris_ui::Key::Escape,
+            mods: Mods::default(),
+        });
+        settle(&mut window);
+    }
+}
+
+#[test]
+fn horizontal_address_accepts_typing_before_pointer_release() {
+    for compact in [false, true] {
+        let mut state = AppState::new(Some("https://example.org"));
+        state.set_tab_layout(TabLayout::Horizontal);
+        state.set_compact_tabs(compact);
+        let mut window = runtime(state, 960.0);
+        let [x, y] = center(rect(&window, "toolbar-address-bar"));
+        window.pointer_move(x, y);
+        window.pointer_down(x, y);
+        window.frame(0.0);
+        window.key(elaris_ui::KeyEvent {
+            key: elaris_ui::Key::Text("a".into()),
+            mods: Mods::default(),
+        });
+        window.frame(0.0);
+        assert_eq!(window.state.omnibox.input.text, "a");
+        window.pointer_up(x, y);
+        settle(&mut window);
+        assert_eq!(window.state.omnibox.input.text, "a");
+    }
+}
+
+#[test]
 fn horizontal_shortcuts_edit_the_field_without_a_second_panel() {
     use crate::shortcuts::{Shortcut, dispatch};
     for compact in [false, true] {
         for shortcut in [Shortcut::NewTab, Shortcut::FocusOmnibox] {
+            let expected_tabs = if shortcut == Shortcut::NewTab { 2 } else { 1 };
             let mut state = AppState::new(Some("one.example"));
             state.set_tab_layout(TabLayout::Horizontal);
             state.set_compact_tabs(compact);
@@ -304,7 +502,7 @@ fn horizontal_shortcuts_edit_the_field_without_a_second_panel() {
                 assert!(w > 0.0 && x >= 0.0 && x + w <= width);
                 assert!(window.presented("omnibox-panel").is_none());
                 assert!(window.presented("omnibox-input-row").is_none());
-                assert_eq!(window.state.browser.tabs().len(), 1);
+                assert_eq!(window.state.browser.tabs().len(), expected_tabs);
                 assert!(
                     !window
                         .state
@@ -319,9 +517,82 @@ fn horizontal_shortcuts_edit_the_field_without_a_second_panel() {
             });
             settle(&mut window);
             assert!(window.presented("address-suggestions").is_none());
-            assert_eq!(window.state.browser.tabs().len(), 1);
+            assert_eq!(window.state.browser.tabs().len(), expected_tabs);
         }
     }
+}
+
+#[test]
+fn horizontal_startup_and_rapid_shortcuts_keep_real_new_tabs_at_the_end() {
+    use elaris_core::settings::{NewTabPosition, Settings};
+    let profile = crate::profiles::ProfileShared::detached();
+    profile.publish_settings(&Settings {
+        tab_layout: TabLayout::Horizontal,
+        new_tab_position: NewTabPosition::Top,
+        ..Settings::default()
+    });
+    let state = AppState::new_in(&profile, None);
+    let start = state.browser.active_tab().expect("startup New Tab");
+    assert_eq!(start.label(), "New Tab");
+    let first = start.id();
+    let mut window = runtime(state, 960.0);
+    window.on_key = Some(crate::shortcuts::on_key);
+    assert!(window.state.omnibox.open);
+    assert!(window.presented("omnibox-input").is_some());
+    let key = |letter| elaris_ui::KeyEvent {
+        key: elaris_ui::Key::Command(letter),
+        mods: Mods {
+            cmd: true,
+            ..Mods::default()
+        },
+    };
+    for count in 2..=12 {
+        window.key(key('t'));
+        window.frame(0.016);
+        let tabs = window.state.browser.tabs();
+        assert_eq!(tabs.len(), count);
+        assert_eq!(tabs[0].id(), first);
+        assert_eq!(
+            tabs.last().unwrap().id(),
+            window.state.browser.active_tab().unwrap().id()
+        );
+        assert_eq!(tabs.last().unwrap().label(), "New Tab");
+        window.update(|_, tx| assert_eq!(tx.focused(), Some("omnibox-input")));
+    }
+    for count in (1..12).rev() {
+        window.key(key('w'));
+        window.frame(0.016);
+        assert_eq!(window.state.browser.tabs().len(), count);
+        window.update(|_, tx| assert_eq!(tx.focused(), Some("omnibox-input")));
+    }
+    assert_eq!(window.state.browser.active_tab().unwrap().id(), first);
+    window.key(elaris_ui::KeyEvent {
+        key: elaris_ui::Key::Text("example.org".into()),
+        mods: Mods::default(),
+    });
+    window.key(elaris_ui::KeyEvent {
+        key: elaris_ui::Key::Enter,
+        mods: Mods::default(),
+    });
+    window.frame(0.016);
+    assert_eq!(window.state.browser.tabs().len(), 1);
+    assert_eq!(
+        window.state.browser.active_tab().unwrap().url,
+        "https://example.org"
+    );
+    window.key(key('w'));
+    window.frame(0.016);
+    assert_eq!(
+        window.state.browser.active_tab().unwrap().label(),
+        "New Tab"
+    );
+    assert_eq!(window.state.settings.new_tab_position, NewTabPosition::Top);
+    let supplied = AppState::new_in(&profile, Some("https://example.org/"));
+    assert_eq!(supplied.browser.tabs().len(), 1);
+    assert_eq!(
+        supplied.browser.active_tab().unwrap().url,
+        "https://example.org/"
+    );
 }
 
 #[test]
@@ -510,11 +781,13 @@ fn many_tabs_and_extensions_leave_room_for_the_page_and_search() {
         let mut state = AppState::new(Some("one.example"));
         state.set_tab_layout(TabLayout::Horizontal);
         state.set_compact_tabs(compact);
-        for i in 0..32 {
+        for i in 0..48 {
             state
                 .browser
                 .open_tab(&format!("https://very-long-tab-title.example/{i}"))
                 .unwrap();
+        }
+        for i in 0..32 {
             state.settings.pinned_extensions.set_pinned(
                 &format!("extension-{i}"),
                 "Extension",
