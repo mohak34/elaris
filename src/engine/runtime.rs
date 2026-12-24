@@ -26,7 +26,7 @@ mod presentation;
 mod preview;
 mod session_settings;
 use downloads::{NativeDownload, configure_download_directory};
-use presentation::{Timing, eviction_enabled, show_frame};
+use presentation::{Timing, eviction_enabled, restore_frame, show_frame};
 use preview::{Previews, ThumbnailCapture};
 #[cfg(test)]
 mod tests;
@@ -706,7 +706,9 @@ impl Runtime {
                 self.previews.before_command(tab, view, &command);
                 let was_visible = view.visible;
                 let sleep = matches!(command, ViewCommand::Sleep { .. });
+                let handoff = matches!(command, ViewCommand::HostLayer(_));
                 let result = apply_to_view(view, command, &mut self.bitmap_spare);
+                self.hidden_frames_dirty |= handoff && !view.visible && view.holds_full_frame();
                 if screenshot && let Err(error) = result {
                     return Some(Update::Screenshot(tab, Err(error)));
                 }
@@ -732,13 +734,9 @@ impl Runtime {
                     if !view.visible {
                         return self.previews.hidden(tab, view);
                     }
-                    // Even an idle page has a displayed Ladybird frame. Restore it without
-                    // waiting for a new paint.
-                    if view.showing_fallback
-                        && let Err(error) = perf::time(Stage::RestoreFrame, || {
-                            show_frame(view, false, &mut self.bitmap_spare)
-                        })
-                    {
+                    if let Err(error) = perf::time(Stage::RestoreFrame, || {
+                        restore_frame(view, &mut self.bitmap_spare)
+                    }) {
                         return Some(Update::Tab(tab, TabUpdate::Error(error)));
                     }
                 }
@@ -1025,6 +1023,7 @@ impl Runtime {
                 if let Err(error) = show_frame(view, false, &mut self.bitmap_spare) {
                     updates.push(Update::Tab(tab, TabUpdate::Error(error)));
                 }
+                self.hidden_frames_dirty |= !view.visible && view.holds_full_frame();
             }
         }
         updates
@@ -1205,10 +1204,12 @@ impl Runtime {
                         if let Err(error) = show_frame(view, false, &mut self.bitmap_spare) {
                             updates.push(Update::Tab(tab, TabUpdate::Error(error)));
                         }
+                        self.hidden_frames_dirty |= !view.visible && view.holds_full_frame();
                     }
                     continue;
                 }
                 Event::PlayingAudio(playing) => TabUpdate::PlayingAudio(playing),
+                Event::ScreenWakeLock(held) => TabUpdate::ScreenWakeLock(held),
                 Event::Playback(playback) => TabUpdate::Playback(playback),
                 Event::Artwork(artwork) => TabUpdate::Artwork(artwork),
                 Event::Crashed(crash) => TabUpdate::Crashed(crash),
@@ -1243,6 +1244,10 @@ impl Runtime {
                 }
                 Event::ContextMenu(menu) => {
                     updates.push(Update::ContextMenu(tab, menu));
+                    continue;
+                }
+                Event::ValidationMessage(message) => {
+                    updates.push(Update::ValidationMessage(tab, message));
                     continue;
                 }
                 Event::Clipboard(text) => {
@@ -1349,6 +1354,8 @@ impl Runtime {
                 self.previews.after_paint(tab, view);
             }
             self.hidden_frames_dirty |= new_hidden_frame && view.holds_full_frame();
+            // A kept GPU frame pins its store once Ladybird paints past it.
+            self.hidden_frames_dirty |= view.skips_hidden_frames();
             surface_size_changed |=
                 previous_size.is_some_and(|size| size != view.surface.pixels.size());
         }
@@ -1653,6 +1660,7 @@ fn apply_to_view(
             view.timing.resized((width as u32, height as u32));
             web.resize(width, height, scale)
         }
+        ViewCommand::ScreenOrigin(origin) => web.set_screen_origin(origin),
         ViewCommand::Mouse(event) => {
             view.timing.input();
             if event.kind == MouseKind::Wheel {

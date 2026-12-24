@@ -41,6 +41,7 @@ pub(crate) enum Update {
     Peek(TabId, String, u64),
     ContextMenu(TabId, elaris::engine_api::PageMenu),
     Clipboard(TabId, elaris::ladybird::ClipboardText),
+    ValidationMessage(TabId, String),
     /// The page asked for the pointer (`true`), or its lock ended (`false`).
     PointerLock(TabId, bool),
     CloseDecision(TabId, bool),
@@ -141,6 +142,7 @@ pub(crate) enum TabUpdate {
     FullscreenAsked(bool),
     WebFullscreen(bool),
     PlayingAudio(bool),
+    ScreenWakeLock(bool),
     Playback(Option<elaris::engine_api::Playback>),
     Artwork(Option<Favicon>),
     Crashed(Option<elaris::engine_api::Crash>),
@@ -267,6 +269,7 @@ pub(crate) fn update_tab(update: &Update) -> Option<TabId> {
         | Update::Peek(id, _, _)
         | Update::ContextMenu(id, _)
         | Update::Clipboard(id, _)
+        | Update::ValidationMessage(id, _)
         | Update::PointerLock(id, _)
         | Update::CloseDecision(id, _)
         | Update::FormPicker(id, _)

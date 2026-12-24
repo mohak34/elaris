@@ -102,6 +102,8 @@ typedef enum {
     ELARIS_LADYBIRD_EXTENSION_MEASURE = 50,
     ELARIS_LADYBIRD_PLAYBACK = 51,
     ELARIS_LADYBIRD_ARTWORK = 52,
+    ELARIS_LADYBIRD_VALIDATION_MESSAGE = 53,
+    ELARIS_LADYBIRD_SCREEN_WAKE_LOCK = 54,
     /* Challenge origin in text, reply token in request_id. Value 1 for this site, 2 for another, 0 to close. */
     ELARIS_LADYBIRD_AUTHENTICATION = 200,
     /* Hide the previous page while authenticating a top-level navigation. */
@@ -249,6 +251,7 @@ typedef struct {
     /* CONTEXT_MENU: what extensions add to the menu, as JSON [{"id","name","items":[{"id","parent","type","title",
      * "enabled","checked"}]}], each item after its parent. Null when there is none. */
     const char* extension_menus;
+    const struct ElarisLadybirdClipboard* clipboard;
 } ElarisLadybirdEvent;
 
 typedef void (*ElarisLadybirdEventCallback)(void* context, const ElarisLadybirdEvent* event);
@@ -400,8 +403,13 @@ typedef enum {
     ELARIS_LADYBIRD_KEY_ALTRIGHT,
     ELARIS_LADYBIRD_KEY_SUPERLEFT,
     ELARIS_LADYBIRD_KEY_SUPERRIGHT,
+    ELARIS_LADYBIRD_KEY_CAPSLOCK,
+    ELARIS_LADYBIRD_KEY_NUMLOCK,
+    ELARIS_LADYBIRD_KEY_MENU,
     ELARIS_LADYBIRD_KEY_F1 = 32,
     ELARIS_LADYBIRD_KEY_F12 = 43,
+    ELARIS_LADYBIRD_KEY_F13 = 44,
+    ELARIS_LADYBIRD_KEY_F19 = 50,
 } ElarisLadybirdKey;
 
 typedef struct {
@@ -585,6 +593,7 @@ int32_t elaris_ladybird_gpu_frame(ElarisLadybirdView* view, ElarisLadybirdGpuFra
 /* Reports the newest frame serial the host's GPU has finished with (macOS: drawn; Linux: read), freeing the surfaces
  * of older frames. */
 int32_t elaris_ladybird_release_frames(ElarisLadybirdView* view, uint64_t completed_serial);
+int32_t elaris_ladybird_set_screen_origin(ElarisLadybirdView* view, int32_t x, int32_t y);
 int32_t elaris_ladybird_mouse_event(ElarisLadybirdView* view, const ElarisLadybirdMouseEvent* event);
 int32_t elaris_ladybird_pinch_event(ElarisLadybirdView* view, const ElarisLadybirdPinchEvent* event);
 
@@ -616,7 +625,7 @@ int32_t elaris_ladybird_edit(ElarisLadybirdView*, ElarisEdit, const uint8_t* tex
 
 /* The clipboard a paste puts on the page. Each representation is left out when its length is zero: UTF-8 plain text
  * and HTML, and PNG image bytes. */
-typedef struct {
+typedef struct ElarisLadybirdClipboard {
     const uint8_t* text;
     size_t text_length;
     const uint8_t* html;

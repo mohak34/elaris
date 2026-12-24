@@ -602,7 +602,7 @@ fn the_editor_refuses_to_strand_a_favourite_and_leaves_the_space_and_profiles_al
 }
 
 #[test]
-fn the_creator_keeps_its_window_tint_as_the_card_lands_in_the_dock() {
+fn the_creator_leaves_the_window_untinted_as_the_card_lands_in_the_dock() {
     for reduced in [false, true] {
         let mut window = window();
         window.set_system_reduced_motion(reduced);
@@ -614,18 +614,14 @@ fn the_creator_keeps_its_window_tint_as_the_card_lands_in_the_dock() {
         let tint = format!("space-tint-{}", id.raw());
         let mark = format!("space-mark-{}", id.raw());
         window.frame(1.0);
-        let (bounds, opacity) = window.presented(&tint).unwrap();
-        assert_eq!(bounds, [0.0, 0.0, 1080.0, 720.0]);
-        assert!(opacity > 0.99);
+        assert!(window.presented(&tint).is_none());
         let start = window.presented("space-creator-card-1").unwrap().0;
         window.update(|state, tx| state.save_space_editor(tx));
         assert_eq!(window.state.browser.active_space(), id);
         let mut path = Vec::new();
         for _ in 0..60 {
             window.frame(0.016);
-            let (rect, opacity) = window.presented(&tint).unwrap();
-            assert_eq!(rect, bounds);
-            assert!(opacity > 0.99);
+            assert!(window.presented(&tint).is_none());
             path.push(window.presented(&mark).unwrap().0[1]);
         }
         let end = *path.last().unwrap();

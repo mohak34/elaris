@@ -238,15 +238,7 @@ impl Browser {
             self.space_memory.entry(leaving).or_default().last_tab = Some(tab);
         }
         self.enter_space(id);
-        let remembered = self
-            .space_memory
-            .get(&id)
-            .and_then(|memory| memory.last_tab)
-            .filter(|tab| {
-                self.tab(*tab)
-                    .is_some_and(|tab| self.belongs_to_shown_space(tab))
-            });
-        let shown = remembered.or_else(|| {
+        let shown = self.remembered_tab(id).or_else(|| {
             [TabSection::Pinned, TabSection::Regular]
                 .into_iter()
                 .find_map(|section| self.section_tabs(section).next())
@@ -267,6 +259,19 @@ impl Browser {
     /// of the profile shares.
     fn belongs_to_shown_space(&self, tab: &Tab) -> bool {
         self.shows(tab) && (self.separate_favourites || tab.section() != TabSection::Favourite)
+    }
+
+    /// The tab space `id` showed when it was left, if it is still its own.
+    pub(crate) fn remembered_tab(&self, id: SpaceId) -> Option<TabId> {
+        self.space_memory
+            .get(&id)
+            .and_then(|memory| memory.last_tab)
+            .filter(|tab| {
+                self.tab(*tab).is_some_and(|tab| {
+                    self.tab_in_space(tab, id, self.space_profile(id))
+                        && (self.separate_favourites || tab.section() != TabSection::Favourite)
+                })
+            })
     }
 
     /// Makes sure `tab`'s space is on screen, as showing it needs.
@@ -358,12 +363,6 @@ impl Browser {
 
     pub(crate) fn set_space_search_engine(&mut self, id: SpaceId, engine: Option<String>) {
         if self.spaces.set_search_engine(id, engine) {
-            self.mark_session_changed();
-        }
-    }
-
-    pub(crate) fn set_space_theme(&mut self, id: SpaceId, theme: Option<String>) {
-        if self.spaces.set_theme(id, theme) {
             self.mark_session_changed();
         }
     }

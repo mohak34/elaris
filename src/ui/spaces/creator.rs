@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 //! The page that makes a space: it covers the sidebar, tinted the colour being chosen, with the
-//! space's name and icon, the profile it lives in, its theme and the search engine it uses.
+//! space's name and icon, the profile it lives in, and the search engine it uses.
 //! Pulling past the last space opens it, and so does "New Space" in the dock's menu.
 
 use elaris_ui::tok::{space, type_};
@@ -26,35 +26,16 @@ pub(in crate::ui) fn view(state: &AppState, theme: &Theme, overlays: &mut Vec<El
     let reduced = state.reduced_motion();
     let spaces = state.browser.spaces();
     let preview = fields::preview(editor, spaces.next_id()?);
-    let look = super::look_of(&preview, spaces.len());
-    let accent = theme::accent_color(look.accent);
+    let look = super::look_of(&preview);
     let ready = !editor.name.text.trim().is_empty();
     // What a row inside a card has: the sidebar less the page's and the card's padding.
     let room = state.sidebar.width
         - 2.0 * (theme::SPACE_CREATOR_PADDING + theme::SPACE_CREATOR_ROW_PADDING);
 
     let field = widgets::field_frame(theme, fields::name(theme, editor));
-    let badge = el()
-        .key("space-creator-look")
-        .role("button")
-        .label("Choose an icon and colour")
-        .help("Choose an icon and colour")
-        .focusable(true)
-        .size(theme::SPACE_CREATOR_BADGE, theme::SPACE_CREATOR_BADGE)
-        .radius(theme::SPACE_CREATOR_ROW_RADIUS)
-        .fill(accent.alpha(theme::SPACE_TINT_TOP))
-        .border(1.0, accent.alpha(theme::SPACE_DIM_OPACITY))
-        .center()
-        .focus_ring(theme::FOCUS_WIDTH, 1.0, theme.focus)
-        .hover(theme.hover)
-        .press(theme.press)
-        .on_press(AppState::toggle_space_look)
-        .child(icon(look.icon.unwrap_or(&icons::PLUS), theme::ICON).color(theme.text));
     let name_row = row()
         .w_full()
         .center_y()
-        .gap(space::S2)
-        .child(badge)
         .child(col().grow(1.0).min_w(0.0).child(field));
 
     let profile_row = card(theme)
@@ -73,12 +54,12 @@ pub(in crate::ui) fn view(state: &AppState, theme: &Theme, overlays: &mut Vec<El
         )
         .child(fields::profile_picker(state, theme, room, false, overlays));
 
-    let theme_row = {
+    let identity_row = {
         let open = editor.look_open;
         let header = row()
             .key("space-creator-look")
             .role("button")
-            .label("Colour and icon")
+            .label("Icon")
             .focusable(true)
             .w_full()
             .h(theme::SPACE_CREATOR_ROW_HEIGHT)
@@ -86,8 +67,8 @@ pub(in crate::ui) fn view(state: &AppState, theme: &Theme, overlays: &mut Vec<El
             .gap(space::S2)
             .focus_ring(theme::FOCUS_WIDTH, 1.0, theme.focus)
             .on_press(AppState::toggle_space_look)
-            .child(icon(&icons::PALETTE, theme::ICON).color(theme::accent_color(look.accent)))
-            .child(title("Colour & icon", theme))
+            .child(icon(look.icon.unwrap_or(&icons::PERSON), theme::ICON).color(theme.icon))
+            .child(title("Icon", theme))
             .child(el().grow(1.0))
             .child(
                 icon(
@@ -112,23 +93,6 @@ pub(in crate::ui) fn view(state: &AppState, theme: &Theme, overlays: &mut Vec<El
         }
         card
     };
-
-    let appearance_row = card(theme)
-        .child(
-            row()
-                .w_full()
-                .center_y()
-                .gap(space::S2)
-                .child(icon(&icons::PALETTE, theme::ICON).color(theme.text_muted))
-                .child(title("Theme", theme))
-                .child(el().grow(1.0))
-                .child(info(
-                    "How the window looks while this space is open. Default follows the \
-                     window\u{2019}s theme; write your own in theme.toml.",
-                    theme,
-                )),
-        )
-        .child(fields::theme_picker(state, theme));
 
     let engine_row = card(theme)
         .child(
@@ -202,10 +166,9 @@ pub(in crate::ui) fn view(state: &AppState, theme: &Theme, overlays: &mut Vec<El
                 .w_full(),
         )
         .child(name_row)
-        .child(profile_row)
-        .child(theme_row)
-        .child(appearance_row)
-        .child(engine_row);
+        .child(identity_row)
+        .child(engine_row)
+        .child(profile_row);
     let actions = col()
         .w_full()
         .px(space::S1)
@@ -217,7 +180,7 @@ pub(in crate::ui) fn view(state: &AppState, theme: &Theme, overlays: &mut Vec<El
 
 /// Three cards fanned out, as the page's emblem.
 fn cards(theme: &Theme, id: elaris_session::spaces::SpaceId, look: &identity::Resolved) -> El {
-    let accent = theme::accent_color(look.accent);
+    let accent = theme.icon;
     let card = |at: usize, glyph: &'static elaris_ui::Icon| {
         let lift = if at == 1 {
             -theme::SPACE_CREATOR_LIFT
@@ -233,7 +196,7 @@ fn cards(theme: &Theme, id: elaris_session::spaces::SpaceId, look: &identity::Re
             .size(theme::SPACE_CREATOR_CARD_W, theme::SPACE_CREATOR_CARD_H)
             .radius(theme::SPACE_CREATOR_CARD_RADIUS)
             .fill(if at == 1 {
-                theme.text.mix(accent, theme::SPACE_TINT_TOP)
+                theme.text.mix(accent, theme::SPACE_CARD_TINT)
             } else {
                 theme.text
             })

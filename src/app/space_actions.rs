@@ -4,10 +4,8 @@
 //! them. The window's spaces themselves live in [`crate::browser::Browser`].
 
 use elaris_core::address::SearchEngine;
-use elaris_core::appearance::AccentColor;
 use elaris_core::context::ProfileId;
 use elaris_core::settings::Settings;
-use elaris_core::theme::Look;
 use elaris_session::spaces::{MAX_SPACES, SpaceId};
 use elaris_ui::{TextEdit, Tx, WheelEvent};
 
@@ -29,9 +27,7 @@ pub(crate) struct SpaceEditor {
     pub(crate) profile: ProfileId,
     /// `profile`'s settings when it is not the window's own, for its search providers.
     pub(crate) settings: Option<Box<Settings>>,
-    /// The theme the space draws in, by id, or `None` to follow the default theme.
-    pub(crate) theme: Option<String>,
-    /// The colour and icon choices are showing.
+    /// The icon choices are showing.
     pub(crate) look_open: bool,
     /// Delete was pressed and awaits its confirmation.
     pub(crate) confirm_delete: bool,
@@ -109,48 +105,6 @@ impl AppState {
         !self.browser.private && !self.is_mini()
     }
 
-    /// The theme `id` picked, if it picked one and spaces apply here.
-    pub(crate) fn theme_of_space(&self, id: SpaceId) -> Option<&str> {
-        if !self.has_spaces() {
-            return None;
-        }
-        self.browser.spaces().get(id)?.theme.as_deref()
-    }
-
-    /// The settings as the space on screen sees them: its theme stands in for the default one,
-    /// for surfaces that theme themselves from a copy of the settings, such as native popovers.
-    #[cfg(target_os = "macos")]
-    pub(crate) fn settings_in_view(&self) -> elaris_core::settings::Settings {
-        let mut settings = self.settings.clone();
-        let id = self.theme_of_space(self.browser.active_space());
-        if let Some(id) = id.filter(|id| settings.themes.contains(id)) {
-            settings.themes = settings.themes.with_default(id);
-        }
-        settings
-    }
-
-    /// The look of the space that has been committed to: the one the window's backdrop and
-    /// glass follow.
-    pub(crate) fn active_look(&self) -> Look {
-        self.settings
-            .look(self.theme_of_space(self.browser.active_space()))
-    }
-
-    /// The look the interface's colours follow: the space nearest the middle of the window,
-    /// so in a swipe the text and controls change as the page passes halfway, while the
-    /// backdrop beneath them crossfades with the fingers.
-    pub(crate) fn look(&self) -> Look {
-        let spaces = self.browser.spaces();
-        let shown = spaces
-            .index_of(self.browser.active_space())
-            .map(|at| at as f32 + self.spaces_ui.position)
-            .map(|at| at.round().clamp(0.0, (spaces.len() - 1) as f32) as usize)
-            .and_then(|at| spaces.all().get(at))
-            .map(|space| space.id);
-        self.settings
-            .look(self.theme_of_space(shown.unwrap_or(self.browser.active_space())))
-    }
-
     /// Puts `id` on screen and gives the page focus, arriving from the side it lies on.
     pub(crate) fn switch_space(&mut self, id: SpaceId, tx: &mut Tx) {
         self.switch_space_from(id, tx);
@@ -160,10 +114,13 @@ impl AppState {
     /// on `id`, so it carries on from where the swipe let go and the old page leaves beside it.
     fn switch_space_from(&mut self, id: SpaceId, tx: &mut Tx) {
         let left = self.browser.active_space();
+        let [scrolled, _] = self.tab_drag.scroll_live().get();
         if !self.browser.focus_space(id) {
             return;
         }
         self.refresh_active_page();
+        // The list being left keeps its place while it slides away; folders show flat there.
+        tx.scroll_to_instant("space-trail", 0.0, scrolled);
         self.spaces_ui.menu_open = false;
         self.spaces_ui.trail = Some(left).filter(|left| *left != id);
         self.spaces_ui.ghost = 0;
@@ -251,11 +208,18 @@ impl AppState {
                     haptics::play(Haptic::Tap);
                 }
                 self.spaces_ui.filled = filled;
-                self.spaces_ui.ghost = if position == 0.0 {
-                    self.spaces_ui.ghost
-                } else {
-                    position.signum() as isize
-                };
+                let side = position.signum() as isize;
+                // Ask once per gesture too: another space may be on this side since the last one.
+                if position != 0.0 && (!was_swiping || side != self.spaces_ui.ghost) {
+                    self.spaces_ui.ghost = side;
+                    // The space's own list opens at the same tab, so nothing jumps as it lands.
+                    if let Some(tab) = self
+                        .neighbour_space(side)
+                        .and_then(|id| self.browser.remembered_tab(id))
+                    {
+                        tx.scroll_into_view_in("space-ghost", format!("ghost-{}", tab.raw()));
+                    }
+                }
                 // No `tx.instant()`: it would win a frame that also holds the lift, and snap it.
                 // The strip follows the fingers on its own instant `offset_motion`.
                 true
@@ -297,15 +261,7 @@ impl AppState {
                 .show(tx, format!("A window holds up to {MAX_SPACES} spaces"));
             return;
         }
-        let palette = AccentColor::ALL;
-        let color = match &existing {
-            Some(space) => space.color.clone(),
-            None => Some(
-                palette[self.browser.spaces().len() % palette.len()]
-                    .config_key()
-                    .into(),
-            ),
-        };
+        let color = existing.as_ref().and_then(|space| space.color.clone());
         // Replaces any editor open, without retiring the profiles it held.
         self.open_dropdown.take_if(|key| {
             [Self::SPACE_SEARCH_ENGINE_PICKER, Self::SPACE_PROFILE_PICKER].contains(key)
@@ -324,7 +280,6 @@ impl AppState {
             engine: existing
                 .as_ref()
                 .and_then(|space| space.search_engine.clone()),
-            theme: existing.as_ref().and_then(|space| space.theme.clone()),
             icon: existing.and_then(|space| space.icon),
             look_open: false,
             confirm_delete: false,
@@ -332,7 +287,7 @@ impl AppState {
         });
     }
 
-    /// Shows or hides the colour and icon choices in the editor.
+    /// Shows or hides the icon choices in the editor.
     pub(crate) fn toggle_space_look(&mut self) {
         if let Some(editor) = self.spaces_ui.editor.as_mut() {
             editor.look_open = !editor.look_open;
@@ -381,13 +336,6 @@ impl AppState {
         (profile != self.window_profile()).then(|| Box::new(self.profile_settings(profile)))
     }
 
-    /// Picks the theme the space being made or edited is drawn in.
-    pub(crate) fn pick_space_theme(&mut self, theme: Option<String>) {
-        if let Some(editor) = self.spaces_ui.editor.as_mut() {
-            editor.theme = theme;
-        }
-    }
-
     pub(crate) fn close_space_editor(&mut self) {
         self.open_dropdown.take_if(|key| {
             [Self::SPACE_SEARCH_ENGINE_PICKER, Self::SPACE_PROFILE_PICKER].contains(key)
@@ -420,13 +368,12 @@ impl AppState {
             editor.error = Some("Enter a space name.".into());
             return;
         }
-        let (target, color, icon, engine, profile, theme) = (
+        let (target, color, icon, engine, profile) = (
             editor.target,
             editor.color.clone(),
             editor.icon.clone(),
             editor.engine.clone(),
             editor.profile,
-            editor.theme.clone(),
         );
         // Refuse before opening the profile, so a refused change leaves no profile open.
         if let Some(error) = target.and_then(|id| self.space_edit_refusal(id, Some(profile))) {
@@ -447,13 +394,11 @@ impl AppState {
                 self.browser.rename_space(id, &name);
                 self.browser.set_space_look(id, color, icon);
                 self.browser.set_space_search_engine(id, engine);
-                self.browser.set_space_theme(id, theme);
                 self.close_space_editor();
             }
             None => match self.browser.create_space(&name, color, icon, profile) {
                 Some(id) => {
                     self.browser.set_space_search_engine(id, engine);
-                    self.browser.set_space_theme(id, theme);
                     self.switch_space(id, tx);
                 }
                 None => {

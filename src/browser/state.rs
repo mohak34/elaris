@@ -25,6 +25,7 @@ pub(crate) struct Polled {
     /// File names of downloads that started in this poll, with the profile that lists each.
     pub(crate) started_downloads: Vec<(ProfileId, String)>,
     pub(crate) clipboard: Option<elaris::ladybird::ClipboardText>,
+    pub(crate) validation_message: Option<String>,
     /// An image a page menu's Copy Image asked for.
     pub(crate) clipboard_image: Option<elaris::engine_api::Favicon>,
     pub(crate) close_decisions: Vec<(TabId, bool)>,
@@ -114,6 +115,9 @@ pub(crate) struct Browser {
     pub(super) space_memory: std::collections::HashMap<SpaceId, SpaceMemory>,
     /// Spaces in the order they were last left, most recent last.
     pub(super) visited_spaces: Vec<SpaceId>,
+    /// A tab coming on screen inside a closed regular folder opens it instead of peeking out,
+    /// as the horizontal tab strip shows no tab outside its closed folder.
+    pub(super) open_folders_on_peek: bool,
     /// Splits after and before Add Pane, so cancellation restores the original layout.
     pub(crate) added_pane: Option<(split::Split, split::Split)>,
     /// The Maximum panes limit of the window's own profile.
@@ -213,6 +217,7 @@ impl Default for Browser {
             parked_roots: Default::default(),
             space_memory: Default::default(),
             visited_spaces: Vec::new(),
+            open_folders_on_peek: false,
             added_pane: None,
             split_view_limit: 2,
             split_limits: HashMap::new(),

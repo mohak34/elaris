@@ -21,6 +21,7 @@ use super::queue::QueueMetrics;
 #[cfg(test)]
 use super::queue::QueueMetricsSnapshot;
 use super::session;
+use super::session_saves::Snapshot;
 #[cfg(test)]
 use super::worker::WORKERS;
 use super::worker::{Command, ProfileFiles, register_worker, run_worker};
@@ -40,7 +41,7 @@ pub(crate) struct Storage {
     session_file: std::path::PathBuf,
     /// Cleared when the saved sessions cannot be used, so the file is never replaced by saves
     /// that did not come from it.
-    session_writable: AtomicBool,
+    session_writable: Arc<AtomicBool>,
     startup_data: Arc<Mutex<Option<StartupData>>>,
     startup_data_applied: AtomicBool,
     startup_download_history_clear: Mutex<Option<Option<std::time::SystemTime>>>,
@@ -83,7 +84,7 @@ pub(crate) struct StartupData {
 /// The profile's Passport as launch found it.
 pub(crate) struct LoadedPassport {
     pub(crate) passport: Passport,
-    /// False when the file is from a newer Elaris, which this one must not overwrite.
+    /// False for a newer Passport or one we couldn't preserve for recovery.
     pub(crate) writable: bool,
     /// Made this launch, so its first stamp is newly awarded.
     pub(crate) created: bool,
@@ -151,6 +152,8 @@ impl Storage {
                     (None, Vec::new(), SessionMigration::Done, false)
                 }
             };
+        let session_writable = Arc::new(AtomicBool::new(session_writable));
+        let worker_session_writable = Arc::clone(&session_writable);
         let (commands, receiver) = mpsc::channel();
         let metrics = Arc::new(QueueMetrics {
             report: elaris_core::dev::var("ELARIS_STORAGE_PERF").is_some(),
@@ -182,6 +185,7 @@ impl Storage {
                         paths: worker_paths,
                         startup_data: worker_startup_data,
                         bookmarks_save_error: worker_bookmarks_save_error,
+                        session_writable: worker_session_writable,
                     },
                     worker_config_events,
                     worker_metrics,
@@ -199,7 +203,7 @@ impl Storage {
             session_migration_marker,
             application_dir: paths.application_dir,
             session_file: paths.session_file,
-            session_writable: AtomicBool::new(session_writable),
+            session_writable,
             startup_data,
             startup_data_applied: AtomicBool::new(false),
             startup_download_history_clear: Mutex::new(None),
@@ -521,12 +525,19 @@ impl Storage {
             .expect("browsing data size lock poisoned")
     }
 
+    /// Queues a snapshot. The worker retries a failed write until it or a newer one is saved.
     pub(crate) fn save_sessions_for_launch(&self, sessions: &WindowSessions) -> Result<(), String> {
         self.ensure_session_writable()?;
         self.metrics
             .enqueue(
                 &self.commands,
-                Command::SaveSessions(sessions.clone(), None, std::time::Instant::now()),
+                Command::SaveSessions(
+                    Snapshot {
+                        sessions: sessions.clone(),
+                        queued_at: std::time::Instant::now(),
+                    },
+                    None,
+                ),
             )
             .map_err(|_| "session storage worker has stopped".to_owned())
     }
@@ -554,11 +565,16 @@ impl Storage {
             return Err("a merged window is not valid".to_owned());
         }
         let (finished, pending) = mpsc::channel();
-        let queued_at = std::time::Instant::now();
         self.metrics
             .enqueue(
                 &self.commands,
-                Command::SaveSessions(sessions.clone(), Some(finished), queued_at),
+                Command::SaveSessions(
+                    Snapshot {
+                        sessions: sessions.clone(),
+                        queued_at: std::time::Instant::now(),
+                    },
+                    Some(finished),
+                ),
             )
             .map_err(|_| "session storage worker has stopped".to_owned())?;
         pending
@@ -571,7 +587,8 @@ impl Storage {
         self.save_sessions_for_launch(&std::iter::once(session).collect())
     }
 
-    /// Give pending saves a chance to finish before the native host exits.
+    /// Waits for pending saves before the native host exits. An unsaved session is tried once
+    /// more, and its error returned if that fails too.
     pub(crate) fn flush_on_close(&self) -> Result<(), String> {
         let (finished, pending) = mpsc::channel();
         self.metrics
@@ -579,10 +596,11 @@ impl Storage {
             .map_err(|_| "storage worker has stopped".to_owned())?;
         pending
             .recv_timeout(STORAGE_FLUSH_TIMEOUT)
-            .map_err(|error| format!("waiting for pending storage writes: {error}"))
+            .map_err(|error| format!("waiting for pending storage writes: {error}"))?
     }
 
-    /// Queues a write-ordering barrier without waiting for the storage worker.
+    /// Queues a write-ordering barrier, which also retries an unsaved session, without waiting for
+    /// the storage worker.
     pub(crate) fn queue_close_flush(&self) -> Result<(), String> {
         self.metrics
             .enqueue(&self.commands, Command::FlushBarrier)
@@ -723,9 +741,26 @@ impl Drop for Storage {
     }
 }
 
-/// Reads the Passport, or creates and saves one on first launch. Nothing here stops the browser
-/// from starting: an unreadable file is kept aside and replaced, and a file from a newer Elaris is
-/// left untouched while this run uses a Passport it doesn't save.
+// A hard link never replaces an earlier copy. The atomic save then replaces only the original name.
+fn preserve_passport(path: &std::path::Path) -> io::Result<std::path::PathBuf> {
+    let mut aside = path.with_file_name("passport.unreadable.json");
+    let mut number = 1_u64;
+    loop {
+        match std::fs::hard_link(path, &aside) {
+            Ok(()) => return Ok(aside),
+            Err(error)
+                if error.kind() == io::ErrorKind::AlreadyExists
+                    && aside.symlink_metadata()?.is_file() =>
+            {
+                aside.set_file_name(format!("passport.unreadable.{number}.json"));
+                number += 1;
+            }
+            Err(error) => return Err(error),
+        }
+    }
+}
+
+/// Use an in-memory Passport when the original must stay untouched.
 pub(super) fn load_passport(path: &std::path::Path) -> LoadedPassport {
     let create = || {
         Passport::new(
@@ -733,6 +768,11 @@ pub(super) fn load_passport(path: &std::path::Path) -> LoadedPassport {
             elaris_core::passport::now(),
             env!("ELARIS_BUILD_VERSION"),
         )
+    };
+    let read_only = || LoadedPassport {
+        passport: create(),
+        writable: false,
+        created: false,
     };
     let passport = match Passport::load(path) {
         Ok(Some(passport)) => {
@@ -749,26 +789,24 @@ pub(super) fn load_passport(path: &std::path::Path) -> LoadedPassport {
                 "Passport {} is from a newer Elaris ({error}); it is left as it is",
                 display_path(path)
             );
-            return LoadedPassport {
-                passport: create(),
-                writable: false,
-                created: false,
-            };
+            return read_only();
         }
         Err(error) => {
-            let aside = path.with_file_name("passport.unreadable.json");
-            match std::fs::rename(path, &aside) {
-                Ok(()) => elaris_core::log::warn!(
+            match preserve_passport(path) {
+                Ok(aside) => elaris_core::log::warn!(
                     "storage",
                     "Passport {} could not be read ({error}); kept as {}",
                     display_path(path),
                     display_path(&aside)
                 ),
-                Err(rename) => elaris_core::log::warn!(
-                    "storage",
-                    "Passport {} could not be read ({error}) or kept aside ({rename})",
-                    display_path(path)
-                ),
+                Err(preserve) => {
+                    elaris_core::log::warn!(
+                        "storage",
+                        "Passport {} could not be read ({error}) or kept aside ({preserve})",
+                        display_path(path)
+                    );
+                    return read_only();
+                }
             }
             create()
         }

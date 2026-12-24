@@ -37,6 +37,7 @@ pub(crate) struct SuggestionCacheKey {
     /// Whose history, bookmarks, tabs and engines these are.
     profile: ProfileId,
     sidebar_collapsed: bool,
+    horizontal: bool,
     search_engine: String,
 }
 
@@ -44,6 +45,7 @@ impl SuggestionCacheKey {
     fn of(state: &super::AppState) -> Self {
         let mut key = Self {
             query: state.omnibox.query().to_owned(),
+            horizontal: state.horizontal_tabs(),
             scope: state.omnibox.scope,
             completion: None,
             history_revision: 0,
@@ -185,11 +187,17 @@ impl super::AppState {
         }
     }
 
+    /// Searches `scope` for what is typed, showing its results from the first.
+    pub(crate) fn set_omnibox_scope(&mut self, scope: Scope, tx: &mut Tx) {
+        self.omnibox.set_scope(scope);
+        self.request_history_search();
+        tx.scroll_to_instant(crate::ui::OMNIBOX_RESULTS, 0.0, 0.0);
+        tx.animated();
+    }
+
     /// Goes back to searching everything.
     pub(crate) fn leave_omnibox_scope(&mut self, tx: &mut Tx) {
-        self.omnibox.set_scope(Scope::All);
-        self.request_history_search();
-        tx.animated();
+        self.set_omnibox_scope(Scope::All, tx);
     }
 
     /// Loads what the omnibox holds in the active tab.
@@ -355,7 +363,11 @@ impl super::AppState {
         {
             return suggestions.clone();
         }
-        let suggestions: Rc<[Suggestion]> = self.compute_suggestions(&key).into();
+        let mut suggestions = self.compute_suggestions(&key);
+        if key.horizontal {
+            suggestions.retain(|entry| !matches!(entry.action, Action::ToggleSidebar));
+        }
+        let suggestions: Rc<[Suggestion]> = suggestions.into();
         *self.suggestion_cache.borrow_mut() = Some((key, suggestions.clone()));
         suggestions
     }

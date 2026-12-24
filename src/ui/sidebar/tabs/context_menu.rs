@@ -54,7 +54,7 @@ pub(crate) fn context_menu(
             .browser
             .tab(tab)
             .map_or(TabSection::Regular, Tab::section);
-        menu = menu.focus_return(super::tab_key(tab, section));
+        menu = menu.focus_return(super::tab_key(state, tab, section));
         let section_action = match section {
             TabSection::Favourite => ("Remove from Favourites", TabSection::Regular),
             TabSection::Pinned | TabSection::Regular => {
@@ -171,6 +171,7 @@ pub(crate) fn context_menu(
         if section != TabSection::Favourite {
             menu = space_submenu(state, menu, tab);
         }
+        // Only the vertical sidebar draws folders.
         if section != TabSection::Favourite {
             menu = folder_items(state, theme, menu, tab, section);
         }
@@ -338,6 +339,9 @@ fn split_items(state: &AppState, mut menu: Menu, tab: TabId) -> Menu {
 
 /// Moves the sidebar between the window's edges without a trip to Settings.
 fn sidebar_side_item(state: &AppState, menu: Menu) -> Menu {
+    if state.horizontal_tabs() {
+        return menu;
+    }
     let side = state.settings.sidebar_side.opposite();
     menu.item(
         MenuItem::new(format!("Move Sidebar {}", side.label())).on_select_tx(
@@ -427,7 +431,7 @@ fn move_to(
         };
         let glyph = super::folder_glyph(found, theme::MENU_ICON, None)
             .key(format!("move-to-{}", target.raw()))
-            .color(theme.folder_picker_ink(found.color));
+            .color(theme.text_muted);
         #[cfg(test)]
         let glyph = glyph.test_id(format!(
             "{} {}",
@@ -565,7 +569,7 @@ fn profile_submenu(state: &AppState, mut menu: Menu) -> Menu {
                 MenuItem::new(profile.name.clone())
                     .checked(id == current.id)
                     .disabled(profile.state != elaris_core::profiles::ProfileState::Active)
-                    .on_select_tx(move |state: &mut AppState, tx| {
+                    .on_select_tx(move |state: &mut AppState, tx: &mut Tx| {
                         state.dismiss_context_menu();
                         state.switch_to_profile(id, tx);
                     }),

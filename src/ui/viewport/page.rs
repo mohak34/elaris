@@ -103,7 +103,7 @@ pub(super) fn page(
         }
         if let Some(route) = &tab.internal {
             internal = true;
-            page = page.child(crate::ui::internal::view(
+            let (content, region) = crate::ui::internal::view(
                 state,
                 cx,
                 (tab.id(), route),
@@ -111,7 +111,13 @@ pub(super) fn page(
                 overlays,
                 reduced_motion,
                 side,
-            ));
+            );
+            page = page.child(content);
+            // Focus is on this pane or in the page's search field, and the region that scrolls
+            // lies inside the one and beside the other.
+            if let Some(region) = region {
+                page = page.keys_scroll(region);
+            }
         }
         if focused
             && !internal
@@ -155,6 +161,9 @@ pub(super) fn page(
         page = page.accessibility_graft(tree);
     }
     page = page
+        .on_screen_layout(move |state: &mut AppState, rect| {
+            state.browser.layout_page_origin(Some(side), rect);
+        })
         .focusable(true)
         .no_focus_ring()
         .label("Web page")

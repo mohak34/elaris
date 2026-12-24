@@ -117,10 +117,12 @@ pub(crate) struct Profiles {
 
 impl Profiles {
     pub(crate) fn open(default_paths: Paths) -> io::Result<Self> {
-        // The registry lives in the data directory, so that has to be private first.
+        // A Ladybird override can live under profiles/. Creating it first would look
+        // like existing storage with a missing registry on the first launch.
+        let registry = ProfileRegistry::open(default_paths.clone())?;
         default_paths.create_directories()?;
         Ok(Self {
-            registry: ProfileRegistry::open(default_paths.clone())?,
+            registry,
             default_paths,
             slots: Mutex::default(),
         })
@@ -337,7 +339,7 @@ pub(crate) fn quit_confirmation_enabled() -> bool {
         return true;
     };
     match profiles.slots().get(&ProfileId::DEFAULT) {
-        Some(Slot::Resident(services)) => services.shared.confirm_quit(),
+        Some(Slot::Resident(services)) => services.shared().confirm_quit(),
         _ => true,
     }
 }

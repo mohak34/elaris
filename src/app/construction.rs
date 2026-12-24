@@ -243,7 +243,6 @@ impl AppState {
             #[cfg(elaris_ui = "macos")]
             site_controls_anchor: None,
             customize: None,
-            customize_color_input: TextEdit::default(),
             site_controls_page: crate::site_controls::SiteControlsPage::Main,
             site_action_done: None,
             permission_store,

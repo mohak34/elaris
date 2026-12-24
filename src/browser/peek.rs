@@ -259,6 +259,7 @@ impl Browser {
             .and_then(|p| p.extension.as_mut())
         {
             popup.bounds = Some(rect);
+            self.sync_engine();
         }
     }
 

@@ -3,9 +3,40 @@
 use super::*;
 use elaris_core::permissions::{PermissionKind, PermissionState};
 use elaris_core::settings::Settings;
+use std::time::Duration;
 
 fn host_in(dir: &std::path::Path) -> Profiles {
     Profiles::open(Paths::for_profile_root(dir)).unwrap()
+}
+
+#[test]
+fn first_launch_allows_a_ladybird_override_under_profiles() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut paths = Paths::for_profile_root(&dir.path().join("new"));
+    paths.profile_dir = paths.application_dir.join("profiles/legacy");
+
+    let profiles = Profiles::open(paths.clone()).unwrap();
+    assert!(paths.profile_dir.is_dir());
+    assert_eq!(profiles.registry().list().unwrap().len(), 1);
+}
+
+#[test]
+fn a_ladybird_override_cannot_hide_existing_secondary_storage() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut paths = Paths::for_profile_root(dir.path());
+    let secondary = dir.path().join("profiles/2");
+    std::fs::create_dir_all(&secondary).unwrap();
+    paths.profile_dir = secondary.join("legacy");
+
+    let result = Profiles::open(paths.clone());
+    assert!(matches!(result, Err(error) if error.kind() == io::ErrorKind::InvalidData));
+    assert!(!paths.profile_dir.try_exists().unwrap());
+    assert!(
+        !dir.path()
+            .join("profiles/registry.json")
+            .try_exists()
+            .unwrap()
+    );
 }
 
 #[test]
@@ -68,6 +99,7 @@ fn a_deleted_profile_never_opens() {
     let gone = profiles.registry().create("Gone").unwrap();
     profiles.registry().delete(gone).unwrap();
     assert!(profiles.services(gone).is_err());
+    assert!(profiles.slots().is_empty());
 }
 
 #[test]

@@ -265,6 +265,7 @@ pub(crate) enum ViewCommand {
         height: i32,
         scale: f64,
     },
+    ScreenOrigin([i32; 2]),
     Mouse(MouseEvent),
     Pinch(elaris::engine_api::PinchEvent),
     Key(KeyEvent),

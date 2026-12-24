@@ -180,6 +180,7 @@ pub(crate) struct Tab {
     /// The fullscreen state the page is laying out for, while its old layout still shows.
     pub(crate) fullscreen_change: Option<bool>,
     pub(crate) playing_audio: bool,
+    pub(crate) screen_wake_lock: bool,
     pub(crate) playback: Option<elaris::engine_api::Playback>,
     pub(crate) artwork: Option<Pixels>,
     /// The user muted the tab. The engine forgets it with the view, so each new view gets it again.
@@ -247,6 +248,7 @@ pub(crate) struct Applied {
     pub(crate) deferred_load: bool,
     /// The device-pixel size and scale the view was last given.
     pub(crate) viewport: Option<(i32, i32, f64)>,
+    pub(crate) screen_origin: Option<[i32; 2]>,
     /// A fullscreen request needs a resize reply even when the viewport stays the same.
     pub(crate) fullscreen_resize_pending: bool,
     /// The logical page size before fullscreen, restored at the current display scale.
@@ -447,6 +449,7 @@ impl Tab {
             web_fullscreen: false,
             fullscreen_change: None,
             playing_audio: false,
+            screen_wake_lock: false,
             playback: None,
             artwork: None,
             muted: false,
@@ -775,6 +778,9 @@ impl Tab {
                 self.fullscreen_change = None;
                 return std::mem::replace(&mut self.web_fullscreen, active) != active;
             }
+            TabUpdate::ScreenWakeLock(held) => {
+                return std::mem::replace(&mut self.screen_wake_lock, held) != held;
+            }
             TabUpdate::PlayingAudio(playing) => {
                 return std::mem::replace(&mut self.playing_audio, playing) != playing;
             }
@@ -800,6 +806,7 @@ impl Tab {
                 self.loading = false;
                 self.load_progress = LoadProgress::default();
                 self.playing_audio = false;
+                self.screen_wake_lock = false;
                 self.playback = None;
                 self.artwork = None;
                 self.crash = crash;

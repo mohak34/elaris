@@ -21,6 +21,32 @@ use crate::storage::Storage;
 use crate::tab::TabSection;
 use load::Loaded;
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct ImportOptions {
+    pub bookmarks: bool,
+    pub tabs: bool,
+    pub history: bool,
+}
+
+impl ImportOptions {
+    pub const ALL: Self = Self {
+        bookmarks: true,
+        tabs: true,
+        history: true,
+    };
+
+    pub fn for_source(self, source: Source) -> Self {
+        Self {
+            history: self.history && source != Source::Ardia,
+            ..self
+        }
+    }
+
+    pub fn any(self) -> bool {
+        self.bookmarks || self.tabs || self.history
+    }
+}
+
 #[derive(Default)]
 pub(crate) struct BookmarkImport {
     work: Latest<Result<Loaded, Error>>,
@@ -97,15 +123,20 @@ impl AppState {
     pub(crate) fn import_bookmarks_from(&mut self, source: Source) {
         if self.bookmark_import.running.is_none() {
             let history = std::mem::take(&mut self.bookmark_import.include_history);
-            self.import_browser_data(source, history);
+            self.import_browser_data(
+                source,
+                ImportOptions {
+                    bookmarks: true,
+                    tabs: !self.bookmark_import.skip_tabs,
+                    history,
+                },
+            );
         }
     }
 
-    pub(super) fn import_browser_data(&mut self, source: Source, include_history: bool) {
-        let tabs = !self.bookmark_import.skip_tabs;
+    pub(super) fn import_browser_data(&mut self, source: Source, options: ImportOptions) {
         let profile = self.window_profile();
-        let read = self
-            .storage_job(move |storage| Loaded::browser(source, tabs, include_history, storage));
+        let read = self.storage_job(move |storage| Loaded::browser(source, options, storage));
         self.bookmark_import
             .start(source.label(), false, profile, read);
     }

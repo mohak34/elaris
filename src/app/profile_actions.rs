@@ -87,7 +87,7 @@ impl AppState {
                         tx.wake_after(Duration::from_millis(50));
                     }
                 }
-                Err(error) => self.profile_error = Some(error),
+                Err(error) => self.profile_switch_failed(error, tx),
             }
         } else if let Some(space) = self.browser.last_space_of(id) {
             self.switch_space(space, tx);
@@ -98,8 +98,14 @@ impl AppState {
             self.open_space_editor(None, tx);
             self.pick_space_profile(id);
         } else {
-            self.profile_error = Some("This profile cannot be opened.".into());
+            self.profile_switch_failed("This profile cannot be opened.".into(), tx);
         }
+    }
+
+    /// Profiles can be switched where Settings, which shows `profile_error`, is not on screen.
+    fn profile_switch_failed(&mut self, error: String, tx: &mut Tx) {
+        self.toasts.show(tx, error.as_str());
+        self.profile_error = Some(error);
     }
 
     /// Opens a separate window of `id`, whose settings, history and website data are its own.
@@ -145,14 +151,6 @@ impl AppState {
         self.profile_name = elaris_ui::TextEdit::new(profile.as_ref().map_or("", |p| &p.name));
         self.profile_color = profile.as_ref().and_then(|p| p.color.clone());
         self.profile_icon = profile.and_then(|p| p.icon);
-        if self.profile_target.is_none() {
-            let palette = elaris_core::appearance::AccentColor::ALL;
-            self.profile_color = Some(
-                palette[self.profile_directory.len() % palette.len()]
-                    .config_key()
-                    .into(),
-            );
-        }
         self.profile_editor = true;
     }
 
