@@ -20,7 +20,6 @@ pub(crate) enum HistoryConfirm {
     Delete,
 }
 
-#[derive(Default)]
 pub(crate) struct HistoryPage {
     /// The profile whose history the page shows and changes.
     owner: ProfileId,
@@ -40,14 +39,31 @@ pub(crate) struct HistoryPage {
 }
 
 impl HistoryPage {
+    pub(super) fn new(owner: ProfileId) -> Self {
+        Self {
+            owner,
+            archive: false,
+            input: TextEdit::default(),
+            page: None,
+            loading: false,
+            load_error: None,
+            action_error: None,
+            confirming: None,
+            writing: false,
+            active: None,
+            previous: Vec::new(),
+            selected: BTreeSet::new(),
+            revision: 0,
+        }
+    }
+
     /// Shows the history of `owner` from now on. Nothing of another profile's stays, and results
     /// still on their way for it no longer match the revision.
     pub(super) fn bind(&mut self, owner: ProfileId) {
         if self.owner != owner {
             *self = Self {
-                owner,
                 revision: self.revision.wrapping_add(1),
-                ..Self::default()
+                ..Self::new(owner)
             };
         }
     }
@@ -420,7 +436,7 @@ mod tests {
     fn stale_results_cannot_replace_the_active_search() {
         let db = History::open(std::path::Path::new(":memory:")).unwrap();
         db.record_visit("https://example.org/", "Example").unwrap();
-        let mut state = HistoryPage::default();
+        let mut state = HistoryPage::new(ProfileId::DEFAULT);
         let initial = state.request();
         assert!(state.loading);
         state.input.replace_text("missing");

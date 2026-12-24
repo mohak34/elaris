@@ -176,12 +176,15 @@ impl AppState {
                 configuration_issue = Some("ELARIS_DOWNLOAD_DIR must be an absolute path".into());
             }
         }
+        let owner = profile
+            .as_ref()
+            .map_or(ProfileId::DEFAULT, |services| services.id());
         let mut state = Self {
             window_id: NEXT_WINDOW_ID.fetch_add(1, Ordering::Relaxed),
             profile_switch: None,
             replaced_by_window: false,
             load_progress_before: Vec::new(),
-            omnibox: omnibox::State::default(),
+            omnibox: omnibox::State::new(owner),
             bookmark_hint_cache: std::cell::RefCell::new(None),
             suggestion_cache: std::cell::RefCell::new(None),
             page_guards: Default::default(),
@@ -323,7 +326,7 @@ impl AppState {
             restored_session_tabs: false,
             restored_windows,
             history_revision: 0,
-            history_page: HistoryPage::default(),
+            history_page: HistoryPage::new(owner),
             archive: Default::default(),
             downloads_page: Default::default(),
             task_manager: Default::default(),

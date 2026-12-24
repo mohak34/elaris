@@ -26,7 +26,7 @@ const HISTORY_SEARCH_LIMIT: usize = 100;
 /// revision counters and booleans, with only the query, the inline completion and the search
 /// engine label as small strings. The cache in [`AppState::suggestions`] compares these, so
 /// a frame that changed none of them reuses its result.
-#[derive(Default, PartialEq, Eq)]
+#[derive(PartialEq, Eq)]
 pub(crate) struct SuggestionCacheKey {
     query: String,
     scope: Scope,
@@ -45,8 +45,13 @@ impl SuggestionCacheKey {
         let mut key = Self {
             query: state.omnibox.query().to_owned(),
             scope: state.omnibox.scope,
+            completion: None,
+            history_revision: 0,
+            bookmarks_revision: 0,
+            tabs_revision: 0,
             profile: state.omnibox_profile(),
-            ..Self::default()
+            sidebar_collapsed: false,
+            search_engine: String::new(),
         };
         if matches!(key.scope, Scope::All | Scope::Engine) {
             key.search_engine = state.omnibox_engine_name();
@@ -499,7 +504,7 @@ impl super::AppState {
         if self.browser.private {
             return false;
         }
-        for (id, url, _) in &polled.committed {
+        for (id, owner, url, _) in &polled.committed {
             let Some(tab) = self.browser.tab_mut(*id) else {
                 continue;
             };
@@ -509,7 +514,6 @@ impl super::AppState {
             let Some(navigation) = tab.omnibox_navigation.take() else {
                 continue;
             };
-            let profile = tab.profile();
             match navigation {
                 Navigation::Search { input, target } => {
                     if url != &target
@@ -526,7 +530,7 @@ impl super::AppState {
                 }
                 Navigation::Site(site) => {
                     if site != *url
-                        && let Some(storage) = self.history_storage(profile)
+                        && let Some(storage) = self.history_storage(*owner)
                         && let Err(error) = storage
                             .history()
                             .record_visit(&site, address::host_for_address(&site))

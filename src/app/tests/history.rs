@@ -141,7 +141,9 @@ fn clearing_browsing_data_in_a_private_window_keeps_saved_data() {
         assert!(state.clear_data.is_none());
         store.flush_on_close().unwrap();
         let visits = db.list_page("", None, false).unwrap().entries.len();
-        let downloads = state.browser.encoded_download_history();
+        let downloads = state
+            .browser
+            .encoded_download_history_of(elaris_core::context::ProfileId::DEFAULT);
         (
             visits,
             downloads.contains("saved.bin"),
