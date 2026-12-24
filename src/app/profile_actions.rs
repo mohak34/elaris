@@ -12,6 +12,7 @@ use std::time::{Duration, Instant};
 
 use super::AppState;
 use crate::profiles;
+use crate::toast::Toast;
 
 impl AppState {
     pub(crate) fn profile_dialog(
@@ -194,6 +195,34 @@ impl AppState {
 
     pub(crate) fn cancel_delete_profile(&mut self) {
         self.profile_delete_confirm = None;
+    }
+
+    /// Deletes `id` as the user confirmed. When saved windows that are not open still use it,
+    /// offers to reopen them, since nothing else can take it out of them.
+    pub(crate) fn confirm_delete_profile(&mut self, id: ProfileId, tx: &mut Tx) {
+        self.delete_profile(id);
+        let saved = !self.browser.private
+            && self.profile_error.is_some()
+            && self
+                .session_shared()
+                .sessions()
+                .skipped()
+                .any(|session| session.uses_profile(id.raw()));
+        if !saved {
+            return;
+        }
+        let offer = Toast::new("Saved windows still use this profile")
+            .detail("Reopen them to change their spaces and tabs")
+            .action("Restore", move |state, tx| {
+                let windows = state.reopen_skipped_windows(id);
+                if windows.is_empty() {
+                    state.toasts.show(tx, "Could not reopen the saved windows");
+                }
+                for window in windows {
+                    crate::queue_browser_window(window, None);
+                }
+            });
+        self.toasts.show(tx, offer);
     }
 
     /// Deletes `id` once nothing holds it. A profile that a space opens new tabs in, that owns

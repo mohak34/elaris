@@ -37,6 +37,10 @@ kept in. Older snapshots inherit their
 saved profile, or Default if none was recorded. If a profile cannot open, its tabs are
 skipped, never reopened as Default. Remaining Spaces that lost their profile use Default
 for new tabs. The original session file is held against writes to preserve recovery data.
+An older file holding a window of another profile or container is held the same way.
+
+A saved window that a launch leaves closed still counts as using its profiles. Deleting
+one of those profiles is refused with an offer to restore its closed windows.
 
 Launching the same link again can replace its untouched launch window. Initial redirects
 count as part of that launch. A later address change keeps the window even if the page

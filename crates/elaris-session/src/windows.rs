@@ -48,6 +48,12 @@ impl WindowSessions {
         self.skipped.iter().map(Arc::as_ref)
     }
 
+    /// Takes one skipped window that equals `session` out. Whether there was one.
+    pub fn take_skipped(&mut self, session: &Session) -> bool {
+        let found = self.skipped.iter().position(|saved| **saved == *session);
+        found.map(|index| self.skipped.remove(index)).is_some()
+    }
+
     pub fn snapshot(&self) -> Vec<Session> {
         self.windows
             .values()

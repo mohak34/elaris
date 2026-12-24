@@ -652,6 +652,39 @@ fn ordinary_saves_keep_closed_windows_apart_across_launches() {
 }
 
 #[test]
+fn a_closed_window_that_blocks_a_profile_deletion_can_be_reopened() {
+    let root = tempfile::tempdir().unwrap();
+    let paths = elaris_core::paths::Paths::for_profile_root(root.path());
+    let (work, _) = legacy_work_session(&paths);
+    let (play, play_file) = legacy_session(&paths, "Play", "https://play.example/");
+    close_at_launch(&play_file);
+    let _host = crate::profiles::host(paths.clone()).unwrap();
+    let mut state = AppState::new(None);
+
+    let mut tx = Tx::default();
+    state.confirm_delete_profile(work, &mut tx);
+    assert!(state.toasts.shown.is_empty(), "an open window needs no offer");
+    state.confirm_delete_profile(play, &mut tx);
+    let offer = &state.toasts.shown.last().unwrap().toast;
+    assert_eq!(offer.action.as_ref().unwrap().label, "Restore");
+    assert_eq!(skipped_urls(&paths), ["https://play.example/"]);
+
+    let windows = state.reopen_skipped_windows(play);
+    assert_eq!(windows.len(), 1);
+    assert_eq!(tab_urls(&windows[0]), ["https://play.example/"]);
+    assert_eq!(windows[0].browser.tabs()[0].profile(), play);
+    state.session_storage().unwrap().flush_on_close().unwrap();
+    assert!(skipped_urls(&paths).is_empty());
+    let mut saved = saved_urls(&paths);
+    saved.sort();
+    assert_eq!(saved, ["https://a.example/", "https://play.example/"]);
+
+    state.delete_profile(play);
+    let error = state.profile_error.take().unwrap();
+    assert!(!error.contains("Saved windows"), "{error}");
+}
+
+#[test]
 fn session_recovery_offers_readable_profiles_and_reports_the_rest() {
     let root = tempfile::tempdir().unwrap();
     let paths = elaris_core::paths::Paths::for_profile_root(root.path());

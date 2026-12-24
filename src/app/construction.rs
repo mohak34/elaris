@@ -613,12 +613,40 @@ impl AppState {
         super::space_profiles::drop_cleared_history(&storage, &mut sessions);
         sessions
             .into_iter()
-            .filter_map(|session| self.window_from_session(session, Self::restore_session))
-            .map(|mut window| {
-                window.persist_session();
+            .filter_map(|session| self.reopen_window(session))
+            .collect()
+    }
+
+    /// A window for every saved window of `profile` this launch left closed, saved with the open
+    /// ones. A window that cannot open stays saved and closed.
+    pub(super) fn reopen_skipped_windows(&self, profile: ProfileId) -> Vec<Self> {
+        let shared = self.session_shared();
+        let skipped: Vec<_> = shared
+            .sessions()
+            .skipped()
+            .filter(|session| session.uses_profile(profile.raw()))
+            .cloned()
+            .collect();
+        skipped
+            .into_iter()
+            .filter_map(|session| {
+                // Out of the closed ones first, so its first save holds it once.
+                if !shared.sessions().take_skipped(&session) {
+                    return None;
+                }
+                let window = self.reopen_window(session.clone());
+                if window.is_none() {
+                    shared.sessions().guard_skipped([session]);
+                }
                 window
             })
             .collect()
+    }
+
+    fn reopen_window(&self, session: Session) -> Option<Self> {
+        let mut window = self.window_from_session(session, Self::restore_session)?;
+        window.persist_session();
+        Some(window)
     }
 
     fn window_from_session(

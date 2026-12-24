@@ -223,7 +223,9 @@ fn delete_confirmation(cx: &PageContext, profile: &ProfileInfo) -> El {
             actions([
                 Button::new("Delete Profile")
                     .variant(ButtonVariant::Danger)
-                    .on_press(move |state: &mut AppState| state.delete_profile(id))
+                    .on_press_tx(move |state: &mut AppState, tx| {
+                        state.confirm_delete_profile(id, tx)
+                    })
                     .build(&cx.kit)
                     .key("profile-delete"),
                 Button::new("Cancel")
