@@ -196,7 +196,7 @@ impl Browser {
                 }
                 tabs.push(tab);
             }
-            let at = self.block_end(section, self.active_space);
+            let at = self.block_end(section, self.active_space, self.active_profile());
             self.tabs.splice(at..at, tabs);
         }
         self.bump_tab_membership_revision();
@@ -205,6 +205,7 @@ impl Browser {
 
     fn incoming_tab(&self, section: TabSection, page: &OpenTab) -> Tab {
         let mut tab = Tab::new(TabId::next(), page.url.clone());
+        tab.set_profile(self.active_profile());
         tab.title.clone_from(&page.title);
         tab.set_custom_title(page.custom_title.as_deref());
         tab.set_favicon(page.favicon.clone());
