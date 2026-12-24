@@ -360,8 +360,12 @@ fn compact_tabs_fold_the_toolbar_into_the_tab_strip() {
     assert!(address[0] + address[2] <= rect(&runtime, "horizontal-tab-sections")[0]);
     assert_eq!(
         crate::ui::viewport::page_origin(&runtime.state)[1],
-        theme::HORIZONTAL_STRIP_HEIGHT + theme::HORIZONTAL_VIEWPORT_INSET
+        theme::HORIZONTAL_STRIP_HEIGHT
     );
+    let page = rect(&runtime, "page-layout");
+    assert_eq!(page[1], strip[1] + strip[3]);
+    assert_eq!(page[0], theme::HORIZONTAL_VIEWPORT_INSET);
+    assert_eq!(page[1] + page[3], 640.0 - theme::HORIZONTAL_VIEWPORT_INSET);
 }
 
 fn click(runtime: &mut Runtime<AppState>, key: &str) {
@@ -407,10 +411,9 @@ fn horizontal_bookmarks_bar_toggles_from_chrome_and_keyboard() {
             .expect(label);
         click(&mut window, &item.key.unwrap());
         if key == "horizontal-tab-strip" {
-            assert_eq!(
-                rect(&window, "page-layout")[1],
-                before + theme::BOOKMARKS_BAR_HEIGHT
-            );
+            let bar = rect(&window, "bookmarks-bar");
+            assert_eq!(bar[3], theme::BOOKMARKS_BAR_HEIGHT);
+            assert_eq!(rect(&window, "page-layout")[1], bar[1] + bar[3]);
             assert_eq!(
                 crate::ui::viewport::page_origin(&window.state)[1],
                 rect(&window, "page-layout")[1]
@@ -418,6 +421,7 @@ fn horizontal_bookmarks_bar_toggles_from_chrome_and_keyboard() {
         }
     }
     assert!(window.presented("bookmarks-bar").is_none());
+    assert_eq!(rect(&window, "page-layout")[1], before);
     window.update(|state, _| {
         state.set_compact_tabs(true);
         state.bookmark_active_tab();
@@ -712,6 +716,7 @@ fn empty_horizontal_header_does_not_double_the_bottom_padding() {
     let field = rect(&window, "toolbar-address-bar");
     let page = rect(&window, "page-layout");
     assert_eq!(page[1] - field[1] - field[3], field[1]);
+    assert_eq!(page[1], theme::HORIZONTAL_STRIP_HEIGHT);
     assert_eq!(page[..2], crate::ui::viewport::page_origin(&window.state));
     assert_eq!(page[0], theme::HORIZONTAL_VIEWPORT_INSET);
 }
@@ -991,4 +996,53 @@ fn making_a_space_opens_the_creator_in_a_dialog() {
     let browser = &window.state.browser;
     let made = browser.spaces().get(browser.active_space()).unwrap();
     assert_eq!(made.name, "Reading");
+}
+
+#[test]
+fn the_close_badge_of_every_icon_in_the_strip_grows_under_the_pointer() {
+    use elaris_core::settings::PinnedClose;
+    let mut state = AppState::new(Some("tab-0.example"));
+    let first = state.browser.active_tab().unwrap().id();
+    let second = state.browser.open_tab("tab-1.example").unwrap();
+    for index in 2..24 {
+        let url = format!("tab-{index}.example");
+        state.browser.open_tab(&url).unwrap();
+    }
+    let open = |state: &mut AppState, section| {
+        let id = state.browser.open_tab("icon.example").unwrap();
+        state.browser.move_tab_to(id, section, 0).unwrap();
+        id
+    };
+    let favourite = open(&mut state, TabSection::Favourite);
+    let pinned = open(&mut state, TabSection::Pinned);
+    state.browser.activate_tab(first);
+    state.set_tab_layout(TabLayout::Horizontal);
+    state.set_horizontal_full_pinned_tabs(false);
+    state.set_pinned_close(PinnedClose::Close);
+    let mut window = runtime(state, 760.0);
+    settle(&mut window);
+    let badge = |window: &Runtime<AppState>, id: TabId| {
+        let key = format!("close-{}", id.raw());
+        let elements = window.elements();
+        let found = elements
+            .iter()
+            .find(|element| element.key.as_deref() == Some(key.as_str()));
+        found.unwrap().scale
+    };
+    // The regular tabs share so little room that they are icons too.
+    for (id, name) in [
+        (favourite, "favourite"),
+        (pinned, "pinned"),
+        (second, "regular"),
+    ] {
+        assert!(badge(&window, id) < 0.7, "{name} at rest");
+        let [x, y] = center(rect(&window, &horizontal_tabs::key(id)));
+        window.pointer_move(x, y);
+        settle(&mut window);
+        let scale = badge(&window, id);
+        assert!(scale > 0.99, "{name} under the pointer: {scale}");
+        window.pointer_move(380.0, 400.0);
+        settle(&mut window);
+        assert!(badge(&window, id) < 0.7, "{name} once the pointer left");
+    }
 }

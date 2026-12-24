@@ -16,8 +16,8 @@ use crate::ui::components::surface;
 use crate::ui::sidebar::drag::PreviewItem;
 use crate::ui::sidebar::hover;
 use crate::ui::sidebar::tabs::{
-    activate_pressed, close_pressed, dim_if_asleep, end_button, open_tab_menu, spoken_label,
-    tab_drag_handler, tab_icon, with_audio, with_owner_badge, with_owner_mark,
+    Speaker, activate_pressed, close_pressed, dim_if_asleep, end_button, open_tab_menu,
+    spoken_label, tab_drag_handler, tab_icon, with_audio, with_owner_badge, with_owner_mark,
 };
 use crate::ui::split_tabs::{self, SplitItem, Unit, units};
 use crate::ui::tab_name;
@@ -233,7 +233,7 @@ fn split_view(
         .continuous_corners()
         .on_layout_tx(record);
     let mut group = if item.shown {
-        active_tab(state, group, theme)
+        active_tab(state.connected_tabs(), group, theme)
     } else {
         surface::split_tab(group, false, theme)
     };
@@ -295,7 +295,7 @@ fn split_view(
             };
             row_button_titled(
                 &key(id),
-                with_audio(icon, tab, active, theme),
+                with_audio(icon, Speaker::of(tab), id, active, theme),
                 tab.label(),
                 title,
                 theme,
@@ -340,8 +340,8 @@ fn split_view(
     Some(group)
 }
 
-fn active_tab(state: &AppState, tile: El, theme: &Theme) -> El {
-    if !state.connected_tabs() {
+pub(in crate::ui) fn active_tab(connected: bool, tile: El, theme: &Theme) -> El {
+    if !connected {
         return surface::current_tab(tile, theme);
     }
     let radius = theme::ICON_BUTTON_RADIUS;
@@ -399,7 +399,7 @@ fn badged_end(
     active: bool,
     theme: &Theme,
 ) -> Option<El> {
-    let end = end_button(state, tab, section, active, true, theme);
+    let end = end_button(state, tab, section, active, theme);
     with_owner_badge(state, tab, active, end, theme::COMPACT_CLOSE_BUTTON, theme)
 }
 
@@ -427,7 +427,7 @@ fn tab_view(state: &AppState, tab: &Tab, width: f32, theme: &Theme) -> El {
         };
         row_button_titled(
             &key(id),
-            with_audio(icon, tab, active, theme),
+            with_audio(icon, Speaker::of(tab), id, active, theme),
             label,
             title,
             theme,
@@ -463,7 +463,7 @@ fn tab_view(state: &AppState, tab: &Tab, width: f32, theme: &Theme) -> El {
         tab,
     );
     if active {
-        tile = active_tab(state, tile, theme);
+        tile = active_tab(state.connected_tabs(), tile, theme);
     } else if state.tab_selected(id) {
         tile = tile.fill(theme.tab_drag);
     } else if section == TabSection::Favourite {
