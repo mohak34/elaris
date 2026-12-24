@@ -331,7 +331,9 @@ fn the_hidden_tabs_menu_names_the_profile_of_a_tab_of_another() {
     runtime.update(|state, _| {
         state.set_tab_layout(TabLayout::Horizontal);
         let space = state.browser.active_space();
-        for index in 0..30 {
+        // More than fit the window even as square icons.
+        let count = (1280.0 / crate::ui::theme::HORIZONTAL_COMPACT_TAB) as usize + 1;
+        for index in 0..count {
             state
                 .browser
                 .restore_tab_into(
@@ -399,6 +401,13 @@ fn awaiting(state: &AppState) -> Vec<crate::tab::TabId> {
         .collect()
 }
 
+/// The New Tab the window started on, which waits too: it opened before any engine.
+fn startup_tab(state: &AppState) -> crate::tab::TabId {
+    let id = state.browser.active_tab().unwrap().id();
+    assert_eq!(awaiting(state), [id]);
+    id
+}
+
 fn new_tab_bindings() -> crate::engine::Update {
     crate::engine::Update::ExtensionBindings(elaris::ladybird::ExtensionBindings {
         new_tab: Some(EXTENSION_PAGE.into()),
@@ -413,6 +422,7 @@ fn a_picked_default_profile_opens_the_extension_new_tab_in_any_space() {
     let (mut runtime, work) = window();
     let (engine, fake) = crate::engine::Engine::fake();
     let state = &mut runtime.state;
+    let startup = startup_tab(state);
     state.browser.connect(engine);
     fake.updates.send(new_tab_bindings()).unwrap();
     state.browser.poll();
@@ -429,7 +439,7 @@ fn a_picked_default_profile_opens_the_extension_new_tab_in_any_space() {
         state.new_tab_in_profile(work, &mut tx);
         assert!(state.browser.active_tab().unwrap().is_internal());
         assert_eq!(active_owner(state), (space, work));
-        assert!(awaiting(state).is_empty());
+        assert_eq!(awaiting(state), [startup]);
     }
 }
 
@@ -439,6 +449,7 @@ fn a_picked_default_profile_waits_for_the_extension_new_tab_in_any_space() {
         let (mut runtime, work) = window();
         let (engine, fake) = crate::engine::Engine::fake();
         let state = &mut runtime.state;
+        let startup = startup_tab(state);
         state.browser.connect(engine);
         let space = state.browser.active_space();
         if foreign {
@@ -446,7 +457,7 @@ fn a_picked_default_profile_waits_for_the_extension_new_tab_in_any_space() {
         }
         let mut tx = Tx::default();
         state.new_tab_in_profile(work, &mut tx);
-        assert!(awaiting(state).is_empty());
+        assert_eq!(awaiting(state), [startup]);
 
         state.new_tab_in_profile(ProfileId::DEFAULT, &mut tx);
         let tab = state.browser.active_tab().unwrap();
@@ -461,6 +472,7 @@ fn a_picked_default_profile_waits_for_the_extension_new_tab_in_any_space() {
         assert_eq!((tab.id(), tab.url.as_str()), (id, EXTENSION_PAGE));
         assert_eq!(active_owner(state), (space, ProfileId::DEFAULT));
         assert!(!state.omnibox.open);
+        assert_eq!(awaiting(state), [startup]);
     }
 }
 
@@ -471,6 +483,7 @@ fn new_tabs_left_waiting_open_the_extension_page_once_shown() {
     let (mut runtime, work) = window();
     let (engine, fake) = crate::engine::Engine::fake();
     let state = &mut runtime.state;
+    let startup = startup_tab(state);
     state.browser.connect(engine);
     let space = state.browser.active_space();
     state.browser.set_space_profile(space, work);
@@ -491,9 +504,10 @@ fn new_tabs_left_waiting_open_the_extension_page_once_shown() {
     state.omnibox.input.replace_text("query");
     crate::app::poll(state, 0.0, &mut tx);
     assert!(state.browser.tab(other).unwrap().is_internal());
-    assert_eq!(awaiting(state), [first, second]);
+    // In sidebar order, where a New Tab goes on top.
+    assert_eq!(awaiting(state), [second, first, startup]);
 
-    for id in [first, second] {
+    for id in [first, second, startup] {
         assert!(state.browser.tab(id).unwrap().is_internal());
         state.browser.activate_tab(id);
         crate::app::poll(state, 0.0, &mut tx);
@@ -513,6 +527,7 @@ fn a_waiting_new_tab_that_was_used_or_closed_keeps_its_own_page() {
     let (mut runtime, _) = window();
     let (engine, fake) = crate::engine::Engine::fake();
     let state = &mut runtime.state;
+    let startup = startup_tab(state);
     state.browser.connect(engine);
     let mut tx = Tx::default();
     let mut open = |state: &mut AppState| {
@@ -536,7 +551,7 @@ fn a_waiting_new_tab_that_was_used_or_closed_keeps_its_own_page() {
     assert!(state.browser.tab(typed).unwrap().is_internal());
     assert_eq!(state.browser.tab(navigated).unwrap().url, address);
     assert!(state.browser.tab(closed).is_none());
-    assert!(awaiting(state).is_empty());
+    assert_eq!(awaiting(state), [startup]);
 }
 
 #[test]
