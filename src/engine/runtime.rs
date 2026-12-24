@@ -698,7 +698,9 @@ impl Runtime {
                 self.previews.before_command(tab, view, &command);
                 let was_visible = view.visible;
                 let sleep = matches!(command, ViewCommand::Sleep { .. });
+                let handoff = matches!(command, ViewCommand::HostLayer(_));
                 let result = apply_to_view(view, command, &mut self.bitmap_spare);
+                self.hidden_frames_dirty |= handoff && !view.visible && view.holds_full_frame();
                 if sleep && let Err(error) = &result {
                     // Ladybird won't answer a request it failed, so the browser stops waiting.
                     elaris_core::log::warn!("engine", "could not put a tab to sleep: {error}");

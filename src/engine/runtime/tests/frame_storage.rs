@@ -109,12 +109,10 @@ fn bitmap_frames_reuse_storage_across_paints_but_not_hiding_or_closing() {
     runtime.close();
 }
 
+/// A runtime with one hidden tab that holds a full frame from a GPU surface.
 #[cfg(target_os = "linux")]
-#[test]
-#[ignore = "requires a built Ladybird bridge and helper processes"]
-fn a_hidden_view_that_waited_for_a_buffer_is_trimmed_once_it_shows() {
-    let profile = tempfile::tempdir().unwrap();
-    let (mut runtime, _) = Runtime::start(profile.path().to_owned(), None).unwrap();
+fn hidden_gpu_page(profile: &Path) -> (Runtime, TabId) {
+    let (mut runtime, _) = Runtime::start(profile.to_owned(), None).unwrap();
     runtime.hidden_order = Some(Vec::new());
     let tab = TabId::from_raw(1);
     let surface = Surface {
@@ -148,13 +146,36 @@ fn a_hidden_view_that_waited_for_a_buffer_is_trimmed_once_it_shows() {
             .apply(Command::View(tab, ViewCommand::Visible(false)))
             .is_none()
     );
+    runtime.trim_hidden_frames();
+    assert!(runtime.views[&tab].holds_full_frame());
+    assert!(!runtime.hidden_frames_dirty);
+    (runtime, tab)
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+#[ignore = "requires a built Ladybird bridge and helper processes"]
+fn a_hidden_view_that_waited_for_a_buffer_is_trimmed_once_it_shows() {
+    let profile = tempfile::tempdir().unwrap();
+    let (mut runtime, tab) = hidden_gpu_page(profile.path());
     let view = runtime.views.get_mut(&tab).unwrap();
     view.gate.forget_frame();
     view.gpu_waiting = true;
-    runtime.trim_hidden_frames();
-    assert!(!runtime.hidden_frames_dirty);
 
     assert!(runtime.release_gpu_frames().is_empty());
+    assert!(runtime.views[&tab].holds_full_frame());
+    assert!(runtime.hidden_frames_dirty);
+    runtime.close();
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+#[ignore = "requires a built Ladybird bridge and helper processes"]
+fn a_hidden_view_is_trimmed_after_a_renderer_handoff() {
+    let profile = tempfile::tempdir().unwrap();
+    let (mut runtime, tab) = hidden_gpu_page(profile.path());
+    let handoff = Command::View(tab, ViewCommand::HostLayer(false));
+    assert!(runtime.apply(handoff).is_none());
     assert!(runtime.views[&tab].holds_full_frame());
     assert!(runtime.hidden_frames_dirty);
     runtime.close();
