@@ -140,13 +140,15 @@ pub(super) fn mark_private_window(id: u64) {
         .insert(id);
 }
 
-/// How many private windows are open.
-pub(crate) fn private_window_count() -> usize {
-    PRIVATE_WINDOWS.get().map_or(0, |windows| {
-        windows
+/// How many private windows of `profile` are open. A private window keeps its profile for good.
+pub(crate) fn private_windows_of(profile: elaris_core::context::ProfileId) -> usize {
+    WINDOW_PROFILES.get().map_or(0, |owners| {
+        owners
             .lock()
-            .expect("private window registry poisoned")
-            .len()
+            .expect("window profile registry poisoned")
+            .iter()
+            .filter(|&(&id, owner)| *owner == profile && is_private_window(id))
+            .count()
     })
 }
 

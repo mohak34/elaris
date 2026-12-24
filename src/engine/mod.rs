@@ -50,6 +50,7 @@ use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
 use std::sync::mpsc::{Receiver, Sender, TryRecvError};
 use std::sync::{Arc, Mutex, OnceLock};
 
+use elaris_core::context::{ContextKey, ProfileId};
 use elaris_ui::Pixels;
 
 use crate::tab::TabId;
@@ -339,9 +340,29 @@ struct SharedUpdates {
     /// queued and while a restart empties the queue, so none slips in between with an old count.
     restarts: Mutex<u64>,
     failure: Mutex<(u64, String)>,
+    /// Profiles whose private downloads the engine was told to forget, and how many of its
+    /// answers are due. Whatever arrives of them before the last answer is dropped.
+    forgetting: Mutex<HashMap<ProfileId, usize>>,
 }
 
 impl SharedUpdates {
+    fn forgetting(&self) -> std::sync::MutexGuard<'_, HashMap<ProfileId, usize>> {
+        self.forgetting
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    /// One answer about `profile`'s forgotten downloads is no longer due.
+    fn forgotten(&self, profile: ProfileId) {
+        let mut forgetting = self.forgetting();
+        if let Some(due) = forgetting.get_mut(&profile) {
+            *due -= 1;
+            if *due == 0 {
+                forgetting.remove(&profile);
+            }
+        }
+    }
+
     fn restarts(&self) -> std::sync::MutexGuard<'_, u64> {
         self.restarts
             .lock()
@@ -757,6 +778,15 @@ impl Engine {
                 failure.1 = error;
                 continue;
             }
+            if let Update::PrivateDownloadsForgotten(profile) = update {
+                self.updates.forgotten(profile);
+                continue;
+            }
+            if let Some(ContextKey::Private(profile)) = update.origin()
+                && self.updates.forgetting().contains_key(&profile)
+            {
+                continue;
+            }
             // An update with an origin goes only to the windows of that context, and a private
             // download only to private windows. Other windows' updates stay queued.
             if let Some(origin) = update.origin() {
@@ -800,9 +830,11 @@ impl Engine {
         pending.retain(|update| update_tab(update) != Some(tab));
     }
 
-    /// Drops queued progress of private downloads once their session has ended, so a later
-    /// private window does not list them again.
-    pub(crate) fn discard_private_downloads(&self) {
+    /// Drops what is queued of this private window's profile's private session, and whatever the
+    /// engine reports before it has read this, so a later private window does not list its
+    /// downloads again.
+    pub(crate) fn forget_private_downloads(&self) {
+        let profile = self.owner.profile;
         let mut pending = self
             .updates
             .pending
@@ -814,9 +846,15 @@ impl Engine {
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         pending.extend(receiver.try_iter());
-        pending.retain(
-            |update| !matches!(update, Update::Download(_, download, _) if download.private),
-        );
+        // Before the command is sent, as its answer can arrive at once.
+        *self.updates.forgetting().entry(profile).or_default() += 1;
+        pending.retain(|update| update.origin() != Some(ContextKey::Private(profile)));
+        drop((pending, receiver));
+        // A restarted engine this window has not noticed knows none of them, and the old one's
+        // last reports were all queued above.
+        if !self.try_send(Command::ForgetPrivateDownloads(profile)) {
+            self.updates.forgotten(profile);
+        }
     }
 
     /// How many times the engine has restarted after failing. A restart leaves every view closed,
@@ -902,6 +940,7 @@ impl Engine {
                 pending: Mutex::new(VecDeque::new()),
                 restarts: Mutex::default(),
                 failure: Mutex::default(),
+                forgetting: Mutex::default(),
             }),
             wake: Wake::default(),
         };

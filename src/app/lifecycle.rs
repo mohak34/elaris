@@ -477,8 +477,8 @@ pub(crate) fn window_closed(state: &mut AppState, _: &mut Tx) {
     super::linux_updates::unregister_window(state.window_id);
     super::unregister_window(state.window_id);
     crate::engine::unregister_window_waker(state.window_id);
-    if state.browser.private && super::private_window_count() == 0 {
-        // The engine resets the private session with its last view, discarding its downloads.
+    if state.browser.private && super::private_windows_of(state.engine_owner().profile) == 0 {
+        // Another profile's private windows keep theirs.
         state.browser.forget_private_downloads();
     }
     for storage in state

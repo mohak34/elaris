@@ -97,6 +97,11 @@ pub(super) struct Runtime {
     /// What each profile chose for its own session, applied whenever that session opens.
     session_settings: HashMap<ContextKey, session_settings::SessionSettings>,
     downloads: HashMap<DownloadId, Download>,
+    /// The profile the private session last opened for, which its transfers belong to for as long
+    /// as Ladybird reports them. `None` once that profile's private windows are gone.
+    private_owner: Option<ProfileId>,
+    /// Who each unfinished private transfer belongs to, by Ladybird's number.
+    private_transfers: HashMap<u64, Option<ProfileId>>,
     previews: Previews,
     bitmap_spare: BitmapSpare,
     // Oldest hidden view first. Absent when the experiment is disabled.
@@ -204,6 +209,8 @@ impl Backend for Runtime {
                 cookie_sessions: cookie_sessions.clone(),
                 session_settings: HashMap::new(),
                 downloads: HashMap::new(),
+                private_owner: None,
+                private_transfers: HashMap::new(),
                 previews: Previews::default(),
                 bitmap_spare: BitmapSpare::default(),
                 hidden_order: eviction_enabled(
@@ -272,8 +279,18 @@ impl Backend for Runtime {
                 .engine_download_action(id, action, private)
                 .err()
                 .map(|error| {
-                    Update::DownloadActionFailed(id, error, self.engine_download_origin(private))
+                    let owner = self.private_owner.unwrap_or(ProfileId::DEFAULT);
+                    let origin = if private {
+                        ContextKey::Private(owner)
+                    } else {
+                        ContextKey::DEFAULT
+                    };
+                    Update::DownloadActionFailed(id, error, origin)
                 }),
+            Command::ForgetPrivateDownloads(profile) => {
+                self.forget_private_downloads(profile);
+                Some(Update::PrivateDownloadsForgotten(profile))
+            }
             Command::SetSpareRenderer(enabled) => self
                 .ladybird
                 .set_spare_renderer(enabled)
@@ -751,6 +768,7 @@ impl Runtime {
             | Command::StartDownload(..)
             | Command::InSession(..)
             | Command::DownloadAction(..)
+            | Command::ForgetPrivateDownloads(_)
             | Command::SetDownloadDirectory(_)
             | Command::SetSpareRenderer(_)
             | Command::ClearBrowsingData(..)
@@ -798,6 +816,9 @@ impl Runtime {
         }
         let key = self.bind(context.key, context.lease)?;
         let view = self.ladybird.create_view_in(tab.raw(), display, key)?;
+        if let ContextKey::Private(profile) = key {
+            self.own_private_session(profile);
+        }
         self.insert_view(tab, view, surface, preview_revision)
     }
 
@@ -1033,8 +1054,7 @@ impl Runtime {
                 continue;
             }
             if let Event::Download(update) = event {
-                let origin = self.engine_download_origin(update.private);
-                updates.extend(self.download_update(None, origin, update));
+                updates.extend(self.engine_download_update(update));
                 continue;
             }
             if let Event::SessionCommand(session, update) = event {
@@ -1446,23 +1466,6 @@ impl Runtime {
         } else {
             Err(failures.join("; "))
         }
-    }
-
-    /// The context a transfer of the engine's own sessions belongs to: the default profile's
-    /// ordinary session, or the one private session, which is whichever profile's private views
-    /// are open.
-    fn engine_download_origin(&self, private: bool) -> ContextKey {
-        if !private {
-            return ContextKey::DEFAULT;
-        }
-        let profile = self
-            .views
-            .values()
-            .find_map(|view| match view.view.context() {
-                BrowsingContextId::Ephemeral(profile, _) => Some(profile),
-                BrowsingContextId::Persistent(..) => None,
-            });
-        ContextKey::Private(profile.unwrap_or(ProfileId::DEFAULT))
     }
 
     /// An action on a transfer of the engine's own sessions. A private window reaches only

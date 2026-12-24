@@ -5,7 +5,8 @@ use std::process::Command as ProcessCommand;
 
 use super::{Ladybird, Runtime};
 use crate::engine::{DownloadAction, SessionCommand, SessionScope, Update};
-use elaris_core::context::{ContextKey, NativeSessionId};
+use elaris::ladybird::Event;
+use elaris_core::context::{ContextKey, NativeSessionId, ProfileId};
 use elaris_core::downloads::{DownloadId, Request as DownloadRequest};
 
 /// A transfer by the session it runs in, then Ladybird's number for it. `None` is the engine's own.
@@ -135,6 +136,62 @@ impl Runtime {
     ) -> Option<Update> {
         let key = self.ladybird.context_of(session)?;
         self.download_update(Some(key), key, update)
+    }
+
+    /// A transfer of the engine's own sessions: the default profile's ordinary one, or the one
+    /// private session. Nothing is reported of a private transfer its profile has forgotten.
+    pub(super) fn engine_download_update(
+        &mut self,
+        update: elaris_core::downloads::Update,
+    ) -> Option<Update> {
+        if !update.private {
+            return self.download_update(None, ContextKey::DEFAULT, update);
+        }
+        let native = update.native_id();
+        let owner = self.own_private_transfer(native);
+        if !update.status.is_active() {
+            self.private_transfers.remove(&native);
+        }
+        let origin = ContextKey::Private(owner.unwrap_or(ProfileId::DEFAULT));
+        let update = self.download_update(None, origin, update);
+        owner.and(update)
+    }
+
+    /// Whose a private transfer is, which is settled the first time it is seen.
+    fn own_private_transfer(&mut self, native: u64) -> Option<ProfileId> {
+        let owner = self.private_owner;
+        *self.private_transfers.entry(native).or_insert(owner)
+    }
+
+    /// Follows the private session to `profile` as a view of it opens. Reports still queued are
+    /// of the session before, since opening another one waits for that to end.
+    pub(super) fn own_private_session(&mut self, profile: ProfileId) {
+        if self.private_owner == Some(profile) {
+            return;
+        }
+        let earlier: Vec<u64> = self
+            .events
+            .borrow()
+            .iter()
+            .filter_map(|(_, event)| match event {
+                Event::Download(update) if update.private => Some(update.native_id()),
+                _ => None,
+            })
+            .collect();
+        for native in earlier {
+            self.own_private_transfer(native);
+        }
+        self.private_owner = Some(profile);
+    }
+
+    /// Stops reporting `profile`'s private transfers, those that have yet to be seen included.
+    pub(super) fn forget_private_downloads(&mut self, profile: ProfileId) {
+        let owners = self.private_transfers.values_mut();
+        for owner in owners.chain([&mut self.private_owner]) {
+            if *owner == Some(profile) {
+                *owner = None;
+            }
+        }
     }
 
     pub(super) fn download_update(

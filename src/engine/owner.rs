@@ -92,7 +92,9 @@ impl Command {
             Self::ClearOnQuit(..) => Scope::Application,
             Self::Processes(_) | Self::EndProcess(..) | Self::Shutdown => Scope::Diagnostic,
             Self::Extensions(..) | Self::SetSpareRenderer(_) => Scope::DefaultApplication,
-            Self::StartDownload(..) | Self::DownloadAction(..) => Scope::Transfer,
+            Self::StartDownload(..)
+            | Self::DownloadAction(..)
+            | Self::ForgetPrivateDownloads(_) => Scope::Transfer,
             Self::SetDownloadDirectory(_)
             | Self::SetAutoplay(..)
             | Self::SetForceDark(..)
@@ -251,6 +253,9 @@ impl Ownership {
                 Scope::Transfer => match command {
                     Command::DownloadAction(_, _, private) => {
                         owner.is_engine_default() && *private == owner.private
+                    }
+                    Command::ForgetPrivateDownloads(profile) => {
+                        owner.private && *profile == owner.profile
                     }
                     _ => owner.default_session(),
                 },

@@ -97,6 +97,7 @@ pub(super) fn start<B: Backend>(
         pending: Mutex::new(VecDeque::new()),
         restarts: Mutex::default(),
         failure: Mutex::default(),
+        forgetting: Mutex::default(),
     });
     let thread = {
         let wake = Arc::clone(&wake);
@@ -170,7 +171,7 @@ fn run<B: Backend>(
                     ));
                 }
                 if !first {
-                    if !begin_generation(commands, shared) {
+                    if !begin_generation(commands, shared, &report) {
                         runtime.close();
                         return;
                     }
@@ -204,7 +205,7 @@ fn run<B: Backend>(
             "engine",
             "the web engine stopped ({failures} in a row, {MAX_RESTARTS} restarts allowed): {failure}"
         );
-        if failures > MAX_RESTARTS || !pause(commands, RESTART_DELAY) {
+        if failures > MAX_RESTARTS || !pause(commands, RESTART_DELAY, &report) {
             report(Update::Failed(failure));
             return;
         }
@@ -215,13 +216,32 @@ fn run<B: Backend>(
 /// Drops whatever is queued, which names views the old backend had, and counts the restart, both
 /// before another command can be queued. The windows open their views again once they see the count
 /// change. Returns false if the browser shut the engine down meanwhile.
-fn begin_generation(commands: &Receiver<Command>, shared: &SharedUpdates) -> bool {
-    let mut restarts = shared.restarts();
-    let running = drain(commands, |_| {});
-    if running {
-        *restarts += 1;
-    }
+fn begin_generation(
+    commands: &Receiver<Command>,
+    shared: &SharedUpdates,
+    report: &impl Fn(Update),
+) -> bool {
+    let mut answers = Vec::new();
+    let running = {
+        let mut restarts = shared.restarts();
+        let running = drain(commands, |command| answers.extend(unapplied(command)));
+        if running {
+            *restarts += 1;
+        }
+        running
+    };
+    answers.into_iter().for_each(report);
     running
+}
+
+/// The answer a dropped command still owes: no engine is left with the downloads to forget.
+fn unapplied(command: Command) -> Option<Update> {
+    match command {
+        Command::ForgetPrivateDownloads(profile) => {
+            Some(Update::PrivateDownloadsForgotten(profile))
+        }
+        _ => None,
+    }
 }
 
 /// Starts the backend, turning a panic while it starts into an error.
@@ -245,9 +265,13 @@ fn panic_message(panic: &(dyn std::any::Any + Send)) -> &str {
 }
 
 /// Waits `delay` for a restart, reporting false if the browser shut the engine down meanwhile.
-fn pause(commands: &Receiver<Command>, delay: Duration) -> bool {
+fn pause(commands: &Receiver<Command>, delay: Duration, report: &impl Fn(Update)) -> bool {
     std::thread::sleep(delay);
-    drain(commands, |_| {})
+    drain(commands, |command| {
+        if let Some(answer) = unapplied(command) {
+            report(answer);
+        }
+    })
 }
 
 /// Applies commands and runs the backend until the browser shuts it down or the backend fails.
@@ -341,7 +365,7 @@ mod tests {
             })
         };
         std::thread::sleep(Duration::from_millis(5));
-        assert!(begin_generation(&fake.commands, &engine.updates));
+        assert!(begin_generation(&fake.commands, &engine.updates, &|_| {}));
         std::thread::sleep(Duration::from_millis(5));
         sending.store(false, Ordering::SeqCst);
         sender.join().unwrap();
@@ -359,6 +383,24 @@ mod tests {
         assert!(matches!(fake.commands.try_recv(), Ok(Command::Open(..))));
         // Another window's handle has not noticed.
         assert!(!engine.try_send(Command::View(tab, ViewCommand::Reload)));
+    }
+
+    #[test]
+    fn a_restart_answers_for_the_private_downloads_it_forgot() {
+        use elaris_core::context::ProfileId;
+
+        let (engine, fake) = Engine::fake();
+        engine.in_mode(true).forget_private_downloads();
+        let report = |update| fake.updates.send(update).unwrap();
+        assert!(begin_generation(&fake.commands, &engine.updates, &report));
+        assert!(
+            engine
+                .updates
+                .forgetting()
+                .contains_key(&ProfileId::DEFAULT)
+        );
+        assert!(engine.updates_for(Vec::new, false).is_empty());
+        assert!(engine.updates.forgetting().is_empty());
     }
 
     #[test]

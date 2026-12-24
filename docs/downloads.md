@@ -2,8 +2,9 @@
 
 Open **Downloads** to see progress and manage saved files. The list is that of the profile whose
 Space is on screen, and each profile saves to its own download folder. A download that starts for
-another profile is named only while its page is on screen. Private windows have a separate list;
-closing the last private window forgets that list, but does not remove files already saved to disk.
+another profile is named only while its page is on screen. Private windows have a separate list per
+profile; closing the last private window of a profile forgets that list, but does not remove files
+already saved to disk.
 
 Elaris uses the pinned Ladybird `LibWebView::FileDownloader` for page initiated and direct HTTP(S) downloads. The bridge does not implement HTTP, write response bodies, or maintain a second transfer engine.
 

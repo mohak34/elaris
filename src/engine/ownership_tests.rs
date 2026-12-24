@@ -262,6 +262,44 @@ fn download_actions_stay_with_their_own_kind_of_window() {
     assert_eq!(queued(&fake).len(), 2);
 }
 
+/// Forgetting a profile's private downloads drops what is queued of them and what the engine still
+/// reports before it has read that, and nothing of another profile's.
+#[test]
+fn forgotten_private_downloads_stay_gone_until_the_engine_answers() {
+    let (_dir, first, second, fake) = two_profiles();
+    let (first, second) = (first.in_mode(true), second.in_mode(true));
+    let profile = second.owner.profile;
+    let report = |engine: &Engine| {
+        let id = DownloadId::next().unwrap();
+        fake.updates
+            .send(Update::Download(id, download(true), engine.owner.key()))
+            .unwrap();
+    };
+    let listed = |engine: &Engine| engine.updates_for(Vec::new, true).len();
+
+    second.send(Command::ForgetPrivateDownloads(ProfileId::DEFAULT));
+    assert!(queued(&fake).is_empty(), "another profile's are refused");
+
+    report(&first);
+    report(&second);
+    second.forget_private_downloads();
+    assert_eq!(
+        fake.commands.try_iter().collect::<Vec<_>>(),
+        [Command::ForgetPrivateDownloads(profile)]
+    );
+    // A transfer first reported after the window closed, before the engine reads the command.
+    report(&first);
+    report(&second);
+    assert_eq!(listed(&second), 0);
+    assert_eq!(listed(&first), 2);
+
+    fake.updates
+        .send(Update::PrivateDownloadsForgotten(profile))
+        .unwrap();
+    report(&second);
+    assert_eq!(listed(&second), 1, "a new private window lists its own");
+}
+
 /// A download update goes only to the windows of the context its session belongs to. It
 /// waits for them, and closing a window never hands it to another.
 #[test]

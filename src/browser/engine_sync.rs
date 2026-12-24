@@ -453,7 +453,9 @@ impl Browser {
                 Update::EndProcessFailed(id, error) => {
                     polled.processes_error = Some((id, error));
                 }
-                Update::ExtensionIcon(_) | Update::ExtensionBindings(_) => {
+                Update::ExtensionIcon(_)
+                | Update::ExtensionBindings(_)
+                | Update::PrivateDownloadsForgotten(_) => {
                     unreachable!("shared by the engine")
                 }
                 Update::Extensions(id, generation, visit, list) => {

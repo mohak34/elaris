@@ -118,11 +118,11 @@ impl Browser {
         })
     }
 
-    /// Forgets private downloads once the private session they belonged to has ended, with any
-    /// of their progress still queued.
+    /// Forgets this private window's profile's private downloads as its last private window
+    /// closes, with whatever the engine has still to report of them.
     pub(crate) fn forget_private_downloads(&self) {
         if let Some(engine) = &self.engine {
-            engine.discard_private_downloads();
+            engine.forget_private_downloads();
         }
         self.download_list().retain(|download| !download.private);
     }

@@ -51,6 +51,9 @@ pub(crate) enum Update {
     DownloadStartFailed(DownloadId, String, elaris_core::context::ContextKey),
     DownloadActionFailed(DownloadId, String, elaris_core::context::ContextKey),
     DownloadDirectoryFailed(String, elaris_core::context::ContextKey),
+    /// The engine has read that a profile's private downloads are forgotten. What it reports of
+    /// that profile's private session from here on is a new one's.
+    PrivateDownloadsForgotten(elaris_core::context::ProfileId),
     /// Current custom lists, optionally returned after a user action.
     ContentBlockerLists(CustomContentBlockerListsUpdate),
     /// Ladybird rejected a proposed user ruleset, leaving its active filters untouched.

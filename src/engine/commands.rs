@@ -54,6 +54,9 @@ pub(crate) enum Command {
     /// Applies a browser-owned download action on the engine thread. The flag is whether the
     /// download is a private one, which only a private window may act on, and the reverse.
     DownloadAction(DownloadId, DownloadAction, bool),
+    /// The profile's last private window has closed. Nothing more is reported of its private
+    /// downloads, and the engine answers so its next private window hears of its own.
+    ForgetPrivateDownloads(elaris_core::context::ProfileId),
     /// A download operation in one profile's own native session, which opens on first use and stays
     /// open, holding the profile's lease, while a transfer of it runs.
     InSession(SessionScope, SessionCommand),

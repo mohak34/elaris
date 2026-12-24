@@ -1830,3 +1830,52 @@ fn acting_as_the_page_owner_keeps_the_windows_settings_and_revisions() {
     assert_eq!(state.settings, own);
     crate::app::unregister_window(state.window_id);
 }
+
+#[test]
+fn closing_a_profiles_last_private_window_forgets_only_its_own_private_downloads() {
+    use elaris_core::downloads::{Download, DownloadId, Request};
+    let _registry = super::session_registry_guard();
+    let root = tempfile::tempdir().unwrap();
+    let paths = elaris_core::paths::Paths::for_profile_root(root.path());
+    let host = crate::profiles::host(paths).unwrap();
+    // Windows are counted for the whole process, so these numbers are ones no other test uses.
+    let [.., home, work] =
+        std::array::from_fn::<_, 8, _>(|n| host.create(&format!("Profile {n}")).unwrap());
+    let (engine, _fake) = crate::engine::Engine::fake();
+    let private = |profile| {
+        let mut window = AppState::new_window_for_profile(profile).unwrap();
+        window.discard_startup_tab();
+        window.make_private();
+        let owner = window.engine_owner();
+        window.browser.connect(engine.owned_by(owner));
+        window
+    };
+    let mut personal = private(home);
+    let mut first = private(work);
+    let mut second = private(work);
+    let record = |window: &AppState| {
+        let request = Request::new("https://example.test/file.zip");
+        let id = DownloadId::next().unwrap();
+        let downloads = window.shared.downloads();
+        downloads.lock().unwrap().push(Download {
+            private: true,
+            ..Download::pending(id, &request, request.url.clone())
+        });
+    };
+    record(&personal);
+    record(&first);
+    assert_eq!(second.browser.downloads().len(), 1);
+
+    crate::app::window_closed(&mut first, &mut Tx::default());
+    assert_eq!(
+        second.browser.downloads().len(),
+        1,
+        "a parallel private window keeps them"
+    );
+    crate::app::window_closed(&mut second, &mut Tx::default());
+    // The profile's list outlives its private windows while anything else holds the profile.
+    assert!(second.browser.downloads().is_empty());
+    assert_eq!(personal.browser.downloads().len(), 1);
+    crate::app::window_closed(&mut personal, &mut Tx::default());
+    assert!(personal.browser.downloads().is_empty());
+}
