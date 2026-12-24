@@ -54,8 +54,9 @@ pub(super) enum Command {
     SaveAutoplay(String, Option<elaris_core::permissions::AutoplayPolicy>),
     /// The download history as `download_history::encode` wrote it.
     SaveDownloads(String),
-    /// Empties the saved download history, even one that could not be read.
-    ClearDownloads,
+    /// Removes the saved downloads started since a time. Without one it empties the history, even
+    /// one that could not be read.
+    ClearDownloads(Option<std::time::SystemTime>),
     SaveBookmarks(String, Option<Sender<Result<(), String>>>),
     ReloadBookmarks(Box<Bookmarks>, Sender<Result<Bookmarks, String>>),
     /// The Passport as `Passport::encode` wrote it.
@@ -425,12 +426,28 @@ pub(super) fn run_worker(
                     elaris_core::log::error!("storage", "could not save download history: {error}");
                 }
             }
-            Command::ClearDownloads => match clear_downloads_file() {
+            Command::ClearDownloads(None) => match clear_downloads_file() {
                 Ok(()) => downloads_protected = false,
                 Err(error) => {
                     elaris_core::log::error!("storage", "could not clear download history: {error}")
                 }
             },
+            // Nothing says when the records of an unreadable file started.
+            Command::ClearDownloads(Some(_)) if downloads_protected => {
+                elaris_core::log::warn!(
+                    "storage",
+                    "not clearing part of the unreadable {}",
+                    display_path(&download_history_file)
+                );
+            }
+            Command::ClearDownloads(Some(since)) => {
+                if let Err(error) = clear_downloads_since(&download_history_file, since) {
+                    elaris_core::log::error!(
+                        "storage",
+                        "could not clear part of the download history: {error}"
+                    );
+                }
+            }
             Command::MeasureBrowsingData => {
                 let profile_dir = profile_dir.clone();
                 let history_file = history_file.clone();
@@ -508,6 +525,16 @@ pub(super) fn run_worker(
             Command::Shutdown => break,
         }
     }
+}
+
+fn clear_downloads_since(
+    path: &std::path::Path,
+    since: std::time::SystemTime,
+) -> std::io::Result<()> {
+    let mut downloads = elaris_core::download_history::load(path)?;
+    downloads.retain(|download| download.started_at < since);
+    let encoded = elaris_core::download_history::encode(&downloads);
+    session::write_private_atomic(path, encoded.as_bytes(), "downloads")
 }
 
 fn record_launch(

@@ -247,6 +247,38 @@ fn clearing_download_history_before_launch_data_is_applied_stays_cleared() {
 }
 
 #[test]
+fn a_range_clear_reaches_the_saved_downloads_before_launch_data_is_applied() {
+    use std::time::{Duration, SystemTime};
+    let record = |name: &str, started_at: u64| {
+        format!(
+            r#"{{"filename":"{name}","source_url":"https://example.com/{name}","destination":"/tmp/{name}","status":"completed","bytes_downloaded":10,"total_bytes":10,"error":null,"started_at":{started_at}}}"#
+        )
+    };
+    let since = SystemTime::UNIX_EPOCH + Duration::from_secs(1_700_000_500);
+    let old = record("old.zip", 1_700_000_000);
+    let both = format!("[{old},{}]", record("new.zip", 1_700_001_000));
+    for queued_save in [false, true] {
+        let root = tempfile::tempdir().unwrap();
+        let paths = Paths::for_profile_root(root.path());
+        paths.create_directories().unwrap();
+        let on_disk = if queued_save { "[]" } else { both.as_str() };
+        fs::write(&paths.download_history_file, on_disk).unwrap();
+        let storage = Storage::open(paths.clone()).unwrap();
+        if queued_save {
+            storage.save_download_history(both.clone()).unwrap();
+        }
+        storage.clear_download_history(Some(since));
+        // Closed without the launch data ever being taken.
+        storage.flush_on_close().unwrap();
+        drop(storage);
+
+        let saved = elaris_core::download_history::load(&paths.download_history_file).unwrap();
+        let names: Vec<_> = saved.iter().map(|item| item.filename.as_str()).collect();
+        assert_eq!(names, ["old.zip"], "after a queued save: {queued_save}");
+    }
+}
+
+#[test]
 fn only_clearing_every_download_replaces_an_unreadable_download_history() {
     use std::time::SystemTime;
     let unreadable = "not a download history";

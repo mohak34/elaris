@@ -249,15 +249,14 @@ impl Storage {
         self.startup_data_applied.load(Ordering::Acquire)
     }
 
-    /// Clears saved downloads since `since`, or all of them. Records the launch data still holds
-    /// are dropped when it is taken. Only clearing all of them replaces a file that could not be
+    /// Clears saved downloads since `since`, or all of them, in the file after every write already
+    /// queued and in the launch data when it is taken. Only clearing all of them replaces a file that could not be
     /// read, as nothing is known about when its records started.
     pub(crate) fn clear_download_history(&self, since: Option<std::time::SystemTime>) {
-        if since.is_none()
-            && self
-                .metrics
-                .enqueue(&self.commands, Command::ClearDownloads)
-                .is_err()
+        if self
+            .metrics
+            .enqueue(&self.commands, Command::ClearDownloads(since))
+            .is_err()
         {
             elaris_core::log::error!("storage", "download history storage worker has stopped");
         }
