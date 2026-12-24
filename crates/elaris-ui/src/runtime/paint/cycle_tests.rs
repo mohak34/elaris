@@ -866,3 +866,32 @@ fn rest_releases_spare_slots_and_a_resting_loop_still_steps() {
     assert!(slots(&rt).0 == 1 && slots(&rt).1 <= 16, "{:?}", slots(&rt));
     assert_eq!(rt.core_mut().loop_step(1.0 / 60.0).map(|patched| patched.len()), Ok(1));
 }
+
+#[test]
+fn rest_keeps_the_anchors_the_next_paint_poses_from() {
+    fn view(_: &(), _: &mut Cx<()>) -> El {
+        let spec = |a: f32, b: f32| {
+            elaris_ui_motion::LoopSpec::slide(1.0, [a, 0.0], [b, 0.0])
+                .easing(elaris_ui_motion::Easing::LINEAR)
+        };
+        let lit = el()
+            .absolute(0.0, 0.0)
+            .size(24.0, 12.0)
+            .looping(spec(1.0, -40.0 / 24.0))
+            .child(el().absolute(0.0, 0.0).size(40.0, 12.0).fill(Color::WHITE));
+        let window = el()
+            .absolute(10.0, 10.0)
+            .size(24.0, 12.0)
+            .clip_fade(6.0, 0.0, 6.0, 0.0)
+            .looping(spec(-1.0, 40.0 / 24.0))
+            .child(lit);
+        el().size(100.0, 40.0).child(window)
+    }
+    let mut rt = Runtime::new((), view, (100.0, 40.0), Env::new(true, 1.0));
+    rt.frame(0.0);
+    rt.frame(1.0 / 60.0);
+    let painted = rt.paint.keep.cycles.next_anchors.clone();
+    assert!(!painted.is_empty(), "the sliding window was not anchored");
+    rt.rest();
+    assert!(rt.paint.keep.cycles.next_anchors == painted);
+}
