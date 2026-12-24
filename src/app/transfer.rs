@@ -406,12 +406,8 @@ impl AppState {
         let source_session = &source_session;
         let updated =
             registry.transferred(source, source_session, self.window_id, &destination_session);
-        let snapshot = updated.snapshot();
-        if source_session.is_empty() {
-            storage.commit_merged_session(snapshot)?;
-        } else {
-            storage.save_sessions_for_launch(snapshot, true)?;
-        }
+        // A write that fails later than this could no longer undo the move.
+        storage.commit_merged_session(updated.snapshot())?;
         *registry = updated;
         self.last_saved_session = Some(destination_session);
         self.saved_session_revision = self.browser.session_revision();

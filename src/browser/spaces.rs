@@ -119,7 +119,7 @@ impl Browser {
 
     /// Brings the list, the split and the selection in line after favourites came on or went
     /// off screen without the active space changing.
-    fn favourites_moved(&mut self) {
+    pub(crate) fn favourites_moved(&mut self) {
         self.resort();
         self.park_hidden_split();
         self.reconcile_visible_selection();
@@ -199,7 +199,7 @@ impl Browser {
     }
 
     /// Brings `id`'s roots on screen and parks the active space's, with no tab chosen.
-    fn enter_space(&mut self, id: SpaceId) {
+    pub(crate) fn enter_space(&mut self, id: SpaceId) {
         if id == self.active_space {
             return;
         }

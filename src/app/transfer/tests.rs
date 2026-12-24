@@ -1364,3 +1364,106 @@ fn rollback_keeps_the_space_a_shared_favourite_is_kept_in() {
     assert_eq!(back.section(), TabSection::Favourite);
     assert_eq!(back.favourite_space(), Some(work));
 }
+
+/// Adds a Work space showing one tab, then puts the first space back on screen.
+fn add_work_space(state: &mut AppState) -> (elaris_session::spaces::SpaceId, TabId) {
+    let home = state.browser.active_space();
+    let work = state
+        .browser
+        .create_space("Work", None, None, ProfileId::DEFAULT)
+        .unwrap();
+    state.browser.focus_space(work);
+    let tab = state.browser.open_tab("work.example").unwrap();
+    state.browser.focus_space(home);
+    (work, tab)
+}
+
+#[test]
+fn rollback_returns_a_favourite_to_its_place_after_the_space_changed() {
+    for separate in [true, false] {
+        let (mut source, _) = window(1);
+        let home = source.browser.active_space();
+        source.browser.set_separate_favourites(true);
+        let favourites = ["a.example", "b.example", "c.example"].map(|url| {
+            let tab = source.browser.open_tab(url).unwrap();
+            let end = source.browser.section_tabs(TabSection::Favourite).count();
+            source
+                .browser
+                .move_tab_to(tab, TabSection::Favourite, end)
+                .unwrap();
+            tab
+        });
+        source.browser.set_separate_favourites(separate);
+        let (work, other) = add_work_space(&mut source);
+        let mut moved = InTransit::extract(&mut source, &[favourites[1]]).unwrap();
+        source.browser.focus_space(work);
+        moved.restore(&mut source);
+        assert_eq!(source.browser.active_space(), work, "{separate}");
+        assert_eq!(source.browser.active_tab().unwrap().id(), other);
+        assert_eq!(
+            source.browser.tab(favourites[1]).unwrap().favourite_space(),
+            Some(home)
+        );
+        source.browser.focus_space(home);
+        let order: Vec<_> = source
+            .browser
+            .section_tabs(TabSection::Favourite)
+            .map(Tab::id)
+            .collect();
+        assert_eq!(order, favourites, "{separate}");
+    }
+}
+
+#[test]
+fn rollback_returns_a_tab_to_its_folder_after_the_space_changed() {
+    let (mut source, tabs) = window(4);
+    source.browser.create_folder(&tabs[..3], "F").unwrap();
+    let home = source.browser.active_space();
+    let (work, other) = add_work_space(&mut source);
+    let before = regular_order(&source);
+    let mut moved = InTransit::extract(&mut source, &[tabs[1]]).unwrap();
+    source.browser.focus_space(work);
+    moved.restore(&mut source);
+    assert_eq!(regular_order(&source), [(other, false)]);
+    source.browser.focus_space(home);
+    assert_eq!(regular_order(&source), before);
+}
+
+#[test]
+fn a_failed_write_undoes_a_move_from_a_window_that_keeps_tabs() {
+    let (mut source, tabs) = window(3);
+    let source_before = moved_from(&source);
+    let mut destination = AppState::new(Some("two.example"));
+    destination.workers_started = true;
+    let destination_before = moved_from(&destination);
+    let data = tempfile::tempdir().unwrap();
+    let session_file = data.path().join("session.json");
+    let storage = crate::storage::Storage::open(crate::storage::Paths {
+        application_dir: data.path().to_owned(),
+        profile_dir: data.path().join("profile"),
+        history_file: data.path().join("history.sqlite"),
+        session_file: session_file.clone(),
+        download_history_file: data.path().join("downloads.json"),
+        bookmarks_file: data.path().join("bookmarks.toml"),
+        passport_file: data.path().join("passport.json"),
+        config_file: data.path().join("config.toml"),
+    })
+    .unwrap();
+    // An existing directory prevents the worker from atomically replacing the session file.
+    std::fs::create_dir(&session_file).unwrap();
+    destination.storage = Some(std::sync::Arc::new(storage));
+    request(&source, &destination, &[tabs[1]], 1);
+    let tx = &mut Tx::default();
+    assert!(destination.advance_tab_transfer(tx));
+    assert!(source.advance_tab_transfer(tx));
+    assert!(destination.advance_tab_transfer(tx));
+    assert!(source.advance_tab_transfer(tx));
+    assert!(!in_progress());
+    assert_eq!(source.session_snapshot(), source_before);
+    assert_eq!(destination.session_snapshot(), destination_before);
+    let registry = destination.shared.sessions();
+    assert!(registry.get(source.window_id).is_none());
+    assert!(registry.get(destination.window_id).is_none());
+    drop(registry);
+    drop(destination);
+}
