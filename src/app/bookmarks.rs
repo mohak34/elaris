@@ -747,9 +747,28 @@ impl AppState {
         else {
             return;
         };
-        if let Ok(tab) = self.browser.open_tab(&url) {
-            let end = self.browser.section_tabs(TabSection::Favourite).count();
-            let _ = self.browser.move_tab_to(tab, TabSection::Favourite, end);
+        let was_blank = self.browser.active_tab().is_none();
+        let open = self.browser.tabs().len();
+        let added = self.browser.open_tab(&url).and_then(|tab| {
+            let end = self
+                .browser
+                .section_tabs(TabSection::Favourite)
+                .filter(|other| other.id() != tab)
+                .count();
+            self.browser
+                .move_tab_to(tab, TabSection::Favourite, end)
+                .inspect_err(|_| {
+                    // Settings may have been open already, and stays.
+                    if self.browser.tabs().len() > open {
+                        if was_blank {
+                            self.browser.show_no_tab();
+                        }
+                        self.browser.close_tab(tab);
+                    }
+                })
+        });
+        if let Err(error) = added {
+            self.bookmarks.error = Some(format!("Cannot add to Favourites: {error}"));
         }
     }
 

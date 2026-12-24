@@ -105,6 +105,23 @@ fn bookmarks_open_in_place_or_in_a_new_tab_and_join_the_favourites() {
 }
 
 #[test]
+fn a_bookmark_that_cannot_join_the_favourites_leaves_no_tab_behind() {
+    let mut state = AppState::new(Some("https://example.com/"));
+    let id = state
+        .bookmarks()
+        .add_link(BookmarkId::BAR, "Docs", "https://docs.rs/", 0)
+        .unwrap();
+    let tab = state.browser.active_tab().unwrap().id();
+    // Private windows keep no favourites.
+    state.browser.private = true;
+    state.add_bookmark_to_favourites(id);
+    let tabs: Vec<_> = state.browser.tabs().iter().map(|tab| tab.id()).collect();
+    assert_eq!(tabs, [tab]);
+    assert_eq!(state.browser.active_tab().unwrap().id(), tab);
+    assert!(state.bookmarks.error.is_some());
+}
+
+#[test]
 fn a_new_folder_opens_its_editor_to_be_named() {
     let mut state = AppState::new(Some("https://example.com/"));
     state.add_bookmark_folder(BookmarkId::OTHER);
