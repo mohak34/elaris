@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 use super::{Browser, TabId};
+use crate::tab::TabSection;
+use elaris_core::context::ProfileId;
 
 pub(crate) use elaris_session::split::{DIVIDER, MAX_PANES, PaneDrop, Split, widths};
 /// A split as it was before Remove Pane or Exit Split View, for Undo. See
@@ -57,13 +59,50 @@ impl Browser {
         }
     }
 
-    /// Makes every split fit the Maximum panes limit. Panes past it leave as normal tabs, placed
-    /// right after the split's other tabs in their section, and a split left with one tab ends.
-    /// An active tab that leaves the split on screen stays active and shows alone.
+    /// Sets the limit of `profile`, one that is not the window's own, and trims its splits.
+    pub(crate) fn set_other_split_limit(&mut self, profile: ProfileId, limit: usize) {
+        if self.split_limits.insert(profile, limit) != Some(limit) {
+            self.trim_splits();
+        }
+    }
+
+    /// Makes `profile` the window's own, with its own limit, in place of `previous`. Splits of
+    /// both keep the panes their own profile allows.
+    pub(crate) fn follow_split_limit(
+        &mut self,
+        previous: ProfileId,
+        profile: ProfileId,
+        limit: usize,
+    ) {
+        self.split_limits.insert(previous, self.split_view_limit);
+        self.split_limits.remove(&profile);
+        self.split_view_limit = limit;
+    }
+
+    /// The limit of the profile whose space `split` is in.
+    fn limit_of(&self, split: &Split) -> usize {
+        split
+            .tabs()
+            .find_map(|tab| self.tab(tab))
+            .map(|tab| match tab.section() {
+                TabSection::Favourite => tab.profile(),
+                _ => self.space_profile(tab.space()),
+            })
+            .and_then(|profile| self.split_limits.get(&profile).copied())
+            .unwrap_or(self.split_view_limit)
+            .min(MAX_PANES)
+    }
+
+    /// Makes every split fit its profile's Maximum panes limit. Panes past it leave as normal
+    /// tabs, placed right after the split's other tabs in their section, and a split left with
+    /// one tab ends. An active tab that leaves the split on screen stays active and shows alone.
     pub(crate) fn trim_splits(&mut self) {
-        let limit = self.split_view_limit.min(MAX_PANES);
         let mut groups = Vec::new();
+        let active_was_shown = self.displayed_split().is_some();
+        let current = self.split.take();
+        let parked = std::mem::take(&mut self.parked_splits);
         let mut trim = |split: Split| {
+            let limit = self.limit_of(&split);
             if split.pane_count <= limit {
                 return Some(split);
             }
@@ -71,12 +110,8 @@ impl Browser {
             groups.push((split, leaving));
             kept
         };
-        let active_was_shown = self.displayed_split().is_some();
-        let current = self.split.take().and_then(&mut trim);
-        let parked: Vec<_> = std::mem::take(&mut self.parked_splits)
-            .into_iter()
-            .filter_map(&mut trim)
-            .collect();
+        let current = current.and_then(&mut trim);
+        let parked: Vec<_> = parked.into_iter().filter_map(&mut trim).collect();
         self.split = current;
         self.parked_splits = parked;
         if groups.is_empty() {

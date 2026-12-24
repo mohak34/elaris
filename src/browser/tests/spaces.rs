@@ -215,6 +215,29 @@ fn a_private_window_of_another_profile_opens_its_pages() {
 }
 
 #[test]
+fn a_split_keeps_the_panes_its_own_profile_allows() {
+    let (mut browser, work, other) = space_of_other_profile();
+    browser.set_other_split_limit(other, 4);
+    browser.focus_space(work);
+    let tabs = ["a.example", "b.example", "c.example", "d.example"]
+        .map(|url| browser.open_tab(url).unwrap());
+    browser.activate_tab(tabs[0]);
+    browser.split = Split::of(&tabs, 0.5);
+    let panes = |browser: &Browser| browser.splits().next().unwrap().pane_count;
+
+    browser.set_split_view_limit(3);
+    assert_eq!(panes(&browser), 4);
+    browser.follow_split_limit(ProfileId::DEFAULT, other, 4);
+    browser.trim_splits();
+    assert_eq!(panes(&browser), 4);
+    browser.follow_split_limit(other, ProfileId::DEFAULT, 2);
+    browser.trim_splits();
+    assert_eq!(panes(&browser), 4);
+    browser.set_other_split_limit(other, 2);
+    assert_eq!(panes(&browser), 2);
+}
+
+#[test]
 fn a_foreign_favourite_needs_a_destination_and_cannot_stay_selected_when_hidden() {
     let (mut browser, work, other) = space_of_other_profile();
     let home = browser.spaces().first();

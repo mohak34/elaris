@@ -122,7 +122,10 @@ pub(crate) struct Browser {
     pub(super) visited_spaces: Vec<SpaceId>,
     /// Splits after and before Add Pane, so cancellation restores the original layout.
     pub(crate) added_pane: Option<(split::Split, split::Split)>,
+    /// The Maximum panes limit of the window's own profile.
     pub(crate) split_view_limit: usize,
+    /// The Maximum panes limit of each other profile, which its spaces' splits keep.
+    pub(super) split_limits: HashMap<ProfileId, usize>,
     /// Each favourite shows in its own space only, not in every space of its profile.
     pub(super) separate_favourites: bool,
     /// The window's current page shape and chrome can cover the edges of a hosted surface.
@@ -220,6 +223,7 @@ impl Default for Browser {
             split_view_limit: 2,
             separate_favourites: false,
             hosted_pages_allowed: cfg!(target_os = "macos"),
+            split_limits: HashMap::new(),
             zoom: HashMap::new(),
             display: 60.0.into(),
             zoom_changed: None,

@@ -30,6 +30,8 @@ impl AppState {
                 self.settings.page_zoom,
                 &self.settings.site_zoom,
             );
+            self.browser
+                .set_split_view_limit(self.settings.split_view_limit);
             let current = self.engine_download_directory();
             if previous != current {
                 self.browser.set_download_directory(current);
@@ -38,8 +40,8 @@ impl AppState {
         }
     }
 
-    /// Rezooms the tabs of the profiles this window browses with besides its own, when their
-    /// settings changed. The window's own settings stay as they are.
+    /// Rezooms the tabs, and refits the splits, of the profiles this window browses with besides
+    /// its own, when their settings changed. The window's own settings stay as they are.
     fn sync_represented_zoom(&mut self) {
         let window = self.window_profile();
         for (&profile, services) in &self.represented {
@@ -54,6 +56,8 @@ impl AppState {
                 *seen = revision;
                 self.browser
                     .set_zoom_preferences(profile, settings.page_zoom, &settings.site_zoom);
+                self.browser
+                    .set_other_split_limit(profile, settings.split_view_limit);
             }
         }
     }

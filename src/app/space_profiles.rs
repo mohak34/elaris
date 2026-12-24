@@ -140,6 +140,8 @@ impl AppState {
         self.represented.insert(id, services);
         Some(id)
     }
+        self.browser
+            .set_other_split_limit(id, settings.split_view_limit);
 
     /// Lets go of the profiles this window no longer uses, so their sessions can close. A profile
     /// whose download history waits for its launch data stays until that write is queued, and a
@@ -565,6 +567,11 @@ impl AppState {
         self.history_page.bind(self.window_profile());
         self.bind_history_page();
         self.history_revision = 0;
+        self.browser.follow_split_limit(
+            self.window_profile(),
+            services.id(),
+            settings.split_view_limit,
+        );
         self.browsing_data_size_bytes = None;
         self.suggestion_cache.take();
         self.bookmark_hint_cache.take();
