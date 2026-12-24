@@ -1483,7 +1483,7 @@ mod tests {
         session.set_spaces(
             &spaces,
             first,
-            |index| (index > 0).then(|| if index < 4 { first } else { work }),
+            |index| (index > 0).then_some(if index < 4 { first } else { work }),
             |index| if index < 4 { 1 } else { 2 },
         );
         session.set_favourite_spaces(|_| Some(first));
