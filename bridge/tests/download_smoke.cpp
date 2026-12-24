@@ -1593,8 +1593,9 @@ static bool persistent_probe(ElarisLadybird* bridge, Events& events, std::string
                 !check(elaris_ladybird_reply_to_permission(one.get(), first, 1), "allow A") ||
                 !pump_until(
                     bridge, [&] { return events.titles[301] == "allowed" && events.titles[302] == "error:1"; }, 8s) ||
-                events.saved_permissions) {
-                std::cerr << "Permission mismatch " << events.titles[301] << "/" << events.titles[302] << '\n';
+                events.saved_permissions != 2) {
+                std::cerr << "Permission mismatch " << events.titles[301] << "/" << events.titles[302] << " saved "
+                          << events.saved_permissions << '\n';
                 return false;
             }
             if (!load(one, 301, "normal", "empty:normal:normal") || !load(two, 302, "read", "empty:empty:empty") ||

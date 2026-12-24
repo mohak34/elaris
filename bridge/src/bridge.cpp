@@ -1871,7 +1871,7 @@ extern "C" int32_t elaris_ladybird_reply_to_permission(ElarisLadybirdView* handl
     if (request.kind == WebView::PermissionPromptKind::SystemDeniedNotice)
         handle->view->did_show_permission_prompt(request);
     pending.reply(outcome);
-    if (outcome != Outcome::Cancelled && &handle->view->session() == &WebView::Application::default_session() &&
+    if (outcome != Outcome::Cancelled && handle->view->is_private() == WebView::IsPrivate::No &&
         before != permission_choice(choice) &&
         manager.decision(request.name, request.top_level_origin) == permission_choice(choice))
         emit_permission(*handle, &pending, ELARIS_LADYBIRD_PERMISSION_SAVED, choice);
