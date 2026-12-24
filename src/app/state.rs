@@ -17,6 +17,7 @@ use crate::omnibox;
 use crate::storage::Storage;
 use crate::tab::{FolderId, Tab, TabId, TabSection};
 use crate::ui::SidebarState;
+use elaris_core::context::ProfileId;
 use elaris_core::permissions::PermissionStore;
 use elaris_core::settings::Settings;
 use elaris_session::Session;
@@ -129,7 +130,8 @@ pub(crate) struct AppState {
     /// A profile switch asked this window to close once its replacement was ready.
     pub(super) replaced_by_window: bool,
     pub(crate) omnibox: omnibox::State,
-    pub(super) bookmark_hint_cache: RefCell<Option<(u64, Rc<[omnibox::BookmarkHint]>)>>,
+    pub(super) bookmark_hint_cache:
+        RefCell<Option<((ProfileId, u64), Rc<[omnibox::BookmarkHint]>)>>,
     /// The last omnibox suggestions, with every input they were computed from, so a frame that
     /// changed none of them reuses the result instead of recomputing it.
     pub(crate) suggestion_cache: RefCell<Option<(SuggestionCacheKey, Rc<[omnibox::Suggestion]>)>>,

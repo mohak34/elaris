@@ -204,6 +204,26 @@ impl AppState {
         }
     }
 
+    /// The settings of `profile`: the window's, another open profile's own, or the defaults when
+    /// that profile is not open here.
+    pub(super) fn settings_of(&self, profile: ProfileId) -> Cow<'_, Settings> {
+        match self.other_services(profile) {
+            Ok(None) => Cow::Borrowed(&self.settings),
+            Ok(Some(owner)) => Cow::Owned(preferences(&owner).0),
+            Err(()) => Cow::Owned(Settings::default()),
+        }
+    }
+
+    /// The storage whose history a page of `profile` reads and changes in this window. None when
+    /// that profile is not open here.
+    pub(super) fn history_storage(&self, profile: ProfileId) -> Option<&Arc<Storage>> {
+        if self.browser.private || profile == self.window_profile() {
+            self.storage.as_ref()
+        } else {
+            self.represented.get(&profile).map(|owner| owner.storage())
+        }
+    }
+
     /// Saves `profile`'s download history once its list changed.
     pub(super) fn persist_download_history(&self, profile: ProfileId) {
         let (Some(storage), shared) = (

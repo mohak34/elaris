@@ -2,6 +2,7 @@
 
 //! Editing, scope changes, selection and inline completion lifetimes.
 use elaris_core::address::SearchEngineRef;
+use elaris_core::context::ProfileId;
 use elaris_ui::TextEdit;
 
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
@@ -53,6 +54,8 @@ pub(crate) struct Completion {
 #[derive(Default)]
 pub(crate) struct State {
     pub(crate) open: bool,
+    /// The profile the text, scope and completion were typed for.
+    pub(crate) owner: ProfileId,
     pub(crate) from_compact_launcher: bool,
     pub(crate) mode: Mode,
     pub(crate) scope: Scope,
