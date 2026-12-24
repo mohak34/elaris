@@ -43,11 +43,14 @@ impl CookieSessions {
     }
 }
 
+/// Each transfer's identifier and last report, by its session and Ladybird's number.
+type InterruptedTransfers = HashMap<(ContextKey, u64), (DownloadId, DownloadUpdate)>;
+
 /// The transfers that ended with an engine and that the next one can resume from the records their
 /// session saved, by that session and Ladybird's number. Shared by every backend of a run, so a
 /// resumed transfer keeps the identifier its row already has.
 #[derive(Clone, Default)]
-pub(super) struct Interrupted(Arc<Mutex<HashMap<(ContextKey, u64), (DownloadId, DownloadUpdate)>>>);
+pub(super) struct Interrupted(Arc<Mutex<InterruptedTransfers>>);
 
 impl Interrupted {
     /// Notes the last report of a transfer that ended with its engine. Private ones are not saved.
