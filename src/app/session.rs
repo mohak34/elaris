@@ -102,11 +102,12 @@ impl super::AppState {
             .restore_session_tabs(session, Restore::All, &restore_home);
         #[cfg(feature = "ladybird-bridge")]
         {
-            let web_tabs = restored
+            let opened: std::collections::HashSet<_> = restored.iter().flatten().collect();
+            let web_tabs = self
+                .browser
+                .tabs()
                 .iter()
-                .flatten()
-                .filter_map(|id| self.browser.tab(*id))
-                .filter(|tab| !tab.is_internal());
+                .filter(|tab| !tab.is_internal() && opened.contains(&tab.id()));
             self.restored_session_profiles
                 .extend(web_tabs.map(crate::tab::Tab::profile));
         }
@@ -139,19 +140,22 @@ impl super::AppState {
     #[cfg(feature = "ladybird-bridge")]
     pub(super) fn restores_default_cookies(&self) -> bool {
         use elaris_core::context::ProfileId;
-        use elaris_session::internal::InternalRoute;
-        let restores = |session: &Session| {
-            session
-                .tabs
-                .iter()
-                .zip(session.tab_owners())
-                .any(|(tab, owner)| {
-                    owner == ProfileId::DEFAULT.raw() && InternalRoute::parse(&tab.url).is_none()
-                })
-        };
-        self.restored_session_profiles.contains(&ProfileId::DEFAULT)
-            || (self.settings.startup == elaris_core::settings::StartupMode::RestoreSession
-                && self.restored_windows.iter().any(restores))
+        if self.restored_session_profiles.contains(&ProfileId::DEFAULT) {
+            return true;
+        }
+        if self.settings.startup != elaris_core::settings::StartupMode::RestoreSession
+            || self.restored_windows.is_empty()
+        {
+            return false;
+        }
+        let container = self.session_identity().container;
+        let home = self
+            .profile_settings(ProfileId::DEFAULT)
+            .pinned_restore_home;
+        self.restored_windows.iter().any(|session| {
+            session.identity().container == container
+                && crate::browser::restores_web_page(session, ProfileId::DEFAULT, home)
+        })
     }
 
     /// Offers the older windows this launch found in place of its missing session file, and says

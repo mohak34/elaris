@@ -13,6 +13,30 @@ use elaris_session::internal::{InternalPage, InternalRoute};
 use elaris_session::spaces::SpaceId;
 use elaris_session::{PinnedPage, Restore, Session, SessionTab};
 
+/// The pinned page a saved tab in `section` opens on in place of the page it last showed, when
+/// its profile's settings ask for that.
+fn restored_home(tab: &SessionTab, section: TabSection, restore_home: bool) -> Option<&PinnedPage> {
+    tab.pinned_page
+        .as_ref()
+        .filter(|_| restore_home && section != TabSection::Regular)
+}
+
+/// Whether restoring all of `session` opens a web page of `profile`, whose settings say whether
+/// its pinned tabs open on their pinned page.
+#[cfg(feature = "ladybird-bridge")]
+pub(crate) fn restores_web_page(session: &Session, profile: ProfileId, restore_home: bool) -> bool {
+    let owners = session.tab_owners();
+    let mut found = false;
+    session.restore_tabs(Restore::All, |index, tab, _, section| {
+        let url = restored_home(tab, section, restore_home).map_or(&tab.url, |page| &page.url);
+        found |= owners[index] == profile.raw()
+            && InternalRoute::parse(url).is_none()
+            && url_for_address(url).is_ok();
+        None
+    });
+    found
+}
+
 impl Browser {
     pub(crate) fn awaiting_extension_bindings(&self) -> bool {
         !self.private
@@ -160,9 +184,9 @@ impl Browser {
                 landing: None,
             })
         });
-        let (url, title, favicon) = match &pinned {
-            Some(page) if restore_home => (&page.url, &page.title, &page.favicon),
-            _ => (&tab.url, &tab.title, &tab.favicon),
+        let (url, title, favicon) = match restored_home(tab, section, restore_home) {
+            Some(page) => (&page.url, &page.title, &page.favicon),
+            None => (&tab.url, &tab.title, &tab.favicon),
         };
         let mut page = self.prepare_page(url, title, deferred, owner).ok()?;
         page.set_favicon(favicon.clone());

@@ -44,6 +44,8 @@ mod tabs;
 
 pub(crate) use error::Error;
 pub(crate) use fetch::Fetched;
+#[cfg(feature = "ladybird-bridge")]
+pub(crate) use lifecycle::restores_web_page;
 pub(crate) use state::{Browser, Polled};
 
 use crate::engine::{Command, ViewCommand};

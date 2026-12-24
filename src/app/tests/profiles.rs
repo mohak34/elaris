@@ -1809,6 +1809,28 @@ fn only_profiles_with_restored_pages_get_their_session_cookies_back() {
     assert!(first.restores_default_cookies());
     first.settings.startup = elaris_core::settings::StartupMode::BlankWindow;
     assert!(!first.restores_default_cookies());
+
+    // A pinned tab counts as the page it opens on, which its profile's setting picks.
+    first.settings.startup = elaris_core::settings::StartupMode::RestoreSession;
+    for (last, pinned, home, expected) in [
+        ("elaris://downloads", "https://home.example/", true, true),
+        ("elaris://downloads", "https://home.example/", false, false),
+        ("https://home.example/", "elaris://downloads", true, false),
+        ("https://home.example/", "elaris://downloads", false, true),
+    ] {
+        let mut session = Session::new(vec![saved_tab(last)], 0);
+        session.pinned = vec![0];
+        let tabs = std::sync::Arc::make_mut(&mut session.tabs);
+        std::sync::Arc::make_mut(&mut tabs[0]).pinned_page = Some(elaris_session::PinnedPage {
+            url: pinned.into(),
+            title: String::new(),
+            favicon: None,
+            landing: None,
+        });
+        first.restored_windows = vec![session];
+        first.settings.pinned_restore_home = home;
+        assert_eq!(first.restores_default_cookies(), expected, "{last} {home}");
+    }
     crate::app::unregister_window(first.window_id);
 }
 
