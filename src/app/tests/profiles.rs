@@ -739,3 +739,21 @@ fn a_tab_left_out_of_the_save_after_a_clear_still_names_itself_on_deletion() {
     let error = state.profile_error.as_deref().unwrap();
     assert!(error.contains("Tabs: Inbox."), "{error}");
 }
+
+#[test]
+fn separating_favourites_reaches_every_window() {
+    let profile = ProfileShared::detached();
+    let mut first = AppState::new_in(&profile, None);
+    let mut second = AppState::new_in(&profile, None);
+    assert!(!second.sync_separate_favourites());
+    for separate in [true, false] {
+        first.set_separate_favourites(separate);
+        assert_eq!(first.browser.separate_favourites(), separate);
+        second.sync_shared_settings();
+        assert!(second.sync_separate_favourites());
+        assert_eq!(second.browser.separate_favourites(), separate);
+    }
+    first.set_separate_favourites(true);
+    let third = AppState::new_in(&profile, None);
+    assert!(third.browser.separate_favourites());
+}

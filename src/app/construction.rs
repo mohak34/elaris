@@ -383,6 +383,7 @@ impl AppState {
                 super::passport::PassportState::with_shared(state.shared.passport(has_storage));
         }
         state.adopt_window_profile();
+        state.sync_separate_favourites();
         state.open_start_page(start, initial_session.as_ref());
         if let Some(start) = start {
             // The page opens in one window. The others stay saved for the next launch.

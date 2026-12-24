@@ -817,3 +817,31 @@ fn tab_reaches_new_space_and_the_arrows_stay_among_the_spaces() {
         "Right wraps from the last space to the first"
     );
 }
+
+#[test]
+fn a_space_preview_opens_with_its_divider_when_it_shows_no_favourites() {
+    let mut window = window();
+    window.update(|state, _| {
+        let home = state.browser.active_space();
+        let work = state.neighbour_space(1).unwrap();
+        let tab = state.browser.open_tab("https://fav.example/").unwrap();
+        state
+            .browser
+            .move_tab_to(tab, crate::tab::TabSection::Favourite, 0)
+            .unwrap();
+        state.browser.focus_space(work);
+        state.browser.open_tab("https://work.example/").unwrap();
+        state.browser.focus_space(home);
+    });
+    window.frame(0.0);
+    drag(&mut window, &[(-105.0, 0.0)]);
+    for separate in [false, true] {
+        window.update(|state, _| state.set_separate_favourites(separate));
+        window.frame(0.0);
+        assert!(window.presented("space-ghost").is_some());
+        assert_eq!(
+            window.presented("ghost-regular-divider").is_some(),
+            separate
+        );
+    }
+}

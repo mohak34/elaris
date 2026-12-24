@@ -167,6 +167,9 @@ pub fn parse(contents: &str) -> Result<ConfigLoad, String> {
     ) {
         settings.pinned_other_sites_in_new_tab = value;
     }
+    if let Some(value) = bool_value(&document, "pinned_tabs", "separate_favourites", &mut issues) {
+        settings.separate_favourites = value;
+    }
     if let Some(hours) = integer_value(&document, "tabs", "archive_hours", &mut issues) {
         match hours {
             0 | 12 | 24 | 72 | 168 | 720 => settings.archive_hours = hours as u16,

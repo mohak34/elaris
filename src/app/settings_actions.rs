@@ -375,6 +375,34 @@ impl super::AppState {
         self.omnibox.close();
     }
 
+    pub(crate) fn set_separate_favourites(&mut self, enabled: bool) {
+        if self.app_setting(|settings| settings.separate_favourites) != enabled {
+            self.save_app_setting(SettingsChange::SeparateFavourites(enabled), |settings| {
+                settings.separate_favourites = enabled;
+            });
+            self.sync_separate_favourites();
+        }
+    }
+
+    /// Shows this window's favourites the way the app-wide setting says, whichever window,
+    /// profile or configuration file changed it. Runs on every poll, so it copies no settings
+    /// once they are loaded. Returns whether the window changed.
+    pub(super) fn sync_separate_favourites(&mut self) -> bool {
+        if self.browser.private {
+            return false;
+        }
+        let shared = (self.window_profile() != ProfileId::DEFAULT)
+            .then(|| self.session_shared().separate_favourites())
+            .flatten();
+        let separate =
+            shared.unwrap_or_else(|| self.app_setting(|settings| settings.separate_favourites));
+        if self.browser.separate_favourites() == separate {
+            return false;
+        }
+        self.reset_tab_chrome();
+        self.browser.set_separate_favourites(separate)
+    }
+
     /// Drops drags, menus and anchors that belong to where the tabs were drawn before a move.
     fn reset_tab_chrome(&mut self) {
         self.cancel_tab_drag();

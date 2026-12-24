@@ -156,7 +156,8 @@ Elaris stores:
   indices classified as Favourite or Pinned. A tab the user named saves the name as
   `custom_title`; the key is left out otherwise, and Elaris versions without tab names reject a
   session that has one. Favourites and pinned tabs also save the page they
-  were pinned on; older sessions pin them where they were. Every completed split saves its pane
+  were pinned on; older sessions pin them where they were. `favourite_spaces` lists the
+  space each favourite is kept in, and is left out until one has a space. Every completed split saves its pane
   indices and divider positions within each row. The visible split goes in `split` and the
   others in `parked_splits`. Older sessions use one ratio to position the first divider in
   each row and divide the remaining space evenly. The active tab identifies the focused pane. Tab
@@ -288,7 +289,9 @@ reset or hibernate first asks the page to unload, as closing a tab does, so only
 changes prompts. Hibernating from the tab menu, the Task Manager or the shortcut works the same way,
 as Firefox and Zen unload a tab: a tab on screen moves away first, and a tab Ladybird would keep
 awake, say while it plays audio, hibernates anyway. It keeps its history but loses its
-sessionStorage. Memory Saver alone leaves such tabs awake. Private windows keep no favourites or pinned tabs. A tab
+sessionStorage. Memory Saver alone leaves such tabs awake. Private windows keep no favourites or pinned tabs. Every
+space of a profile shares its favourites. With `separate_favourites`, each shows only in the space it is kept
+in. The app-wide setting changes only what is shown: each favourite remembers its space while they are shared. A tab
 in a split moves away with the whole split, which stays together. The close shortcut asks
 first only when the press would lose something: the setting closes the tab for good, or it resets a
 tab away from its pinned page. The first press shows a toast, and a second press while the toast is

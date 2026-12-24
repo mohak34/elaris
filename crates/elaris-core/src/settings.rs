@@ -777,6 +777,8 @@ pub struct Settings {
     pub pinned_restore_home: bool,
     /// An address typed into a pinned or favourite tab opens in a new tab when it is on another site.
     pub pinned_other_sites_in_new_tab: bool,
+    /// Each favourite shows in one space instead of in every space of its profile.
+    pub separate_favourites: bool,
     pub archive_hours: u16,
     pub link_routes: Vec<(String, String)>,
     pub toolbar: Toolbar,
@@ -865,6 +867,7 @@ impl Default for Settings {
             pinned_close: PinnedClose::default(),
             pinned_restore_home: false,
             pinned_other_sites_in_new_tab: true,
+            separate_favourites: false,
             archive_hours: 0,
             link_routes: Vec::new(),
             toolbar: Toolbar::default(),
@@ -1189,6 +1192,7 @@ pub enum SettingsChange {
     PinnedClose(PinnedClose),
     PinnedRestoreHome(bool),
     PinnedOtherSitesInNewTab(bool),
+    SeparateFavourites(bool),
     ArchiveHours(u16),
     LinkRoutes(Vec<(String, String)>),
     Toolbar(Toolbar),

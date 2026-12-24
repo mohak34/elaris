@@ -19,13 +19,21 @@ tab. The sidebar marks tabs that differ from their Space. History writes, popups
 downloads follow the originating tab, even after a switch. Windows using the same profile
 share its settings, site permissions and download records.
 
+Spaces with the same profile share its favourites. With **Separate favourites by space**
+on, each favourite shows only in its own Space. A favourite without one goes to the last
+Space used for its profile, and so does one whose Space takes another profile. Deleting a
+Space hands its favourites to the Space that takes its tabs if the profiles match. Turning
+the setting off shares every favourite again and remembers where each was. A favourite
+moved to another window is kept in the Space on screen there.
+
 Only ordinary Default tabs can show the installed extensions, even in a Space that mixes
 profiles. Installing an extension also requires a connected engine.
 
 ## Startup and restore
 
 The Default profile stores the application's collection of ordinary window snapshots.
-Version 7 records each Space's profile and each tab's owner. Older snapshots inherit their
+Version 7 records each Space's profile, each tab's owner and the Space each favourite is
+kept in. Older snapshots inherit their
 saved profile, or Default if none was recorded. If a profile cannot open, its tabs are
 skipped, never reopened as Default. Remaining Spaces that lost their profile use Default
 for new tabs. The original session file is held against writes to preserve recovery data.

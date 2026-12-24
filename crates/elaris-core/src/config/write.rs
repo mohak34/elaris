@@ -344,6 +344,9 @@ pub fn write_change(path: &Path, change: &SettingsChange) -> Result<(), String> 
         SettingsChange::PinnedOtherSitesInNewTab(value) => {
             ("pinned_tabs", "other_sites_in_new_tab", value.to_string())
         }
+        SettingsChange::SeparateFavourites(value) => {
+            ("pinned_tabs", "separate_favourites", value.to_string())
+        }
         SettingsChange::SidebarWidth(value) => ("appearance", "sidebar_width", value.to_string()),
         SettingsChange::ShowFeedbackBar(value) => {
             ("appearance", "show_feedback_bar", value.to_string())
@@ -445,6 +448,7 @@ pub fn write_change(path: &Path, change: &SettingsChange) -> Result<(), String> 
         || key == "all_titles"
         || key == "restore_pinned_page"
         || key == "other_sites_in_new_tab"
+        || key == "separate_favourites"
         || key == "confirm_folder_delete"
         || key == "ask_new_tab_profile"
         || key == "profile_tabs_in_own_space"

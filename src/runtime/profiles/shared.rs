@@ -67,6 +67,13 @@ impl ProfileShared {
             .is_none_or(|settings| settings.confirm_quit)
     }
 
+    /// Whether favourites are separate by space. None before anything read this profile's
+    /// settings.
+    pub(crate) fn separate_favourites(&self) -> Option<bool> {
+        let settings = self.settings.get()?.read().ok()?;
+        Some(settings.separate_favourites)
+    }
+
     pub(crate) fn publish_settings(&self, settings: &Settings) {
         let mut shared = self
             .settings

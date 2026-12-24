@@ -102,6 +102,18 @@ with **Command+Shift+J** on macOS or **Ctrl+J** on Linux by default.
 hide_idle_button = true
 ```
 
+## Separate favourites by space
+
+Spaces with the same profile share their favourites. In **Settings → Layout → Pinned tabs**,
+turn on **Separate favourites by space** to show each favourite only in its own space. It
+applies to every profile and window. No favourite is lost either way, and turning it on
+again puts each back in its space.
+
+```toml
+[pinned_tabs]
+separate_favourites = true
+```
+
 ## Page zoom
 
 Set the default under **Settings → Site settings**. Zooming with the shortcut or zoom menu

@@ -50,6 +50,12 @@ const PINNED_NEW_TAB: Entry = Entry::new(
     "An address for another site, typed into a favourite or pinned tab, opens in a new tab.",
 )
 .keywords(&["favourite", "navigate"]);
+const SEPARATE_FAVOURITES: Entry = Entry::new(
+    "separate-favourites",
+    "Separate favourites by space",
+    "Each favourite shows only in its own space. When off, spaces with the same profile share their favourites.",
+)
+.keywords(&["favourite", "favorite", "space", "profile", "shared"]);
 const FOLDER_DELETE: Entry = Entry::new(
     "confirm-folder-delete",
     "Ask before deleting a folder with tabs",
@@ -128,6 +134,7 @@ pub(super) const ENTRIES: &[&Entry] = &[
     &PINNED_CLOSE,
     &PINNED_RESTORE,
     &PINNED_NEW_TAB,
+    &SEPARATE_FAVOURITES,
     &SIDEBAR_SIDE,
     &SPACE_NAME,
     &ADDRESS_BAR,
@@ -210,7 +217,8 @@ fn tabs(cx: &mut PageContext) -> El {
     section("Tabs", theme, rows)
 }
 
-/// What favourites and pinned tabs do on close, on launch, and when the address bar leaves their site.
+/// What favourites and pinned tabs do on close, on launch, and when the address bar leaves their
+/// site, and which spaces show a favourite.
 fn pinned_tabs(cx: &mut PageContext) -> El {
     let settings = &cx.state.settings;
     let close = Dropdown::new("settings-pinned-close", "When closing a pinned tab")
@@ -234,6 +242,12 @@ fn pinned_tabs(cx: &mut PageContext) -> El {
                 &PINNED_NEW_TAB,
                 |s| s.settings.pinned_other_sites_in_new_tab,
                 AppState::set_pinned_other_sites_in_new_tab,
+            ),
+            preference(
+                cx,
+                &SEPARATE_FAVOURITES,
+                |s| s.app_setting(|settings| settings.separate_favourites),
+                AppState::set_separate_favourites,
             ),
         ],
     )
