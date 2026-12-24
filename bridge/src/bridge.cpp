@@ -1704,6 +1704,17 @@ static WebView::CanonicalDocument const* active_permission_document(ElarisLadybi
     return active;
 }
 
+// Whether the owning profile blocks this permission by default in `session`.
+static bool blocked_by_policy(ElarisLadybird const& bridge, WebView::BrowsingSession& session,
+                              Web::Permissions::PermissionName name) {
+    if (&session == &WebView::Application::default_session())
+        return bridge.blocked_by_default.contains(name);
+    if (session.is_private() == WebView::IsPrivate::Yes)
+        return (bridge.private_blocked ? *bridge.private_blocked : bridge.blocked_by_default).contains(name);
+    auto policy = bridge.session_blocked.find(session.id());
+    return policy == bridge.session_blocked.end() || policy->second.contains(name);
+}
+
 static bool permission_still_pending(ElarisLadybirdView const& handle, PendingPermission const& pending) {
     if (handle.view->session().retired() || !active_permission_document(handle, pending.document))
         return false;
@@ -1711,7 +1722,8 @@ static bool permission_still_pending(ElarisLadybirdView const& handle, PendingPe
         return true;
     auto const& manager = *handle.view->session().permission_manager;
     auto const& request = pending.request;
-    return manager.decision_generation(request.name, request.top_level_origin) == pending.generation &&
+    return !blocked_by_policy(*handle.bridge, handle.view->session(), request.name) &&
+           manager.decision_generation(request.name, request.top_level_origin) == pending.generation &&
            manager.effective_state(request.name, request.top_level_origin) == Web::Permissions::EffectiveState::Prompt;
 }
 
@@ -1738,17 +1750,6 @@ static void discard_stale_permissions(ElarisLadybird& bridge) {
         if (prompts.empty() || prompts.front().id != first)
             emit_permission_prompt(*handle);
     }
-}
-
-// Whether the owning profile blocks this permission by default in `session`.
-static bool blocked_by_policy(ElarisLadybird const& bridge, WebView::BrowsingSession& session,
-                              Web::Permissions::PermissionName name) {
-    if (&session == &WebView::Application::default_session())
-        return bridge.blocked_by_default.contains(name);
-    if (session.is_private() == WebView::IsPrivate::Yes)
-        return (bridge.private_blocked ? *bridge.private_blocked : bridge.blocked_by_default).contains(name);
-    auto policy = bridge.session_blocked.find(session.id());
-    return policy == bridge.session_blocked.end() || policy->second.contains(name);
 }
 
 static Optional<Web::Permissions::PermissionName> permission_name(AK::StringView key) {
