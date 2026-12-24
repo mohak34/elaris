@@ -4,6 +4,7 @@
 
 use elaris::engine_api::Favicon;
 use elaris_core::appearance::AccentColor;
+use elaris_core::context::ProfileId;
 use elaris_core::settings::{PinnedClose, SidebarSide};
 use elaris_session::internal::InternalRoute;
 use elaris_ui::{Env, Runtime, TextEdit, Tx};
@@ -522,7 +523,10 @@ fn kept_rows_make_way_as_rows_drawn_again_do() {
     });
 
     twins.change("another space is on screen", |state, tx| {
-        let work = state.browser.create_space("Work", None, None).unwrap();
+        let work = state
+            .browser
+            .create_space("Work", None, None, ProfileId::DEFAULT)
+            .unwrap();
         state.switch_space(work, tx);
     });
     twins.change("the first is back", |state, tx| {
