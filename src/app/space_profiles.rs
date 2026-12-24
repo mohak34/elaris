@@ -152,9 +152,10 @@ impl AppState {
         let represented = &self.represented;
         let keep = |profile: ProfileId| {
             profile == window
-                || represented
-                    .get(&profile)
-                    .is_some_and(|services| services.shared().download_history_write_pending())
+                || represented.get(&profile).is_some_and(|services| {
+                    services.shared().download_history_write_pending()
+                        || services.storage().startup_download_clear_pending()
+                })
         };
         for profile in self.browser.retire_unused_profiles(keep) {
             self.represented.remove(&profile);

@@ -74,7 +74,7 @@ impl AppState {
                 shared.bookmarks(true).apply_startup(data.bookmarks);
                 super::passport::apply_startup(&shared.passport(true), data.passport);
                 storage.mark_startup_data_applied();
-                if persist_downloads {
+                if persist_downloads || data.download_history_cleared {
                     shared.persist_download_history(&storage, || {
                         self.browser.encoded_download_history_of(profile)
                     });

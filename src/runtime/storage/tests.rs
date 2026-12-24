@@ -243,6 +243,27 @@ fn clearing_download_history_before_launch_data_is_applied_stays_cleared() {
         .wait_startup_data()
         .expect("storage worker loads launch data");
     assert!(data.download_history.is_empty());
+    assert!(data.download_history_cleared, "the file is written again");
+}
+
+#[test]
+fn clearing_a_time_range_leaves_an_unreadable_download_history_alone() {
+    use std::time::SystemTime;
+    for (since, rewritten) in [(None, true), (Some(SystemTime::UNIX_EPOCH), false)] {
+        let root = tempfile::tempdir().unwrap();
+        let paths = Paths::for_profile_root(root.path());
+        paths.create_directories().unwrap();
+        fs::write(&paths.download_history_file, "not a download history").unwrap();
+        let storage = Storage::open(paths).unwrap();
+        assert!(!storage.startup_download_clear_pending());
+        storage.clear_startup_download_history(since);
+        assert!(storage.startup_download_clear_pending());
+
+        let data = storage.wait_startup_data().unwrap();
+        assert_eq!(data.download_history_cleared, rewritten);
+        storage.mark_startup_data_applied();
+        assert!(!storage.startup_download_clear_pending());
+    }
 }
 
 #[test]

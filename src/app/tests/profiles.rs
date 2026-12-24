@@ -1353,6 +1353,27 @@ fn a_profile_stays_while_its_history_write_waits_for_launch_data() {
     assert!(!state.represented.contains_key(&other));
 }
 
+#[test]
+fn a_profile_stays_while_its_cleared_downloads_wait_for_launch_data() {
+    let dir = tempfile::tempdir().unwrap();
+    let profiles =
+        crate::profiles::Profiles::open(crate::storage::Paths::for_profile_root(dir.path()))
+            .unwrap();
+    let other = profiles.create("Work").unwrap();
+    let mut state = AppState::new(None);
+    state.browser.add_profile(other, None);
+    let work = profiles.services(other).unwrap();
+    state.represented.insert(other, work.clone());
+    work.storage().clear_startup_download_history(None);
+
+    state.retire_unused_profiles();
+    assert!(state.represented.contains_key(&other));
+
+    work.storage().mark_startup_data_applied();
+    state.retire_unused_profiles();
+    assert!(!state.represented.contains_key(&other));
+}
+
 /// A window of Default, with a page of Work, which searches with Brave, in its own space.
 fn with_a_work_page(host: &crate::profiles::Profiles) -> (AppState, crate::tab::TabId) {
     let work = host.create("Work").unwrap();

@@ -151,13 +151,12 @@ pub(super) fn run_worker(
         ..
     } = paths;
     let download_history = crate::startup_perf::measure_once("download_history_loading", || {
-        elaris_core::download_history::load(&download_history_file).unwrap_or_else(|error| {
+        elaris_core::download_history::load(&download_history_file).inspect_err(|error| {
             elaris_core::log::warn!(
                 "storage",
                 "ignoring unreadable download history {}: {error}",
                 display_path(&download_history_file)
             );
-            Vec::new()
         })
     });
     let passport =
@@ -167,7 +166,9 @@ pub(super) fn run_worker(
     *startup_data
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(StartupData {
-        download_history,
+        download_history_unreadable: download_history.is_err(),
+        download_history: download_history.unwrap_or_default(),
+        download_history_cleared: false,
         bookmarks,
         passport,
     });
