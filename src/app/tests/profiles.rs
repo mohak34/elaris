@@ -503,6 +503,37 @@ fn an_interrupted_session_migration_is_retried() {
 }
 
 #[test]
+fn a_window_of_another_profile_in_the_default_file_keeps_that_file_unmerged() {
+    for closed in [false, true] {
+        let root = tempfile::tempdir().unwrap();
+        let paths = elaris_core::paths::Paths::for_profile_root(root.path());
+        let home = Session::new(vec![saved_tab("https://home.example/")], 0);
+        let mut foreign = Session::new(vec![saved_tab("https://foreign.example/")], 0);
+        foreign.set_identity(elaris_session::SessionIdentity {
+            profile: crate::profiles::other_profile_id().raw(),
+            ..elaris_session::SessionIdentity::DEFAULT
+        });
+        let host = crate::profiles::host(paths.clone()).unwrap();
+        let file = serde_json::json!({
+            "format": 1, "restore_on_launch": !closed, "windows": [home, foreign],
+        });
+        let original = serde_json::to_vec(&file).unwrap();
+        std::fs::write(&paths.session_file, &original).unwrap();
+
+        let mut state = AppState::new(None);
+        assert_eq!(tab_urls(&state).contains(&"https://home.example/"), !closed);
+        assert!(!tab_urls(&state).contains(&"https://foreign.example/"));
+        assert!(state.take_restored_windows().is_empty());
+        state.browser.open_tab("https://later.example/").unwrap();
+        state.persist_session();
+        state.session_storage().unwrap().flush_on_close().unwrap();
+        drop((state, host));
+        assert_eq!(std::fs::read(&paths.session_file).unwrap(), original);
+        assert!(!paths.application_dir.join("session-migrated").exists());
+    }
+}
+
+#[test]
 fn a_session_migration_stopped_before_its_marker_is_recorded_without_importing_again() {
     let root = tempfile::tempdir().unwrap();
     let paths = elaris_core::paths::Paths::for_profile_root(root.path());

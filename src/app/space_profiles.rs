@@ -757,31 +757,29 @@ pub(super) fn send_preferences(
     engine.send(Command::SetForceDark(settings.force_dark, sites));
 }
 
-/// The windows of a profile's own session file that were saved for that profile. One copied from
-/// another profile or container is left out, so it never browses with this profile.
-fn owned_by(
-    windows: Vec<elaris_session::Session>,
-    profile: ProfileId,
-) -> Vec<elaris_session::Session> {
+/// Leaves the windows of a profile's own session file that were saved for that profile. One
+/// copied from another profile or container goes, so it never browses with this profile.
+/// Whether every window stayed.
+#[must_use]
+fn keep_owned(windows: &mut Vec<Session>, profile: ProfileId) -> bool {
     let owner = elaris_session::SessionIdentity {
         profile: profile.raw(),
         container: elaris_core::context::ContainerId::DEFAULT.raw(),
     };
-    windows
-        .into_iter()
-        .filter(|window| {
-            let owned = window.identity() == owner;
-            if !owned {
-                elaris_core::log::warn!(
-                    "storage",
-                    "skipping a saved window of profile {} that belongs to {:?}",
-                    profile.raw(),
-                    window.identity()
-                );
-            }
-            owned
-        })
-        .collect()
+    let saved = windows.len();
+    windows.retain(|window| {
+        let owned = window.identity() == owner;
+        if !owned {
+            elaris_core::log::warn!(
+                "storage",
+                "skipping a saved window of profile {} that belongs to {:?}",
+                profile.raw(),
+                window.identity()
+            );
+        }
+        owned
+    });
+    windows.len() == saved
 }
 
 /// Takes the browsing of every profile whose history was cleared out of `windows` read from an
@@ -803,15 +801,17 @@ pub(super) fn drop_cleared_history(storage: &Storage, windows: &mut Vec<elaris_s
 /// default profile's, into the first window as spaces of that profile, and into extra windows
 /// past the space limit. Windows those files do not reopen at launch join `skipped` unmerged. The
 /// files stay on disk, and once the merged file is saved they are read again only to offer them
-/// when that file goes missing. Whether every profile's file was read: the others are still
-/// folded when one was not, but the merged file must not be saved, so the next launch tries again.
+/// when that file goes missing. Whether every window of every file was used: the others are still
+/// folded when one was not, but the merged file must not be saved, so the original keeps the
+/// window left out and the next launch tries again.
 #[cfg_attr(test, allow(dead_code))]
 pub(super) fn fold_profile_sessions(
     sessions: &mut Vec<elaris_session::Session>,
     skipped: &mut Vec<elaris_session::Session>,
 ) -> bool {
+    let mut complete = true;
     for windows in [&mut *sessions, &mut *skipped] {
-        *windows = owned_by(std::mem::take(windows), ProfileId::DEFAULT);
+        complete &= keep_owned(windows, ProfileId::DEFAULT);
     }
     let Some(host) = crate::profiles::opened() else {
         return false;
@@ -827,7 +827,6 @@ pub(super) fn fold_profile_sessions(
         profile.id != ProfileId::DEFAULT
             && profile.state == elaris_core::profiles::ProfileState::Active
     });
-    let mut complete = true;
     for profile in others {
         let services = match host.services(profile.id) {
             Ok(services) => services,
@@ -846,10 +845,14 @@ pub(super) fn fold_profile_sessions(
             complete = false;
             continue;
         }
-        for window in owned_by(storage.take_sessions().unwrap_or_default(), profile.id) {
+        let mut windows = storage.take_sessions().unwrap_or_default();
+        let mut closed = storage.take_skipped_windows();
+        complete &= keep_owned(&mut windows, profile.id);
+        complete &= keep_owned(&mut closed, profile.id);
+        for window in windows {
             fold_window(sessions, window, profile.id.raw(), &profile.name);
         }
-        for mut window in owned_by(storage.take_skipped_windows(), profile.id) {
+        for mut window in closed {
             window.upgrade(&profile.name);
             skipped.push(window);
         }
@@ -951,10 +954,13 @@ mod tests {
         let windows = elaris_session::decode(file).unwrap().unwrap();
         assert_eq!(windows.len(), 3);
         let profile = crate::profiles::other_profile_id();
-        let kept = owned_by(windows.clone(), profile);
+        let mut kept = windows.clone();
+        assert!(!keep_owned(&mut kept, profile));
+        assert!(keep_owned(&mut kept, profile));
         assert_eq!(kept.len(), 1);
         assert_eq!(kept[0].tabs[0].url, "https://own.example");
-        let kept = owned_by(windows, ProfileId::DEFAULT);
+        let mut kept = windows;
+        assert!(!keep_owned(&mut kept, ProfileId::DEFAULT));
         assert_eq!(kept.len(), 1);
         assert_eq!(kept[0].tabs[0].url, "https://default.example");
     }
