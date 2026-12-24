@@ -198,6 +198,23 @@ fn space_of_other_profile() -> (Browser, elaris_session::spaces::SpaceId, Profil
 }
 
 #[test]
+fn a_private_window_of_another_profile_opens_its_pages() {
+    let other = crate::profiles::other_profile_id();
+    let mut browser = Browser::default();
+    browser.start_in_profile(other, None);
+    browser.enter_private_mode();
+    let (engine, fake) = Engine::fake();
+    browser.connect(engine);
+    lay_out(&mut browser, [100.0, 50.0], 1.0, false);
+    let tab = browser.open_tab("https://private.example/").unwrap();
+    browser.poll();
+    assert!(sent(&fake).iter().any(|command| matches!(
+        command,
+        Command::Open(id, _, true, ..) if *id == tab
+    )));
+}
+
+#[test]
 fn a_foreign_favourite_needs_a_destination_and_cannot_stay_selected_when_hidden() {
     let (mut browser, work, other) = space_of_other_profile();
     let home = browser.spaces().first();

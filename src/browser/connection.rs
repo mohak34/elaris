@@ -139,7 +139,7 @@ impl Browser {
         self.engine_failure_revision = 0;
         self.engine_restarts = engine.restarts();
         self.engines = if self.private {
-            std::collections::HashMap::from([(ProfileId::DEFAULT, engine.clone())])
+            std::collections::HashMap::from([(self.active_profile(), engine.clone())])
         } else {
             self.profiles
                 .iter()
