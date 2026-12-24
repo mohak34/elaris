@@ -705,12 +705,20 @@ fn a_confirmed_deletion_waits_for_the_profiles_last_writes() {
     assert!(state.profile_error.is_none());
     assert!(host.registry().get(work).is_ok());
 
+    // Confirming another meanwhile neither deletes it nor drops the first.
+    let play = host.create("Play").unwrap();
+    state.confirm_delete_profile(play, &mut tx);
+    assert!(state.profile_error.take().unwrap().contains("Try again"));
+
     resume.send(()).unwrap();
     worker.join().unwrap();
     assert!(state.poll_profile_deletion(&mut tx));
     assert!(state.profile_error.is_none());
     assert!(host.registry().get(work).is_err());
+    assert!(host.registry().get(play).is_ok());
     assert!(!state.poll_profile_deletion(&mut tx), "tried once");
+    state.confirm_delete_profile(play, &mut tx);
+    assert!(host.registry().get(play).is_err());
 }
 
 /// Restore reads the closed windows as they are then, so a clear made while it was on offer counts.

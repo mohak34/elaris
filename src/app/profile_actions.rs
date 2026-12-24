@@ -198,8 +198,17 @@ impl AppState {
     }
 
     /// Deletes `id` as the user confirmed, once a storage that just closed has finished writing.
+    /// Refused while another confirmed deletion still waits for that.
     pub(crate) fn confirm_delete_profile(&mut self, id: ProfileId, tx: &mut Tx) {
         self.profile_delete_confirm = None;
+        if self
+            .profile_deletion
+            .is_some_and(|(pending, _)| pending != id)
+        {
+            self.profile_error =
+                Some("Another profile is still being deleted. Try again in a moment.".into());
+            return;
+        }
         self.profile_error = None;
         // Closes the profile if only this window kept it open.
         self.retire_unused_profiles();
