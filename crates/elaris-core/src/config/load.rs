@@ -317,12 +317,8 @@ fn read(document: &DocumentMut) -> ConfigLoad {
             ));
         }
     }
-    if let Some(value) = string_value(
-        document,
-        "appearance",
-        "compact_toolbar_style",
-        &mut issues,
-    ) {
+    if let Some(value) = string_value(document, "appearance", "compact_toolbar_style", &mut issues)
+    {
         if let Some(style) = CompactToolbarStyle::ALL
             .into_iter()
             .find(|style| style.config_key() == value)
@@ -552,12 +548,9 @@ fn read(document: &DocumentMut) -> ConfigLoad {
         settings.content_blocking.enabled = value;
     }
     for list in ContentBlockList::ALL {
-        if let Some(value) = bool_value(
-            document,
-            "content_blocking",
-            list.config_key(),
-            &mut issues,
-        ) {
+        if let Some(value) =
+            bool_value(document, "content_blocking", list.config_key(), &mut issues)
+        {
             if value {
                 settings.content_blocking.lists.insert(list);
             } else {
@@ -565,8 +558,7 @@ fn read(document: &DocumentMut) -> ConfigLoad {
             }
         }
     }
-    if let Some(filters) =
-        string_value(document, "content_blocking", "custom_filters", &mut issues)
+    if let Some(filters) = string_value(document, "content_blocking", "custom_filters", &mut issues)
     {
         if filters.len() <= MAX_CUSTOM_CONTENT_BLOCKER_FILTERS_BYTES {
             settings.content_blocking.custom_filters = filters;

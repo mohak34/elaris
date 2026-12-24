@@ -280,9 +280,7 @@ impl AppState {
             window.browser.insert_tab(url, ProfileId::DEFAULT);
         } else {
             for url in &request.urls {
-                window
-                    .browser
-                    .insert_tab(url.clone(), ProfileId::DEFAULT);
+                window.browser.insert_tab(url.clone(), ProfileId::DEFAULT);
             }
         }
         Ok(window)

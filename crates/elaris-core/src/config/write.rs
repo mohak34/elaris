@@ -174,11 +174,7 @@ fn read_document(path: &Path) -> Result<Option<DocumentMut>, WriteError> {
 }
 
 /// The table at `key`, created if missing. `name` is how the file writes its header.
-fn table_at<'a>(
-    parent: &'a mut Table,
-    key: &str,
-    name: &str,
-) -> Result<&'a mut Table, WriteError> {
+fn table_at<'a>(parent: &'a mut Table, key: &str, name: &str) -> Result<&'a mut Table, WriteError> {
     parent
         .entry(key)
         .or_insert(Item::Table(Table::new()))
