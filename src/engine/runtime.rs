@@ -852,11 +852,8 @@ impl Runtime {
         if open {
             return Ok(key);
         }
-        self.ladybird.open_context_with_session(
-            key,
-            &roots,
-            self.cookie_sessions.contains(key),
-        )?;
+        self.ladybird
+            .open_context_with_session(key, &roots, self.cookie_sessions.contains(key))?;
         self.cookie_sessions.insert(key);
         // A session never runs without what its profile chose for it. One that cannot be set up
         // is closed again rather than left to run on the engine's own defaults.
