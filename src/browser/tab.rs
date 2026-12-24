@@ -221,6 +221,8 @@ pub(crate) struct Tab {
     /// tab with no address to edit keeps it; a New Tab starts with it showing.
     pub(crate) omnibox_open: bool,
     pub(crate) zoom_override: Option<u16>,
+    /// A New Tab opened before the engine named an extension's page, which replaces it once shown.
+    pub(crate) awaits_extension_page: bool,
     pub(crate) navigation_items: Vec<elaris::engine_api::NavigationItem>,
     pub(crate) navigation_request: u64,
     pub(crate) can_go_back: bool,
@@ -473,6 +475,7 @@ impl Tab {
             internal_trail: Trail::default(),
             web_history: (false, false),
             zoom_override: None,
+            awaits_extension_page: false,
             navigation_items: Vec::new(),
             navigation_request: 0,
             can_go_back: false,
@@ -492,6 +495,19 @@ impl Tab {
 
     pub(crate) fn id(&self) -> TabId {
         self.id
+    }
+
+    /// Whether this is still a New Tab of the default profile that has gone nowhere else, which an
+    /// extension's page can replace.
+    pub(crate) fn is_fresh_default_new_tab(&self) -> bool {
+        self.profile() == ProfileId::DEFAULT
+            && self
+                .internal
+                .as_ref()
+                .is_some_and(InternalRoute::is_new_tab)
+            && self.section() == TabSection::Regular
+            && !self.can_go_back
+            && !self.can_go_forward
     }
 
     pub(crate) fn section(&self) -> TabSection {

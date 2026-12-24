@@ -738,8 +738,9 @@ impl super::AppState {
                 .as_ref()
                 .is_some_and(InternalRoute::is_new_tab)
             && self.browser.awaiting_extension_bindings(page.profile())
+            && let Some(page) = self.browser.tab_mut(tab)
         {
-            self.extensions_page.pending_new_tabs.push(tab);
+            page.awaits_extension_page = true;
         }
         self.browser.activate_tab(tab);
         self.sync_downloads_filter();

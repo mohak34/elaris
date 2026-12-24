@@ -1602,3 +1602,48 @@ fn a_space_keeps_its_profile_while_its_favourite_moves() {
     assert!(editor.error.as_ref().unwrap().contains("No other space"));
     assert!(source.browser.spaces().contains(home) && source.browser.spaces().contains(space));
 }
+
+/// A New Tab waiting for an extension's page gets it in whichever window holds the tab.
+#[test]
+fn a_waiting_new_tab_opens_the_extension_page_after_a_move_or_its_rollback() {
+    const PAGE: &str = "moz-extension://sample/newtab.html";
+    for rolled_back in [false, true] {
+        let mut source = AppState::new(Some("keep.example"));
+        let mut destination = AppState::new(Some("two.example"));
+        destination.workers_started = true;
+        let address = elaris_session::internal::InternalPage::NewTab.address();
+        let tab = source.open_tab_in_front(address).unwrap();
+        source.browser.rename_tab(tab, "Mine");
+        let owner = if rolled_back {
+            let mut moved = InTransit::extract(&mut source, &[tab]).unwrap();
+            moved.restore(&mut source);
+            &mut source
+        } else {
+            request(&source, &destination, &[tab], 0);
+            let tx = &mut Tx::default();
+            assert!(destination.advance_tab_transfer(tx));
+            assert!(source.advance_tab_transfer(tx));
+            assert!(destination.advance_tab_transfer(tx));
+            assert!(source.advance_tab_transfer(tx));
+            &mut destination
+        };
+
+        let (engine, fake) = crate::engine::Engine::fake();
+        owner.browser.connect(engine);
+        assert!(!owner.finish_pending_new_tab());
+        fake.updates
+            .send(crate::engine::Update::ExtensionBindings(
+                elaris::ladybird::ExtensionBindings {
+                    new_tab: Some(PAGE.into()),
+                    ..Default::default()
+                },
+            ))
+            .unwrap();
+        owner.browser.poll();
+        assert!(owner.finish_pending_new_tab());
+        let shown = owner.browser.active_tab().unwrap();
+        assert_eq!((shown.id(), shown.url.as_str()), (tab, PAGE));
+        assert_eq!(shown.custom_title(), Some("Mine"));
+        assert!(!shown.awaits_extension_page);
+    }
+}

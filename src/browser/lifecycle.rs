@@ -63,29 +63,18 @@ impl Browser {
             .extension_new_tab()
     }
 
-    /// Whether `id` is still a New Tab of the default profile that has gone nowhere else, which an
-    /// extension's page can replace.
-    pub(crate) fn is_fresh_default_new_tab(&self, id: TabId) -> bool {
-        self.tab(id).is_some_and(|tab| {
-            tab.profile() == ProfileId::DEFAULT
-                && tab.internal.as_ref().is_some_and(InternalRoute::is_new_tab)
-                && tab.section() == TabSection::Regular
-                && !tab.can_go_back
-                && !tab.can_go_forward
-        })
-    }
-
-    /// Replaces the New Tab `id`, which is on screen, with the extension's page.
-    pub(crate) fn finish_initial_new_tab(&mut self, id: TabId) -> bool {
+    /// Replaces the New Tab on screen with the extension's page.
+    pub(crate) fn finish_initial_new_tab(&mut self) -> bool {
         let Some(url) = self.extension_new_tab_of(ProfileId::DEFAULT) else {
             return false;
         };
         let Some(tab) = self
             .active_tab()
-            .filter(|tab| tab.id() == id && self.is_fresh_default_new_tab(id))
+            .filter(|tab| tab.is_fresh_default_new_tab())
         else {
             return false;
         };
+        let id = tab.id();
         self.decline_pending_install(tab);
         let mut page = Tab::new(id, url);
         page.set_space(tab.space());
