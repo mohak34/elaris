@@ -276,8 +276,8 @@ fn arrange(
     }
 }
 
-/// Buttons the current layout and settings leave visible, at their original indices. `pins` counts
-/// the [`visible_pins`] of the toolbar.
+/// Buttons the current layout and settings leave visible, at their original indices. `pins` is the
+/// toolbar's [`pin_count`]: a sidebar row draws each pin as a button of its own.
 fn visible_items<'a>(
     state: &'a AppState,
     items: &'a [ToolbarItem],
@@ -295,8 +295,14 @@ fn visible_items<'a>(
                 !state.compact_toolbar()
             }
             ToolbarItem::Downloads => crate::ui::downloads::trigger_visible(state),
-            ToolbarItem::Extensions => bar == Bar::Horizontal || pins > 0,
             _ => true,
+        })
+        .flat_map(move |(index, item)| {
+            let copies = match item {
+                ToolbarItem::Extensions if bar == Bar::Vertical => pins,
+                _ => 1,
+            };
+            std::iter::repeat_n((index, item), copies)
         })
 }
 
@@ -307,15 +313,7 @@ fn shown(
     bar: Bar,
     pins: usize,
 ) -> Vec<(usize, ToolbarItem)> {
-    let mut shown: Vec<_> = visible_items(state, items, bar, pins)
-        .flat_map(|(index, item)| {
-            let copies = match item {
-                ToolbarItem::Extensions if bar == Bar::Vertical => pins,
-                _ => 1,
-            };
-            std::iter::repeat_n((index, item), copies)
-        })
-        .collect();
+    let mut shown: Vec<_> = visible_items(state, items, bar, pins).collect();
     if bar == Bar::Horizontal {
         let spacer = |&(_, item): &(usize, ToolbarItem)| item == ToolbarItem::Spacer;
         shown.dedup_by(|a, b| spacer(a) && spacer(b));
@@ -389,7 +387,7 @@ pub(in crate::ui) fn area_width(state: &AppState, area: ToolbarArea) -> f32 {
     if state.toolbar_customize.is_some() {
         return items.len().max(1) as f32 * step;
     }
-    let pins = visible_pins(state, false).len();
+    let pins = pin_count(state);
     shown(state, items, Bar::Horizontal, pins)
         .into_iter()
         .map(|(_, item)| match item {
@@ -421,9 +419,16 @@ fn reserved(state: &AppState, area: ToolbarArea) -> Option<f32> {
     state.sidebar.toolbar_reserved[area as usize]
 }
 
+/// The narrowest a sidebar row shows all of `items` in outside Customize Toolbar.
+fn sidebar_row_width(state: &AppState, items: &[ToolbarItem], pins: usize, reserved: f32) -> f32 {
+    let items = visible_items(state, items, Bar::Vertical, pins).map(|(_, item)| item);
+    let size = RowSize::measure(items);
+    size.width(size.spacer_width(Some(reserved), &[SPACER]))
+}
+
 /// The narrowest the sidebar can get with every button in its rows in view.
 pub(crate) fn sidebar_min_width(state: &AppState) -> f32 {
-    let pins = visible_pins(state, false).len();
+    let pins = pin_count(state);
     [ToolbarArea::Start, ToolbarArea::End]
         .into_iter()
         .filter_map(|area| {
@@ -432,10 +437,7 @@ pub(crate) fn sidebar_min_width(state: &AppState) -> f32 {
             let width = if state.toolbar_customize.is_some() {
                 customize_width(items, Some(reserved))
             } else {
-                let size = RowSize::measure(
-                    visible_items(state, items, Bar::Vertical, pins).map(|(_, item)| item),
-                );
-                size.width(size.spacer_width(Some(reserved), &[SPACER]))
+                sidebar_row_width(state, items, pins, reserved)
             };
             Some(reserved + width)
         })
@@ -443,8 +445,9 @@ pub(crate) fn sidebar_min_width(state: &AppState) -> f32 {
         .min(theme::SIDEBAR_MAX_WIDTH)
 }
 
-/// Whether dropping `dragged` at `to` leaves its sidebar row room for every button. A row with
-/// no room left still takes a drop that makes it no wider.
+/// Whether dropping `dragged` at `to` leaves its sidebar row room for every button, also once
+/// customizing ends and each pinned extension has its own. A row with no room left still takes a
+/// drop that makes it no wider.
 fn fits(state: &AppState, dragged: Dragged, to: Target, bar: Bar) -> bool {
     let (Target::Slot((area, _)) | Target::Center(area)) = to;
     if bar == Bar::Horizontal {
@@ -470,10 +473,19 @@ fn fits(state: &AppState, dragged: Dragged, to: Target, bar: Bar) -> bool {
         return true;
     };
     let mut toolbar = state.toolbar().clone();
-    let before = customize_width(toolbar.area(area), Some(reserved));
+    let pins = pin_count(state);
+    let widths = |items: &[ToolbarItem]| {
+        (
+            customize_width(items, Some(reserved)),
+            sidebar_row_width(state, items, pins, reserved),
+        )
+    };
+    let (before, before_shown) = widths(toolbar.area(area));
     to.place(&mut toolbar, dragged);
-    let after = customize_width(toolbar.area(area), Some(reserved));
-    after <= before || after <= state.sidebar.width - reserved + 0.5
+    let (after, after_shown) = widths(toolbar.area(area));
+    let fits_in = |sidebar: f32, width: f32| width <= sidebar - reserved + 0.5;
+    (after <= before || fits_in(state.sidebar.width, after))
+        && (after_shown <= before_shown || fits_in(theme::SIDEBAR_MAX_WIDTH, after_shown))
 }
 
 fn area_row(area: ToolbarArea, bar: Bar) -> El {
@@ -994,25 +1006,35 @@ fn ghost(theme: &Theme, item: ToolbarItem, x: f32, y: f32) -> El {
     }
 }
 
-/// The pins to draw in the address bar or in the toolbar, read once for everything that draws or
-/// measures them in a render.
+/// Whether a pin is drawn in the address bar or in the toolbar.
+fn pin_visible(state: &AppState, address_bar: bool) -> impl Fn(&&PinnedExtension) -> bool {
+    let horizontal = state.horizontal_tabs();
+    move |pin| {
+        (pin.address_bar && !horizontal) == address_bar
+            && (!state.browser.private || state.pinned_extension_target(&pin.id).is_some())
+    }
+}
+
+/// The pins to draw in the address bar or in the toolbar, read once for everything that draws
+/// them in a render.
 fn visible_pins(state: &AppState, address_bar: bool) -> Vec<PinnedExtension> {
     if !state.extension_actions_allowed() {
         return Vec::new();
     }
-    let horizontal = state.horizontal_tabs();
-    let mut pins: Vec<_> = state.app_setting(|settings| {
-        settings
-            .pinned_extensions
-            .iter()
-            .filter(|pin| (pin.address_bar && !horizontal) == address_bar)
-            .cloned()
-            .collect()
-    });
-    if state.browser.private {
-        pins.retain(|pin| state.pinned_extension_target(&pin.id).is_some());
+    let visible = pin_visible(state, address_bar);
+    state.app_setting(|settings| {
+        let pins = settings.pinned_extensions.iter();
+        pins.filter(visible).cloned().collect()
+    })
+}
+
+/// How many pins the toolbar draws, for measuring it on every poll without copying them.
+fn pin_count(state: &AppState) -> usize {
+    if !state.extension_actions_allowed() {
+        return 0;
     }
-    pins
+    let visible = pin_visible(state, false);
+    state.app_setting(|settings| settings.pinned_extensions.iter().filter(visible).count())
 }
 
 pub(super) fn address_pins<'a>(
