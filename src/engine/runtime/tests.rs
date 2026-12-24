@@ -2197,33 +2197,16 @@ mod two_profiles {
         );
 
         // The profile's list replaces what the session's own file kept: a decision reset while the
-        // session was closed is gone when it opens, one a page's prompt saved stays, and so does
-        // everything in the list.
+        // session was closed is gone when it opens, and everything in the list is there.
         let mut store = elaris_core::permissions::PermissionStore::default();
         store.set(site, PermissionKind::Camera, PermissionState::Allow);
         store.set(site, PermissionKind::Microphone, PermissionState::Allow);
         p.send(Command::SetPermissions(store.clone()));
         assert!(deliver(runtime, fake).is_empty());
         assert_eq!(view(runtime, again).unwrap(), (false, Some(true)));
-        runtime.events.borrow_mut().push((
-            again.raw(),
-            Event::PermissionSaved {
-                origin: site.into(),
-                key: "notifications".into(),
-                allowed: true,
-            },
-        ));
-        // The page closes before any window heard of the choice, and a list sent before one did
-        // arrives after it.
         p.send(Command::Close(again));
-        p.send(Command::SetPermissions(store.clone()));
         assert!(deliver(runtime, fake).is_empty());
-        let updates = runtime.handle_events();
-        assert!(updates.iter().any(|update| matches!(
-            update,
-            Update::PermissionSaved(origin, PermissionKind::Notifications, PermissionState::Allow, owner)
-                if origin == site && *owner == key
-        )));
+        runtime.handle_events();
         assert!(!is_open(runtime, key));
         p.send(Command::SetPermission(
             site.into(),
@@ -2239,13 +2222,14 @@ mod two_profiles {
         };
         assert_eq!(decided(runtime, "camera"), Some(true));
         assert_eq!(decided(runtime, "microphone"), None);
-        assert_eq!(decided(runtime, "notifications"), Some(true));
-        // Once the profile has answered with its own decision, its lists count in full again.
+        // A decision made one at a time gives way to a later list without it.
         p.send(Command::SetPermission(
             site.into(),
             PermissionKind::Notifications,
             PermissionState::Allow,
         ));
+        assert!(deliver(runtime, fake).is_empty());
+        assert_eq!(decided(runtime, "notifications"), Some(true));
         p.send(Command::SetPermissions(store));
         assert!(deliver(runtime, fake).is_empty());
         assert_eq!(decided(runtime, "notifications"), None);

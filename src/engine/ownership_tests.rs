@@ -5,7 +5,7 @@ use super::*;
 use elaris_core::context::{ContainerId, ContextKey, ProfileId};
 use elaris_core::downloads::{DownloadId, Request as DownloadRequest, Update as DownloadUpdate};
 use elaris_core::paths::Paths;
-use elaris_core::permissions::{PermissionKind, PermissionState};
+use elaris_core::permissions::PermissionKind;
 use elaris_core::profiles::ProfileRegistry;
 
 /// Two windows of different profiles on one engine, as their own handles would be.
@@ -517,55 +517,36 @@ fn held_private_downloads_collapse_and_closed_windows_release_their_lease() {
     assert_eq!(Arc::strong_count(&lease), before - 1);
 }
 
-/// A saved permission or a rejected ruleset goes only to the windows of the context it is
-/// about, so another profile never stores another's choice or hears another's error.
+/// A rejected ruleset goes only to the windows of the context it is about, so another profile
+/// never hears another's error.
 #[test]
-fn saved_permissions_and_rejected_rules_reach_only_their_own_contexts_windows() {
+fn rejected_rules_reach_only_their_own_contexts_windows() {
     let (_dir, first, second, fake) = two_profiles();
     let private = first.in_mode(true);
-    let (x, d) = (second.owner.key(), ContextKey::DEFAULT);
     let own = ContextKey::Private(ProfileId::DEFAULT);
-    let saved = |origin: &str, key| {
-        Update::PermissionSaved(
-            origin.into(),
-            PermissionKind::Camera,
-            PermissionState::Allow,
-            key,
-        )
-    };
-    for update in [
-        saved("https://x.test", x),
-        saved("https://d.test", d),
-        saved("https://p.test", own),
-        Update::ContentBlockerRulesRejected("x".into(), x),
-        Update::ContentBlockerRulesRejected("d".into(), d),
+    for (error, key) in [
+        ("x", second.owner.key()),
+        ("d", ContextKey::DEFAULT),
+        ("p", own),
     ] {
-        fake.updates.send(update).unwrap();
+        fake.updates
+            .send(Update::ContentBlockerRulesRejected(error.into(), key))
+            .unwrap();
     }
     let text = |updates: Vec<Update>| -> Vec<String> {
         updates
             .into_iter()
             .map(|update| match update {
-                Update::PermissionSaved(origin, ..) => origin,
                 Update::ContentBlockerRulesRejected(error, _) => error,
                 other => panic!("unexpected {other:?}"),
             })
             .collect()
     };
-    assert_eq!(
-        text(first.updates_for(Vec::new, false)),
-        ["https://d.test", "d"]
-    );
-    assert_eq!(
-        text(private.updates_for(Vec::new, true)),
-        ["https://p.test"]
-    );
+    assert_eq!(text(first.updates_for(Vec::new, false)), ["d"]);
+    assert_eq!(text(private.updates_for(Vec::new, true)), ["p"]);
     // Nothing is redirected to another window once the first ones have taken theirs.
     assert!(first.updates_for(Vec::new, false).is_empty());
-    assert_eq!(
-        text(second.updates_for(Vec::new, false)),
-        ["https://x.test", "x"]
-    );
+    assert_eq!(text(second.updates_for(Vec::new, false)), ["x"]);
 }
 
 /// A private window of the default profile is not the default profile's ordinary session: it

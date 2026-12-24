@@ -51,8 +51,8 @@ impl Browser {
             polled.changed = true;
         }
         self.sync_engine();
-        // Every profile's handle takes the notices that name its profile, such as downloads and
-        // kept permissions, so pages in spaces off screen still report them.
+        // Every profile's handle takes the notices that name its profile, such as downloads, so
+        // pages in spaces off screen still report them.
         let active = self.active_profile();
         let mut handles: Vec<(ProfileId, &Engine)> = self
             .engine
@@ -262,12 +262,6 @@ impl Browser {
                     if suggestions_changed {
                         self.bump_tabs_revision();
                     }
-                }
-                Update::PermissionSaved(origin, kind, state, _) => {
-                    polled
-                        .permission_choices
-                        .push((profile, origin, kind, state));
-                    polled.changed = true;
                 }
                 Update::FormPicker(id, picker) => {
                     polled.form_pickers.push((id, picker));

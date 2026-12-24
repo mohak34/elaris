@@ -61,13 +61,6 @@ pub(crate) enum Update {
     ContentBlockerLists(CustomContentBlockerListsUpdate),
     /// Ladybird rejected a proposed user ruleset, leaving its active filters untouched.
     ContentBlockerRulesRejected(String, elaris_core::context::ContextKey),
-    /// A permission the user chose to keep, in the context whose view asked.
-    PermissionSaved(
-        String,
-        elaris_core::permissions::PermissionKind,
-        elaris_core::permissions::PermissionState,
-        elaris_core::context::ContextKey,
-    ),
     /// The engine's processes, for the Task Manager in this tab.
     Processes(TabId, Result<Vec<elaris_core::processes::Process>, String>),
     /// A process the Task Manager in this tab asked to end could not be ended.
@@ -238,17 +231,15 @@ impl Update {
         matches!(self, Self::Download(..))
     }
 
-    /// The context an update is about when it is not about a tab: a transfer's session, the
-    /// window that asked for a ruleset, or the view that saved a permission. Only the windows of
-    /// that context may receive it.
+    /// The context an update is about when it is not about a tab: a transfer's session or the
+    /// window that asked for a ruleset. Only the windows of that context may receive it.
     pub(super) fn origin(&self) -> Option<elaris_core::context::ContextKey> {
         match self {
             Self::Download(_, _, origin)
             | Self::DownloadStartFailed(_, _, origin)
             | Self::DownloadActionFailed(_, _, origin)
             | Self::DownloadDirectoryFailed(_, origin)
-            | Self::ContentBlockerRulesRejected(_, origin)
-            | Self::PermissionSaved(_, _, _, origin) => Some(*origin),
+            | Self::ContentBlockerRulesRejected(_, origin) => Some(*origin),
             _ => None,
         }
     }

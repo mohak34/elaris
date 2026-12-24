@@ -24,13 +24,6 @@ pub(crate) struct Polled {
     pub(crate) downloads_changed: Vec<ProfileId>,
     /// File names of downloads that started in this poll, with the profile that lists each.
     pub(crate) started_downloads: Vec<(ProfileId, String)>,
-    /// Permission choices pages asked to keep, with the profile whose page asked.
-    pub(crate) permission_choices: Vec<(
-        ProfileId,
-        String,
-        elaris_core::permissions::PermissionKind,
-        elaris_core::permissions::PermissionState,
-    )>,
     pub(crate) clipboard: Option<elaris::ladybird::ClipboardText>,
     /// An image a page menu's Copy Image asked for.
     pub(crate) clipboard_image: Option<elaris::engine_api::Favicon>,

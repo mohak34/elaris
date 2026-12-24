@@ -39,7 +39,6 @@ typedef enum {
     ELARIS_LADYBIRD_FORM_PICKER = 22,      /* JSON in text, empty when dismissed. */
     ELARIS_LADYBIRD_NAVIGATION_ITEMS = 23, /* JSON session history targets in text; request_id echoes the request. */
     ELARIS_LADYBIRD_PERMISSION_PROMPT = 24,
-    ELARIS_LADYBIRD_PERMISSION_SAVED = 25,
     ELARIS_LADYBIRD_PERMISSION_USE = 26, /* Permission key in text, visible flag in value. */
     /* Element fullscreen in value, sent before the page lays out for it. FULLSCREEN_LAID_OUT follows on Linux. */
     ELARIS_LADYBIRD_WEB_FULLSCREEN = 27,

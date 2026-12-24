@@ -290,7 +290,6 @@ pub(crate) fn poll(state: &mut AppState, clock: f64, tx: &mut Tx) -> bool {
     let profiles_changed = state.sync_profile_directory();
     let sidebar_widened = crate::ui::widen_sidebar(state, tx);
     let shared_permissions_changed = state.sync_shared_permissions();
-    state.keep_permission_choices(std::mem::take(&mut polled.permission_choices));
     let guards_changed = crate::ui::permission_prompt::poll(state, clock, tx);
     for &profile in &polled.downloads_changed {
         state.persist_download_history(profile);

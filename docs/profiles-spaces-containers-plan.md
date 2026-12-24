@@ -30,7 +30,7 @@ Each step ships behind the closed gate and has its own tests. Do not start a ste
 ### 0. Clear what blocks everything (done)
 
 - Linux x86_64 bridge job green. It has crashed in `native_session_leases` (SIGSEGV) on several commits, before the two-profile tests run. Fix the cause first.
-- Tag `PermissionSaved` and `ContentBlockerRulesRejected` with their origin context, as downloads are, and audit that neither can reach another profile's window.
+- Tag `ContentBlockerRulesRejected` with its origin context, as downloads are, save the answer to a permission prompt to the profile of the page that asked, and audit that neither can reach another profile's window.
 - Bound the download updates held for windows that never poll.
 
 ### 1. A production bridge that can open a second session, closed by default (done)

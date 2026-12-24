@@ -1895,9 +1895,7 @@ extern "C" int32_t elaris_ladybird_reply_to_permission(ElarisLadybirdView* handl
     handle->permissions.pop_front();
     using Outcome = Web::Permissions::PromptOutcome;
     auto outcome = Outcome::Cancelled;
-    auto& manager = *handle->view->session().permission_manager;
     auto const& request = pending.request;
-    auto before = manager.decision(request.name, request.top_level_origin);
     if (request.kind == WebView::PermissionPromptKind::Question && permission_still_pending(*handle, pending)) {
         if (choice == 1)
             outcome = Outcome::AllowAlways;
@@ -1909,10 +1907,6 @@ extern "C" int32_t elaris_ladybird_reply_to_permission(ElarisLadybirdView* handl
     if (request.kind == WebView::PermissionPromptKind::SystemDeniedNotice)
         handle->view->did_show_permission_prompt(request);
     pending.reply(outcome);
-    if (outcome != Outcome::Cancelled && handle->view->is_private() == WebView::IsPrivate::No &&
-        before != permission_choice(choice) &&
-        manager.decision(request.name, request.top_level_origin) == permission_choice(choice))
-        emit_permission(*handle, &pending, ELARIS_LADYBIRD_PERMISSION_SAVED, choice);
     emit_permission_prompt(*handle);
     return succeed();
 }

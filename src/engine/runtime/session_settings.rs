@@ -6,13 +6,11 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use elaris::ladybird::Event;
 use elaris_core::context::{ContainerId, ContextKey, ProfileId};
-use elaris_core::permissions::{AutoplayPolicy, PermissionKind, PermissionState};
+use elaris_core::permissions::{AutoplayPolicy, PermissionKind};
 
 use super::Runtime;
 use crate::engine::{SessionCommand, Update};
-use crate::tab::TabId;
 
 #[derive(Default)]
 pub(super) struct SessionSettings {
@@ -22,9 +20,6 @@ pub(super) struct SessionSettings {
     permissions_chosen: bool,
     /// Decisions by site and permission.
     sites: BTreeMap<(String, &'static str), bool>,
-    /// The decisions of prompts that no window has answered with the profile's own yet. A list
-    /// without one was sent before its window heard of it, so it does not reset it.
-    unconfirmed: BTreeSet<(String, &'static str)>,
     /// Whether the profile has handed over its whole list, so a decision only the session's own
     /// file still holds is one the profile no longer has.
     sites_complete: bool,
@@ -47,8 +42,6 @@ impl Runtime {
         key: ContextKey,
         setting: SessionCommand,
     ) -> Option<Update> {
-        // What prompts saved so far came before `setting`.
-        self.keep_prompt_choices();
         let open = self.sessions.contains_key(&key);
         let settings = self.session_settings.entry(key).or_default();
         match setting {
@@ -71,7 +64,6 @@ impl Runtime {
                 settings.permissions_chosen = true;
                 let choice = state.choice();
                 let site = (origin.clone(), kind.key());
-                settings.unconfirmed.remove(&site);
                 match choice {
                     Some(choice) => settings.sites.insert(site, choice),
                     None => settings.sites.remove(&site),
@@ -87,14 +79,13 @@ impl Runtime {
             SessionCommand::Permissions(store) => {
                 settings.permissions_chosen = true;
                 settings.sites_complete = true;
-                let unconfirmed = &settings.unconfirmed;
-                settings.sites.retain(|site, _| unconfirmed.contains(site));
-                for (origin, kind, state) in store.entries() {
-                    settings
-                        .sites
-                        .entry((origin.to_owned(), kind.key()))
-                        .or_insert(state.choice() == Some(true));
-                }
+                settings.sites = store
+                    .entries()
+                    .map(|(origin, kind, state)| {
+                        let site = (origin.to_owned(), kind.key());
+                        (site, state.choice() == Some(true))
+                    })
+                    .collect();
                 let result = if open {
                     self.apply_site_permissions(key)
                 } else {
@@ -131,49 +122,6 @@ impl Runtime {
             }
         }
         None
-    }
-
-    /// Records the decisions that prompts had sessions keep, each for the session of the page that
-    /// asked, so a session still has them when it next opens. Runs before anything that would lose
-    /// one: closing the page's view, or its profile's next choice. The engine's own session and
-    /// private ones keep theirs themselves.
-    pub(super) fn keep_prompt_choices(&mut self) {
-        let saved: Vec<_> = self
-            .events
-            .borrow_mut()
-            .extract_if(.., |(_, event)| {
-                matches!(event, Event::PermissionSaved { .. })
-            })
-            .collect();
-        for (id, event) in saved {
-            let Event::PermissionSaved {
-                origin,
-                key,
-                allowed,
-            } = event
-            else {
-                continue;
-            };
-            let (Some(kind), Some(view)) = (
-                PermissionKind::from_key(&key),
-                self.views.get(&TabId::from_raw(id)),
-            ) else {
-                continue;
-            };
-            let owner = view.view.context().key();
-            if let Some(settings) = self.session_settings.get_mut(&owner) {
-                let site = (origin.clone(), kind.key());
-                settings.unconfirmed.insert(site.clone());
-                settings.sites.insert(site, allowed);
-            }
-            let state = if allowed {
-                PermissionState::Allow
-            } else {
-                PermissionState::Block
-            };
-            self.prompt_choices
-                .push(Update::PermissionSaved(origin, kind, state, owner));
-        }
     }
 
     /// Gives a session that has just opened everything its profile chose for it.

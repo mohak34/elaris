@@ -188,8 +188,8 @@ impl Browser {
         }
     }
 
-    /// Tells `profile`'s session the decision the profile keeps for a site whose prompt it reported.
-    pub(crate) fn confirm_site_permission(
+    /// Gives `profile`, whose page asked, its decision for a site.
+    pub(crate) fn set_profile_site_permission(
         &self,
         profile: ProfileId,
         origin: String,

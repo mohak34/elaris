@@ -1289,67 +1289,113 @@ fn a_refused_session_file_survives_every_later_save() {
     assert_eq!(std::fs::read(&paths.session_file).unwrap(), saved);
 }
 
+/// A window with one page, asking to use the camera on [`ORIGIN`], and the engine it talks to.
+fn asking_for_the_camera(
+    shared: &std::sync::Arc<ProfileShared>,
+    private: bool,
+) -> (AppState, crate::tab::TabId, crate::engine::FakeEngine) {
+    let mut state = AppState::new_in(shared, None);
+    if private {
+        state.make_private();
+    }
+    let tab = state.browser.open_tab(ORIGIN).unwrap();
+    let (engine, fake) = crate::engine::Engine::fake();
+    state.browser.connect(engine);
+    state.browser.tab_mut(tab).unwrap().permission_prompt = Some(camera_prompt());
+    fake.commands.try_iter().for_each(drop);
+    (state, tab, fake)
+}
+
+fn camera_prompt() -> elaris::engine_api::PermissionPrompt {
+    elaris::engine_api::PermissionPrompt {
+        request_id: 1,
+        origin: ORIGIN.into(),
+        requesting_origin: ORIGIN.into(),
+        key: "camera".into(),
+        os_denied: false,
+    }
+}
+
+/// The camera decisions the engine was sent, in order.
+fn camera_decisions(fake: &crate::engine::FakeEngine) -> Vec<PermissionState> {
+    fake.commands
+        .try_iter()
+        .filter_map(|command| match command {
+            crate::engine::Command::SetPermission(origin, PermissionKind::Camera, state) => {
+                assert_eq!(origin, ORIGIN);
+                Some(state)
+            }
+            _ => None,
+        })
+        .collect()
+}
+
 #[test]
 fn a_private_window_stores_no_permission_choice() {
-    use elaris_core::permissions::{PermissionKind, PermissionState};
-    let choice = || {
-        vec![(
-            elaris_core::context::ProfileId::DEFAULT,
-            "https://site.example".to_owned(),
-            PermissionKind::Camera,
-            PermissionState::Allow,
-        )]
-    };
-    let shared = ProfileShared::detached();
-    let mut ordinary = AppState::new_in(&shared, None);
-    let mut private = AppState::new_in(&shared, None);
-    private.make_private();
-    private.keep_permission_choices(choice());
+    let (mut private, tab, fake) = asking_for_the_camera(&ProfileShared::detached(), true);
+    private.answer_permission(tab, 1, Some(true));
     assert_eq!(
         private
             .permission_store
-            .state("https://site.example", PermissionKind::Camera),
+            .state(ORIGIN, PermissionKind::Camera),
         PermissionState::Ask
     );
-    // Negative control: the same choice in an ordinary window is kept.
-    ordinary.keep_permission_choices(choice());
-    assert_eq!(
-        ordinary
-            .permission_store
-            .state("https://site.example", PermissionKind::Camera),
-        PermissionState::Allow
-    );
+    assert!(camera_decisions(&fake).is_empty());
 }
 
-/// The engine hears what the profile has after each choice a prompt reported, which is an earlier
-/// decision when the site already had one.
+/// The answer is the profile's as soon as it is given, so no window has to stay open to hear of it,
+/// and whatever another window decides next stands.
 #[test]
-fn a_kept_permission_choice_is_answered_with_what_the_profile_has() {
-    use crate::engine::{Command, Engine};
-    let mut state = AppState::new_in(&ProfileShared::detached(), None);
-    let (engine, fake) = Engine::fake();
-    state.browser.connect(engine);
-    let mut keep = |permission| {
-        fake.commands.try_iter().for_each(drop);
-        state.keep_permission_choices(vec![(
-            elaris_core::context::ProfileId::DEFAULT,
-            ORIGIN.to_owned(),
-            PermissionKind::Camera,
-            permission,
-        )]);
-        fake.commands
-            .try_iter()
-            .filter_map(|command| match command {
-                Command::SetPermission(origin, PermissionKind::Camera, state) => {
-                    Some((origin, state))
-                }
-                _ => None,
-            })
-            .collect::<Vec<_>>()
-    };
-    let blocked = [(ORIGIN.to_owned(), PermissionState::Block)];
-    assert_eq!(keep(PermissionState::Block), blocked);
-    assert_eq!(keep(PermissionState::Allow), blocked);
+fn a_prompt_answer_is_kept_at_once_and_yields_to_a_later_reset() {
+    let shared = ProfileShared::detached();
+    let (mut asked, tab, fake) = asking_for_the_camera(&shared, false);
+    let mut other = AppState::new_in(&shared, None);
+    let camera = |state: &AppState| state.permission_store.state(ORIGIN, PermissionKind::Camera);
+
+    asked.answer_permission(tab, 1, Some(true));
+    assert_eq!(camera_decisions(&fake), [PermissionState::Allow]);
+    assert!(other.sync_shared_permissions());
+    assert_eq!(camera(&other), PermissionState::Allow);
+
+    other.reset_origin_permissions(ORIGIN.into());
+    asked.browser.poll();
+    asked.sync_shared_permissions();
+    assert_eq!(camera(&asked), PermissionState::Ask);
+    assert!(camera_decisions(&fake).is_empty());
+}
+
+/// An answer to a prompt that another window's decision, or a block by default, has settled
+/// changes nothing, and nor does one to a prompt the page no longer shows.
+#[test]
+fn a_prompt_answer_does_not_replace_a_decision_made_since_the_page_asked() {
+    let shared = ProfileShared::detached();
+    let (mut asked, tab, fake) = asking_for_the_camera(&shared, false);
+    let mut other = AppState::new_in(&shared, None);
+    asked.answer_permission(tab, 2, Some(true));
+    asked.answer_permission(tab, 1, None);
+    assert!(camera_decisions(&fake).is_empty());
+
+    other.save_permission_choice(
+        ORIGIN.into(),
+        PermissionKind::Camera,
+        PermissionState::Block,
+    );
+    asked.answer_permission(tab, 1, Some(true));
+    assert_eq!(
+        asked.permission_store.state(ORIGIN, PermissionKind::Camera),
+        PermissionState::Block
+    );
+    other.save_permission_choice(ORIGIN.into(), PermissionKind::Camera, PermissionState::Ask);
+    other
+        .permission_store
+        .block_by_default(PermissionKind::Camera);
+    other.shared.publish_permissions(&other.permission_store);
+    asked.answer_permission(tab, 1, Some(true));
+    assert_eq!(
+        asked.permission_store.state(ORIGIN, PermissionKind::Camera),
+        PermissionState::Ask
+    );
+    assert!(camera_decisions(&fake).is_empty());
 }
 
 #[test]
@@ -1527,6 +1573,31 @@ fn with_a_work_page(host: &crate::profiles::Profiles) -> (AppState, crate::tab::
         .unwrap();
     state.activate(tab);
     (state, tab)
+}
+
+/// Only a page of a profile the window is not showing keeps its answer there, so the profile on
+/// screen has none of it.
+#[test]
+fn a_prompt_answer_goes_to_its_pages_profile() {
+    let root = tempfile::tempdir().unwrap();
+    let host =
+        crate::profiles::host(elaris_core::paths::Paths::for_profile_root(root.path())).unwrap();
+    let (mut state, tab) = with_a_work_page(&host);
+    let work = state.browser.tab(tab).unwrap().profile();
+    state.browser.tab_mut(tab).unwrap().permission_prompt = Some(camera_prompt());
+    state.answer_permission(tab, 1, Some(false));
+
+    let services = host.services(work).unwrap();
+    let (kept, _) = services.shared().permissions_since(0).unwrap();
+    assert_eq!(
+        kept.state(ORIGIN, PermissionKind::Camera),
+        PermissionState::Block
+    );
+    assert_eq!(
+        state.permission_store.state(ORIGIN, PermissionKind::Camera),
+        PermissionState::Ask
+    );
+    crate::app::unregister_window(state.window_id);
 }
 
 #[test]

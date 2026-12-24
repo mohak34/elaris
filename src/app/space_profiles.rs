@@ -479,27 +479,28 @@ impl AppState {
         }
     }
 
-    /// Keeps a choice a page of `profile`, a profile not on screen, asked to keep, unless the
-    /// site already has one. The choice the profile has then, or `None` if it is not open here.
+    /// Saves the answer to a prompt of a page of `profile`, a profile not on screen. False when the
+    /// site no longer prompts or the profile is not open here.
     pub(super) fn keep_profile_permission(
         &mut self,
         profile: ProfileId,
         origin: String,
         kind: elaris_core::permissions::PermissionKind,
         permission: elaris_core::permissions::PermissionState,
-    ) -> Option<elaris_core::permissions::PermissionState> {
-        let services = self.represented.get(&profile).cloned()?;
+    ) -> bool {
+        let Some(services) = self.represented.get(&profile).cloned() else {
+            return false;
+        };
         let (_, mut permissions) = preferences(&services);
-        let current = permissions.state(&origin, kind);
-        if current != elaris_core::permissions::PermissionState::Ask {
-            return Some(current);
+        if !permissions.prompts(&origin, kind) {
+            return false;
         }
         permissions.set(&origin, kind, permission);
         services.shared().publish_permissions(&permissions);
         if let Err(error) = services.storage().save_permission(origin, kind, permission) {
             self.configuration_issue = Some(error);
         }
-        Some(permission)
+        true
     }
 
     /// The services of `profile` when it is not the window's, `Ok(None)` when it is. An error when

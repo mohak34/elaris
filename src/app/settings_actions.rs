@@ -3,7 +3,7 @@
 use std::path::PathBuf;
 
 use crate::engine::{
-    Command, PRIVATE_PERMISSION_KINDS, PrivateForceDarkChange, PrivatePermissionChange,
+    Command, PRIVATE_PERMISSION_KINDS, PrivateForceDarkChange, PrivatePermissionChange, ViewCommand,
 };
 use crate::tab::TabId;
 use elaris_core::address::SearchEngine;
@@ -1181,29 +1181,48 @@ impl super::AppState {
         self.save_permission_choice(origin, kind, permission);
     }
 
-    /// Stores the choices the user asked to keep for sites that had none. A private window keeps
-    /// its choices in its private session and stores nothing. The engine hears what the profile has
-    /// now, which also restores a choice that a list sent before this one reset.
-    pub(crate) fn keep_permission_choices(
-        &mut self,
-        choices: Vec<(ProfileId, String, PermissionKind, PermissionState)>,
-    ) {
+    /// Answers the permission question the page in `id` asks. A lasting answer becomes its profile's
+    /// decision for the site right away, in order with every other change to it, unless the site or
+    /// the permission's default was decided since the page asked. A private window's answer stays in
+    /// its private session.
+    pub(crate) fn answer_permission(&mut self, id: TabId, request_id: u64, choice: Option<bool>) {
+        let asked = self.browser.page(id).and_then(|page| {
+            let prompt = page
+                .permission_prompt
+                .as_ref()
+                .filter(|prompt| prompt.request_id == request_id && !prompt.os_denied)?;
+            Some((
+                page.profile(),
+                PermissionStore::origin(&prompt.origin)?,
+                PermissionKind::from_key(&prompt.key)?,
+            ))
+        });
+        self.browser
+            .send(id, ViewCommand::ReplyToPermission { request_id, choice });
         if self.browser.private {
             return;
         }
-        for (profile, origin, kind, permission) in choices {
-            let kept = if profile != self.window_profile() {
-                self.keep_profile_permission(profile, origin.clone(), kind, permission)
-            } else {
-                if self.permission_store.state(&origin, kind) == PermissionState::Ask {
-                    self.save_permission_choice(origin.clone(), kind, permission);
-                }
-                Some(self.permission_store.state(&origin, kind))
-            };
-            if let Some(kept) = kept {
-                self.browser
-                    .confirm_site_permission(profile, origin, kind, kept);
+        let (Some((profile, origin, kind)), Some(allow)) = (asked, choice) else {
+            return;
+        };
+        let permission = if allow {
+            PermissionState::Allow
+        } else {
+            PermissionState::Block
+        };
+        let kept = if profile == self.window_profile() {
+            self.sync_shared_permissions();
+            let undecided = self.permission_store.prompts(&origin, kind);
+            if undecided {
+                self.save_permission_choice(origin.clone(), kind, permission);
             }
+            undecided
+        } else {
+            self.keep_profile_permission(profile, origin.clone(), kind, permission)
+        };
+        if kept {
+            self.browser
+                .set_profile_site_permission(profile, origin, kind, permission);
         }
     }
 

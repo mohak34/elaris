@@ -83,8 +83,6 @@ pub(super) struct Runtime {
     /// What Ladybird's callback raised during the last wait, by view id, handled after it
     /// returns.
     events: Rc<RefCell<Vec<(u64, Event)>>>,
-    /// Decisions that prompts had sessions keep, for the windows of each session's profile to save.
-    prompt_choices: Vec<Update>,
     /// A cache clear that should reload its originating tab on completion.
     cache_reloads: HashMap<u64, TabId>,
     /// Clears a window asked for and waits on, by request, with the session each is in.
@@ -207,7 +205,6 @@ impl Backend for Runtime {
                 sessions: Default::default(),
                 retiring: Default::default(),
                 events,
-                prompt_choices: Vec::new(),
                 cache_reloads: HashMap::new(),
                 data_clears: HashMap::new(),
                 next_cache_clear_request: 1,
@@ -248,7 +245,7 @@ impl Backend for Runtime {
     /// only runs ready work then rather than blocking on unrelated activity.
     fn wait(&mut self) -> Result<(), String> {
         self.trim_hidden_frames();
-        let timeout = (!self.events.borrow().is_empty() || !self.prompt_choices.is_empty())
+        let timeout = (!self.events.borrow().is_empty())
             .then_some(Duration::ZERO)
             .or(self.bitmap_spare.idle_timeout());
         let timeout = timeout
@@ -594,7 +591,6 @@ impl Runtime {
     /// Removes a view and its UI-owned callback events before its tab ID can be reused.
     fn close_view(&mut self, tab: TabId) {
         self.bitmap_spare = BitmapSpare::default();
-        self.keep_prompt_choices();
         let closed_private = self
             .views
             .remove(&tab)
@@ -1041,8 +1037,6 @@ impl Runtime {
         let mut updates = self.release_gpu_frames();
         #[cfg(not(any(target_os = "macos", target_os = "linux")))]
         let mut updates = Vec::new();
-        self.keep_prompt_choices();
-        updates.append(&mut self.prompt_choices);
         let events = std::mem::take(&mut *self.events.borrow_mut());
         let mut painted: Vec<(TabId, bool)> = Vec::new();
         let mut surface_size_changed = false;
@@ -1321,9 +1315,7 @@ impl Runtime {
                 Event::Download(_) | Event::SessionCommand(..) => {
                     unreachable!("download events are handled above")
                 }
-                Event::PermissionSaved { .. }
-                | Event::BrowsingDataCleared { .. }
-                | Event::ExtensionBindings(_) => {
+                Event::BrowsingDataCleared { .. } | Event::ExtensionBindings(_) => {
                     unreachable!("browser-level events are handled above")
                 }
                 Event::ReadyToPaint => {
