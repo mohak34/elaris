@@ -29,6 +29,8 @@ use elaris_session::{Session, WindowSessions};
 const STORAGE_FLUSH_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(30);
 
 pub(crate) struct Storage {
+    #[cfg(test)]
+    pub(super) join_on_drop: bool,
     skipped_windows: Mutex<Vec<Session>>,
     session: Mutex<Option<Vec<Session>>>,
     session_migration: SessionMigration,
@@ -179,6 +181,8 @@ impl Storage {
             })?;
         register_worker(commands.clone(), Arc::clone(&metrics), worker);
         Ok(Self {
+            #[cfg(test)]
+            join_on_drop: true,
             skipped_windows: Mutex::new(skipped_windows),
             session: Mutex::new(session),
             session_migration,
@@ -626,7 +630,7 @@ impl Drop for Storage {
     fn drop(&mut self) {
         let _ = self.metrics.enqueue(&self.commands, Command::Shutdown);
         #[cfg(test)]
-        {
+        if self.join_on_drop {
             // Tests can remove their temporary profile as soon as Storage is dropped.
             let worker = {
                 let mut workers = WORKERS
