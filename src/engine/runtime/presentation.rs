@@ -65,6 +65,13 @@ pub(super) fn show_frame(
         view.shows_gpu_frames(),
         view.gate.has_frame(),
     ) {
+        #[cfg(target_os = "linux")]
+        if view.showing_fallback
+            && let Some(gpu) = &view.surface.gpu
+            && let Some(frame) = view.view.frame()?
+        {
+            gpu.release_outdated(frame.serial);
+        }
         return Ok(None);
     }
     if view.laying_out.is_some() {

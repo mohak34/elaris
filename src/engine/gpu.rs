@@ -709,6 +709,16 @@ impl GpuSurface {
         !keeps
     }
 
+    /// Releases an evicted view's pinned store once Ladybird's newest frame `latest` is past it,
+    /// since the view then replays that frame instead.
+    #[cfg(all(target_os = "linux", any(test, feature = "ladybird-bridge")))]
+    pub(super) fn release_outdated(&self, latest: u64) {
+        let linux = self.linux();
+        if linux.completion.displays_older_than(latest) {
+            linux.completion.clear_displayed();
+        }
+    }
+
     /// The next frame is for another place in the window, so it shows once the page is there.
     #[cfg(target_os = "linux")]
     #[cfg_attr(not(feature = "ladybird-bridge"), allow(dead_code))]
@@ -1132,6 +1142,24 @@ mod completion_tests {
 
         gpu.show_dmabuf(rune_frame(&file, 2, 2)).unwrap();
         assert_eq!(gpu.native.latest().unwrap().id, 2);
+    }
+
+    #[test]
+    fn an_evicted_view_returns_its_store_once_the_page_paints_again() {
+        let gpu = super::GpuSurface::new();
+        let file = tempfile::tempfile().unwrap();
+        file.set_len(4096).unwrap();
+        gpu.show_dmabuf(rune_frame(&file, 1, 1)).unwrap();
+        gpu.show_dmabuf(rune_frame(&file, 2, 2)).unwrap();
+        assert!(gpu.evict(2));
+
+        gpu.release_outdated(2);
+        assert_eq!(gpu.completed(), 1);
+        gpu.release_outdated(3);
+        assert_eq!(gpu.completed(), 2);
+
+        gpu.show_dmabuf(rune_frame(&file, 1, 3)).unwrap();
+        assert_eq!(gpu.native.latest().unwrap().id, 3);
     }
 
     #[test]
