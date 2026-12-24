@@ -157,8 +157,7 @@ impl super::AppState {
     }
 
     pub(crate) fn previous_quit_cleanup_incomplete(&self) -> bool {
-        self.storage
-            .as_ref()
+        self.session_storage()
             .is_some_and(|storage| storage.previous_quit_cleanup_incomplete())
     }
 

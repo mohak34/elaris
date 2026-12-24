@@ -1442,6 +1442,27 @@ fn selected_text_is_searched_with_its_pages_profile() {
 }
 
 #[test]
+fn an_unfinished_quit_cleanup_is_noticed_from_a_space_of_another_profile() {
+    let root = tempfile::tempdir().unwrap();
+    let paths = elaris_core::paths::Paths::for_profile_root(root.path());
+    paths.create_directories().unwrap();
+    std::fs::write(paths.application_dir.join("quit-cleanup-pending"), "pending").unwrap();
+    let host = crate::profiles::host(paths).unwrap();
+    let work = host.create("Work").unwrap();
+    let mut state = AppState::new(None);
+    state.represent_profile(work.raw()).unwrap();
+    let office = state
+        .browser
+        .create_space("Office", None, None, work)
+        .unwrap();
+    state.browser.focus_space(office);
+    state.follow_space_profile();
+    assert_eq!(state.window_profile(), work);
+    assert!(state.previous_quit_cleanup_incomplete());
+    crate::app::unregister_window(state.window_id);
+}
+
+#[test]
 fn a_tab_left_out_of_the_save_after_a_clear_still_names_itself_on_deletion() {
     let root = tempfile::tempdir().unwrap();
     let paths = elaris_core::paths::Paths::for_profile_root(root.path());
