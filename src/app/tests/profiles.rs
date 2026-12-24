@@ -1696,6 +1696,10 @@ fn a_download_folder_error_shows_only_while_its_profile_is_on_screen() {
         crate::app::poll(&mut state, 0.0, &mut Tx::default());
         assert_eq!(state.configuration_issue.as_deref(), shown);
     }
+    let services = host.services(work).unwrap();
+    state.bind_profile(services);
+    assert_eq!(state.window_profile(), work);
+    assert_eq!(state.configuration_issue, None);
     crate::app::unregister_window(state.window_id);
 }
 
