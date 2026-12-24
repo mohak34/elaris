@@ -283,8 +283,8 @@ fn the_hidden_tabs_menu_names_the_profile_of_a_tab_of_another() {
     });
     runtime.frame(0.0);
     runtime.frame(1.0);
-    runtime.update(|state, _| state.sidebar.overflow_menu_open = true);
-    runtime.frame(0.016);
+    press_key(&mut runtime, "tab-overflow");
+    runtime.frame(1.0);
     assert!(runtime.elements().iter().any(|element| {
         element
             .key
