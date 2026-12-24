@@ -154,6 +154,17 @@ Regular-window overrides are stored by origin in `[site_zoom]` in `config.toml`:
 
 Private windows start from the browser default and keep their own changes until the window closes.
 
+## Pinned tabs in the sidebar
+
+With vertical tabs, set **Settings → Tabs & sidebar → Pinned tabs** to **Grid** to show pinned
+tabs as icons, up to four in a row. Folders and splits keep a full row, and the tabs in an open
+folder show as icons under it. Hover an icon to see its page. The default is **List**.
+
+```toml
+[appearance]
+pinned_tabs_grid = true
+```
+
 ## Horizontal tabs
 
 Choose **Horizontal** under **Settings → Tabs & sidebar → Browser layout** for tabs above
@@ -224,6 +235,9 @@ row into groups: the first group keeps to the row's start, the last to its end, 
 share the room left over. Two spacers put the buttons between them in the center. Two spacers side
 by side merge into one. A row takes buttons and spacers while it has room for them, and the sidebar
 is never narrower than its rows need.
+
+On Linux, a `start` row with no buttons gives its space to the sidebar's content. On macOS the row
+stays, since it holds the window controls.
 
 An area left out of the file keeps its default buttons, except those the other area lists. A button
 listed in both areas stays in `start`.
@@ -460,6 +474,15 @@ in Peek. Escape closes the preview without replacing the original tab.
 Menus and the shortcut hints in Elaris's own menus follow the keymap after Reload config.toml.
 
 ## Editing bookmarks
+
+New page bookmarks go into **Bookmarks Bar**. Only its immediate links and folders
+appear on the horizontal row. **All Bookmarks** on the right also lists items from
+**Other Bookmarks**, where imports stay grouped under **Imported from [browser]**.
+
+Use the grid button on the left to manage bookmarks. Right-click a link or folder
+in the manager and choose **Move to Bookmarks Bar** to put it on the row. To take
+it off without deleting it, right-click it on the row and choose **Move to Other
+Bookmarks**. Use **Edit…** to choose a different folder.
 
 Open the Bookmarks page and right-click a blank area for **Edit bookmarks.toml** and
 **Reload bookmarks.toml**. Save in your editor, then reload to apply the changes in every

@@ -164,6 +164,9 @@ fn read(document: &DocumentMut) -> ConfigLoad {
     ) {
         settings.horizontal_full_pinned_tabs = value;
     }
+    if let Some(value) = bool_value(document, "appearance", "pinned_tabs_grid", &mut issues) {
+        settings.pinned_tabs_grid = value;
+    }
     if let Some(value) = bool_value(document, "appearance", "bookmarks_bar", &mut issues) {
         settings.bookmarks_bar = value;
     }
@@ -558,7 +561,7 @@ fn read(document: &DocumentMut) -> ConfigLoad {
     if let Some(value) = bool_value(document, "content_blocking", "enabled", &mut issues) {
         settings.content_blocking.enabled = value;
     }
-    if let Some(value) = bool_value(&document, "content_blocking", "aggressive", &mut issues) {
+    if let Some(value) = bool_value(document, "content_blocking", "aggressive", &mut issues) {
         settings.content_blocking.aggressive = value;
     }
     if let Some(sites) = document

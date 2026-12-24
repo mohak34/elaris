@@ -756,8 +756,10 @@ impl ContentBlockList {
 
     pub fn description(self) -> &'static str {
         match self {
-            Self::EasyList => "Blocks adverts, using EasyList.",
-            Self::EasyPrivacy => "Blocks scripts and pixels that track you, using EasyPrivacy.",
+            Self::EasyList => "Blocks ads with EasyList, uBlock Origin, Brave and URLhaus.",
+            Self::EasyPrivacy => {
+                "Blocks trackers with EasyPrivacy, uBlock Origin and Peter Lowe’s list."
+            }
             Self::CookieNotices => "Hides requests to accept cookies.",
             Self::Annoyances => "Hides newsletter prompts, social widgets and other clutter.",
             Self::German => "Adds filters for German-language websites.",
@@ -870,6 +872,8 @@ pub struct Settings {
     pub horizontal_address_bar_full_width: bool,
     /// The horizontal layout shows pinned tabs as full tabs with titles instead of icons.
     pub horizontal_full_pinned_tabs: bool,
+    /// The sidebar shows pinned tabs as a grid of icons instead of one row each.
+    pub pinned_tabs_grid: bool,
     pub bookmarks_bar: bool,
     pub horizontal_connected_tabs: bool,
     /// Closing the only tab of a horizontal window closes the window. Off, a New Tab replaces it.
@@ -967,6 +971,7 @@ impl Default for Settings {
             show_tab_strip_when_empty: false,
             horizontal_address_bar_full_width: true,
             horizontal_full_pinned_tabs: true,
+            pinned_tabs_grid: false,
             bookmarks_bar: false,
             horizontal_connected_tabs: false,
             close_window_with_last_tab: true,
@@ -1296,6 +1301,7 @@ pub enum SettingsChange {
     ShowTabStripWhenEmpty(bool),
     HorizontalAddressBarFullWidth(bool),
     HorizontalFullPinnedTabs(bool),
+    PinnedTabsGrid(bool),
     BookmarksBar(bool),
     HorizontalConnectedTabs(bool),
     CloseWindowWithLastTab(bool),

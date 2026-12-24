@@ -278,11 +278,25 @@ impl super::AppState {
         }
     }
 
+    /// Whether the sidebar shows pinned tabs as a grid of icons.
+    pub(crate) fn pinned_grid(&self) -> bool {
+        !self.horizontal_tabs() && self.settings.pinned_tabs_grid
+    }
+
+    pub(crate) fn set_pinned_tabs_grid(&mut self, grid: bool) {
+        if self.settings.pinned_tabs_grid != grid {
+            self.reset_tab_chrome();
+            self.settings.pinned_tabs_grid = grid;
+            self.save_setting(SettingsChange::PinnedTabsGrid(grid));
+        }
+    }
+
     pub(crate) fn toggle_bookmarks_bar(&mut self) {
         self.follow_space_profile();
         if !self.horizontal_tabs() {
             return;
         }
+        self.bookmarks.bar_context = None;
         if !self.bookmarks.sidebar_menu {
             self.bookmarks.open_folders.clear();
         }
@@ -493,6 +507,7 @@ impl super::AppState {
                 settings.collapsed_toolbar,
                 settings.horizontal_address_bar_full_width,
                 settings.horizontal_full_pinned_tabs,
+                settings.pinned_tabs_grid,
             )
         };
         if shape(&self.settings) != shape(next) {
@@ -513,6 +528,7 @@ impl super::AppState {
     /// Drops the tab chrome and closes the address bar, which draws differently in its new place.
     fn reset_chrome(&mut self) {
         self.reset_tab_chrome();
+        self.bookmarks.bar_context = None;
         self.bookmarks.open_folders.clear();
         self.bookmarks.sidebar_menu = false;
         self.omnibox.close();

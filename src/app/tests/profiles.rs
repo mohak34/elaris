@@ -1791,7 +1791,7 @@ fn shields_choices_go_to_the_pages_profile() {
     assert!(services.shared().shields.paused(false, "work.example"));
     assert!(!state.shared.shields.paused(false, "work.example"));
     assert!(state.site_shields().unwrap().paused);
-    assert_eq!(sent(), [excepted.clone()]);
+    assert_eq!(sent(), std::slice::from_ref(&excepted));
 
     state.apply_shields(Action::ToggleSite, &mut tx);
     assert!(!services.shared().shields.paused(false, "work.example"));
