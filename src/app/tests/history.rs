@@ -422,6 +422,8 @@ fn history_mutation_preserves_tabs_and_query_on_success_or_failure() {
     assert!(state.history_page.page.as_ref().unwrap().entries.is_empty());
     assert!(state.history_page.selected.is_empty());
     assert_eq!(state.history_page.input.text, "example");
-    assert!(state.session_snapshot().tabs.is_empty());
+    let saved = state.session_snapshot();
+    let kept: Vec<_> = saved.tabs.iter().map(|tab| tab.url.as_str()).collect();
+    assert_eq!(kept, ["https://favourite.example/"]);
     std::fs::remove_dir_all(data).unwrap();
 }

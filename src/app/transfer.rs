@@ -399,8 +399,8 @@ impl AppState {
                 .history_cleared
                 .read()
                 .expect("history cutoff lock poisoned");
-            source_session.retain_tabs(|_, owner| {
-                cleared.get(&owner).is_none_or(|time| *time <= source_taken)
+            source_session.clear_history(|_, owner| {
+                cleared.get(&owner).is_some_and(|time| *time > source_taken)
             });
         }
         let source_session = &source_session;

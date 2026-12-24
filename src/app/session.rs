@@ -321,10 +321,10 @@ impl super::AppState {
             .read()
             .expect("history cutoff lock poisoned");
         if !cleared.is_empty() {
-            session.retain_tabs(|index, owner| {
+            session.clear_history(|index, owner| {
                 cleared
                     .get(&owner)
-                    .is_none_or(|time| tabs[index].navigated_at > *time)
+                    .is_some_and(|time| tabs[index].navigated_at <= *time)
             });
         }
         // The launch page may load, redirect and retitle itself. Anything else, a load the user

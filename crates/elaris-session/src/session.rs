@@ -199,6 +199,22 @@ pub struct SessionTab {
     pub custom_title: Option<String>,
 }
 
+impl SessionTab {
+    /// Forgets where the tab went since it was pinned.
+    fn return_to_pinned_page(&mut self) {
+        let home = self.pinned_page.get_or_insert_with(|| PinnedPage {
+            url: self.url.clone(),
+            title: self.title.clone(),
+            favicon: self.favicon.clone(),
+            landing: None,
+        });
+        home.landing = None;
+        self.url.clone_from(&home.url);
+        self.title.clone_from(&home.title);
+        self.favicon.clone_from(&home.favicon);
+    }
+}
+
 /// The page a favourite or pinned tab was pinned on.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -552,6 +568,36 @@ impl Session {
     /// with their default profiles.
     pub fn forget_profile(&mut self, profile: u64) {
         self.retain_tabs(|_, owner| owner != profile);
+    }
+
+    /// Takes the browsing of every tab `cleared` picks, by original index and owner, out of the
+    /// session. Regular tabs go. Favourites and pinned tabs were put there on purpose, so they
+    /// stay where they are, back on their pinned page. One saved without a pinned page is pinned
+    /// on its own address.
+    pub fn clear_history(&mut self, cleared: impl Fn(usize, u64) -> bool) {
+        self.upgrade("");
+        let cleared: Vec<bool> = (0..self.tabs.len())
+            .map(|index| cleared(index, self.profile_of(index)))
+            .collect();
+        if !cleared.contains(&true) {
+            return;
+        }
+        self.launched = None;
+        let dropped: Vec<bool> = cleared
+            .iter()
+            .enumerate()
+            .map(|(index, cleared)| *cleared && self.section_at(index) == TabSection::Regular)
+            .collect();
+        let tabs = Arc::make_mut(&mut self.tabs);
+        for (index, tab) in tabs.iter_mut().enumerate() {
+            if cleared[index] && !dropped[index] {
+                Arc::make_mut(tab).return_to_pinned_page();
+            }
+        }
+        let lost_active = dropped.get(self.active_tab).copied().unwrap_or(false);
+        self.retain_tabs(|index, _| !dropped[index]);
+        // Showing another tab instead could bring a different space on screen.
+        self.blank = !self.tabs.is_empty() && (self.blank || lost_active);
     }
 
     /// Filters by original index and owner, remapping every saved tab reference.
@@ -1393,6 +1439,102 @@ mod tests {
         assert_eq!((session.profile_of(0), session.profile_of(1)), (2, 2));
         assert_eq!(session.profiles(), [2]);
         assert_eq!(session.saved_spaces().all()[0].profile, 2);
+    }
+
+    #[test]
+    fn clearing_history_keeps_pins_on_their_pinned_page_and_drops_regular_tabs() {
+        let mut spaces = Spaces::default();
+        let first = spaces.first();
+        let work = spaces.create("Work", None, None, 2).unwrap();
+        let icon = |shade| {
+            Some(Arc::new(SessionFavicon {
+                width: 1,
+                height: 1,
+                rgba: vec![shade; 4],
+            }))
+        };
+        let visited = SessionTab {
+            url: "https://visited.example/secret".into(),
+            title: "Secret".into(),
+            favicon: icon(1),
+            pinned_page: None,
+            custom_title: Some("Mine".into()),
+        };
+        let pin = PinnedPage {
+            url: "https://pin.example/".into(),
+            title: "Pin".into(),
+            favicon: icon(2),
+            landing: Some("https://pin.example/secret".into()),
+        };
+        let away = SessionTab {
+            pinned_page: Some(pin.clone()),
+            ..visited.clone()
+        };
+        // A favourite, two pinned tabs, the second from before pinned pages, a regular tab,
+        // then another profile's pinned and regular tab.
+        let mut session = Session::new_with_sections(
+            [&away, &away, &visited, &visited, &away, &visited]
+                .map(|tab| Arc::new(tab.clone()))
+                .to_vec(),
+            3,
+            vec![0],
+            vec![1, 2, 4],
+        );
+        session.set_spaces(
+            &spaces,
+            first,
+            |index| (index > 0).then(|| if index < 4 { first } else { work }),
+            |index| if index < 4 { 1 } else { 2 },
+        );
+        session.set_favourite_spaces(|_| Some(first));
+        session.launched = Some("https://visited.example/launch".into());
+        session.folders = v6(
+            &[page("a"), page("b"), page("c"), page("d")].join(","),
+            r#","pinned":[1,2],"folders":[{"name":"F","tabs":[1,2],"pinned":true},{"name":"G","tabs":[3]}]"#,
+        )
+        .folders;
+
+        let untouched = session.clone();
+        session.clear_history(|_, owner| owner == 3);
+        assert_eq!(session, untouched);
+
+        session.clear_history(|_, owner| owner == 1);
+        let home = SessionTab {
+            url: pin.url.clone(),
+            title: pin.title.clone(),
+            favicon: pin.favicon.clone(),
+            pinned_page: Some(PinnedPage {
+                landing: None,
+                ..pin
+            }),
+            custom_title: Some("Mine".into()),
+        };
+        assert_eq!(*session.tabs[0], home);
+        assert_eq!(*session.tabs[1], home);
+        assert_eq!(session.tabs[2].url, visited.url);
+        assert_eq!(
+            session.tabs[2].pinned_page.as_ref().unwrap().url,
+            visited.url
+        );
+        assert_eq!(*session.tabs[3], away, "another profile's pin");
+        assert_eq!(*session.tabs[4], visited, "another profile's tab");
+        assert_eq!(session.tabs.len(), 5);
+        assert_eq!(
+            (&session.favourites, &session.pinned),
+            (&vec![0], &vec![1, 2, 3])
+        );
+        assert_eq!(session.favourite_space_of(0), Some(first));
+        assert_eq!(session.folders[0].tabs, [1, 2]);
+        assert!(session.folders[1].tabs.is_empty());
+        assert_eq!(session.spaces[0].tabs, [1, 2]);
+        assert_eq!(session.spaces[1].tabs, [3, 4]);
+        assert_eq!(session.launched, None);
+        assert!(session.blank, "the page on screen was cleared");
+        assert!(session.is_supported());
+
+        let cleared = session.clone();
+        session.clear_history(|_, owner| owner == 1);
+        assert_eq!(session, cleared, "clearing again changes nothing");
     }
 
     #[test]

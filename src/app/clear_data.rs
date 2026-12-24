@@ -118,19 +118,26 @@ impl ClearDataDialog {
 }
 
 impl super::AppState {
+    /// Takes `profile`'s browsing out of every saved window. The windows and the cutoff that
+    /// keeps its open pages out of later saves change only once the file is written.
     pub(super) fn clear_saved_history(&self, profile: ProfileId) -> Result<(), String> {
         let storage = self
             .session_storage()
             .ok_or("Session storage unavailable")?;
         let shared = self.session_shared();
         let mut windows = shared.sessions();
+        let mut staged = windows.clone();
+        staged.clear_history(profile.raw());
+        // Taken before the write, so a page reached during it still counts as new.
+        let cutoff = std::time::Instant::now();
+        storage.commit_merged_session(staged.snapshot())?;
         shared
             .history_cleared
             .write()
             .expect("history cutoff lock poisoned")
-            .insert(profile.raw(), std::time::Instant::now());
-        windows.forget_profile(profile.raw());
-        storage.commit_merged_session(windows.snapshot())
+            .insert(profile.raw(), cutoff);
+        *windows = staged;
+        Ok(())
     }
 
     pub(crate) fn toggle_clear_on_quit(&mut self, kind: BrowsingDataKind) {

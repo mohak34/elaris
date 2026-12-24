@@ -86,6 +86,16 @@ impl WindowSessions {
         }
     }
 
+    /// Takes `profile`'s browsing out of every window, keeping favourites and pinned tabs on
+    /// their pinned pages.
+    pub fn clear_history(&mut self, profile: u64) {
+        for window in self.windows.values_mut().chain(&mut self.skipped) {
+            if window.uses_profile(profile) {
+                Arc::make_mut(window).clear_history(|_, owner| owner == profile);
+            }
+        }
+    }
+
     /// Stage both sides together. Publish this value only after a successful write.
     pub fn transferred(&self, source: u64, from: &Session, destination: u64, to: &Session) -> Self {
         let mut staged = self.clone();

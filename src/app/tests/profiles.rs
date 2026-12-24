@@ -452,6 +452,88 @@ fn a_transfer_snapshot_taken_before_a_clear_keeps_cleared_pages_out() {
     assert_eq!(saved_urls(&paths), ["https://home.example/"]);
 }
 
+/// Opens `home` pinned in `section`, then leaves the tab on `away`.
+fn pin_and_leave(
+    state: &mut AppState,
+    section: crate::tab::TabSection,
+    home: &str,
+    away: &str,
+) -> crate::tab::TabId {
+    let tab = state.browser.open_tab(home).unwrap();
+    state.browser.move_tab_to(tab, section, 0).unwrap();
+    let page = state.browser.tab_mut(tab).unwrap();
+    page.url = away.into();
+    page.title = "Secret".into();
+    tab
+}
+
+#[test]
+fn clearing_history_saves_pins_on_their_pinned_pages() {
+    use crate::tab::TabSection;
+    let root = tempfile::tempdir().unwrap();
+    let paths = elaris_core::paths::Paths::for_profile_root(root.path());
+    let host = crate::profiles::host(paths.clone()).unwrap();
+    let work = host.create("Work").unwrap();
+    let mut home = AppState::new(Some("https://home.example/"));
+    let mut other = AppState::build_inner(None, false, work);
+    other.browser.open_tab("https://old.example/").unwrap();
+    let away = "https://away.example/secret";
+    pin_and_leave(&mut other, TabSection::Pinned, "https://pin.example/", away);
+    pin_and_leave(
+        &mut other,
+        TabSection::Favourite,
+        "https://favourite.example/",
+        away,
+    );
+    home.persist_session();
+    other.persist_session();
+    let stale = other.session_snapshot();
+    let taken = std::time::Instant::now();
+    home.clear_saved_history(work).unwrap();
+    let expected = [
+        "https://home.example/",
+        "https://favourite.example/",
+        "https://pin.example/",
+    ];
+    let storage = home.session_storage().unwrap();
+    assert_eq!(saved_urls(&paths), expected);
+    other.persist_session();
+    storage.flush_on_close().unwrap();
+    assert_eq!(saved_urls(&paths), expected);
+    home.persist_transfer(other.window_id, &stale, taken)
+        .unwrap();
+    assert_eq!(saved_urls(&paths), expected);
+    let raw = std::fs::read_to_string(&paths.session_file).unwrap();
+    assert!(!raw.contains("away.example") && !raw.contains("Secret"));
+}
+
+#[test]
+fn a_clear_that_cannot_be_saved_changes_nothing() {
+    let root = tempfile::tempdir().unwrap();
+    let paths = elaris_core::paths::Paths::for_profile_root(root.path());
+    let _host = crate::profiles::host(paths.clone()).unwrap();
+    let mut state = AppState::new(Some("https://home.example/"));
+    state.persist_session();
+    state.session_storage().unwrap().flush_on_close().unwrap();
+    let shared = state.session_shared();
+    let windows = shared.sessions().snapshot();
+    let session = state.session_snapshot();
+    let default = elaris_core::context::ProfileId::DEFAULT;
+
+    // An existing directory prevents the worker from atomically replacing the session file.
+    std::fs::remove_file(&paths.session_file).unwrap();
+    std::fs::create_dir(&paths.session_file).unwrap();
+    assert!(state.clear_saved_history(default).is_err());
+    assert!(shared.history_cleared.read().unwrap().is_empty());
+    assert_eq!(shared.sessions().snapshot(), windows);
+    assert_eq!(state.session_snapshot(), session);
+
+    std::fs::remove_dir(&paths.session_file).unwrap();
+    state.clear_saved_history(default).unwrap();
+    assert!(state.session_snapshot().tabs.is_empty());
+    assert!(saved_urls(&paths).is_empty());
+}
+
 fn saved_tab(url: &str) -> SessionTab {
     SessionTab {
         url: url.into(),

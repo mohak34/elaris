@@ -262,8 +262,10 @@ Persisting favicons would require extending the history store.
 Removing a result deletes its URL row and the visit count for that address. Clear History requires
 confirmation and deletes all rows in a single SQLite transaction. The worker refreshes the
 omnibox snapshots before acknowledging a successful mutation. The History page keeps the search
-term and refreshes the results. Open tabs, Favourites, pinned tabs, session metadata and
-Ladybird's profile data are outside these operations.
+term and refreshes the results. Clearing also takes the profile's regular tabs out of the saved
+session until they navigate again, and saves its Favourites and pinned tabs on their pinned pages.
+If that save fails, nothing is cleared. Open tabs and Ladybird's profile data are outside these
+operations.
 
 ## From Elaris UI to Ladybird
 
