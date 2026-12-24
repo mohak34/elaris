@@ -802,3 +802,118 @@ fn bookmarking_all_tabs_right_after_a_space_switch_saves_that_spaces_profile() {
     );
     assert!(urls(&home.lock()).is_empty());
 }
+
+/// A folder in the bar holding one link, and that link.
+fn add_a_folder(state: &AppState) -> (BookmarkId, BookmarkId) {
+    let mut bookmarks = state.bookmarks();
+    let folder = bookmarks.add_folder(BookmarkId::BAR, "Docs", 0).unwrap();
+    let link = bookmarks
+        .add_link(folder, "Docs", "https://docs.example/", 0)
+        .unwrap();
+    (folder, link)
+}
+
+/// The profile of every tab showing the link of [`add_a_folder`].
+fn docs_profiles(state: &AppState) -> Vec<elaris_core::context::ProfileId> {
+    state
+        .browser
+        .tabs()
+        .iter()
+        .filter(|tab| tab.url == "https://docs.example/")
+        .map(crate::tab::Tab::profile)
+        .collect()
+}
+
+#[test]
+fn a_bookmark_never_opens_in_a_page_of_another_profile() {
+    use elaris_core::context::ProfileId;
+    for new_tab in [false, true] {
+        let dir = tempfile::tempdir().unwrap();
+        let (mut state, foreign, _work) = with_a_work_tab(&dir);
+        let (_, link) = add_a_folder(&state);
+        state.open_bookmark(link, new_tab, &mut Tx::default());
+        assert_eq!(
+            state.browser.tab(foreign).unwrap().url,
+            "https://work.example/"
+        );
+        let active = state.browser.active_tab().unwrap();
+        assert_eq!(active.url, "https://docs.example/");
+        assert_eq!(active.profile(), ProfileId::DEFAULT);
+        assert_eq!(state.browser.tabs().len(), 3);
+
+        // The page it opened is the list's own, so the next one opens in place.
+        state.open_bookmark(link, false, &mut Tx::default());
+        assert_eq!(state.browser.tabs().len(), 3);
+    }
+}
+
+#[test]
+fn a_bookmark_opened_behind_a_page_of_another_profile_keeps_its_own() {
+    use elaris_core::context::ProfileId;
+    use elaris_ui::{Mods, PhysicalInput};
+    for shift in [false, true] {
+        let dir = tempfile::tempdir().unwrap();
+        let (state, foreign, _work) = with_a_work_tab(&dir);
+        let (_, link) = add_a_folder(&state);
+        let mut runtime = elaris_ui::Runtime::new(
+            state,
+            crate::ui::view,
+            (1040.0, 640.0),
+            elaris_ui::Env::new(false, 1.0),
+        );
+        runtime.frame(0.0);
+        runtime.physical_input(PhysicalInput::Modifiers(Mods {
+            cmd: true,
+            shift,
+            ctrl: !cfg!(target_os = "macos"),
+            logo: cfg!(target_os = "macos"),
+            ..Mods::default()
+        }));
+        runtime.update(|state, tx| state.open_bookmark(link, false, tx));
+        let state = &runtime.state;
+        assert_eq!(docs_profiles(state), [ProfileId::DEFAULT]);
+        assert_eq!(
+            state.browser.tab(foreign).unwrap().url,
+            "https://work.example/"
+        );
+        let active = state.browser.active_tab().unwrap().id();
+        assert_eq!(active == foreign, !shift);
+    }
+}
+
+#[test]
+fn bookmarks_opened_right_after_a_space_switch_keep_the_profile_of_their_list() {
+    use elaris_core::context::ProfileId;
+    let dir = tempfile::tempdir().unwrap();
+    let (mut state, _foreign, work) = with_a_work_tab(&dir);
+    let (folder, link) = add_a_folder(&state);
+    let space = state
+        .browser
+        .create_space("Work", None, None, work.id())
+        .unwrap();
+    state.browser.focus_space(space);
+    assert_eq!(state.browser.active_profile(), work.id());
+
+    state.open_bookmark_folder(folder);
+    state.bookmarks.page.editing_multiple = true;
+    state
+        .bookmarks
+        .page
+        .select_row(link, elaris_ui::Mods::default());
+    state.open_selected_bookmarks();
+    state.open_bookmark(link, false, &mut Tx::default());
+    state.add_bookmark_to_favourites(link);
+    assert_eq!(docs_profiles(&state), [ProfileId::DEFAULT; 4]);
+}
+
+#[test]
+fn a_private_window_opens_a_bookmark_in_place() {
+    let mut state = AppState::new_private_window_with_url("https://secret.example/");
+    let (_, link) = add_a_folder(&state);
+    state.open_bookmark(link, false, &mut Tx::default());
+    assert_eq!(state.browser.tabs().len(), 1);
+    assert_eq!(
+        state.browser.active_tab().unwrap().url,
+        "https://docs.example/"
+    );
+}

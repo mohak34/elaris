@@ -786,7 +786,18 @@ impl AppState {
         self.change_bookmarks(|bookmarks| bookmarks.move_to(id, folder, index));
     }
 
-    /// Opens a bookmark in the active tab, or in a new one.
+    /// The profile whose list [`Self::bookmarks`] is. A space whose profile the window has yet to
+    /// follow still lists the window's.
+    fn bookmark_owner(&self) -> ProfileId {
+        if self.browser.private {
+            self.browser.active_profile()
+        } else {
+            self.window_profile()
+        }
+    }
+
+    /// Opens a bookmark in the active tab, or in a new one of the profile whose list holds it when
+    /// asked to or when the active tab browses with another.
     pub(crate) fn open_bookmark(&mut self, id: BookmarkId, new_tab: bool, tx: &mut Tx) {
         let Some(url) = self
             .bookmarks()
@@ -797,10 +808,15 @@ impl AppState {
         };
         self.bookmarks.open_folders.clear();
         self.bookmarks.sidebar_menu = false;
-        let active = self.browser.active_tab().map(crate::tab::Tab::id);
-        let result = match active.filter(|_| !new_tab && !tx.mods().cmd) {
+        let owner = self.bookmark_owner();
+        let here = self
+            .browser
+            .active_tab()
+            .filter(|tab| !new_tab && !tx.mods().cmd && tab.profile() == owner)
+            .map(Tab::id);
+        let result = match here {
             Some(tab) => self.navigate_to(tab, &url),
-            None => self.browser.open_tab(&url).map(|tab| {
+            None => self.open_tab_as(&url, owner).map(|tab| {
                 if !tx.mods().cmd || tx.mods().shift {
                     self.activate(tab);
                 }
@@ -827,8 +843,9 @@ impl AppState {
             .unwrap_or_default();
         self.bookmarks.open_folders.clear();
         self.bookmarks.sidebar_menu = false;
+        let owner = self.bookmark_owner();
         for url in urls {
-            let _ = self.browser.open_tab(&url);
+            let _ = self.open_tab_as(&url, owner);
         }
     }
 
@@ -843,24 +860,26 @@ impl AppState {
         };
         let was_blank = self.browser.active_tab().is_none();
         let open = self.browser.tabs().len();
-        let added = self.browser.open_tab(&url).and_then(|tab| {
-            let end = self
-                .browser
-                .section_tabs(TabSection::Favourite)
-                .filter(|other| other.id() != tab)
-                .count();
-            self.browser
-                .move_tab_to(tab, TabSection::Favourite, end)
-                .inspect_err(|_| {
-                    // Settings may have been open already, and stays.
-                    if self.browser.tabs().len() > open {
-                        if was_blank {
-                            self.browser.show_no_tab();
+        let added = self
+            .open_tab_as(&url, self.bookmark_owner())
+            .and_then(|tab| {
+                let end = self
+                    .browser
+                    .section_tabs(TabSection::Favourite)
+                    .filter(|other| other.id() != tab)
+                    .count();
+                self.browser
+                    .move_tab_to(tab, TabSection::Favourite, end)
+                    .inspect_err(|_| {
+                        // Settings may have been open already, and stays.
+                        if self.browser.tabs().len() > open {
+                            if was_blank {
+                                self.browser.show_no_tab();
+                            }
+                            self.browser.close_tab(tab);
                         }
-                        self.browser.close_tab(tab);
-                    }
-                })
-        });
+                    })
+            });
         if let Err(error) = added {
             self.bookmarks.error = Some(format!("Cannot add to Favourites: {error}"));
         }
