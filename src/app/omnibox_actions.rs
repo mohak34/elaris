@@ -730,7 +730,10 @@ impl super::AppState {
             self.browser.move_tab_to(tab, TabSection::Regular, 0)?;
         }
         if let Some(page) = self.browser.tab(tab)
-            && page.internal.as_ref().is_some_and(InternalRoute::is_new_tab)
+            && page
+                .internal
+                .as_ref()
+                .is_some_and(InternalRoute::is_new_tab)
             && self.browser.awaiting_extension_bindings(page.profile())
         {
             self.extensions_page.pending_new_tab = Some(tab);

@@ -1467,7 +1467,11 @@ fn a_configuration_reload_never_undoes_a_decision_that_failed_to_save() {
         crate::app::lifecycle::update_configuration(state, &Default::default(), &mut tx);
     };
 
-    state.save_permission_choice(ORIGIN.into(), PermissionKind::Camera, PermissionState::Allow);
+    state.save_permission_choice(
+        ORIGIN.into(),
+        PermissionKind::Camera,
+        PermissionState::Allow,
+    );
     poll(&mut state);
     let allowed = std::fs::read_to_string(&config).unwrap();
     state.reload_configuration();

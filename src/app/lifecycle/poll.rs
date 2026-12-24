@@ -847,9 +847,7 @@ mod tests {
             crate::profiles::Profiles::open(crate::storage::Paths::for_profile_root(root.path()))
                 .unwrap();
         let work = profiles.registry().create("Work").unwrap();
-        let home = profiles
-            .services(ProfileId::DEFAULT)
-            .unwrap();
+        let home = profiles.services(ProfileId::DEFAULT).unwrap();
         let away = profiles.services(work).unwrap();
         let mut state = AppState::new_in(home.shared(), Some("https://home.example/"));
         state.storage = Some(std::sync::Arc::clone(home.storage()));

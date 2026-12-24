@@ -1375,7 +1375,11 @@ fn failed_configuration_changes_are_saved_before_the_file_is_loaded_again() {
     storage.reload_configuration().unwrap();
     let loaded = wait_for_reload(&storage);
     assert_eq!(loaded.settings.page_zoom, 110);
-    assert_eq!(loaded.issues.len(), 1, "the refused change is still reported");
+    assert_eq!(
+        loaded.issues.len(),
+        1,
+        "the refused change is still reported"
+    );
 
     storage.reset_configuration().unwrap();
     let loaded = wait_for_reload(&storage);
