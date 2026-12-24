@@ -74,8 +74,6 @@ pub(crate) enum SessionMigration {
 
 pub(crate) struct StartupData {
     pub(crate) download_history: Vec<elaris_core::downloads::Download>,
-    /// The saved download history could not be read, so `download_history` is empty.
-    pub(crate) download_history_unreadable: bool,
     /// A clear left records out of `download_history`, so the file has to be written again.
     pub(crate) download_history_cleared: bool,
     pub(crate) bookmarks: Bookmarks,
@@ -238,8 +236,7 @@ impl Storage {
         {
             data.download_history
                 .retain(|download| since.is_some_and(|since| download.started_at < since));
-            // Clearing a time range says nothing about records that could not be read.
-            data.download_history_cleared = since.is_none() || !data.download_history_unreadable;
+            data.download_history_cleared = true;
         }
         Some(data)
     }
@@ -252,7 +249,18 @@ impl Storage {
         self.startup_data_applied.load(Ordering::Acquire)
     }
 
-    pub(crate) fn clear_startup_download_history(&self, since: Option<std::time::SystemTime>) {
+    /// Clears saved downloads since `since`, or all of them. Records the launch data still holds
+    /// are dropped when it is taken. Only clearing all of them replaces a file that could not be
+    /// read, as nothing is known about when its records started.
+    pub(crate) fn clear_download_history(&self, since: Option<std::time::SystemTime>) {
+        if since.is_none()
+            && self
+                .metrics
+                .enqueue(&self.commands, Command::ClearDownloads)
+                .is_err()
+        {
+            elaris_core::log::error!("storage", "download history storage worker has stopped");
+        }
         let mut requested = self
             .startup_download_history_clear
             .lock()

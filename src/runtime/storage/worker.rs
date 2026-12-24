@@ -54,6 +54,8 @@ pub(super) enum Command {
     SaveAutoplay(String, Option<elaris_core::permissions::AutoplayPolicy>),
     /// The download history as `download_history::encode` wrote it.
     SaveDownloads(String),
+    /// Empties the saved download history, even one that could not be read.
+    ClearDownloads,
     SaveBookmarks(String, Option<Sender<Result<(), String>>>),
     ReloadBookmarks(Box<Bookmarks>, Sender<Result<Bookmarks, String>>),
     /// The Passport as `Passport::encode` wrote it.
@@ -154,11 +156,20 @@ pub(super) fn run_worker(
         elaris_core::download_history::load(&download_history_file).inspect_err(|error| {
             elaris_core::log::warn!(
                 "storage",
-                "ignoring unreadable download history {}: {error}",
+                "protecting unreadable download history {} from writes: {error}",
                 display_path(&download_history_file)
             );
         })
     });
+    // Holds saves back from a file that could not be read, until its whole history is cleared.
+    let mut downloads_protected = download_history.is_err();
+    let clear_downloads_file = || {
+        session::write_private_atomic(
+            &download_history_file,
+            elaris_core::download_history::encode(&[]).as_bytes(),
+            "downloads",
+        )
+    };
     let passport =
         crate::startup_perf::measure_once("passport_loading", || load_passport(&passport_file));
     let original_version =
@@ -166,7 +177,6 @@ pub(super) fn run_worker(
     *startup_data
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(StartupData {
-        download_history_unreadable: download_history.is_err(),
         download_history: download_history.unwrap_or_default(),
         download_history_cleared: false,
         bookmarks,
@@ -399,6 +409,13 @@ pub(super) fn run_worker(
                     }
                 }
             }
+            Command::SaveDownloads(_) if downloads_protected => {
+                elaris_core::log::warn!(
+                    "storage",
+                    "not saving download history over the unreadable {}",
+                    display_path(&download_history_file)
+                );
+            }
             Command::SaveDownloads(encoded) => {
                 if let Err(error) = session::write_private_atomic(
                     &download_history_file,
@@ -408,6 +425,12 @@ pub(super) fn run_worker(
                     elaris_core::log::error!("storage", "could not save download history: {error}");
                 }
             }
+            Command::ClearDownloads => match clear_downloads_file() {
+                Ok(()) => downloads_protected = false,
+                Err(error) => {
+                    elaris_core::log::error!("storage", "could not clear download history: {error}")
+                }
+            },
             Command::MeasureBrowsingData => {
                 let profile_dir = profile_dir.clone();
                 let history_file = history_file.clone();
@@ -466,13 +489,8 @@ pub(super) fn run_worker(
                     || history
                         .as_ref()
                         .is_some_and(|history| history.clear().is_ok());
-                let downloads_cleared = !clear_downloads
-                    || session::write_private_atomic(
-                        &download_history_file,
-                        elaris_core::download_history::encode(&[]).as_bytes(),
-                        "downloads",
-                    )
-                    .is_ok();
+                let downloads_cleared = !clear_downloads || clear_downloads_file().is_ok();
+                downloads_protected &= !(clear_downloads && downloads_cleared);
                 let result = match (history_cleared, downloads_cleared) {
                     (true, true) => Ok(()),
                     (false, true) => Err("could not clear browsing history".to_owned()),

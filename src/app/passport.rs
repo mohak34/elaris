@@ -75,7 +75,6 @@ pub(crate) fn new_shared(has_storage: bool) -> SharedPassport {
 }
 
 /// Fills a profile's Passport with what its storage read or created at launch.
-#[cfg_attr(test, allow(dead_code))]
 pub(super) fn apply_startup(shared: &SharedPassport, loaded: crate::storage::LoadedPassport) {
     let mut shared = shared
         .lock()

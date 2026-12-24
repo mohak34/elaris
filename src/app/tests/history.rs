@@ -154,6 +154,55 @@ fn clearing_browsing_data_in_a_private_window_keeps_saved_data() {
     assert_eq!(clear(false), (0, false, false));
 }
 
+/// Later downloads leave a history file that could not be read as it was, until the user clears all
+/// of it.
+#[test]
+fn an_unreadable_download_history_survives_later_downloads_until_cleared() {
+    let default = elaris_core::context::ProfileId::DEFAULT;
+    let root = tempfile::tempdir().unwrap();
+    let paths = storage::Paths::for_profile_root(root.path());
+    paths.create_directories().unwrap();
+    let unreadable = "not a download history";
+    std::fs::write(&paths.download_history_file, unreadable).unwrap();
+    let _host = crate::profiles::host(paths.clone()).unwrap();
+    let mut state = AppState::new(None);
+    let store = state.storage.clone().unwrap();
+    let download = |state: &AppState, name: &str| {
+        state
+            .browser
+            .add_saved_file(TabId::next(), default, Ok(name.into()));
+        state.persist_download_history(default);
+    };
+    let clear = |state: &mut AppState, range: ClearRange| {
+        state.open_clear_data();
+        state.update_clear_data(|dialog| {
+            dialog.range = range;
+            dialog.engine.download_history = true;
+        });
+        state.confirm_clear_data(&mut Tx::default());
+        state.persist_download_history(default);
+    };
+    let file = || {
+        store.flush_on_close().unwrap();
+        std::fs::read_to_string(&paths.download_history_file).unwrap()
+    };
+
+    // One finishes before the launch data is applied, one after.
+    download(&state, "early.bin");
+    assert_eq!(file(), unreadable);
+    assert!(state.apply_startup_data());
+    assert_eq!(file(), unreadable);
+    download(&state, "late.bin");
+    assert_eq!(file(), unreadable);
+
+    clear(&mut state, ClearRange::LastHour);
+    assert_eq!(file(), unreadable);
+    clear(&mut state, ClearRange::AllTime);
+    assert_eq!(file(), "[]");
+    download(&state, "kept.bin");
+    assert!(file().contains("kept.bin"));
+}
+
 #[test]
 fn a_private_history_page_neither_shows_nor_clears_saved_visits() {
     let root = tempfile::tempdir().unwrap();

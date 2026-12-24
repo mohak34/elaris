@@ -1367,7 +1367,7 @@ fn a_profile_stays_while_its_cleared_downloads_wait_for_launch_data() {
     state.browser.add_profile(other, None);
     let work = profiles.services(other).unwrap();
     state.represented.insert(other, work.clone());
-    work.storage().clear_startup_download_history(None);
+    work.storage().clear_download_history(None);
 
     state.retire_unused_profiles();
     assert!(state.represented.contains_key(&other));

@@ -173,7 +173,6 @@ pub(crate) fn new_list(has_storage: bool) -> SharedBookmarks {
 
 impl BookmarkList {
     /// Fills the list with what storage read at launch.
-    #[cfg_attr(test, allow(dead_code))]
     pub(crate) fn apply_startup(&self, bookmarks: Bookmarks) {
         *self.lock() = bookmarks;
         self.ready.store(true, Ordering::Release);

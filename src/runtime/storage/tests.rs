@@ -237,7 +237,7 @@ fn clearing_download_history_before_launch_data_is_applied_stays_cleared() {
     )
     .expect("write existing download history");
     let storage = Storage::open(paths).expect("open isolated storage");
-    storage.clear_startup_download_history(None);
+    storage.clear_download_history(None);
 
     let data = storage
         .wait_startup_data()
@@ -247,23 +247,47 @@ fn clearing_download_history_before_launch_data_is_applied_stays_cleared() {
 }
 
 #[test]
-fn clearing_a_time_range_leaves_an_unreadable_download_history_alone() {
+fn only_clearing_every_download_replaces_an_unreadable_download_history() {
     use std::time::SystemTime;
-    for (since, rewritten) in [(None, true), (Some(SystemTime::UNIX_EPOCH), false)] {
+    let unreadable = "not a download history";
+    for (since, saved) in [
+        (None, "later downloads"),
+        (Some(SystemTime::UNIX_EPOCH), unreadable),
+    ] {
         let root = tempfile::tempdir().unwrap();
         let paths = Paths::for_profile_root(root.path());
         paths.create_directories().unwrap();
-        fs::write(&paths.download_history_file, "not a download history").unwrap();
-        let storage = Storage::open(paths).unwrap();
+        fs::write(&paths.download_history_file, unreadable).unwrap();
+        let storage = Storage::open(paths.clone()).unwrap();
         assert!(!storage.startup_download_clear_pending());
-        storage.clear_startup_download_history(since);
+        storage.clear_download_history(since);
         assert!(storage.startup_download_clear_pending());
 
-        let data = storage.wait_startup_data().unwrap();
-        assert_eq!(data.download_history_cleared, rewritten);
+        storage.wait_startup_data().unwrap();
         storage.mark_startup_data_applied();
         assert!(!storage.startup_download_clear_pending());
+        storage
+            .save_download_history("later downloads".into())
+            .unwrap();
+        storage.flush_on_close().unwrap();
+        let file = fs::read_to_string(&paths.download_history_file).unwrap();
+        assert_eq!(file, saved);
     }
+}
+
+#[test]
+fn clearing_downloads_on_quit_replaces_an_unreadable_download_history() {
+    let root = tempfile::tempdir().unwrap();
+    let paths = Paths::for_profile_root(root.path());
+    paths.create_directories().unwrap();
+    fs::write(&paths.download_history_file, "not a download history").unwrap();
+    let storage = Storage::open(paths.clone()).unwrap();
+    let file = || fs::read_to_string(&paths.download_history_file).unwrap();
+
+    storage.clear_on_quit(true, false).unwrap();
+    assert_eq!(file(), "not a download history");
+    storage.clear_on_quit(false, true).unwrap();
+    assert_eq!(file(), "[]");
 }
 
 #[test]

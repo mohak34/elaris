@@ -146,7 +146,6 @@ impl ProfileShared {
 
     /// Adds persisted entries without replacing downloads started while the storage worker was
     /// loading the history. Returns whether a pre-load change needs to be persisted now.
-    #[cfg_attr(test, allow(dead_code))]
     pub(crate) fn apply_startup_download_history(
         &self,
         history: Vec<elaris_core::downloads::Download>,

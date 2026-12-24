@@ -275,7 +275,7 @@ impl super::AppState {
         if dialog.engine.download_history
             && let Some(storage) = &self.storage
         {
-            storage.clear_startup_download_history(since);
+            storage.clear_download_history(since);
         }
         let failed = if dialog.history {
             let mutation = since.map_or(HistoryMutation::Clear, |since| {
