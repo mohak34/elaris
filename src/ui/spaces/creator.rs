@@ -77,7 +77,6 @@ fn form(
         .editor
         .as_ref()
         .filter(|_| state.making_space())?;
-    let reduced = state.reduced_motion();
     let spaces = state.browser.spaces();
     let preview = fields::preview(editor, spaces.next_id()?);
     let ready = !editor.name.text.trim().is_empty();

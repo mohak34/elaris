@@ -771,7 +771,12 @@ fn a_crowded_dock_leaves_room_for_the_buttons_beside_it() {
         for at in 1..count {
             state
                 .browser
-                .create_space(&format!("Space {at}"), None, None)
+                .create_space(
+                    &format!("Space {at}"),
+                    None,
+                    None,
+                    elaris_core::context::ProfileId::DEFAULT,
+                )
                 .unwrap();
         }
         let mut window = Runtime::new(state, crate::ui::view, (1080.0, 720.0), Env::default());
@@ -806,7 +811,12 @@ fn a_crowded_customized_dock_keeps_its_cells_visible() {
     for at in 1..16 {
         state
             .browser
-            .create_space(&format!("Space {at}"), None, None)
+            .create_space(
+                &format!("Space {at}"),
+                None,
+                None,
+                elaris_core::context::ProfileId::DEFAULT,
+            )
             .unwrap();
     }
     let ids: Vec<_> = state

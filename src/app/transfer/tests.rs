@@ -218,6 +218,7 @@ fn a_favourite_stays_when_the_window_shows_another_profile() {
             tabs: vec![tab],
             section: TabSection::Favourite,
             index: 0,
+            window_index: false,
             slot: None,
             phase: Phase::Requested {
                 runtime: Box::new(source.browser.transfer_buffer()),
