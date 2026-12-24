@@ -248,9 +248,7 @@ impl Browser {
 
     fn refresh_zoom(&mut self, profile: ProfileId, previous_default: u16) {
         let zoom = self.zoom.get(&profile).cloned().unwrap_or(Zoom::NONE);
-        let Some(engine) = self.engines.get(&profile) else {
-            return;
-        };
+        let engine = self.engines.get(&profile);
         for tab in self
             .tabs
             .iter_mut()
@@ -261,7 +259,11 @@ impl Browser {
                 tab.zoom_override = zoom.sites.get(&origin).copied();
             }
             let now = tab.zoom_override.unwrap_or(zoom.default);
-            if now != previous && !tab.asleep && tab.engine.opened {
+            if let Some(engine) = engine
+                && now != previous
+                && !tab.asleep
+                && tab.engine.opened
+            {
                 engine.send(Command::View(tab.id(), ViewCommand::SetZoom(now)));
             }
         }
