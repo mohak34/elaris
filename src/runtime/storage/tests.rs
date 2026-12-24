@@ -1010,6 +1010,59 @@ fn unreadable_or_future_sessions_survive_background_and_acknowledged_saves() {
     }
 }
 
+#[cfg(unix)]
+#[test]
+fn an_unmerged_session_is_kept_beside_unrelated_files_with_its_name() {
+    use std::os::unix::fs::MetadataExt;
+
+    let temp = TempDir::new();
+    let paths = Paths::resolve_with(
+        Platform::MacOs,
+        Some(&temp.0),
+        None,
+        None,
+        None,
+        None,
+        false,
+    )
+    .unwrap();
+    paths.create_directories().unwrap();
+    let contents = br#"{"format":1,"restore_on_launch":true,"windows":[]}"#;
+    fs::write(&paths.session_file, contents).unwrap();
+    let source = fs::metadata(&paths.session_file).unwrap();
+    let written = source
+        .modified()
+        .unwrap()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_nanos();
+    let named = |suffix: &str| {
+        paths
+            .session_file
+            .with_file_name(format!("session-unmerged-{written}{suffix}.json"))
+    };
+    let missing = temp.0.join("missing");
+    fs::write(named(""), "sentinel").unwrap();
+    fs::create_dir(named("-1")).unwrap();
+    std::os::unix::fs::symlink(&missing, named("-2")).unwrap();
+
+    for _launch in 0..2 {
+        let storage = Storage::open(paths.clone()).unwrap();
+        storage.keep_unmerged_session().unwrap();
+    }
+
+    assert_eq!(fs::read_to_string(named("")).unwrap(), "sentinel");
+    assert!(named("-1").is_dir());
+    assert_eq!(fs::read_link(named("-2")).unwrap(), missing);
+    let kept = fs::metadata(named("-3")).unwrap();
+    assert_eq!((kept.dev(), kept.ino()), (source.dev(), source.ino()));
+    assert!(fs::symlink_metadata(named("-4")).is_err());
+
+    // Saves replace the session file without touching the kept one.
+    write_sessions_atomic(&paths.session_file, &WindowSessions::default()).unwrap();
+    assert_eq!(fs::read(named("-3")).unwrap(), contents);
+}
+
 #[test]
 fn old_multi_window_snapshot_keeps_tabs_selection_and_favicons_on_upgrade() {
     let temp = TempDir::new();

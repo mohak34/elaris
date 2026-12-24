@@ -341,20 +341,32 @@ impl Storage {
     }
 
     /// Keeps a second name for the session file before saves replace it, one for each version of
-    /// the file however many launches find it.
+    /// the file however many launches find it. A name taken by anything else is left alone.
     pub(crate) fn keep_unmerged_session(&self) -> io::Result<()> {
-        let written = std::fs::metadata(&self.session_file)?
+        let source = std::fs::symlink_metadata(&self.session_file)?;
+        let written = source
             .modified()?
             .duration_since(std::time::UNIX_EPOCH)
             .unwrap_or_default()
             .as_nanos();
-        let kept = self
-            .session_file
-            .with_file_name(format!("session-unmerged-{written}.json"));
-        match std::fs::hard_link(&self.session_file, kept) {
-            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => Ok(()),
-            result => result,
+        let mut name = format!("session-unmerged-{written}.json");
+        for copy in 1_u64.. {
+            let kept = self.session_file.with_file_name(&name);
+            match std::fs::hard_link(&self.session_file, &kept) {
+                Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {}
+                result => return result,
+            }
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::MetadataExt;
+                let taken = std::fs::symlink_metadata(&kept)?;
+                if (taken.dev(), taken.ino()) == (source.dev(), source.ino()) {
+                    return Ok(());
+                }
+            }
+            name = format!("session-unmerged-{written}-{copy}.json");
         }
+        Err(io::ErrorKind::AlreadyExists.into())
     }
 
     fn history_cleared_marker(&self, profile: u64) -> std::path::PathBuf {
