@@ -419,6 +419,9 @@ class ExactReleaseEngine(unittest.TestCase):
         readme = native.ROOT / "bridge/README.md"
         readme.parent.mkdir()
         readme.write_text("Bridge documentation")
+        bridge_test = native.ROOT / "bridge/tests/smoke.cpp"
+        bridge_test.parent.mkdir()
+        bridge_test.write_text("bridge test")
         signer = native.ROOT / "macos_sign.py"
         signer.write_text("Local signing")
 
@@ -435,13 +438,13 @@ class ExactReleaseEngine(unittest.TestCase):
                 self.assertNotIn("tools/elaris_cli", paths)
                 self.assertNotIn("tools/elaris_cli/macos_sign.py", paths)
                 self.assertIn("tools/elaris_cli/project.py", paths)
-                return "bridge.cpp\0bridge/README.md\0"
+                return "bridge.cpp\0bridge/README.md\0bridge/tests/smoke.cpp\0"
             return "toolchain identity"
 
         with patch.object(native.sys, "platform", "linux"), \
              patch.object(native.platform, "machine", return_value="x86_64"), \
              patch.object(native.shutil, "which", return_value=None), \
-             patch.object(native, "_linux_abi", return_value=["Linux x86_64 fixture"]), \
+             patch.object(native, "_linux_abi", return_value=[["Linux x86_64 fixture"]]), \
              patch.object(native, "_output", side_effect=output), \
              patch.dict(os.environ, {"ELARIS_BASELINE_CPU": "1"}, clear=True):
             original = native.key(record_host=True)
@@ -454,6 +457,7 @@ class ExactReleaseEngine(unittest.TestCase):
                 self.assertNotEqual(native.key(), original)
             browser.write_text("changed Rust source")
             readme.write_text("Updated bridge documentation")
+            bridge_test.write_text("updated bridge test")
             signer.write_text("Updated signing command")
             self.assertEqual(native.key(), original)
             bridge.write_text("changed native source")

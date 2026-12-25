@@ -49,6 +49,12 @@ NATIVE_TOOL_FILES = (
     "elaris", "tools/cli.py", "tools/elaris_cli/project.py", "rust-toolchain.toml",
     ".github/workflows/release-engine.yml", ".github/fetch-engine.sh", "tools/pgo",
 )
+# Bridge tests that never reach a native library: `bridge_tests` rebuilds them against a cached runtime and the rest are
+# read from the checkout. Other files in bridge/tests stay in the key, such as private_session.h, which the session
+# probes compile in, and engine_features.cpp, which needs Ladybird's generated headers.
+TEST_ONLY = re.compile(
+    r"bridge/tests/(?:smoke\.cpp|download_smoke\.cpp|download_smoke/[^/]+\.inc|extension/[^/]+|[^/]+\.(?:html|pdf|py))"
+)
 TOOLS = ("cc", "c++", "clang", "clang++", "clang-22", "clang++-22", "cmake", "ninja", "ccache", "rustc", "pkg-config", "ld", "ld.lld", "ld.lld-22")
 SERVICE_BY_HELPER = {
     "ladybird-render": "WebContent",
@@ -221,7 +227,7 @@ def key(*, artifact: bool = False, record_host: bool = False) -> str:
     ).split("\0")
     sources = {
         name: [stat.S_IMODE((ROOT / name).stat().st_mode), _hash(ROOT / name)]
-        for name in native_files if name and not name.endswith(".md")
+        for name in native_files if name and not name.endswith(".md") and not TEST_ONLY.fullmatch(name)
     }
     # The helper is itself an input, including before it has been staged.
     inputs_file = Path(__file__)

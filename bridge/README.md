@@ -145,9 +145,14 @@ not report `no supported DRM format modifiers for shared image`. The bridge reso
 node before probing Vulkan and passes that same identity to Ladybird's system probe and Compositor.
 
 [Normal CI](../.github/workflows/ci.yml) formats Elaris-owned C++, and runs Rust formatting, check,
-Clippy and tests without building Ladybird. The manual workflow separately caches vcpkg, ccache
-(up to 3 GiB), and build directories keyed to the image and dependency manifests. It
-can save incremental progress even after a failed smoke test.
+Clippy and tests without building Ladybird. The bridge workflows cache vcpkg, ccache, and the tested
+runtime for exact engine inputs. Only main saves them; pull requests restore them.
+
+A change limited to `smoke.cpp`, `download_smoke.cpp`, `download_smoke/`, `extension/`, or the HTML,
+PDF and Python fixtures in `tests/` reuses that runtime. The workflow compiles the current smoke tests
+against it before running them. The macOS engine feature test is the only cached test executable, and
+its sources are part of the cache key. Any other bridge change, including the remaining files in
+`tests/`, builds everything.
 
 ## Runtime layout and previous checks
 

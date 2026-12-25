@@ -1,5 +1,7 @@
 name: Reuse tested Ladybird bridge outputs
-description: Match the audited engine inputs plus the bridge test and lint environment.
+description: >-
+  Match the audited engine inputs plus the bridge test and lint environment. After a hit, build the current tests with
+  tools.elaris_cli.bridge_tests; their executables are never cached.
 outputs:
   hit:
     description: Whether the exact tested runtime was restored
@@ -12,14 +14,16 @@ runs:
       shell: bash
       env:
         RECIPE: ${{ hashFiles('.github/actions/bridge-runtime/action.yml', '.github/workflows/ladybird-bridge-*.yml', '.clang-tidy', 'bridge/.clang-tidy') }}
+        # The engine feature test is the one cached executable. Its sources are part of the engine key.
         RUNTIME_PATHS: |
-          build/cpp-ladybird/bin
+          build/cpp-ladybird/bin/Ladybird.app
+          build/cpp-ladybird/bin/elaris_ladybird_engine_features
           build/cpp-ladybird/lib
           build/cpp-ladybird/libexec
           build/cpp-ladybird/share/Lagom
           build/cpp-ladybird/probes
           build/cpp-ladybird/CTestTestfile.cmake
-          build/cpp-ladybird/elaris-fixture.xpi
+          build/cpp-ladybird/compile_commands.json
           vendor/ladybird/Build/release/vcpkg_installed/*/lib
       run: |
         engine=$(python3 -m tools.elaris_cli.release_engine prepare)
