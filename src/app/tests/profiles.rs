@@ -217,6 +217,11 @@ fn switching_changes_only_the_profile_of_the_space_on_screen() {
     use crate::tab::TabSection;
     let (mut state, work) = window_beside_work();
     let mut tx = Tx::default();
+    // Two other spaces already have the profile; neither comes on screen.
+    let others: Vec<_> = ["Office", "Desk"]
+        .into_iter()
+        .map(|name| state.browser.create_space(name, None, None, work).unwrap())
+        .collect();
     let home = state
         .browser
         .create_space(
@@ -239,11 +244,6 @@ fn switching_changes_only_the_profile_of_the_space_on_screen() {
             work,
         )
         .unwrap();
-    // Two other spaces already have the profile; neither comes on screen.
-    let others: Vec<_> = ["Office", "Desk"]
-        .into_iter()
-        .map(|name| state.browser.create_space(name, None, None, work).unwrap())
-        .collect();
     let before = state.browser.spaces().clone();
 
     state.switch_to_profile(work, &mut tx);
