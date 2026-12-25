@@ -196,7 +196,7 @@ impl Browser {
         let Some(tab) = self.page(id) else {
             return;
         };
-        let Some(engine) = self.engines.get(&tab.profile()) else {
+        let Some(engine) = tab.handle(&self.engines) else {
             return;
         };
         if tab.asleep || !tab.engine.opened || tab.engine.screenshot.is_some() {
@@ -259,13 +259,21 @@ impl Browser {
     pub(crate) fn start_download(
         &mut self,
         mut request: DownloadRequest,
-        profile: ProfileId,
+        site: impl Into<crate::tab::Site>,
     ) -> Result<DownloadId, Error> {
-        // The browser-level start command currently targets the ordinary engine session.
+        // Private downloads can only start from a page.
         if self.private {
             return Err(Error::Download(downloads::Error::InvalidState));
         }
+        let site = site.into();
+        let profile = site.profile;
         let engine = self.download_engine(profile)?;
+        let engine = match &site.container {
+            Some(lease) => engine
+                .in_container(lease)
+                .ok_or(Error::Download(downloads::Error::EngineUnavailable))?,
+            None => engine.clone(),
+        };
         // Another profile's download without its session would run in the default one.
         let scope = engine.session_scope();
         if scope.is_none() && profile != ProfileId::DEFAULT {
@@ -273,7 +281,10 @@ impl Browser {
         }
         request.normalize().map_err(Error::Download)?;
         let id = DownloadId::next().map_err(Error::Download)?;
-        let download = Download::pending(id, &request, request.url.clone());
+        let mut download = Download::pending(id, &request, request.url.clone());
+        if let Some(lease) = site.container {
+            download.container = lease.container_id();
+        }
         let sent = engine.try_send(match scope {
             Some(scope) => Command::InSession(scope, SessionCommand::Start(id, request)),
             None => Command::StartDownload(id, request),
@@ -317,7 +328,10 @@ impl Browser {
         }
         let request =
             DownloadRequest::new(download.source_url).suggested_filename(download.filename);
-        let retried = self.start_download(request, self.downloads_owner)?;
+        let site = self
+            .site(self.downloads_owner, download.container)
+            .ok_or(Error::Download(downloads::Error::EngineUnavailable))?;
+        let retried = self.start_download(request, site)?;
         self.remove_download(id)?;
         Ok(retried)
     }
@@ -361,6 +375,22 @@ impl Browser {
 
     fn send_download_action(&self, id: DownloadId, action: DownloadAction) -> Result<(), Error> {
         let engine = self.download_engine(self.downloads_owner)?;
+        // The file still belongs to the user after its originating container is removed.
+        let container = match &action {
+            DownloadAction::Open(_) | DownloadAction::Reveal(_) => {
+                elaris_core::context::ContainerId::DEFAULT
+            }
+            _ => self.download(id)?.container,
+        };
+        let site = self
+            .site(self.downloads_owner, container)
+            .ok_or(Error::Download(downloads::Error::EngineUnavailable))?;
+        let engine = match site.container {
+            Some(lease) => engine
+                .in_container(&lease)
+                .ok_or(Error::Download(downloads::Error::EngineUnavailable))?,
+            None => engine.clone(),
+        };
         let sent = engine.try_send(match engine.session_scope() {
             Some(scope) => Command::InSession(scope, SessionCommand::Action(id, action)),
             None => Command::DownloadAction(id, action, engine.context()),
@@ -412,6 +442,7 @@ impl Browser {
         &self,
         since: Option<std::time::SystemTime>,
         data: elaris::engine_api::BrowsingData,
+        container: Option<&std::sync::Arc<elaris_core::profiles::ProfileLease>>,
     ) -> Option<std::sync::mpsc::Receiver<Result<(), String>>> {
         let since_ms = since.map(|since| {
             since
@@ -425,7 +456,14 @@ impl Browser {
             return None;
         }
         let (reply, answer) = ClearReply::new();
-        if let Some(engine) = &self.engine {
+        let engine = match container {
+            Some(lease) => self
+                .engine
+                .as_ref()
+                .and_then(|engine| engine.in_container(lease)),
+            None => self.engine.clone(),
+        };
+        if let Some(engine) = engine {
             engine.send(Command::ClearBrowsingData(since_ms, data, reply));
         }
         Some(answer)

@@ -15,6 +15,12 @@ impl Browser {
     /// The open sidebar, while a page of its own profile is on screen. Another profile's pages
     /// never show it, and it comes back with its own.
     pub(crate) fn shown_sidebar(&self) -> Option<&ExtensionSidebar> {
+        if self
+            .active_tab()
+            .is_some_and(|page| page.container().is_some())
+        {
+            return None;
+        }
         let profile = self
             .active_tab()
             .map_or_else(|| self.active_profile(), Tab::profile);
@@ -32,7 +38,11 @@ impl Browser {
     }
 
     pub(super) fn open_extension_sidebar(&mut self, source: TabId, request: u64, name: String) {
-        let Some(profile) = self.tab(source).map(Tab::profile) else {
+        let Some(profile) = self
+            .tab(source)
+            .filter(|page| page.default_context())
+            .map(Tab::profile)
+        else {
             return;
         };
         let Some(engine) = self.engines.get(&profile) else {

@@ -44,6 +44,7 @@ pub(crate) struct RecentlyClosedTab {
     pub(super) custom_title: Option<String>,
     /// The profile it browsed with, which it reopens in.
     pub(super) profile: elaris_core::context::ProfileId,
+    pub(super) container: elaris_core::context::ContainerId,
     /// Reopening puts the tab back in this folder when it is still open in the same section.
     pub(super) folder: Option<FolderId>,
     pub(super) space: elaris_session::spaces::SpaceId,
@@ -97,6 +98,7 @@ impl RecentlyClosedTab {
             pinned_page: tab.pinned_page().cloned(),
             custom_title: tab.custom_title().map(str::to_owned),
             profile: tab.profile(),
+            container: tab.container_id(),
             folder: tab.folder(),
             reopened: Rc::default(),
             order: 0,
@@ -290,6 +292,12 @@ pub(crate) struct AppState {
     pub(crate) site_filter: TextEdit,
     pub(crate) spaces_ui: super::space_actions::SpaceUi,
     pub(crate) profile_editor: bool,
+    pub(crate) container_editor: Option<elaris_core::context::ProfileId>,
+    pub(crate) container_delete: Option<(
+        elaris_core::context::ProfileId,
+        elaris_core::context::ContainerId,
+    )>,
+    pub(super) containers: super::containers::Directory,
     pub(crate) profile_picker_open: bool,
     pub(crate) profile_target: Option<elaris_core::context::ProfileId>,
     pub(crate) profile_color: Option<String>,
@@ -373,7 +381,8 @@ pub(crate) struct AppState {
     /// The profiles whose saved web pages this window restored, which need the session cookies
     /// they were left with.
     #[cfg(feature = "ladybird-bridge")]
-    pub(super) restored_session_profiles: std::collections::HashSet<ProfileId>,
+    pub(super) restored_session_profiles:
+        std::collections::HashSet<(ProfileId, elaris_core::context::ContainerId)>,
     pub(super) restored_windows: Vec<Session>,
     /// Windows from before profiles shared one session file, which has since gone missing. They
     /// open only if the user asks.

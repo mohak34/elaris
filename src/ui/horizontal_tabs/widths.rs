@@ -78,14 +78,17 @@ pub(super) fn regular_widths(
     let mut flexible = 0;
     for tab in tabs {
         let id = tab.id();
-        let label = tab.label();
+        let measure = || {
+            let width = preferred_width(tab.label());
+            tab.container().map_or(width, |info| {
+                (width + label_width(&info.name) + theme::ICON + theme::ROW_GAP)
+                    .min(theme::HORIZONTAL_TAB_MAX)
+            })
+        };
         let width = if freeze || tab.loading {
-            preferred
-                .get(&id)
-                .copied()
-                .unwrap_or_else(|| preferred_width(label))
+            preferred.get(&id).copied().unwrap_or_else(measure)
         } else {
-            preferred_width(label)
+            measure()
         };
         preferred.insert(id, width);
         widths.insert(id, width);

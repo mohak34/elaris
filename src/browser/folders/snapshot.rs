@@ -24,6 +24,7 @@ struct TabCopy {
     custom_title: Option<String>,
     /// The profile it browsed with, which its copy browses with too.
     profile: ProfileId,
+    container: elaris_core::context::ContainerId,
 }
 
 /// A copy of a folder, taken by [`Browser::snapshot_folder`]. It names the original tabs and
@@ -124,6 +125,7 @@ impl Browser {
                     pinned: tab.pinned_page().cloned(),
                     custom_title: tab.custom_title().map(str::to_owned),
                     profile: tab.profile(),
+                    container: tab.container_id(),
                 };
                 (tab.id(), copy)
             })
@@ -177,8 +179,10 @@ impl Browser {
             if !self.profiles().any(|profile| profile == copy.profile) {
                 continue;
             }
-            let Ok(tab) =
-                self.restore_tab_into(&copy.url, &copy.title, true, section, space, copy.profile)
+            let Some(site) = self.site(copy.profile, copy.container) else {
+                continue;
+            };
+            let Ok(tab) = self.restore_tab_into(&copy.url, &copy.title, true, section, space, site)
             else {
                 continue;
             };

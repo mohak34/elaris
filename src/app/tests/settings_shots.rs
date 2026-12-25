@@ -152,6 +152,10 @@ fn settings_screenshots() {
                 "profiles-new",
                 "profiles-menu",
                 "profiles-delete",
+                "containers-tabs",
+                "containers-horizontal",
+                "containers-editor",
+                "containers-settings",
                 "spaces",
                 "spaces-new",
                 "spaces-edit",
@@ -227,6 +231,9 @@ fn settings_screenshots() {
                 ) {
                     runtime.update(|_, tx| tx.focus("omnibox-input", false));
                 }
+                if key.starts_with("containers-") && size_name == "min" {
+                    runtime.set_system_reduced_motion(true);
+                }
                 if key.starts_with("horizontal-") {
                     runtime.frame(0.0);
                     runtime.update(|state, tx| {
@@ -234,6 +241,7 @@ fn settings_screenshots() {
                     });
                 }
                 let preview = match key {
+                    "containers-settings" => Some("container-create"),
                     "settings-preview-pinned" => Some("setting-empty-window-address-bar"),
                     "settings-preview-sidebar" => Some("setting-hidden-sidebar"),
                     "settings-preview-split" => Some("setting-split-all-titles"),
@@ -372,6 +380,37 @@ fn site_panel(state: &AppState, cx: &mut elaris_ui::Cx<AppState>) -> elaris_ui::
 }
 
 pub(super) fn fixture(key: &'static str) -> AppState {
+    if key.starts_with("containers-") {
+        let root = tempfile::tempdir().unwrap();
+        let host = crate::profiles::host(elaris_core::paths::Paths::for_profile_root(root.path()))
+            .unwrap();
+        let profile = elaris_core::context::ProfileId::DEFAULT;
+        let lease = host.services(profile).unwrap().lease();
+        let mut state = AppState::new(Some("https://news.example/"));
+        state.settings.glass_enabled = false;
+        let mut tx = elaris_ui::Tx::default();
+        for (name, color) in [("Personal", "green"), ("Work", "blue")] {
+            let id = lease.create_container(name, color).unwrap();
+            state.open_in_container(profile, id, "https://mail.example/", &mut tx);
+            let tab = state.browser.active_tab().unwrap().id();
+            state.browser.tab_mut(tab).unwrap().title = "Inbox (12) – Mail".into();
+        }
+        state.sync_profile_directory();
+        match key {
+            "containers-editor" => state.edit_container(profile),
+            "containers-horizontal" => {
+                state.set_tab_layout(elaris_core::settings::TabLayout::Horizontal)
+            }
+            "containers-settings" => {
+                state
+                    .open_tab_in_front_as("elaris://settings", profile)
+                    .unwrap();
+                state.show_settings_category("settings-general");
+            }
+            _ => {}
+        }
+        return state;
+    }
     if key == "mini-private" {
         let opener = AppState::new_private_window();
         let mut state = opener

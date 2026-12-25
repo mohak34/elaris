@@ -1,0 +1,303 @@
+// SPDX-License-Identifier: GPL-3.0-only
+
+use super::*;
+use crate::engine::{Command, Engine, SessionCommand, ViewCommand};
+use crate::tab::TabSection;
+use elaris_core::context::{ContainerId, ContextKey, ProfileId};
+use elaris_core::paths::Paths;
+
+const MAIL: &str = "https://mail.example.test/";
+
+#[test]
+fn container_tabs_keep_their_owner_through_navigation_popups_and_transfer() {
+    let root = tempfile::tempdir().unwrap();
+    let _host = crate::profiles::host(Paths::for_profile_root(root.path())).unwrap();
+    let mut state = AppState::new(Some(MAIL));
+    let profile = ProfileId::DEFAULT;
+    let ordinary = state.browser.active_tab().unwrap().id();
+    let (engine, fake) = Engine::fake();
+    state.browser.connect(engine.clone());
+    state.edit_container(profile);
+    state.profile_name = elaris_ui::TextEdit::new("Office");
+    state.save_profile();
+    assert!(!state.profile_editor, "{:?}", state.profile_error);
+    let id = state.containers_of(profile).unwrap()[0].id;
+    let key = ContextKey::Persistent(profile, id);
+    let mut tx = Tx::default();
+    state.open_in_container(profile, id, MAIL, &mut tx);
+    let tab = state.browser.active_tab().unwrap().id();
+    assert_ne!(tab, ordinary);
+    assert_eq!(state.browser.tab(ordinary).unwrap().container(), None);
+    assert!(!state.extensions_manageable());
+    assert!(!state.extension_actions_allowed());
+    assert!(state.extension_source_tab().is_none());
+    let blank = state.browser.open_tab("elaris://newtab").unwrap();
+    state.browser.navigate(blank, MAIL).unwrap();
+    assert_eq!(state.browser.tab_engine(blank).unwrap().context(), key);
+    state
+        .browser
+        .navigate_internal(
+            blank,
+            elaris_session::internal::InternalRoute::parse("elaris://history").unwrap(),
+        )
+        .unwrap();
+    state.browser.navigate(blank, MAIL).unwrap();
+    let copy = state.browser.duplicate_tab(tab).unwrap();
+    let link = state
+        .browser
+        .insert_prepared(tab, MAIL.into(), 7, true)
+        .unwrap();
+    state.browser.insert_popup(tab, 9, true);
+    let popup = state.browser.active_tab().unwrap().id();
+    for page in [tab, blank, copy, link, popup] {
+        assert_eq!(state.browser.tab_engine(page).unwrap().context(), key);
+    }
+    state.browser.reload_clearing_cache(tab);
+    let commands: Vec<_> = fake.commands.try_iter().collect();
+    assert!(commands.contains(&Command::ClearCacheAndReload(tab)));
+    assert!(commands.iter().any(|cmd| matches!(cmd, Command::Open(page, _, context, ..) if *page == tab && context.key == key && context.lease.as_ref().unwrap().container_id() == id)));
+    assert!(commands.iter().any(|cmd| matches!(cmd, Command::AdoptPopup { source, tab: target, .. } if *source == tab && *target == popup)));
+    assert!(commands.iter().any(|cmd| matches!(cmd, Command::View(page, ViewCommand::LoadPrepared { source, .. }) if *page == link && *source == tab)));
+    assert!(!engine.try_send(Command::View(tab, ViewCommand::Reload)));
+    engine.fake_restart();
+    assert!(state.browser.poll().engine_restarted);
+    assert!(fake.commands.try_iter().any(|command| {
+        matches!(command, Command::Open(page, _, context, ..) if page == popup && context.key == key)
+    }));
+    let mut other = AppState::new(None);
+    other.browser.connect(engine);
+    state
+        .browser
+        .transfer_tab(&mut other.browser, tab, TabSection::Regular, 0)
+        .unwrap();
+    assert_eq!(other.browser.tab_engine(tab).unwrap().context(), key);
+    let private = other.link_window(tab, MAIL, true).unwrap();
+    assert!(private.browser.private);
+    assert!(private.browser.site(profile, id).is_none());
+    assert!(private.browser.active_tab().unwrap().container().is_none());
+    for window in [private, other, state] {
+        crate::app::unregister_window(window.window_id);
+    }
+}
+
+#[test]
+fn moving_to_a_space_with_the_same_container_number_keeps_the_original_login() {
+    let root = tempfile::tempdir().unwrap();
+    let host = crate::profiles::host(Paths::for_profile_root(root.path())).unwrap();
+    let home = ProfileId::DEFAULT;
+    let work = host.create("Work").unwrap();
+    let [personal, business] = [home, work].map(|profile| {
+        host.services(profile)
+            .unwrap()
+            .lease()
+            .create_container("Mail", "blue")
+            .unwrap()
+    });
+    assert_eq!(personal, business);
+    let mut state = AppState::new(Some(MAIL));
+    state.represent_profile(work.raw()).unwrap();
+    let office = state
+        .browser
+        .create_space("Office", None, None, work)
+        .unwrap();
+    let mut tx = Tx::default();
+    state.open_in_container(home, personal, MAIL, &mut tx);
+    let tab = state.browser.active_tab().unwrap().id();
+    assert!(state.browser.move_tab_to_space(tab, office));
+    state.switch_space(office, &mut tx);
+    state.follow_space_profile();
+    state.activate(tab);
+    crate::app::new_tab(&mut state, &mut tx);
+    let child = state.browser.active_tab().unwrap();
+    assert_ne!(child.id(), tab);
+    assert_eq!((child.profile(), child.container_id()), (home, personal));
+    state.new_tab_in_profile(work, &mut tx);
+    let explicit = state.browser.active_tab().unwrap();
+    assert_eq!(
+        (explicit.profile(), explicit.container_id()),
+        (work, ContainerId::DEFAULT)
+    );
+    let saved = state.session_snapshot();
+    assert!(saved.is_supported());
+    let mut restored = AppState::new(None);
+    restored.restore_session(&saved);
+    assert!(restored.browser.tabs().iter().any(|page| {
+        page.space() == office
+            && page.url == MAIL
+            && page.profile() == home
+            && page.container_id() == personal
+    }));
+    for window in [state, restored] {
+        crate::app::unregister_window(window.window_id);
+    }
+}
+
+#[test]
+fn container_download_retries_in_its_session_or_fails_if_deleted() {
+    use crate::engine::Update;
+    use elaris_core::downloads::Request;
+
+    let root = tempfile::tempdir().unwrap();
+    let host = crate::profiles::host(Paths::for_profile_root(root.path())).unwrap();
+    let profile = ProfileId::DEFAULT;
+    let lease = host.services(profile).unwrap().lease();
+    let id = lease.create_container("Work", "blue").unwrap();
+    let key = ContextKey::Persistent(profile, id);
+    let mut state = AppState::new(None);
+    // Test windows opt in to the profile's shared list.
+    state
+        .browser
+        .share_downloads(profile, state.shared.downloads());
+    let (engine, fake) = Engine::fake();
+    state.browser.connect(engine);
+    let site = state.browser.site(profile, id).unwrap();
+    let first = state
+        .browser
+        .start_download(Request::new(MAIL), site)
+        .unwrap();
+    let fail = |state: &mut AppState, download| {
+        assert!(fake.commands.try_iter().any(|command| {
+            matches!(command, Command::InSession(scope, SessionCommand::Start(started, _))
+                if scope.key == key && started == download)
+        }));
+        fake.updates
+            .send(Update::DownloadStartFailed(download, "offline".into(), key))
+            .unwrap();
+        state.browser.poll();
+    };
+    fail(&mut state, first);
+    let second = state.browser.retry_download(first).unwrap();
+    fail(&mut state, second);
+    lease.delete_container(id).unwrap();
+    assert!(state.browser.retry_download(second).is_err());
+    assert!(
+        fake.commands
+            .try_iter()
+            .all(|cmd| !matches!(cmd, Command::StartDownload(..)))
+    );
+    crate::app::unregister_window(state.window_id);
+}
+
+#[test]
+fn container_session_restores_favourites_and_refuses_deleted_owners() {
+    let root = tempfile::tempdir().unwrap();
+    let host = crate::profiles::host(Paths::for_profile_root(root.path())).unwrap();
+    let profile = ProfileId::DEFAULT;
+    let lease = host.services(profile).unwrap().lease();
+    let id = lease.create_container("Personal", "green").unwrap();
+    let mut state = AppState::new(Some(MAIL));
+    state.open_in_container(profile, id, MAIL, &mut Tx::default());
+    let tab = state.browser.active_tab().unwrap().id();
+    state
+        .browser
+        .move_tab_to(tab, TabSection::Favourite, 0)
+        .unwrap();
+    let saved = state.session_snapshot();
+    assert!(saved.is_supported());
+    assert_eq!(saved.tab_container(0), Some(id.raw()));
+    let mut restored = AppState::new(None);
+    restored.restore_session(&saved);
+    assert!(
+        restored
+            .browser
+            .tabs()
+            .iter()
+            .any(|tab| tab.section() == TabSection::Favourite && tab.container_id() == id)
+    );
+    state.container_delete = Some((profile, id));
+    state.delete_container(profile, id);
+    assert!(state.profile_error.is_some());
+    for window in [state, restored] {
+        crate::app::unregister_window(window.window_id);
+    }
+    lease.delete_container(id).unwrap();
+    let mut missing = AppState::new(None);
+    missing.restore_session(&saved);
+    assert_eq!(missing.browser.tabs().len(), 1);
+    assert_eq!(
+        missing.browser.tabs()[0].container_id(),
+        ContainerId::DEFAULT
+    );
+    assert!(missing.address_error.is_some());
+    crate::app::unregister_window(missing.window_id);
+}
+
+#[test]
+fn deleting_a_container_waits_for_the_last_tab_close_to_reach_disk() {
+    let root = tempfile::tempdir().unwrap();
+    let paths = Paths::for_profile_root(root.path());
+    let host = crate::profiles::host(paths.clone()).unwrap();
+    let profile = ProfileId::DEFAULT;
+    let lease = host.services(profile).unwrap().lease();
+    let id = lease.create_container("Mail", "blue").unwrap();
+    let mut state = AppState::new(Some(MAIL));
+    state.open_in_container(profile, id, MAIL, &mut Tx::default());
+    let tab = state.browser.active_tab().unwrap().id();
+    let disk = || {
+        elaris_session::decode(&std::fs::read(&paths.session_file).unwrap())
+            .unwrap()
+            .unwrap()
+            .remove(0)
+    };
+    state.persist_session();
+    state.session_storage().unwrap().flush_on_close().unwrap();
+    let saved = disk();
+    assert!((0..saved.tabs.len()).any(|i| saved.tab_container(i) == Some(id.raw())));
+    state.browser.close_tab(tab);
+    state.container_delete = Some((profile, id));
+    state.delete_container(profile, id);
+    assert_eq!(state.profile_error, None);
+    assert!(lease.in_container(id).is_err());
+    let saved = disk();
+    assert_eq!(saved.tabs.len(), 1);
+    assert_eq!(saved.tab_container(0), Some(ContainerId::DEFAULT.raw()));
+    crate::app::unregister_window(state.window_id);
+}
+
+#[test]
+fn container_clear_includes_dormant_sessions_only_in_the_selected_profile() {
+    let root = tempfile::tempdir().unwrap();
+    let host = crate::profiles::host(Paths::for_profile_root(root.path())).unwrap();
+    let profile = ProfileId::DEFAULT;
+    let other = host.create("Other").unwrap();
+    let id = host
+        .services(profile)
+        .unwrap()
+        .lease()
+        .create_container("Work", "blue")
+        .unwrap();
+    assert_eq!(
+        host.services(other)
+            .unwrap()
+            .lease()
+            .create_container("Work", "blue")
+            .unwrap(),
+        id
+    );
+    let mut state = AppState::new(Some(MAIL));
+    state.represent_profile(other.raw()).unwrap();
+    let (engine, fake) = Engine::fake();
+    state.browser.connect(engine);
+    state.open_clear_data();
+    state.update_clear_data(|dialog| dialog.engine.site_data = true);
+    state.confirm_clear_data(&mut Tx::default());
+    let mut cleared = Vec::new();
+    for command in fake.commands.try_iter() {
+        match command {
+            Command::InSession(scope, SessionCommand::ClearBrowsingData(_, _, reply)) => {
+                cleared.push(scope.key);
+                reply.answer(Ok(()));
+            }
+            Command::ClearBrowsingData(_, _, reply) => {
+                cleared.push(ContextKey::DEFAULT);
+                reply.answer(Ok(()));
+            }
+            _ => {}
+        }
+    }
+    assert_eq!(
+        cleared,
+        [ContextKey::DEFAULT, ContextKey::Persistent(profile, id)]
+    );
+    crate::app::unregister_window(state.window_id);
+}

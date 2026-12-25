@@ -211,10 +211,13 @@ impl Ownership {
             Command::WindowRequestDone(..) => application && owner.is_engine_default(),
             Command::Open(tab, _, context, ..) => {
                 // The lease must be of the profile the context is in, or it protects another's.
-                let leased = context
-                    .lease
-                    .as_ref()
-                    .is_none_or(|lease| lease.id() == context.key.profile());
+                let leased = context.lease.as_ref().map_or(
+                    owner.container == ContainerId::DEFAULT,
+                    |lease| {
+                        lease.id() == context.key.profile()
+                            && lease.container_id() == owner.container
+                    },
+                );
                 let admitted =
                     context.key == owner.key() && leased && registry.claimable(owner, tab);
                 if admitted {
@@ -286,6 +289,7 @@ impl Ownership {
                             && !owner.private
                             && !owner.is_engine_default()
                             && scope.lease.id() == owner.profile
+                            && scope.lease.container_id() == owner.container
                     }
                     _ => false,
                 },

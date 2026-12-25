@@ -66,6 +66,9 @@ pub(in crate::ui) fn address_bar(
         .fill(field)
         // The field swaps between its states at once: no springing size, corners or fill.
         .token_motion(Spring::NONE);
+    if let Some(info) = state.browser.active_tab().and_then(|tab| tab.container()) {
+        bar = bar.child(crate::ui::profiles::container_label(info, theme));
+    }
     if horizontal {
         bar = bar
             .frame_motion(Spring::NONE)

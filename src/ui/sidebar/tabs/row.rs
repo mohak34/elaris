@@ -11,7 +11,7 @@ use elaris_ui::{El, Spring, el, row};
 
 use super::context_menu::open_tab_menu;
 use super::drag_handler::tab_drag_handler;
-use super::icon::{Mark, Speaker, dim_if_asleep, looks_asleep, tab_icon, with_audio};
+use super::icon::{Mark, Speaker, dim_if_asleep, looks_asleep, with_audio};
 use super::split;
 use crate::app::AppState;
 use crate::tab::{Tab, TabId, TabSection};
@@ -238,7 +238,7 @@ pub(super) fn tab_tile(
     theme: &Theme,
 ) -> El {
     let id = tab.id();
-    let label = tab.label();
+    let label = spoken_label(state, tab);
     let hidden = state.tab_drag.is_hidden(id);
     let key = super::tab_key(state, id, section);
     let menu_key = key.clone();
@@ -252,7 +252,7 @@ pub(super) fn tab_tile(
     } else {
         (
             theme::FAVOURITE_TILE_HEIGHT,
-            tab_icon(state, tab, active, theme::FAVOURITE_ICON, theme),
+            split_tabs::badged_icon(state, tab, active, theme::FAVOURITE_ICON, theme),
         )
     };
     let mut tile = keyboard_reachable(el())
@@ -361,7 +361,7 @@ pub(super) fn favourite_split_tile(
             .center()
             .radius(theme::SPLIT_TILE_PANE_RADIUS)
             .press_scale(theme::PRESS_SCALE)
-            .label(tab.label())
+            .label(spoken_label(state, tab))
             .role("tab")
             .checked(Some(id) == active)
             .child(
@@ -410,6 +410,7 @@ pub(super) struct TabLook<'a> {
     pub(super) active: bool,
     label: Cow<'a, str>,
     title: &'a str,
+    container: Option<&'a elaris_core::profiles::ContainerInfo>,
     mark: Mark<'a>,
     pub(super) speaker: Option<Speaker>,
     asleep: bool,
@@ -434,6 +435,7 @@ impl<'a> TabLook<'a> {
             active,
             label: spoken(owner, tab),
             title: tab.sidebar_title(),
+            container: tab.container(),
             mark: Mark::of(state, tab),
             speaker: Speaker::of(tab),
             asleep: looks_asleep(tab),
@@ -478,7 +480,11 @@ impl<'a> TabLook<'a> {
         } else {
             theme.text_muted
         };
-        current_row_title(self.title, self.active, color)
+        crate::ui::profiles::container_title(
+            self.container,
+            current_row_title(self.title, self.active, color),
+            theme,
+        )
     }
 
     /// The buttons at the end of the row, and at rest the badge of an owner that is not its
@@ -592,6 +598,12 @@ fn foreign_owner<'a>(state: &'a AppState, tab: &Tab) -> Option<Owner<'a>> {
 }
 
 fn spoken<'a>(owner: Option<Owner>, tab: &'a Tab) -> Cow<'a, str> {
+    if let Some(container) = tab.container() {
+        let profile = owner.map_or(String::new(), |owner| {
+            format!(", {} profile", owner.profile.name)
+        });
+        return format!("{} container, {}{profile}", container.name, tab.label()).into();
+    }
     match owner {
         Some(owner) => format!("{}, {} profile", tab.label(), owner.profile.name).into(),
         None => tab.label().into(),

@@ -14,7 +14,7 @@ use super::Runtime;
 use crate::engine::{SessionCommand, Update};
 use crate::profiles::{PermissionAnswer, ProfileShared};
 
-#[derive(Default)]
+#[derive(Default, Clone)]
 pub(super) struct SessionSettings {
     pub(super) shields: Option<crate::shields::Policy>,
     /// Permissions blocked for sites with no decision. Meaningful once `permissions_chosen`, and
@@ -39,11 +39,42 @@ pub(super) struct SessionSettings {
 const DEFAULT_AUTOPLAY: AutoplayPolicy = AutoplayPolicy::BlockAudio;
 
 impl Runtime {
+    /// Settings are profile-wide, but each native session needs its own copy before first load.
+    pub(super) fn inherit_settings(&mut self, key: ContextKey) {
+        let ContextKey::Persistent(profile, container) = key else {
+            return;
+        };
+        if container == ContainerId::DEFAULT {
+            return;
+        }
+        let ordinary = ContextKey::Persistent(profile, ContainerId::DEFAULT);
+        let settings = self
+            .session_settings
+            .get(&ordinary)
+            .cloned()
+            .unwrap_or_default();
+        self.session_settings.insert(key, settings);
+    }
+
+    pub(super) fn named_sessions(&self, key: ContextKey) -> Vec<ContextKey> {
+        let ContextKey::Persistent(profile, ContainerId::DEFAULT) = key else {
+            return Vec::new();
+        };
+        self.sessions
+            .keys()
+            .copied()
+            .filter(|other| other.profile() == profile && *other != key)
+            .collect()
+    }
+
     pub(super) fn change_shields(
         &mut self,
         key: ContextKey,
         policy: crate::shields::Policy,
     ) -> Result<(), String> {
+        for other in self.named_sessions(key) {
+            self.change_shields(other, policy.clone())?;
+        }
         let settings = self.session_settings.entry(key).or_default();
         let previous = settings.shields.as_ref();
         if previous == Some(&policy) {
@@ -76,6 +107,30 @@ impl Runtime {
         key: ContextKey,
         setting: SessionCommand,
     ) -> Option<Update> {
+        let mut failure = None;
+        for other in self.named_sessions(key) {
+            let copy = match &setting {
+                SessionCommand::PermissionDefault(kind, blocked) => {
+                    SessionCommand::PermissionDefault(*kind, *blocked)
+                }
+                SessionCommand::Permission(origin, kind, state) => {
+                    SessionCommand::Permission(origin.clone(), *kind, *state)
+                }
+                SessionCommand::Permissions(store) => SessionCommand::Permissions(store.clone()),
+                SessionCommand::ForceDark(enabled, sites) => {
+                    SessionCommand::ForceDark(*enabled, sites.clone())
+                }
+                SessionCommand::Autoplay(default, sites) => {
+                    SessionCommand::Autoplay(*default, sites.clone())
+                }
+                _ => break,
+            };
+            failure = self.change_one_setting(other, copy).or(failure);
+        }
+        self.change_one_setting(key, setting).or(failure)
+    }
+
+    fn change_one_setting(&mut self, key: ContextKey, setting: SessionCommand) -> Option<Update> {
         let open = self.sessions.contains_key(&key);
         let settings = self.session_settings.entry(key).or_default();
         match setting {
@@ -167,15 +222,17 @@ impl Runtime {
         let state = answer.keep();
         let (origin, kind) = answer.site();
         let key = ContextKey::Persistent(answer.profile(), ContainerId::DEFAULT);
-        if key == ContextKey::DEFAULT {
-            return self
+        if key == ContextKey::DEFAULT
+            && let Err(error) = self
                 .ladybird
                 .set_permission(origin, kind.key(), state.choice())
-                .err()
-                .map(Update::Failed);
+        {
+            return Some(Update::Failed(error));
         }
-        self.session_settings.entry(key).or_default().kept_in =
-            Some(Arc::downgrade(answer.shared()));
+        for context in self.named_sessions(key).into_iter().chain([key]) {
+            self.session_settings.entry(context).or_default().kept_in =
+                Some(Arc::downgrade(answer.shared()));
+        }
         self.change_session_setting(
             key,
             SessionCommand::Permission(origin.to_owned(), kind, state),

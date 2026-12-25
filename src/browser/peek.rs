@@ -133,8 +133,7 @@ impl Browser {
         // Peek browses with the profile of the page it came from.
         let owner = self
             .page(source)
-            .map(Tab::profile)
-            .and_then(|profile| Some((profile, self.engines.get(&profile)?.clone())));
+            .and_then(|tab| Some((tab.site(), tab.handle(&self.engines)?)));
         if (!is_preview && !self.visible_tabs().contains(&Some(source)))
             || !matches!(
                 url.split_once(':').map(|(scheme, _)| scheme),
@@ -147,7 +146,7 @@ impl Browser {
             }
             return false;
         }
-        let Some((profile, engine)) = owner else {
+        let Some((site, engine)) = owner else {
             return false;
         };
         self.reset_input();
@@ -164,7 +163,7 @@ impl Browser {
             .map_or([width / 2.0, height / 2.0], |(_, point)| point);
         let id = TabId::next();
         let mut page = Box::new(Tab::new(id, url));
-        page.set_profile(profile);
+        page.set_site(site);
         page.set_space(self.active_space);
         if request.is_some() {
             page.engine.pending_load = None;
@@ -172,13 +171,13 @@ impl Browser {
         page.loading = true;
         if let Some(old) = &previous
             && old.page.engine.focused
-            && let Some(old_engine) = self.engines.get(&old.page.profile())
+            && let Some(old_engine) = old.page.handle(&self.engines)
         {
             old_engine.send(Command::View(old.page.id(), ViewCommand::Focus(false)));
         }
         engine.open(id, page.surface.clone(), self.private, self.display);
         page.engine.opened = true;
-        let zoom = self.zoom_of(profile).default;
+        let zoom = self.zoom_of(page.profile()).default;
         if zoom != 100 {
             engine.send(Command::View(id, ViewCommand::SetZoom(zoom)));
         }
@@ -210,7 +209,11 @@ impl Browser {
         request: u64,
         name: String,
     ) -> bool {
-        let Some(profile) = self.page(source).map(Tab::profile) else {
+        let Some(profile) = self
+            .page(source)
+            .filter(|page| page.container().is_none())
+            .map(Tab::profile)
+        else {
             return false;
         };
         let Some(engine) = self.engines.get(&profile).cloned() else {
@@ -276,7 +279,7 @@ impl Browser {
 
     fn destroy_peek(&self, peek: PeekState) {
         peek.page.id().release();
-        if let Some(engine) = self.engines.get(&peek.page.profile()) {
+        if let Some(engine) = peek.page.handle(&self.engines) {
             engine.send(Command::Close(peek.page.id()));
             engine.discard_tab_updates(peek.page.id());
         }

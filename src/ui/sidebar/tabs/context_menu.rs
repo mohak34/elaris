@@ -145,6 +145,13 @@ pub(crate) fn context_menu(
                 )
                 .separator();
         }
+        if let Some(page) = state.browser.tab(tab)
+            && (page.url.starts_with("http://")
+                || page.url.starts_with("https://")
+                || page.url == elaris_session::internal::InternalPage::NewTab.address())
+        {
+            menu = crate::ui::profiles::container_menu(state, menu, Some(page), &page.url);
+        }
         // Private windows keep no favourites or pinned tabs.
         if !state.browser.private {
             let missing_space = section_action.1 == TabSection::Favourite
@@ -219,6 +226,12 @@ pub(crate) fn context_menu(
                 app::new_tab(state, tx);
             },
         ));
+        menu = crate::ui::profiles::container_menu(
+            state,
+            menu,
+            None,
+            elaris_session::internal::InternalPage::NewTab.address(),
+        );
         menu = profile_submenu(state, menu);
         menu = new_folder_items(state, menu);
         menu = sidebar_side_item(state, menu.separator())
@@ -557,7 +570,12 @@ fn new_tab_profiles(state: &AppState, theme: &Theme, mut menu: Menu) -> Menu {
                 }),
         );
     }
-    menu
+    crate::ui::profiles::container_menu(
+        state,
+        menu,
+        None,
+        elaris_session::internal::InternalPage::NewTab.address(),
+    )
 }
 
 fn profile_submenu(state: &AppState, mut menu: Menu) -> Menu {
@@ -1054,6 +1072,24 @@ mod tests {
             );
         }
         (focused, format!("sidebar-context-menu-submenu{index}-item"))
+    }
+
+    #[test]
+    fn container_menu_opens_from_the_keyboard_and_skips_the_current_session() {
+        let root = tempfile::tempdir().unwrap();
+        let host = crate::profiles::host(elaris_core::paths::Paths::for_profile_root(root.path()))
+            .unwrap();
+        let lease = host
+            .services(elaris_core::context::ProfileId::DEFAULT)
+            .unwrap()
+            .lease();
+        lease.create_container("Work", "blue").unwrap();
+        let mut state = AppState::new(Some("https://example.org/"));
+        state.sync_profile_directory();
+        let tab = state.browser.active_tab().unwrap().id();
+        state.open_context_menu(Some(tab), PointerPress { x: 120.0, y: 160.0 });
+        let (focused, prefix) = keyboard_focus(state, "Open in Container", &[Key::Right]);
+        assert_eq!(focused, [Some(format!("{prefix}1"))]);
     }
 
     #[test]

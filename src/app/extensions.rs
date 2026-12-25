@@ -89,17 +89,12 @@ impl AppState {
         !self.browser.private && self.extension_actions_allowed()
     }
 
-    /// Whether extensions run in the page on screen: the default profile's, private or not.
+    /// Extensions are confined to Default, with a separate grant for private windows.
     pub(crate) fn extension_actions_allowed(&self) -> bool {
-        let owner = self.engine_owner();
-        crate::engine::Owner {
-            profile: self
-                .browser
-                .active_tab()
-                .map_or(owner.profile, |tab| tab.profile()),
-            ..owner
-        }
-        .is_engine_default()
+        self.browser.active_tab().map_or_else(
+            || self.engine_owner().is_engine_default(),
+            crate::tab::Tab::default_context,
+        )
     }
 
     /// Whether the page on screen can manage the installed extensions now.

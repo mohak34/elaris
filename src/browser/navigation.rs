@@ -49,7 +49,7 @@ impl Browser {
             tab.surface = Surface::default();
             tab.engine = Default::default();
             tab.committed_url.clear();
-            if let Some(engine) = self.engines.get(&tab.profile()) {
+            if let Some(engine) = tab.handle(&self.engines) {
                 setup.open(&engine.batch(), tab, None);
             }
         }
@@ -106,9 +106,9 @@ impl Browser {
             return;
         };
         let (asleep, sleep_requested) = (tab.asleep, tab.engine.sleep_requested);
-        let profile = tab.profile();
+        let site = tab.site();
         let mut internal = Tab::new_internal(id, route);
-        internal.set_profile(profile);
+        internal.set_site(site);
         internal.set_space(tab.space());
         match resume {
             Some(trail) => internal.resume_trail(trail),
@@ -124,7 +124,7 @@ impl Browser {
         internal.zoom_override = tab.zoom_override;
         *tab = internal;
         self.forget_view_keys(id);
-        if let Some(engine) = self.engines.get(&profile) {
+        if let Some(engine) = self.tab_engine(id) {
             if !asleep {
                 engine.send(Command::Close(id));
             }
@@ -181,7 +181,7 @@ impl Browser {
         // A fresh tab, so nothing the old page was doing (audio, dialogs, fullscreen, its last
         // frame) outlives it.
         let mut fresh = Tab::new(id, page.url.clone());
-        fresh.set_profile(tab.profile());
+        fresh.set_site(tab.site());
         fresh.set_space(tab.space());
         fresh.set_pinned_page(tab.pinned_page().cloned());
         fresh.set_custom_title(tab.custom_title());
@@ -248,7 +248,6 @@ impl Browser {
 
     fn refresh_zoom(&mut self, profile: ProfileId, previous_default: u16) {
         let zoom = self.zoom.get(&profile).cloned().unwrap_or(Zoom::NONE);
-        let engine = self.engines.get(&profile);
         for tab in self
             .tabs
             .iter_mut()
@@ -259,10 +258,10 @@ impl Browser {
                 tab.zoom_override = zoom.sites.get(&origin).copied();
             }
             let now = tab.zoom_override.unwrap_or(zoom.default);
-            if let Some(engine) = engine
-                && now != previous
+            if now != previous
                 && !tab.asleep
                 && tab.engine.opened
+                && let Some(engine) = tab.handle(&self.engines)
             {
                 engine.send(Command::View(tab.id(), ViewCommand::SetZoom(now)));
             }
@@ -368,7 +367,7 @@ impl Browser {
         self.reload_page(id, ViewCommand::ReloadBypassingCache);
     }
 
-    /// Clears Ladybird's shared HTTP cache before reloading this page without cached resources.
+    /// Clears this tab's session cache before reloading without cached resources.
     pub(crate) fn reload_clearing_cache(&mut self, id: TabId) {
         if self.tab(id).is_some_and(|tab| !tab.is_internal()) {
             self.invalidate_find(id);

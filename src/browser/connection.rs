@@ -7,8 +7,8 @@ use crate::engine::Engine;
 use crate::engine::{Command, ViewCommand};
 #[cfg(any(feature = "ladybird-bridge", test))]
 use crate::tab::ExtensionPageWait;
-use crate::tab::{Tab, TabId};
-use elaris_core::context::ProfileId;
+use crate::tab::{Site, Tab, TabId};
+use elaris_core::context::{ContainerId, ProfileId};
 use elaris_core::profiles::ProfileLease;
 use elaris_session::spaces::SpaceId;
 use std::sync::Arc;
@@ -66,7 +66,43 @@ impl ViewSetup {
     }
 }
 
+impl Tab {
+    pub(super) fn handle(
+        &self,
+        engines: &std::collections::HashMap<ProfileId, Engine>,
+    ) -> Option<Engine> {
+        let engine = engines.get(&self.profile())?;
+        match self.site().container {
+            Some(lease) => engine.in_container(&lease),
+            None => Some(engine.clone()),
+        }
+    }
+}
+
 impl Browser {
+    pub(crate) fn profile_lease(&self, profile: ProfileId) -> Option<&Arc<ProfileLease>> {
+        self.profiles
+            .iter()
+            .find(|(id, _)| *id == profile)?
+            .1
+            .as_ref()
+    }
+
+    pub(crate) fn site(&self, profile: ProfileId, container: ContainerId) -> Option<Site> {
+        if container == ContainerId::DEFAULT {
+            return Some(profile.into());
+        }
+        if self.private {
+            return None;
+        }
+        let lease = self.profile_lease(profile)?;
+        let lease = lease.in_container(container).ok()?;
+        Some(Site {
+            profile,
+            container: Some(Arc::new(lease)),
+        })
+    }
+
     pub(super) fn view_setup(&self) -> ViewSetup {
         ViewSetup {
             private: self.private,
@@ -117,7 +153,13 @@ impl Browser {
                 .chain(self.peek.as_ref().map(|peek| peek.page.as_ref()))
                 .chain(self.sidebar_pages())
             {
-                by_profile.entry(tab.profile()).or_default().push(tab.id());
+                if tab.container().is_some() {
+                    if let Some(engine) = tab.handle(&self.engines) {
+                        engine.send(Command::SetDisplay(vec![tab.id()], display));
+                    }
+                } else {
+                    by_profile.entry(tab.profile()).or_default().push(tab.id());
+                }
             }
             for (profile, tabs) in by_profile {
                 if let Some(engine) = self.engines.get(&profile) {
@@ -155,7 +197,7 @@ impl Browser {
         let visible = self.visible_tabs();
         let setup = self.view_setup();
         for tab in &mut self.tabs {
-            let Some(engine) = self.engines.get(&tab.profile()) else {
+            let Some(engine) = tab.handle(&self.engines) else {
                 continue;
             };
             if !tab.is_internal()
@@ -282,8 +324,7 @@ impl Browser {
 
     /// The handle that reaches `id`'s view: its own profile's.
     pub(crate) fn tab_engine(&self, id: TabId) -> Option<Engine> {
-        let profile = self.page(id)?.profile();
-        self.engines.get(&profile).cloned()
+        self.page(id)?.handle(&self.engines)
     }
 
     /// The handle that reaches `profile`'s session, once connected.
@@ -357,10 +398,7 @@ impl Browser {
         if self.engine.is_none() || self.engine_error.is_some() {
             return false;
         }
-        let engine = self
-            .tab(id)
-            .and_then(|tab| self.engines.get(&tab.profile()))
-            .cloned();
+        let engine = self.tab_engine(id);
         let Some(tab) = self.tab_mut(id).filter(|tab| {
             !tab.is_internal() && tab.engine.opened && tab.engine.pending_load.is_none()
         }) else {
@@ -384,7 +422,7 @@ impl Browser {
     /// Sends `command` to the tab's view, if the tab is open and there is an engine.
     pub(crate) fn send(&self, id: TabId, command: ViewCommand) {
         if let Some(tab) = self.page(id)
-            && let Some(engine) = self.engines.get(&tab.profile())
+            && let Some(engine) = tab.handle(&self.engines)
         {
             if command.invalidates_preview() {
                 tab.surface.request_preview_invalidation();

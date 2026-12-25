@@ -205,15 +205,25 @@ impl AppState {
                       settings: &Settings,
                       permissions: &PermissionStore,
                       shields: &crate::shields::Service| {
-            if let Some(scope) = engine.session_scope()
-                && self
-                    .restored_session_profiles
-                    .contains(&scope.key.profile())
-            {
-                engine.send(Command::InSession(
-                    scope,
-                    crate::engine::SessionCommand::RestoreSessionCookies,
-                ));
+            for &(profile, container) in &self.restored_session_profiles {
+                if engine.context().profile() != profile {
+                    continue;
+                }
+                let Some(site) = self.browser.site(profile, container) else {
+                    continue;
+                };
+                let handle = match site.container {
+                    Some(lease) => engine.in_container(&lease),
+                    None => Some(engine.clone()),
+                };
+                if let Some(handle) = handle
+                    && let Some(scope) = handle.session_scope()
+                {
+                    handle.send(Command::InSession(
+                        scope,
+                        crate::engine::SessionCommand::RestoreSessionCookies,
+                    ));
+                }
             }
             send_preferences(engine, settings, permissions, shields);
             engine.send(Command::SetDownloadDirectory(
@@ -312,7 +322,20 @@ impl AppState {
         url: &str,
         owner: ProfileId,
     ) -> Result<TabId, crate::browser::Error> {
-        if self.browser.private || owner == self.browser.active_profile() {
+        if self.browser.private {
+            return self.browser.open_tab(url);
+        }
+        if let Some(tab) = self
+            .browser
+            .active_tab()
+            .filter(|tab| tab.container().is_some())
+        {
+            if owner == tab.profile() {
+                return self.browser.open_tab(url);
+            }
+            return self.browser.open_tab_as(url, owner);
+        }
+        if owner == self.browser.active_profile() {
             return self.browser.open_tab(url);
         }
         let space = self.browser.active_space();

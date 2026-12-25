@@ -24,6 +24,12 @@ pub(super) fn session_settings(
             .leased_by(Some(Arc::new(registry.acquire(profile).unwrap())))
     };
     let [p, q] = [handle(chosen), handle(unchosen)];
+    let lease = registry.acquire(chosen).unwrap();
+    let named = lease.create_container("Mail", "orange").unwrap();
+    let mail = p
+        .in_container(&Arc::new(lease.in_container(named).unwrap()))
+        .unwrap();
+    let mail_tab = TabId::next();
     let key = ContextKey::Persistent(chosen, ContainerId::DEFAULT);
     let site = "https://example.com";
 
@@ -51,6 +57,7 @@ pub(super) fn session_settings(
 
     let tabs = [TabId::next(), TabId::next()];
     open_tab(&p, tabs[0]);
+    open_tab(&mail, mail_tab);
     open_tab(&q, tabs[1]);
     assert!(deliver(runtime, fake).is_empty());
     let view = |runtime: &Runtime, tab| runtime.views[&tab].view.session_permission(site, "camera");
@@ -69,13 +76,18 @@ pub(super) fn session_settings(
         ready(runtime, tabs[0]),
         ((true, Some(true)), (false, None), (true, 1))
     );
+    assert_eq!(ready(runtime, mail_tab), ready(runtime, tabs[0]));
+    assert_ne!(
+        runtime.views[&mail_tab].view.context(),
+        runtime.views[&tabs[0]].view.context()
+    );
     // A profile that chose nothing fails closed, and never takes the engine's force dark.
     assert_eq!(
         ready(runtime, tabs[1]),
         ((true, None), (true, None), (false, 0))
     );
 
-    // A change while the session is open reaches it, and only it.
+    // Both sessions of the chosen profile follow the edit.
     p.send(Command::SetPermissionDefault(PermissionKind::Camera, false));
     p.send(Command::SetPermission(
         site.into(),
@@ -84,6 +96,8 @@ pub(super) fn session_settings(
     ));
     assert!(deliver(runtime, fake).is_empty());
     assert_eq!(view(runtime, tabs[0]).unwrap(), (false, Some(false)));
+    assert_eq!(view(runtime, mail_tab).unwrap(), (false, Some(false)));
+    mail.send(Command::Close(mail_tab));
     assert_eq!(view(runtime, tabs[1]).unwrap(), (true, None));
     // Force dark only applies while pages see a dark scheme.
     ordinary.send(Command::ColorScheme(false));
@@ -229,7 +243,7 @@ pub(super) fn session_settings(
     }
     assert!(deliver(runtime, fake).is_empty());
     runtime.handle_events();
-    drop((p, q));
+    drop((p, q, private, mail, lease));
     for profile in [chosen, unchosen] {
         registry.delete(profile).unwrap();
     }

@@ -41,7 +41,7 @@ pub(crate) fn extension_shortcut(browser: &Browser, event: &KeyEvent, tx: &Tx) -
     let Some((id, page)) = browser
         .input_page()
         .and_then(|id| Some((id, browser.page(id)?)))
-        .filter(|(_, page)| page.engine.opened)
+        .filter(|(_, page)| page.engine.opened && page.default_context())
     else {
         return false;
     };

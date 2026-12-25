@@ -483,7 +483,9 @@ fn a_prepared_link_opens_in_its_pages_space_and_profile() {
     browser.focus_space(browser.spaces().first());
     super::sent(&fake);
 
-    let link = browser.insert_prepared(source, "https://link.example/".into(), 9, true);
+    let link = browser
+        .insert_prepared(source, "https://link.example/".into(), 9, true)
+        .unwrap();
     let tab = browser.tab(link).unwrap();
     assert_eq!((tab.space(), tab.profile()), (work, other));
     assert_eq!(browser.active_tab().unwrap().id(), link);

@@ -4,8 +4,9 @@
 //! last told about it. The browser owns every tab and is the only one to change them.
 
 use crate::engine::{Surface, TabUpdate, Thumbnail};
-use elaris_core::context::ProfileId;
+use elaris_core::context::{ContainerId, ProfileId};
 use elaris_core::permissions::{PermissionKind, PermissionState, PermissionStore};
+use elaris_core::profiles::{ContainerInfo, ProfileLease};
 use elaris_core::settings::SiteForceDark;
 pub(crate) use elaris_session::find::FindState;
 use elaris_session::internal::InternalRoute;
@@ -134,6 +135,21 @@ pub(crate) enum ExtensionPageWait {
     Named,
 }
 
+#[derive(Clone)]
+pub(crate) struct Site {
+    pub(crate) profile: ProfileId,
+    pub(crate) container: Option<std::sync::Arc<ProfileLease>>,
+}
+
+impl From<ProfileId> for Site {
+    fn from(profile: ProfileId) -> Self {
+        Self {
+            profile,
+            container: None,
+        }
+    }
+}
+
 pub(crate) struct Tab {
     id: TabId,
     section: TabSection,
@@ -143,8 +159,7 @@ pub(crate) struct Tab {
     /// The space a favourite shows in while favourites are separate. Kept while they are shared,
     /// so separating them again finds each where it was. None until it was first given one.
     favourite_space: Option<SpaceId>,
-    /// The profile the page's view lives in, the profile of its space when it opened.
-    profile: ProfileId,
+    site: Site,
     /// The window folder holding the tab. [`crate::browser::Browser`] keeps each folder's tabs
     /// one unbroken run of pinned or regular tabs.
     folder: Option<FolderId>,
@@ -432,7 +447,7 @@ impl Tab {
             section: TabSection::Regular,
             space: SpaceId::FIRST,
             favourite_space: None,
-            profile: ProfileId::DEFAULT,
+            site: ProfileId::DEFAULT.into(),
             folder: None,
             pinned_page: None,
             awaiting_pinned_landing: false,
@@ -515,7 +530,7 @@ impl Tab {
     /// Whether this is still a New Tab of the default profile that has gone nowhere else, which an
     /// extension's page can replace.
     pub(crate) fn is_fresh_default_new_tab(&self) -> bool {
-        self.profile() == ProfileId::DEFAULT
+        self.default_context()
             && self
                 .internal
                 .as_ref()
@@ -546,12 +561,33 @@ impl Tab {
     }
 
     pub(crate) fn profile(&self) -> ProfileId {
-        self.profile
+        self.site.profile
+    }
+
+    pub(crate) fn site(&self) -> Site {
+        self.site.clone()
+    }
+
+    pub(crate) fn container(&self) -> Option<&ContainerInfo> {
+        self.site.container.as_ref()?.container()
+    }
+
+    pub(crate) fn container_id(&self) -> ContainerId {
+        self.container()
+            .map_or(ContainerId::DEFAULT, |info| info.id)
+    }
+
+    pub(crate) fn default_context(&self) -> bool {
+        self.profile() == ProfileId::DEFAULT && self.container().is_none()
+    }
+
+    pub(super) fn set_site(&mut self, site: Site) {
+        self.site = site;
     }
 
     /// Only before the view opens: an open view stays in the profile it opened in.
     pub(crate) fn set_profile(&mut self, profile: ProfileId) {
-        self.profile = profile;
+        self.site = profile.into();
     }
 
     pub(crate) fn folder(&self) -> Option<FolderId> {

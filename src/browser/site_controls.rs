@@ -262,6 +262,9 @@ impl AppState {
     /// them.
     pub(crate) fn extension_source_tab(&self) -> Option<&crate::tab::Tab> {
         let active = self.browser.active_tab()?;
+        if active.container().is_some() {
+            return None;
+        }
         if !active.is_internal() {
             return Some(active);
         }
@@ -269,7 +272,10 @@ impl AppState {
             return None;
         }
         self.browser.tabs().iter().find(|tab| {
-            tab.profile() == active.profile() && !tab.is_internal() && tab.extensions.is_some()
+            tab.profile() == active.profile()
+                && tab.container().is_none()
+                && !tab.is_internal()
+                && tab.extensions.is_some()
         })
     }
 
@@ -382,8 +388,16 @@ impl AppState {
                     cache: true,
                     ..BrowsingData::default()
                 };
+                let lease = self
+                    .browser
+                    .active_tab()
+                    .and_then(|tab| tab.site().container);
                 self.cache_clear_answer = self
-                    .as_page_owner(|state| state.browser.clear_browsing_data(None, cache))
+                    .as_page_owner(|state| {
+                        state
+                            .browser
+                            .clear_browsing_data(None, cache, lease.as_ref())
+                    })
                     .flatten();
             }
             SiteControlEvent::Permission(..)

@@ -245,6 +245,7 @@ impl AppState {
         }
         // It reopens in the profile it browsed with, when that profile can still open here.
         let profile = self.represent_profile(closed.profile.raw())?;
+        let site = self.browser.site(profile, closed.container)?;
         let tab = self
             .browser
             .restore_tab_into(
@@ -253,7 +254,7 @@ impl AppState {
                 true,
                 closed.section,
                 space,
-                profile,
+                site,
             )
             .ok()?;
         let reopened = self.browser.tab_mut(tab)?;

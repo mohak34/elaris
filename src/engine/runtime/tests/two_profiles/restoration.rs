@@ -36,27 +36,59 @@ pub(super) fn session_restoration(
 
     // The application's first run: two profiles with a window each, and a third that is deleted
     // afterwards. Each stores a value of its own in its native session.
-    let (x, y, gone, saved) = {
+    let (x, y, gone, named, saved) = {
         let profiles = host(default_paths.clone()).unwrap();
         let [x, y, gone] = ["Restore X", "Restore Y", "Restore Gone"]
             .map(|name| profiles.registry().create(name).unwrap());
+        let named = profiles
+            .registry()
+            .acquire(x)
+            .unwrap()
+            .create_container("Mail", "blue")
+            .unwrap();
         for (profile, name, value) in [(x, "x", 1), (y, "y", 2)] {
             let mut window = AppState::for_profile(profile);
-            for url in urls(name) {
-                window.browser.open_tab(&url).unwrap();
-            }
-            let handle = window.engine_handle(engine);
-            window.browser.connect(handle.clone());
+            let [first, second] = urls(name);
+            window.browser.open_tab(&first).unwrap();
+            let container = if profile == x {
+                named
+            } else {
+                ContainerId::DEFAULT
+            };
+            let site = window.browser.site(profile, container).unwrap();
+            window
+                .browser
+                .restore_tab_into(
+                    &second,
+                    "",
+                    false,
+                    crate::tab::TabSection::Regular,
+                    window.browser.active_space(),
+                    site,
+                )
+                .unwrap();
+            window.browser.connect(window.engine_handle(engine));
             assert!(deliver(runtime, fake).is_empty());
             let tabs = window.page_tabs();
             assert_eq!(tabs.len(), 2);
-            for (tab, _) in &tabs {
-                assert_eq!(runtime.views[tab].view.context(), context(profile));
-            }
+            assert_eq!(runtime.views[&tabs[0].0].view.context(), context(profile));
+            let second = &runtime.views[&tabs[1].0].view;
+            assert_eq!(
+                second.context(),
+                BrowsingContextId::Persistent(profile, container)
+            );
             assert!(runtime.views[&tabs[0].0].view.session_stores(value, true));
+            if profile == x {
+                assert!(second.session_stores(0, false));
+                assert!(second.session_stores(2, true));
+            }
             window.save_session_now().unwrap();
             for (tab, _) in tabs {
-                handle.send(Command::Close(tab));
+                window
+                    .browser
+                    .tab_engine(tab)
+                    .unwrap()
+                    .send(Command::Close(tab));
             }
             assert!(deliver(runtime, fake).is_empty());
             runtime.handle_events();
@@ -83,7 +115,7 @@ pub(super) fn session_restoration(
         runtime.handle_events();
         drop(private);
         profiles.registry().delete(gone).unwrap();
-        (x, y, gone, before)
+        (x, y, gone, named, before)
     };
     assert!(fresh(runtime).is_empty());
 
@@ -136,9 +168,14 @@ pub(super) fn session_restoration(
             expected,
             "{name} restores exactly its own tabs"
         );
-        for (tab, _) in &tabs {
+        for (index, (tab, _)) in tabs.iter().enumerate() {
             let view = &runtime.views[tab].view;
-            assert_eq!(view.context(), context(profile));
+            let (owner, value, other) = if profile == x && index == 1 {
+                (BrowsingContextId::Persistent(x, named), other, value)
+            } else {
+                (context(profile), value, other)
+            };
+            assert_eq!(view.context(), owner);
             assert!(view.session_stores(value, false));
             assert!(
                 !view.session_stores(other, false),
@@ -150,11 +187,12 @@ pub(super) fn session_restoration(
                 .iter()
                 .all(|tab| !runtime.views[tab].view.is_private())
         );
-        let handle = window
-            .engine_handle(engine)
-            .for_profile(profile, Some(profiles.services(profile).unwrap().lease()));
         for (tab, _) in tabs {
-            handle.send(Command::Close(tab));
+            window
+                .browser
+                .tab_engine(tab)
+                .unwrap()
+                .send(Command::Close(tab));
         }
         assert!(deliver(runtime, fake).is_empty());
         runtime.handle_events();
