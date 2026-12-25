@@ -33,8 +33,17 @@ impl AppState {
         self.save_setting(SettingsChange::ArchiveHours(hours));
     }
 
+    /// Whether the archive can hold `tab`. It records no container, so a tab of a named one would
+    /// come back signed in as someone else.
+    fn archivable(&self, tab: &Tab) -> bool {
+        self.has_spaces()
+            && tab.section() == TabSection::Regular
+            && tab.container().is_none()
+            && is_history_url(&tab.url)
+    }
+
     fn archive_entry(&self, tab: &Tab) -> Option<ArchivedTab> {
-        if !self.has_spaces() || tab.section() != TabSection::Regular || !is_history_url(&tab.url) {
+        if !self.archivable(tab) {
             return None;
         }
         Some(ArchivedTab {
@@ -53,11 +62,9 @@ impl AppState {
     }
 
     fn idle_for_archive(&self, tab: &Tab, now: Instant) -> bool {
-        self.has_spaces()
-            && tab.section() == TabSection::Regular
+        self.archivable(tab)
             && tab.folder().is_none()
             && !tab.is_internal()
-            && is_history_url(&tab.url)
             && self.browser.selection.active() != Some(tab.id())
             && !self.browser.splits().any(|split| split.contains(tab.id()))
             && !self.tab_selected(tab.id())

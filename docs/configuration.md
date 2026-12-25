@@ -63,6 +63,9 @@ The New Tab menu also lists containers.
 The name and colour identify the account before the page title. A new tab opened
 from a named tab inherits its container. Choosing a profile explicitly starts in
 that profile’s default container. Spaces organise tabs; moving one keeps its sign-in.
+Changing a Space’s profile leaves tabs in a named container open with their own
+profile and container. The tab archive cannot record a container, so these tabs are
+never archived; reopen a closed one with Reopen Closed Tab.
 Elaris never assigns a container based on the website.
 
 Each container uses its own Ladybird session for cookies, website storage and cache.

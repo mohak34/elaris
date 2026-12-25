@@ -1129,6 +1129,39 @@ fn tabs_closed_together_are_archived_by_their_own_profiles() {
 }
 
 #[test]
+fn a_container_tab_never_reaches_the_archive() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut state, home_tab, ..) = with_idle_tabs_of_two_profiles(&dir);
+    let home = state._profile.clone().unwrap();
+    let container = home.lease().create_container("Mail", "blue").unwrap();
+    let active = state.browser.active_tab().unwrap().id();
+    state.open_in_container(
+        home.id(),
+        container,
+        "https://mail.example/",
+        &mut Tx::default(),
+    );
+    let mail = state.browser.active_tab().unwrap().id();
+    assert_ne!(mail, active);
+    state.activate(active);
+    let tab = state.browser.tab_mut(mail).unwrap();
+    tab.loading = false;
+    tab.last_seen = std::time::Instant::now() - std::time::Duration::from_secs(90000);
+    state.settings.archive_hours = 24;
+
+    archive_idle(&mut state);
+    assert!(state.browser.tab(home_tab).is_none());
+    assert!(state.browser.tab(mail).is_some());
+
+    state.begin_close(
+        vec![mail],
+        crate::app::tabs::CloseAction::Tabs { keep: None },
+    );
+    assert!(state.browser.tab(mail).is_none());
+    assert_eq!(archived(&home), ["https://home.example/"]);
+}
+
+#[test]
 fn idle_tabs_are_archived_by_the_hours_and_storage_of_their_own_profile() {
     for (home_hours, work_hours) in [(0, 24), (24, 0), (24, 720), (24, 24)] {
         let dir = tempfile::tempdir().unwrap();
