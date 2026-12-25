@@ -45,8 +45,8 @@ jobs:
       CCACHE_COMPILERCHECK: content
       CCACHE_NODIRECT: "true"
       CCACHE_MAXSIZE: 2G
-      # The repository variable gives one tag or canary run, which take no inputs, a clean retry.
-      REBUILD_ENGINE: ${{ inputs.rebuild || vars.ELARIS_REBUILD_ENGINE_RUN_ID == github.run_id }}
+      # A repository variable named after the run gives a tag or canary run, which take no inputs, a clean retry.
+      REBUILD_ENGINE: ${{ inputs.rebuild || vars[format('ELARIS_REBUILD_ENGINE_{0}', github.run_id)] == 'true' }}
     steps:
       - name: Announce a clean build
         if: env.REBUILD_ENGINE == 'true'

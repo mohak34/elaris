@@ -242,7 +242,8 @@ class ExactReleaseEngine(unittest.TestCase):
         workflows = Path(__file__).resolve().parents[2] / ".github/workflows"
         producer = (workflows / "release-engine.yml").read_text()
         self.assertIn(
-            "REBUILD_ENGINE: ${{ inputs.rebuild || vars.ELARIS_REBUILD_ENGINE_RUN_ID == github.run_id }}\n", producer,
+            "REBUILD_ENGINE: ${{ inputs.rebuild || vars[format('ELARIS_REBUILD_ENGINE_{0}', github.run_id)] == 'true' }}\n",
+            producer,
         )
         self.assertNotIn("github.run_attempt ==", producer)
         steps = {step.split("\n", 1)[0]: step for step in producer.split("\n      - name: ")[1:]}

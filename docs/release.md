@@ -127,22 +127,22 @@ neither exact cache is used. `BUILD-INFO.txt` records the producer commit and ru
 A cached engine can pass validation and still fail a packaged-browser check. Rerunning alone restores it again.
 To retry that exact run, including a tag or canary run, with an engine compiled from source:
 
-1. Set the repository variable to the run's ID, the number in its URL, then rerun **all jobs**. Rerunning only the
-   failed jobs keeps the old engine.
+1. Set a repository variable named after the run's ID, the number in its URL, then rerun **all jobs**. Rerunning
+   only the failed jobs keeps the old engine.
 
    ```sh
-   gh variable set ELARIS_REBUILD_ENGINE_RUN_ID --body <run-id>
+   gh variable set ELARIS_REBUILD_ENGINE_<run-id> --body true
    gh run rerun <run-id>
    ```
 
 2. Check that each engine job shows the notice "Compiling Ladybird from source". Every target compiles without the
-   engine, ccache or vcpkg caches, which takes hours. Other runs ignore the variable. GitHub does not document
-   whether a rerun reads a changed variable. If the notice is missing, cancel the rerun, delete the cache entry as
-   below and rerun all jobs.
-3. After the run finishes, unset the variable. Until then, every retry of that run compiles again.
+   engine, ccache or vcpkg caches, which takes hours. Each run reads only its own variable, so concurrent
+   retries do not affect each other. GitHub does not document whether a rerun reads a changed variable. If the
+   notice is missing, cancel the rerun, delete the cache entry as below and rerun all jobs.
+3. After the run finishes, delete its variable. Until then, every retry of that run compiles again.
 
    ```sh
-   gh variable delete ELARIS_REBUILD_ENGINE_RUN_ID
+   gh variable delete ELARIS_REBUILD_ENGINE_<run-id>
    ```
 
 For a new manual run, turn on **rebuild_engine** in **Actions → Release → Run workflow** instead.
