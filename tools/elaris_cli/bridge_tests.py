@@ -2,8 +2,8 @@
 
 CI runs this after `.github/actions/bridge-runtime` restores a runtime, and after a full build so that a change here is
 tested before the next cache hit. The files it rebuilds, or that the tests read from the checkout, are exactly the ones
-`release_engine.TEST_ONLY` leaves out of the runtime's key, so extend both together. Any other changed file under
-`bridge/` misses the cache and takes the full `./elaris engine build`.
+`release_engine.TEST_ONLY` leaves out of the bridge workflows' key, so extend both together. Any other changed file
+under `bridge/` misses the cache and takes the full `./elaris engine build`.
 """
 
 import argparse

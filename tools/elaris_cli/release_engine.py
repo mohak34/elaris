@@ -50,8 +50,9 @@ NATIVE_TOOL_FILES = (
     ".github/workflows/release-engine.yml", ".github/fetch-engine.sh", "tools/pgo",
 )
 # Bridge tests that never reach a native library: `bridge_tests` rebuilds or packs them against a cached runtime and the
-# rest are read from the checkout. List exact files, so a new one stays in the key until someone checks it. Never list
-# private_session.h, which the session probes compile in, or engine_features.cpp, whose executable is cached.
+# rest are read from the checkout. Only the bridge workflows' key leaves them out. List exact files, so a new one stays
+# in that key until someone checks it. Never list private_session.h, which the session probes compile in, or
+# engine_features.cpp, whose executable is cached.
 TEST_ONLY = frozenset(f"bridge/tests/{name}" for name in (
     "smoke.cpp", "download_smoke.cpp",
     *(f"download_smoke/{name}.inc" for name in (
@@ -98,7 +99,7 @@ def _json(value: object) -> bytes:
     return json.dumps(value, sort_keys=True, separators=(",", ":")).encode()
 
 
-def prepare_key() -> str:
+def prepare_key(*, bridge_tests: bool = False) -> str:
     """Refresh mutable native build inputs once, then key the exact files CMake will read."""
     BUILD_INFO.parent.mkdir(parents=True, exist_ok=True)
     if _output("git", "rev-parse", "HEAD:vendor/ladybird") != AUDITED_PIN:
@@ -119,7 +120,7 @@ def prepare_key() -> str:
         download.replace(HSTS_FILE)
     finally:
         download.unlink(missing_ok=True)
-    return key(record_host=True)
+    return key(record_host=True, bridge_tests=bridge_tests)
 
 
 # Hosted runners of one image version boot different cloud kernels. Nothing in the build links against these;
@@ -171,8 +172,12 @@ def _build_host(versions: dict, *, artifact: bool, record: bool) -> str:
     return digest
 
 
-def key(*, artifact: bool = False, record_host: bool = False) -> str:
-    """Hash native build inputs only, so ordinary browser Rust edits can reuse the engine."""
+def key(*, artifact: bool = False, record_host: bool = False, bridge_tests: bool = False) -> str:
+    """Hash native build inputs only, so ordinary browser Rust edits can reuse the engine.
+
+    `bridge_tests` leaves out `TEST_ONLY`, for a caller that builds and runs the current tests on every hit. A macOS
+    release runs them only when it compiles the engine, so a release key must cover them.
+    """
     pin = _output("git", "rev-parse", "HEAD:vendor/ladybird")
     if pin != AUDITED_PIN:
         raise ValueError("Ladybird pin has not been audited for mutable native build inputs")
@@ -236,7 +241,7 @@ def key(*, artifact: bool = False, record_host: bool = False) -> str:
     ).split("\0")
     sources = {
         name: [stat.S_IMODE((ROOT / name).stat().st_mode), _hash(ROOT / name)]
-        for name in native_files if name and not name.endswith(".md") and name not in TEST_ONLY
+        for name in native_files if name and not name.endswith(".md") and not (bridge_tests and name in TEST_ONLY)
     }
     # The helper is itself an input, including before it has been staged.
     inputs_file = Path(__file__)
@@ -467,10 +472,11 @@ if __name__ == "__main__":
         operation = validate if sys.argv[1] == "validate" else export
         operation(sys.argv[2])
         raise SystemExit(0)
-    if sys.argv[1:] != ["prepare"]:
-        raise SystemExit("usage: python3 -m tools.elaris_cli.release_engine prepare | run-key | validate KEY | export KEY")
+    if sys.argv[1:] not in (["prepare"], ["prepare", "--bridge-tests"]):
+        raise SystemExit("usage: python3 -m tools.elaris_cli.release_engine "
+                         "prepare [--bridge-tests] | run-key | validate KEY | export KEY")
     try:
-        print(prepare_key())
+        print(prepare_key(bridge_tests=len(sys.argv) == 3))
     except (RuntimeError, ValueError, OSError, subprocess.CalledProcessError, StopIteration) as error:
         # A network or toolchain probe failure must not disable an otherwise valid cold release.
         print(f"Exact Ladybird cache disabled; using the normal native build: {error}", file=sys.stderr)

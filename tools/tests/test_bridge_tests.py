@@ -94,6 +94,10 @@ class BridgeTestInputs(unittest.TestCase):
             "build/cpp-ladybird/bin/Ladybird.app", "build/cpp-ladybird/bin/elaris_ladybird_engine_features",
         ])
         self.assertFalse([path for path in paths if path.endswith(".xpi")])
+        # Only a workflow that rebuilds the tests on every hit may leave them out of its key.
+        self.assertIn("$(python3 -m tools.elaris_cli.release_engine prepare --bridge-tests)", action)
+        self.assertIn('"$(python3 -m tools.elaris_cli.release_engine prepare)"',
+                      (ROOT / ".github/workflows/release-engine.yml").read_text())
         # Pull requests may only read what main saved.
         self.assertRegex(action, r"event_name == 'push' && github\.ref == 'refs/heads/main'\n      uses: actions/cache@")
         self.assertRegex(action, r"event_name == 'pull_request'\n      uses: actions/cache/restore@")

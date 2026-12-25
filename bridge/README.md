@@ -153,7 +153,7 @@ A change limited to the smoke tests and fixtures listed in `TEST_ONLY` in
 including a new file in `tests/`, builds everything. Both paths then run
 [bridge_tests.py](../tools/elaris_cli/bridge_tests.py), which compiles the current smoke tests against
 the runtime before CTest runs them. The macOS engine feature test is the only cached test executable,
-and its sources are part of the cache key.
+and its sources are part of the cache key. Release engines use a separate key that covers every test.
 
 ## Runtime layout and previous checks
 

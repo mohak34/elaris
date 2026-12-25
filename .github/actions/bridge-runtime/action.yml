@@ -26,7 +26,7 @@ runs:
           build/cpp-ladybird/compile_commands.json
           vendor/ladybird/Build/release/vcpkg_installed/*/lib
       run: |
-        engine=$(python3 -m tools.elaris_cli.release_engine prepare)
+        engine=$(python3 -m tools.elaris_cli.release_engine prepare --bridge-tests)
         if [[ -n "$engine" && -n "$RECIPE" ]]; then
           python=$(python3 -c 'import hashlib, sys; print(hashlib.sha256((sys.executable + sys.version).encode()).hexdigest())')
           echo "key=bridge-tests-$engine-$RECIPE-$python" >> "$GITHUB_OUTPUT"
