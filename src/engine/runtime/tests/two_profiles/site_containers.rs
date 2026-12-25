@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 use super::*;
-use std::io::{Read, Write};
 use std::path::Path;
 
 const TEST: &str = "engine::runtime::tests::two_profiles::site_containers::\
@@ -21,6 +20,12 @@ fn signed_in(who: &str) -> String {
         "sent=who={who} local={who} database={who} workers=1 controller={who}.js cache={who} token={who}"
     )
 }
+
+/// What the ordinary session reports after a restart. Elaris runs Ladybird headless, and a headless
+/// Ladybird keeps the ordinary session's IndexedDB, service workers and Cache Storage in memory
+/// only, because another process may share its profile.
+const ORDINARY_RESTARTED: &str = "sent=who=ordinary local=ordinary database=null workers=0 \
+                                  controller=none cache=none token=network";
 
 /// `SENT` is the Cookie header this page's own request carried. The sign-in cookie is HttpOnly,
 /// so the network is the only place it can be seen.
@@ -87,18 +92,8 @@ self.addEventListener('fetch', event => {
 });
 "#;
 
-fn answer(mut stream: std::net::TcpStream) {
-    let _ = stream.set_read_timeout(Some(Duration::from_secs(5)));
-    let mut request = Vec::new();
-    while !request.ends_with(b"\r\n\r\n") {
-        let mut bytes = [0; 1024];
-        match stream.read(&mut bytes) {
-            Ok(0) | Err(_) => return,
-            Ok(n) => request.extend_from_slice(&bytes[..n]),
-        }
-    }
-    let request = String::from_utf8_lossy(&request);
-    let target = request.split_whitespace().nth(1).unwrap_or("");
+fn answer(request: &str) -> String {
+    let target = request_target(request);
     let path = target.split('?').next().unwrap_or("");
     let sent = request
         .lines()
@@ -119,12 +114,11 @@ fn answer(mut stream: std::net::TcpStream) {
         }
         ("text/html", PAGE.replace("SENT", &format!("{sent:?}")))
     };
-    let _ = write!(
-        stream,
+    format!(
         "HTTP/1.1 200 OK\r\nContent-Type: {kind}\r\n{sign_in}Cache-Control: no-store\r\n\
          Content-Length: {}\r\nConnection: close\r\n\r\n{body}",
         body.len()
-    );
+    )
 }
 
 /// One of the sessions under test, through the handle its window would hold.
@@ -273,17 +267,12 @@ fn run_phase(phase: &str, base: &Path, origin: String) {
     let [(work, work_roots), (personal, personal_roots)] = ["work", "personal"].map(|name| {
         let container = containers.iter().find(|info| info.name == name).unwrap().id;
         assert_ne!(container, ContainerId::DEFAULT);
-        let lease = profile.in_container(container).unwrap();
+        let lease = Arc::new(profile.in_container(container).unwrap());
         let roots = lease.native_roots(container).unwrap().unwrap();
-        let owner = Owner {
-            profile: ProfileId::DEFAULT,
-            container,
-            private: false,
-        };
         let session = Session {
             name,
             key: ContextKey::Persistent(ProfileId::DEFAULT, container),
-            handle: engine.owned_by(owner).leased_by(Some(Arc::new(lease))),
+            handle: ordinary.handle.in_container(&lease).unwrap(),
         };
         (session, roots)
     });
@@ -328,9 +317,16 @@ fn run_phase(phase: &str, base: &Path, origin: String) {
         browser.expect(&work, work_tab, &signed_in("work"));
         browser.close(&work, &[work_tab]);
     } else {
-        for (session, tab) in sessions {
-            browser.expect(session, tab, &signed_in(session.name));
-        }
+        // Compared together, so a failure shows what every session kept.
+        let reports = sessions.map(|(session, tab)| browser.visit(session, tab, "check"));
+        assert_eq!(
+            reports,
+            [
+                ORDINARY_RESTARTED.to_owned(),
+                signed_in("work"),
+                signed_in("personal"),
+            ]
+        );
         browser.close(&work, &[work_tab]);
     }
     browser.close(&personal, &[personal_tab]);
@@ -338,9 +334,10 @@ fn run_phase(phase: &str, base: &Path, origin: String) {
 }
 
 /// Two containers of one profile and the ordinary session visit one origin, sign in as different
-/// people, and keep their own cookies, storage and service worker, also after a restart. Every
-/// phase is a fresh process, because the ordinary session closes only with its engine. An engine
-/// without service workers fails the test rather than skipping them.
+/// people, and keep their own cookies, storage and service worker. After a restart both containers
+/// still have all of it, and the ordinary session has its cookies and local storage. Every phase
+/// is a fresh process, because the ordinary session closes only with its engine. An engine without
+/// service workers fails the test rather than skipping them.
 #[test]
 fn site_containers_keep_one_origins_sign_ins_storage_and_workers_apart() {
     if let Ok(phase) = std::env::var(PHASE) {
@@ -352,13 +349,8 @@ fn site_containers_keep_one_origins_sign_ins_storage_and_workers_apart() {
     let _turn = one_engine_at_a_time();
     let home = tempfile::tempdir().unwrap();
     let base = home.path().canonicalize().unwrap();
-    let listener = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap();
-    let origin = format!("http://{}", listener.local_addr().unwrap());
-    std::thread::spawn(move || {
-        for stream in listener.incoming().flatten() {
-            std::thread::spawn(move || answer(stream));
-        }
-    });
+    let server = CacheServer::serve(std::net::SocketAddr::from(([127, 0, 0, 1], 0)), answer);
+    let origin = format!("http://{}", server.address);
     for phase in ["seed", "reopen"] {
         let mut child = std::process::Command::new(std::env::current_exe().unwrap())
             .args(["--exact", TEST, "--nocapture"])

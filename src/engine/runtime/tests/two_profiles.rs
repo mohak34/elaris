@@ -177,6 +177,10 @@ fn is_open(runtime: &Runtime, key: ContextKey) -> bool {
     runtime.sessions.contains_key(&key)
 }
 
+fn request_target(request: &str) -> &str {
+    request.split_whitespace().nth(1).unwrap_or("")
+}
+
 /// Serves pages on loopback until dropped and records each request. The pages are cacheable
 /// unless said otherwise, so a test can tell which session went back to the network.
 struct CacheServer {
@@ -192,7 +196,8 @@ impl CacheServer {
     }
 
     fn start_on(address: std::net::SocketAddr) -> Self {
-        Self::serve(address, |path| {
+        Self::serve(address, |request| {
+            let path = request_target(request);
             let body = format!("<title>{path}</title>cached");
             format!(
                 "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nCache-Control: max-age=3600\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
@@ -211,6 +216,7 @@ impl CacheServer {
         })
     }
 
+    /// Answers each request with what `respond` makes of its request line and headers.
     fn serve(address: std::net::SocketAddr, respond: fn(&str) -> String) -> Self {
         use std::io::{Read, Write};
         use std::sync::atomic::Ordering;
@@ -239,9 +245,10 @@ impl CacheServer {
                     }
                 }
                 let request = String::from_utf8_lossy(&request);
-                let path = request.split_whitespace().nth(1).unwrap_or("").to_owned();
-                let response = respond(&path);
-                seen.lock().unwrap().push(path);
+                let response = respond(&request);
+                seen.lock()
+                    .unwrap()
+                    .push(request_target(&request).to_owned());
                 let _ = stream.write_all(response.as_bytes());
             }
         });

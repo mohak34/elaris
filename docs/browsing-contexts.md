@@ -37,11 +37,19 @@ reloads reach the network.
 
 The site container test opens two named containers of one profile and the ordinary
 session on one loopback origin. Each signs in as someone else, then must keep its own
-cookie on the network, local storage, IndexedDB, service worker and Cache Storage,
-after a container closes and reopens and after the browser restarts. It fails if the
-engine has no service workers. Each Cargo command must report `1 passed`: without
-`ELARIS_SESSION_PROBES=1` these tests are not compiled, and Cargo succeeds having run
-none.
+cookie on the network, local storage, IndexedDB, service worker and Cache Storage. Both
+containers must still have all of it after a restart, and one of them after closing and
+reopening while the browser runs. It fails if the engine has no service workers.
+
+The ordinary session of the default profile keeps only its cookies and local storage
+across a restart. Its IndexedDB, service workers and Cache Storage last until the browser
+quits: Elaris starts Ladybird with `--headless=manual`, and Ladybird holds those stores in
+memory for any headless run, since another process may share the profile. The test pins
+this limit. Containers and other profiles have locked storage directories of their own and
+are not affected.
+
+Each Cargo command must report `1 passed`: without `ELARIS_SESSION_PROBES=1` these tests
+are not compiled, and Cargo succeeds having run none.
 
 The C++ fixtures exercise native sessions directly for HTTP cookies, local storage,
 IndexedDB, OPFS, Cache Storage and service worker registration, fetch and retirement.
