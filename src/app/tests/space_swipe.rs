@@ -561,7 +561,8 @@ fn the_new_space_shortcut_leaves_a_hidden_sidebar_hidden() {
             window.frame(0.016);
         }
         let state = &window.state;
-        assert!(state.sidebar.collapsed && !state.sidebar.peeking);
+        assert!(state.sidebar.collapsed);
+        assert!(window.presented("sidebar-peek").is_none(), "nor floats");
         assert!(state.settings.sidebar_collapsed, "the preference is kept");
     };
     let chord = Mods {
