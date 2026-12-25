@@ -148,24 +148,22 @@ static bool persistent_probe(ElarisLadybird* bridge, Events& events, std::string
         if (!view || !check(elaris_ladybird_load(view.get(), (origin + "/privacy/cache").c_str()), "navigate") ||
             !pump_until(bridge, [&] { return events.titles[301].starts_with("cache:"); }, 8s))
             return false;
-        auto clear = [&](uint64_t request, int64_t since_ms, int expected) {
+        auto clear = [&](uint64_t request, int64_t since_ms, int expected, std::chrono::seconds timeout) {
             if (!check(elaris_ladybird_clear_session_data(bridge, a, since_ms, ELARIS_LADYBIRD_CLEAR_CACHE, request),
                        "clear cache"))
                 return false;
             auto answered = [&] { return events.cleared.contains(request); };
             auto server = elaris_ladybird_test_session_child(view.get(), true, false);
             auto asked = std::chrono::steady_clock::now();
-            bool in_time = pump_until(bridge, answered, 8s);
-            if (in_time && events.cleared[request] == expected)
+            bool settled = pump_until(bridge, answered, timeout);
+            if (settled && events.cleared.at(request) == expected)
                 return true;
-            // A late answer still fails. Waiting for it tells a slow clear from one that never settles.
-            bool settled = in_time || pump_until(bridge, answered, 20s);
             auto elapsed =
                 std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - asked);
             std::cerr << phase << " clear " << request << ": expected=" << expected
-                      << " answer=" << (settled ? std::to_string(events.cleared[request]) : "none")
-                      << " in_time=" << in_time << " after=" << elapsed.count() << "ms request server " << server
-                      << " -> " << elaris_ladybird_test_session_child(view.get(), true, false) << " sites left:";
+                      << " answer=" << (settled ? std::to_string(events.cleared.at(request)) : "none")
+                      << " after=" << elapsed.count() << "ms request server " << server << " -> "
+                      << elaris_ladybird_test_session_child(view.get(), true, false) << " sites left:";
             std::error_code error;
             for (auto const& entry : fs::directory_iterator(cache / "Sites", error))
                 std::cerr << ' ' << entry.path().filename();
@@ -183,7 +181,7 @@ static bool persistent_probe(ElarisLadybird* bridge, Events& events, std::string
         time_t second = time(nullptr) - 100;
         if (!dormant("older", {.tv_sec = second, .tv_nsec = 200'000'000}) ||
             !dormant("newer", {.tv_sec = second, .tv_nsec = 800'000'000}) ||
-            !clear(1, static_cast<int64_t>(second) * 1000 + 500, 1) || !fs::exists(cache / "Sites" / "older") ||
+            !clear(1, static_cast<int64_t>(second) * 1000 + 500, 1, 8s) || !fs::exists(cache / "Sites" / "older") ||
             fs::exists(cache / "Sites" / "newer")) {
             std::cerr << "a clear did not tell two uses within one second apart\n";
             return false;
@@ -200,7 +198,9 @@ static bool persistent_probe(ElarisLadybird* bridge, Events& events, std::string
         std::vector<fs::path> before;
         for (auto const& entry : fs::recursive_directory_iterator(cache))
             before.push_back(entry.path());
-        bool reported = clear(2, -1, control ? 1 : 0);
+        // Only the unguarded control waits for a live RequestServer to clear a moved cache, which can take
+        // over 15 seconds on macOS. The guard must reject the swap promptly.
+        bool reported = clear(2, -1, control ? 1 : 0, control ? 30s : 8s);
         bool kept = std::all_of(before.begin(), before.end(), [](auto const& path) { return fs::exists(path); });
         bool decoy = fs::exists(cache / "Sites" / "decoy");
         view.reset();
