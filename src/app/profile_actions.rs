@@ -70,21 +70,25 @@ impl AppState {
         super::open_windows_of(id) > 0
     }
 
+    /// Whether choosing a profile sets that of the space on screen rather than open a window.
+    pub(crate) fn sets_space_profile(&self) -> bool {
+        self.has_spaces() && self.settings.profile_switch_mode == ProfileSwitchMode::SameWindow
+    }
+
     /// Gives the space on screen the profile `id`, as saving it in Edit Space does: its other
     /// pinned and regular tabs reopen in `id` once their pages agree, and no other space changes.
     /// When Settings ask for it, and from a private or mini window, a separate window opens
     /// instead.
     pub(crate) fn switch_to_profile(&mut self, id: ProfileId, tx: &mut Tx) {
         self.profile_error = None;
-        let spaces = self.has_spaces();
-        if !spaces || self.settings.profile_switch_mode == ProfileSwitchMode::NewWindow {
+        if !self.sets_space_profile() {
             if id == self.window_profile() || self.profile_switch.is_some() {
                 return;
             }
             match Self::new_window_for_profile(id) {
                 Ok(next) => {
                     let (window, _) = crate::queue_browser_window(next, None);
-                    if spaces && self.settings.close_previous_window {
+                    if self.has_spaces() && self.settings.close_previous_window {
                         self.profile_switch = Some((window, Instant::now()));
                         tx.wake_after(Duration::from_millis(50));
                     }

@@ -574,9 +574,14 @@ fn new_tab_profiles(state: &AppState, theme: &Theme, mut menu: Menu) -> Menu {
     )
 }
 
+/// "Set Profile" for the space on screen, or "Switch Profile" where that opens a window.
 fn profile_submenu(state: &AppState, mut menu: Menu) -> Menu {
     if let Some(current) = state.window_profile_info() {
-        let mut profiles = Submenu::new("Switch Profile");
+        let mut profiles = Submenu::new(if state.sets_space_profile() {
+            "Set Profile"
+        } else {
+            "Switch Profile"
+        });
         for profile in state.profile_list() {
             let id = profile.id;
             profiles = profiles.item(
@@ -809,7 +814,7 @@ mod tests {
         assert!(tab_labels.iter().any(|label| label == "Close Tab"));
         assert!(tab_labels.iter().any(|label| label == "Split View"));
         for chrome_item in [
-            "Switch Profile",
+            "Set Profile",
             "Browser Layout",
             "Customize…",
             "Customize Toolbar…",

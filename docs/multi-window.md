@@ -8,10 +8,11 @@ late notifications are discarded.
 
 ## Profiles and Spaces
 
-Switching profiles from the sidebar's menu, the toolbar or Settings gives the current Space
-that profile, exactly as choosing it in **Edit Space** does. The Space keeps its name and
-color, and other Spaces keep their profiles, so several can share one. Settings can open a
-new window instead. A private or mini window always opens a separate ordinary window.
+**Set Profile** in the sidebar's menu, the toolbar's profile button and **Switch** in
+Settings give the current Space that profile, exactly as choosing it in **Edit Space**
+does. The Space keeps its name and color, and other Spaces keep their profiles, so several
+can share one. Settings can open a new window instead. A private or mini window always
+opens a separate ordinary window.
 
 Over the sidebar, the Back and Forward mouse buttons switch to the previous and next
 Space. They stop at either end. Over a web page, they navigate that page's history.

@@ -47,7 +47,7 @@ const DOWNLOADS: Entry = Entry::new(
 const PROFILE_SWITCH: Entry = Entry::new(
     "profile-switch",
     "Switching profiles",
-    "Choose where the other profile opens.",
+    "Set the current space’s profile, or open the other profile in a new window.",
 )
 .keywords(&["profiles", "window", "personal", "work"]);
 const CLOSE_PREVIOUS: Entry = Entry::new(

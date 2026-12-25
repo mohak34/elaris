@@ -815,20 +815,24 @@ fn opening_the_editor_reveals_only_the_selected_profiles_choices() {
 
 #[test]
 fn profile_switching_is_in_the_sidebar_context_menu() {
+    use elaris_core::settings::ProfileSwitchMode::{NewWindow, SameWindow};
     let (_dir, listed) = two_profiles();
-    let mut state = settings_state("settings-general");
-    state.profile_directory = listed;
-    state.open_context_menu(None, elaris_ui::PointerPress { x: 32.0, y: 120.0 });
-    state.open_menu_submenu = Some(("sidebar-context-menu".into(), 1));
-    let ui = runtime(state);
-    assert!(!keys(&ui).contains(&"profile-switcher".to_owned()));
-    for title in ["Switch Profile", "Default", "Work", "New Profile…"] {
-        assert!(
-            ui.elements()
-                .iter()
-                .any(|e| e.label.as_deref() == Some(title)),
-            "{title}"
-        );
+    for (mode, label) in [(SameWindow, "Set Profile"), (NewWindow, "Switch Profile")] {
+        let mut state = settings_state("settings-general");
+        state.profile_directory.clone_from(&listed);
+        state.settings.profile_switch_mode = mode;
+        state.open_context_menu(None, elaris_ui::PointerPress { x: 32.0, y: 120.0 });
+        state.open_menu_submenu = Some(("sidebar-context-menu".into(), 1));
+        let ui = runtime(state);
+        assert!(!keys(&ui).contains(&"profile-switcher".to_owned()));
+        for title in [label, "Default", "Work", "New Profile…"] {
+            assert!(
+                ui.elements()
+                    .iter()
+                    .any(|e| e.label.as_deref() == Some(title)),
+                "{title}"
+            );
+        }
     }
 }
 
