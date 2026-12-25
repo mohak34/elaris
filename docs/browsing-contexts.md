@@ -3,7 +3,8 @@
 ## Current host behavior
 
 An ordinary window can show Spaces from several profiles. The Space chooses the default
-for new tabs. Each tab keeps its own profile, including on restore. The application stores
+for new tabs. Each tab keeps its own profile on restore. Choosing a profile in Edit Space
+reopens its pinned and regular tabs that use another profile in fresh views. The application stores
 ordinary window snapshots together in Default, separately from each profile's history and
 download records. See [Profiles and Spaces](multi-window.md#profiles-and-spaces) for switching,
 missing owners and relaunch behavior.

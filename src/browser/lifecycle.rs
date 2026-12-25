@@ -444,6 +444,46 @@ impl Browser {
         self.release_view(&tab);
     }
 
+    /// A view's identity belongs to one engine session for life. Reopen the address
+    /// under a fresh identity, leaving the old page's history and storage behind.
+    pub(super) fn reopen_in_profile(&mut self, index: usize, profile: ProfileId) -> TabId {
+        let old = &self.tabs[index];
+        self.decline_pending_install(old);
+        let mut page = if let Some(route) = &old.internal {
+            let mut page = Tab::new_internal(TabId::next(), route.clone());
+            page.set_space(old.space());
+            page.set_profile(profile);
+            page.omnibox_open = old.omnibox_open;
+            page
+        } else {
+            let mut page = self.web_tab(
+                old.url.clone(),
+                old.title.clone(),
+                true,
+                (old.space(), profile),
+                None,
+            );
+            page.asleep = old.asleep;
+            page.set_favicon(old.favicon_data.clone());
+            page
+        };
+        page.set_pinned_page(old.pinned_page().cloned());
+        page.set_section(old.section());
+        page.set_folder(old.folder());
+        page.set_custom_title(old.custom_title());
+        page.muted = old.muted;
+        page.last_seen = old.last_seen;
+        let id = page.id();
+        let old = std::mem::replace(&mut self.tabs[index], page);
+        self.forget_view_keys(old.id());
+        old.id().release();
+        self.release_view(&old);
+        if let Some(engine) = self.engines.get(&old.profile()) {
+            engine.discard_tab_updates(old.id());
+        }
+        id
+    }
+
     /// Closes the view `tab` has in the engine, or drops the history kept for it asleep.
     fn release_view(&self, tab: &Tab) {
         if !tab.is_internal()

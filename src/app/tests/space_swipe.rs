@@ -510,21 +510,175 @@ fn a_new_space_preselects_the_profile_on_screen_and_takes_the_one_picked() {
 }
 
 #[test]
-fn picking_another_profile_for_a_space_leaves_its_tabs_in_theirs() {
-    use elaris_core::context::ProfileId;
+fn picking_another_profile_for_a_space_reopens_its_tabs_in_place() {
+    use crate::tab::TabSection;
     let mut window = window();
     let other = crate::profiles::other_profile_id();
-    window.state.browser.add_profile(other, None);
-    let space = window.state.browser.active_space();
-    let tab = window.state.browser.active_tab().unwrap().id();
+    let browser = &mut window.state.browser;
+    browser.add_profile(other, None);
+    let space = browser.active_space();
+    let work = browser.spaces().neighbour(space, 1).unwrap();
+    browser.focus_space(work);
+    let untouched = browser.open_tab("https://work.example/").unwrap();
+    browser.focus_space(space);
+    let pinned = browser.open_tab("https://one.example/").unwrap();
+    browser.move_tab_to(pinned, TabSection::Pinned, 0).unwrap();
+    let folder = browser.create_folder(&[pinned], "Reading").unwrap();
+    browser.set_folder_collapsed(folder, true);
+    let active = browser.open_tab("https://two.example/").unwrap();
+    let existing = browser
+        .open_tab_as("https://three.example/", other)
+        .unwrap();
+    browser.begin_split(existing, 0);
+    browser.place_split(active, 1);
+    browser.activate_tab(active);
+    let before: Vec<_> = browser
+        .shown_tabs()
+        .iter()
+        .map(|tab| tab.url.clone())
+        .collect();
+    let count = browser.tabs().len();
     window.update(|state, tx| state.open_space_editor(Some(space), tx));
     window.update(|state, _| state.pick_space_profile(other));
     window.update(|state, tx| state.save_space_editor(tx));
     assert!(window.state.spaces_ui.editor.is_none());
-    assert_eq!(window.state.browser.space_profile(space), other);
-    let kept = window.state.browser.tab(tab).unwrap();
-    assert_eq!(kept.profile(), ProfileId::DEFAULT);
-    assert_eq!(window.state.browser.active_tab().unwrap().id(), tab);
+    let browser = &window.state.browser;
+    assert_eq!(browser.space_profile(space), other);
+    assert_eq!(browser.tabs().len(), count);
+    assert!(
+        browser
+            .shown_tabs()
+            .iter()
+            .all(|tab| tab.profile() == other)
+    );
+    assert!(browser.shown_tabs().iter().map(|tab| &tab.url).eq(&before));
+    assert_eq!(browser.active_tab().unwrap().url, "https://two.example/");
+    assert!(browser.tab(active).is_none());
+    assert_eq!(
+        browser.displayed_split().unwrap().panes(),
+        &[Some(existing), Some(browser.active_tab().unwrap().id())]
+    );
+    let pin = browser.folder_tabs(folder).next().unwrap();
+    assert_eq!(pin.pinned_page().unwrap().url, "https://one.example/");
+    assert!(browser.folder(folder).unwrap().collapsed);
+    assert_ne!(browser.tab(untouched).unwrap().profile(), other);
+}
+
+#[test]
+fn only_picking_the_current_profile_reopens_mixed_tabs_in_an_inactive_space() {
+    use elaris_core::context::ProfileId;
+    let mut state = AppState::new(Some("https://home.example/"));
+    let browser = &mut state.browser;
+    let other = crate::profiles::other_profile_id();
+    browser.add_profile(other, None);
+    let home = browser.active_space();
+    let work = browser
+        .create_space("Work", None, None, ProfileId::DEFAULT)
+        .unwrap();
+    browser.focus_space(work);
+    let first = browser.open_tab("https://one.example/").unwrap();
+    let sleeping = browser.open_tab_as("https://two.example/", other).unwrap();
+    browser.tab_mut(sleeping).unwrap().asleep = true;
+    let last = browser
+        .open_tab_as("https://three.example/", other)
+        .unwrap();
+    browser.activate_tab(last);
+    browser.focus_space(home);
+    let tx = &mut Tx::default();
+    state.open_space_editor(Some(work), tx);
+    state.save_space_editor(tx);
+    assert_eq!(state.browser.remembered_tab(work), Some(last));
+    assert_eq!(state.browser.tab(sleeping).unwrap().profile(), other);
+
+    state.open_space_editor(Some(work), tx);
+    state.pick_space_profile(ProfileId::DEFAULT);
+    state.save_space_editor(tx);
+    let browser = &mut state.browser;
+    assert_eq!(browser.active_space(), home);
+    assert_eq!(browser.active_tab().unwrap().url, "https://home.example/");
+    browser.focus_space(work);
+    assert_eq!(browser.active_tab().unwrap().url, "https://three.example/");
+    assert!(browser.tab(last).is_none() && browser.tab(sleeping).is_none());
+    assert_eq!(browser.shown_tabs()[0].id(), first);
+    assert!(browser.shown_tabs()[1].asleep);
+    assert!(
+        browser
+            .shown_tabs()
+            .iter()
+            .all(|tab| tab.profile() == ProfileId::DEFAULT)
+    );
+}
+
+#[test]
+fn changing_a_space_profile_waits_for_live_pages_and_isolates_the_replacement() {
+    use crate::engine::{Command, Engine, TabUpdate, Update};
+    use elaris_core::context::ProfileId;
+    for (approve, add_tab) in [(false, false), (true, true), (true, false)] {
+        let mut state = AppState::new(Some("https://first.example/"));
+        let other = crate::profiles::other_profile_id();
+        let space = state.browser.active_space();
+        let first = state.browser.active_tab().unwrap().id();
+        let second = state.browser.open_tab("https://second.example/").unwrap();
+        let (engine, fake) = Engine::fake();
+        state.browser.connect(engine);
+        state.browser.add_profile(other, None);
+        for id in [first, second] {
+            state.browser.tab_mut(id).unwrap().engine.pending_load = None;
+        }
+        let tx = &mut Tx::default();
+        state.open_space_editor(Some(space), tx);
+        state.pick_space_profile(other);
+        state.save_space_editor(tx);
+        assert!(state.spaces_ui.editor.is_none());
+        for (id, answer) in [(first, true), (second, approve)] {
+            assert_eq!(state.browser.active_profile(), ProfileId::DEFAULT);
+            assert!(state.browser.tab(first).is_some());
+            assert!(
+                fake.commands
+                    .try_iter()
+                    .any(|cmd| cmd == Command::PreflightClose(id))
+            );
+            if id == second && add_tab {
+                state.browser.open_tab("https://later.example/").unwrap();
+            }
+            fake.updates
+                .send(Update::CloseDecision(id, answer))
+                .unwrap();
+            let polled = state.browser.poll();
+            state.poll_tab_close(&polled, tx);
+        }
+        if !approve || add_tab {
+            assert_eq!(state.browser.active_profile(), ProfileId::DEFAULT);
+            assert!(state.browser.tab(first).is_some() && state.browser.tab(second).is_some());
+            assert!(
+                !fake
+                    .commands
+                    .try_iter()
+                    .any(|cmd| matches!(cmd, Command::Close(_)))
+            );
+            continue;
+        }
+        let fresh = state.browser.active_tab().unwrap().id();
+        assert_ne!(fresh, first);
+        assert_eq!(state.browser.active_profile(), other);
+        let commands: Vec<_> = fake.commands.try_iter().collect();
+        assert!(commands.contains(&Command::Close(first)));
+        assert!(commands.contains(&Command::Close(second)));
+        assert!(commands.iter().any(|cmd| matches!(cmd,
+            Command::Open(id, _, context, ..) if *id == fresh && context.key.profile() == other)));
+        assert_eq!(
+            commands
+                .iter()
+                .filter(|cmd| matches!(cmd, Command::Open(..)))
+                .count(),
+            1
+        );
+        fake.updates
+            .send(Update::Tab(first, TabUpdate::Title("Old page".into())))
+            .unwrap();
+        state.browser.poll();
+        assert_ne!(state.browser.active_tab().unwrap().title, "Old page");
+    }
 }
 
 /// A trackpad sends events faster than frames: the last moves and the lift can land in one frame,

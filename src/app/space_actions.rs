@@ -6,11 +6,12 @@
 use elaris_core::address::SearchEngine;
 use elaris_core::context::ProfileId;
 use elaris_core::settings::Settings;
-use elaris_session::spaces::{MAX_SPACES, SpaceId};
+use elaris_session::spaces::{MAX_SPACES, Space, SpaceId};
 use elaris_ui::{TextEdit, Tx, WheelEvent};
 
 use super::AppState;
 use super::space_swipe::{Outcome, SpaceSwipe, Step};
+use super::tabs::CloseAction;
 use crate::platform::haptics::{self, Haptic};
 use crate::ui::theme;
 
@@ -23,8 +24,10 @@ pub(crate) struct SpaceEditor {
     pub(crate) icon: Option<String>,
     /// The provider the space searches with, by key, or `None` to follow the browser's.
     pub(crate) engine: Option<String>,
-    /// The profile new tabs in the space open in.
+    /// The profile to use for the space's tabs.
     pub(crate) profile: ProfileId,
+    /// Re-selecting the current profile also brings mixed-profile tabs into it.
+    profile_picked: bool,
     /// `profile`'s settings when it is not the window's own, for its search providers.
     pub(crate) settings: Option<Box<Settings>>,
     /// Delete was pressed and awaits its confirmation.
@@ -276,6 +279,7 @@ impl AppState {
         self.spaces_ui.editor = Some(SpaceEditor {
             settings: self.draft_settings(profile),
             profile,
+            profile_picked: false,
             target: existing.as_ref().map(|space| space.id),
             name: TextEdit::new(existing.as_ref().map_or("", |space| space.name.as_str())),
             color,
@@ -296,7 +300,7 @@ impl AppState {
         }
     }
 
-    /// Picks the profile new tabs open in for the space being made or edited.
+    /// Picks the profile for the space being made or edited.
     pub(crate) fn pick_space_profile(&mut self, profile: ProfileId) {
         let settings = self.draft_settings(profile);
         if let Some(editor) = self.spaces_ui.editor.as_mut() {
@@ -312,6 +316,7 @@ impl AppState {
                 editor.engine = None;
             }
             editor.profile = profile;
+            editor.profile_picked = true;
             editor.settings = settings;
         }
     }
@@ -363,17 +368,26 @@ impl AppState {
             editor.error = Some("Enter a space name.".into());
             return;
         }
-        let (target, color, icon, engine, profile) = (
+        let (target, color, icon, engine, profile, picked) = (
             editor.target,
             editor.color.clone(),
             editor.icon.clone(),
             editor.engine.clone(),
             editor.profile,
+            editor.profile_picked,
         );
         // Refuse before opening the profile, so a refused change leaves no profile open.
         if let Some(error) = target.and_then(|id| self.space_edit_refusal(id, Some(profile))) {
             if let Some(editor) = self.spaces_ui.editor.as_mut() {
                 editor.error = Some(error);
+            }
+            return;
+        }
+        let reprofile =
+            target.is_some_and(|id| picked || profile != self.browser.space_profile(id));
+        if reprofile && !self.closing_tabs.is_empty() {
+            if let Some(editor) = self.spaces_ui.editor.as_mut() {
+                editor.error = Some("Wait for the pending tab close to finish.".into());
             }
             return;
         }
@@ -385,10 +399,24 @@ impl AppState {
         }
         match target {
             Some(id) => {
-                self.browser.set_space_profile(id, profile);
-                self.browser.rename_space(id, &name);
-                self.browser.set_space_look(id, color, icon);
-                self.browser.set_space_search_engine(id, engine);
+                let edit = Space {
+                    id,
+                    name,
+                    color,
+                    icon,
+                    search_engine: engine,
+                    profile: profile.raw(),
+                };
+                if reprofile {
+                    let targets = self
+                        .browser
+                        .space_profile_targets(id, profile)
+                        .map(|(_, tab)| tab)
+                        .collect();
+                    self.begin_close(targets, CloseAction::SpaceProfile(Box::new(edit)));
+                } else {
+                    self.apply_space_edit(edit);
+                }
                 self.close_space_editor();
             }
             None => match self.browser.create_space(&name, color, None, profile) {
@@ -403,6 +431,38 @@ impl AppState {
                 }
             },
         }
+    }
+
+    fn apply_space_edit(&mut self, edit: Space) {
+        self.browser.rename_space(edit.id, &edit.name);
+        self.browser.set_space_look(edit.id, edit.color, edit.icon);
+        self.browser
+            .set_space_search_engine(edit.id, edit.search_engine);
+    }
+
+    /// A page can refuse to unload or open another tab while the edit is pending.
+    /// Apply the whole edit only after every affected page has agreed.
+    pub(super) fn finish_space_profile(&mut self, edit: Space, approved: &[crate::tab::TabId]) {
+        let Some(profile) = self.browser.profile_by_raw(edit.profile) else {
+            return;
+        };
+        if self.space_edit_refusal(edit.id, Some(profile)).is_some() {
+            return;
+        }
+        let Some(copies) = self.browser.reopen_space_tabs(edit.id, profile, approved) else {
+            return;
+        };
+        self.rebind_closed_tabs(&copies);
+        for tab in &mut self.tab_selection {
+            if let Some(&copy) = copies.get(tab) {
+                *tab = copy;
+            }
+        }
+        if self.browser.active_space() == edit.id {
+            crate::ui::dismiss_tab_preview(self);
+            self.refresh_active_page();
+        }
+        self.apply_space_edit(edit);
     }
 
     /// Asks to delete the space being edited. Its tabs move to the space beside it.
@@ -448,6 +508,13 @@ impl AppState {
     fn space_edit_refusal(&self, space: SpaceId, profile: Option<ProfileId>) -> Option<String> {
         if self.tab_transfer_blocks_session() {
             return Some(super::transfer::WAIT.into());
+        }
+        if self
+            .closing_tabs
+            .iter()
+            .any(|close| close.space_edit().is_some_and(|edit| edit.id == space))
+        {
+            return Some("Wait for the profile change to finish.".into());
         }
         stranded_message(&self.browser, space, profile)
     }

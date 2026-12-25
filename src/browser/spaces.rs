@@ -9,6 +9,8 @@
 //! shares, or only those kept in the space while favourites are separate. The active space's
 //! folder roots live in `folder_roots`; the others park until their space comes on screen.
 
+use std::collections::HashMap;
+
 use elaris_core::context::ProfileId;
 use elaris_session::spaces::{SpaceId, Spaces};
 
@@ -458,8 +460,94 @@ impl Browser {
         tab.section() != TabSection::Favourite && tab.profile() != self.space_profile(tab.space())
     }
 
-    /// Makes new tabs in `space` open in `profile`. Its open tabs keep their own, and its splits
-    /// follow the new profile's pane limit.
+    /// Only a Space's own pages need to unload. Favourites stay with their profile.
+    pub(crate) fn space_profile_targets(
+        &self,
+        space: SpaceId,
+        profile: ProfileId,
+    ) -> impl Iterator<Item = (usize, TabId)> {
+        self.tabs
+            .iter()
+            .enumerate()
+            .filter(move |(_, tab)| {
+                tab.space() == space
+                    && tab.section() != TabSection::Favourite
+                    && tab.profile() != profile
+            })
+            .map(|(index, tab)| (index, tab.id()))
+    }
+
+    /// Applies an approved profile edit, keeping the layout, including off-screen splits.
+    pub(crate) fn reopen_space_tabs(
+        &mut self,
+        space: SpaceId,
+        profile: ProfileId,
+        approved: &[TabId],
+    ) -> Option<HashMap<TabId, TabId>> {
+        let targets: Vec<_> = self.space_profile_targets(space, profile).collect();
+        if self.private
+            || !self.spaces.contains(space)
+            || self.profile_by_raw(profile.raw()).is_none()
+            || !targets.iter().map(|(_, id)| id).eq(approved)
+        {
+            return None;
+        }
+        if space == self.active_space {
+            self.dismiss_peek();
+            self.reset_input();
+        }
+        let mut copies = HashMap::with_capacity(approved.len());
+        for (index, old) in targets {
+            copies.insert(old, self.reopen_in_profile(index, profile));
+        }
+        let rebind = |id: &mut TabId| {
+            if let Some(&copy) = copies.get(id) {
+                *id = copy;
+            }
+        };
+        self.selection.rebind(&copies);
+        for memory in self.space_memory.values_mut() {
+            if let Some(id) = &mut memory.last_tab {
+                rebind(id);
+            }
+        }
+        let roots = self
+            .folder_roots
+            .iter_mut()
+            .chain(self.parked_roots.values_mut().flatten());
+        for nodes in roots.chain(self.folders.iter_mut().map(|folder| &mut folder.children)) {
+            for node in nodes {
+                if let Node::Tab(id) = node {
+                    rebind(id);
+                }
+            }
+        }
+        for folder in &mut self.folders {
+            folder.peeking.iter_mut().for_each(rebind);
+        }
+        let adding = self
+            .added_pane
+            .iter_mut()
+            .flat_map(|(before, after)| [before, after]);
+        for split in self
+            .split
+            .iter_mut()
+            .chain(&mut self.parked_splits)
+            .chain(adding)
+        {
+            split.panes.iter_mut().flatten().for_each(rebind);
+        }
+        if self.space_profile(space) == profile {
+            self.bump_tab_membership_revision();
+            self.mark_session_changed();
+        } else {
+            self.set_space_profile(space, profile);
+        }
+        self.sync_engine();
+        Some(copies)
+    }
+
+    /// Sets the default profile and applies its pane limit. The editor reopens pages first.
     pub(crate) fn set_space_profile(&mut self, space: SpaceId, profile: ProfileId) {
         if self.private
             || self.profile_by_raw(profile.raw()).is_none()

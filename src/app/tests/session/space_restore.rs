@@ -204,6 +204,7 @@ fn a_launch_window_whose_space_got_another_profile_is_kept() {
     let kept = relaunch_keeps(&window.state, link);
     assert_eq!(kept.len(), 1);
     assert_eq!(kept[0].spaces[0].profile, Some(other.raw()));
+    assert_eq!(kept[0].tab_owners(), [other.raw()]);
 }
 
 #[test]

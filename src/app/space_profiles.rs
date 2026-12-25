@@ -164,6 +164,11 @@ impl AppState {
         let represented = &self.represented;
         let keep = |profile: ProfileId| {
             profile == window
+                || self.closing_tabs.iter().any(|close| {
+                    close
+                        .space_edit()
+                        .is_some_and(|edit| edit.profile == profile.raw())
+                })
                 || represented
                     .get(&profile)
                     .is_some_and(|services| services.shared().download_history_write_pending())

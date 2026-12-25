@@ -43,7 +43,7 @@ Done when: tests pass with the switch on, the shipped binary's exports show it o
 
 - Split configuration into application and profile settings. Application owns platform preferences. Profile owns history, downloads and security defaults.
 - Create, rename and delete (registry already supports them). Deletion goes through the lease fence and the runtime's retirement.
-- The profile switcher selects the last matching Space in this window or offers to create one. Tabs keep their owners when a Space changes profile. Only ordinary Default tabs can manage extensions through the connected engine.
+- The profile switcher selects the last matching Space in this window or offers to create one. Choosing a profile in Edit Space reopens the Space's pinned and regular tabs in that profile. Only ordinary Default tabs can manage extensions through the connected engine.
 - Save Link As uses the source tab's profile. Retry uses the owner of the download record.
 - Task Manager shows each process's contexts (already carried, not displayed).
 

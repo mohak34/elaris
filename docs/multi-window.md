@@ -16,8 +16,13 @@ window switches profiles by focusing or opening an ordinary window.
 Over the sidebar, the Back and Forward mouse buttons switch to the previous and next
 Space. They stop at either end. Over a web page, they navigate that page's history.
 
-A Space sets the default profile for new tabs. Changing that default leaves existing tabs
-with their original owners. The New Tab menu can also select a different profile for one
+A Space sets the default profile for new tabs. Right-click its indicator, choose a profile
+in **Edit Space**, and save to reopen its pinned and regular tabs in that profile.
+Tabs already in the selected profile stay open. Other tabs keep their addresses, pins,
+folders and positions, but start with the selected profile's cookies and storage and a
+fresh Back and Forward history. If a page asks to stay, the entire edit is cancelled.
+
+The New Tab menu can also select a different profile for one
 tab; one for the default profile opens on an extension's New Tab page, when it has one, in
 any Space. A New Tab opened before the engine first says whether an extension has such a page
 opens on it once shown; if there is none then, one installed later leaves that tab alone. The

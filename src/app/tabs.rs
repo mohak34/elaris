@@ -19,6 +19,8 @@ const CLOSE_DECISION_TIMEOUT: Duration = Duration::from_secs(2);
 
 pub(super) enum CloseAction {
     Archive,
+    /// Reopen the Space's tabs with fresh identities after all their pages agree.
+    SpaceProfile(Box<elaris_session::spaces::Space>),
     Tabs {
         keep: Option<TabId>,
     },
@@ -62,6 +64,13 @@ pub(super) struct ClosingTabs {
 }
 
 impl ClosingTabs {
+    pub(super) fn space_edit(&self) -> Option<&elaris_session::spaces::Space> {
+        match &self.action {
+            CloseAction::SpaceProfile(edit) => Some(edit),
+            _ => None,
+        }
+    }
+
     /// Whether a new request on `tab` must wait for this one: this one is checking or closing
     /// the tab, or keeps it and the new request would close it.
     fn blocks(&self, tab: TabId, closes: bool) -> bool {
@@ -653,9 +662,10 @@ impl super::AppState {
     pub(super) fn begin_close(&mut self, targets: Vec<TabId>, action: CloseAction) -> bool {
         let (closes, keep) = match action {
             CloseAction::Tabs { keep } => (true, keep),
-            CloseAction::Archive | CloseAction::Window { .. } | CloseAction::Folder { .. } => {
-                (true, None)
-            }
+            CloseAction::Archive
+            | CloseAction::SpaceProfile(_)
+            | CloseAction::Window { .. }
+            | CloseAction::Folder { .. } => (true, None),
             CloseAction::Reset { .. } | CloseAction::Sleep { .. } | CloseAction::Unload { .. } => {
                 (false, None)
             }
@@ -708,6 +718,10 @@ impl super::AppState {
         }
 
         let keep = match close.action {
+            CloseAction::SpaceProfile(edit) => {
+                self.finish_space_profile(*edit, &close.targets);
+                return false;
+            }
             CloseAction::Archive => {
                 self.save_archived_tabs(&close.targets, true);
                 return false;
@@ -803,8 +817,20 @@ impl super::AppState {
         if std::mem::take(&mut self.last_tab_closed) {
             self.close_window_approved(false, tx);
         }
+        let editing = self
+            .closing_tabs
+            .iter()
+            .any(|close| close.space_edit().is_some());
         for close in std::mem::take(&mut self.closing_tabs) {
             self.poll_close(close, polled, tx);
+        }
+        if editing
+            && !self
+                .closing_tabs
+                .iter()
+                .any(|close| close.space_edit().is_some())
+        {
+            self.retire_unused_profiles();
         }
         self.show_folder_closed_toasts(tx);
     }
@@ -838,8 +864,12 @@ impl super::AppState {
             .iter()
             .find_map(|&(tab, approved)| (tab == checking).then_some(approved))
             .or_else(|| {
-                close_decision_timed_out(&mut self.browser, checking, close.asked, tx)
-                    .then_some(!matches!(close.action, CloseAction::Archive))
+                close_decision_timed_out(&mut self.browser, checking, close.asked, tx).then_some(
+                    !matches!(
+                        close.action,
+                        CloseAction::Archive | CloseAction::SpaceProfile(_)
+                    ),
+                )
             });
         match decision {
             Some(true) if !close.cancelled => {
