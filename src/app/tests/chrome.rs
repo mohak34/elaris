@@ -287,15 +287,16 @@ fn the_right_sidebars_edge_and_header_follow_the_window() {
         let handle = rect(&window, "sidebar-resize");
         assert!(near(handle[0] + theme::RESIZE_HANDLE / 2.0, sidebar[0]));
         assert!(near(handle[3], height));
-        // On Linux the header can leave the sidebar's top to its content and lie over the page.
+        // The default toolbar's buttons keep the Linux row over the sidebar. On macOS it spans the
+        // window, whose own controls stay at the left.
         let header = rect(&window, "header");
-        let [left, right] = if cfg!(elaris_ui = "linux") && near(header[0], 0.0) {
-            [0.0, sidebar[0]]
+        let left = if cfg!(elaris_ui = "linux") {
+            width - window.state.sidebar.width
         } else {
-            [sidebar[0], width]
+            0.0
         };
         assert!(
-            near(header[0], left) && near(header[0] + header[2], right),
+            near(header[0], left) && near(header[0] + header[2], width),
             "header {header:?}, sidebar {sidebar:?}"
         );
     }
