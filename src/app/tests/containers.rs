@@ -397,3 +397,84 @@ fn container_clear_includes_dormant_sessions_only_in_the_selected_profile() {
     );
     crate::app::unregister_window(state.window_id);
 }
+
+#[test]
+fn moving_selected_tabs_to_a_space_of_another_profile_keeps_their_owners() {
+    let root = tempfile::tempdir().unwrap();
+    let host = crate::profiles::host(Paths::for_profile_root(root.path())).unwrap();
+    let home = ProfileId::DEFAULT;
+    let work = host.create("Work").unwrap();
+    let mail = host
+        .services(home)
+        .unwrap()
+        .lease()
+        .create_container("Mail", "blue")
+        .unwrap();
+    let mut state = AppState::new(Some("https://favourite.example/"));
+    state.represent_profile(work.raw()).unwrap();
+    let office = state
+        .browser
+        .create_space("Office", None, None, work)
+        .unwrap();
+    let favourite = state.browser.active_tab().unwrap().id();
+    let [pinned, foldered, plain, last] = ["pinned", "foldered", "plain", "last"].map(|name| {
+        state
+            .browser
+            .open_tab(&format!("https://{name}.example/"))
+            .unwrap()
+    });
+    state.open_in_container(home, mail, MAIL, &mut Tx::default());
+    let contained = state.browser.active_tab().unwrap().id();
+    state
+        .browser
+        .move_tab_to(favourite, TabSection::Favourite, 0)
+        .unwrap();
+    state
+        .browser
+        .move_tab_to(pinned, TabSection::Pinned, 0)
+        .unwrap();
+    state.browser.create_folder(&[foldered], "Later").unwrap();
+    state.activate(favourite);
+    state.tab_selection = vec![favourite, contained, plain, last, foldered, pinned];
+    let moving: Vec<_> = state
+        .browser
+        .space_tabs()
+        .map(Tab::id)
+        .filter(|tab| *tab != favourite)
+        .collect();
+    assert_eq!(moving.len(), 5);
+
+    let mut runtime = elaris_ui::Runtime::new(
+        state,
+        crate::ui::view,
+        (1040.0, 760.0),
+        elaris_ui::Env::new(true, 1.0),
+    );
+    runtime.frame(0.0);
+    super::tabs::pick_tab_submenu_item(&mut runtime, plain, "Move to Space", "Office");
+
+    let browser = &runtime.state.browser;
+    let arrived: Vec<_> = browser
+        .tabs()
+        .iter()
+        .filter(|tab| tab.section() != TabSection::Favourite && tab.space() == office)
+        .collect();
+    assert_eq!(
+        arrived.iter().map(|tab| tab.id()).collect::<Vec<_>>(),
+        moving
+    );
+    for tab in arrived {
+        let owner = if tab.id() == contained {
+            mail
+        } else {
+            ContainerId::DEFAULT
+        };
+        assert_eq!((tab.profile(), tab.container_id()), (home, owner));
+        assert_eq!(tab.section() == TabSection::Pinned, tab.id() == pinned);
+        assert_eq!(tab.folder(), None);
+    }
+    let favourite_tab = browser.tab(favourite).unwrap();
+    assert_eq!(favourite_tab.section(), TabSection::Favourite);
+    assert_eq!(browser.active_tab().map(Tab::id), Some(favourite));
+    crate::app::unregister_window(runtime.state.window_id);
+}

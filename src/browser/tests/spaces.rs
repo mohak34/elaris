@@ -102,6 +102,44 @@ fn moving_a_tab_to_another_space_leaves_its_old_one() {
 }
 
 #[test]
+fn moving_several_tabs_shows_the_nearest_one_that_stays() {
+    let (mut browser, work) = two_spaces();
+    let [a, b, c, d] = ["a", "b", "c", "d"].map(|name| {
+        browser
+            .open_tab(&format!("https://{name}.example/"))
+            .unwrap()
+    });
+    browser.activate_tab(a);
+    browser.tab_mut(b).unwrap().asleep = true;
+    assert!(browser.move_tabs_to_space(&[a, b, c], work));
+    assert_eq!(browser.active_tab().map(Tab::id), Some(d));
+    assert!(
+        browser.tab(b).unwrap().asleep,
+        "a tab on its way out is never shown"
+    );
+    assert!(browser.move_tabs_to_space(&[d], work));
+    assert!(browser.active_tab().is_none());
+    browser.focus_space(work);
+    assert_eq!(
+        urls(&browser),
+        ["a", "b", "c", "d"].map(|name| format!("https://{name}.example/"))
+    );
+}
+
+#[test]
+fn asking_to_move_the_favourite_on_screen_keeps_it_there() {
+    let (mut browser, work) = two_spaces();
+    let favourite = browser.open_tab("https://a.example/").unwrap();
+    browser.open_tab("https://b.example/").unwrap();
+    browser
+        .move_tab_to(favourite, TabSection::Favourite, 0)
+        .unwrap();
+    browser.activate_tab(favourite);
+    assert!(!browser.move_tabs_to_space(&[favourite], work));
+    assert_eq!(browser.active_tab().map(Tab::id), Some(favourite));
+}
+
+#[test]
 fn moving_the_active_split_pane_keeps_the_other_pane_on_screen() {
     let (mut browser, work) = two_spaces();
     let a = browser.open_tab("https://a.example/").unwrap();

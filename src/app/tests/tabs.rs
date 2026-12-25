@@ -698,6 +698,66 @@ pub(super) fn pick_tab_submenu_item(
     runtime.frame(0.52);
 }
 
+fn space_of(state: &AppState, tab: TabId) -> elaris_session::spaces::SpaceId {
+    state.browser.tab(tab).unwrap().space()
+}
+
+#[test]
+fn move_to_space_takes_every_selected_tab_in_order() {
+    let (mut state, tabs) = six_tabs();
+    let home = state.browser.active_space();
+    let office = state
+        .browser
+        .create_space(
+            "Office",
+            None,
+            None,
+            elaris_core::context::ProfileId::DEFAULT,
+        )
+        .unwrap();
+    let mut runtime = sidebar_window(state);
+    click_tab(&mut runtime, tabs[0], Mods::default());
+    click_tab(&mut runtime, tabs[4], shift());
+    pick_tab_submenu_item(&mut runtime, tabs[2], "Move to Space", "Office");
+
+    let state = &mut runtime.state;
+    assert_eq!(
+        tabs.map(|tab| space_of(state, tab) == office),
+        [true, true, true, true, true, false]
+    );
+    assert_eq!(state.browser.active_space(), home);
+    assert_eq!(state.browser.active_tab().map(Tab::id), Some(tabs[5]));
+    assert!(state.tab_selection.is_empty());
+    state.browser.focus_space(office);
+    let moved: Vec<_> = state.browser.space_tabs().map(Tab::id).collect();
+    assert_eq!(moved, tabs[..5]);
+}
+
+#[test]
+fn move_to_space_on_an_unselected_tab_leaves_the_selection() {
+    let (mut state, tabs) = six_tabs();
+    let office = state
+        .browser
+        .create_space(
+            "Office",
+            None,
+            None,
+            elaris_core::context::ProfileId::DEFAULT,
+        )
+        .unwrap();
+    let mut runtime = sidebar_window(state);
+    click_tab(&mut runtime, tabs[0], Mods::default());
+    click_tab(&mut runtime, tabs[2], shift());
+    pick_tab_submenu_item(&mut runtime, tabs[4], "Move to Space", "Office");
+    let state = &runtime.state;
+    assert_eq!(
+        tabs.map(|tab| space_of(state, tab) == office),
+        [false, false, false, false, true, false]
+    );
+    assert_eq!(selected(state), tabs[..3]);
+    assert_eq!(state.browser.active_tab().map(Tab::id), Some(tabs[0]));
+}
+
 #[test]
 fn split_left_and_right_add_a_pane_below_the_limit() {
     let mut state = AppState::new(Some("one.example"));

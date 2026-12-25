@@ -447,6 +447,38 @@ impl Browser {
         true
     }
 
+    /// Moves `ids`, in that order, as [`Self::move_tab_to_space`] does. When the tab shown is one
+    /// of them, a tab that stays takes its place first, so no other tab on its way out is shown.
+    pub(crate) fn move_tabs_to_space(&mut self, ids: &[TabId], space: SpaceId) -> bool {
+        if !self.spaces.contains(space) {
+            return false;
+        }
+        if let Some(active) = self
+            .active_tab()
+            .filter(|tab| tab.section() != TabSection::Favourite && ids.contains(&tab.id()))
+            .map(Tab::id)
+            && space != self.active_space
+        {
+            let panes = self.split_members(active);
+            let at = panes.iter().position(|id| *id == active).unwrap_or(0);
+            let next = panes[at..]
+                .iter()
+                .chain(panes[..at].iter().rev())
+                .copied()
+                .find(|id| !ids.contains(id))
+                .or_else(|| self.neighbour_outside_split(active, |tab| !ids.contains(&tab.id())));
+            match next {
+                Some(next) => self.activate_tab(next),
+                None => self.show_no_tab(),
+            }
+        }
+        let mut moved = false;
+        for id in ids {
+            moved |= self.move_tab_to_space(*id, space);
+        }
+        moved
+    }
+
     /// Whether `tab` lives in another profile than the one its space opens new tabs in. A
     /// favourite always shows with spaces of its own profile.
     pub(crate) fn differs_from_space_profile(&self, tab: &Tab) -> bool {
