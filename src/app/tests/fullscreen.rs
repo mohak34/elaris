@@ -5,6 +5,31 @@ use elaris_ui::{Key, KeyEvent, Mods};
 
 #[cfg(target_os = "linux")]
 #[test]
+fn disabled_compositor_blur_overrides_advertised_support_without_changing_glass() {
+    use elaris_ui::WindowBackdrop;
+
+    let (mut runtime, _fake) = super::page_undo::window();
+    runtime.set_window_backdrop_supported(WindowBackdrop::Blur, true);
+    runtime.poll = Some(crate::app::poll);
+    runtime.update(|state, _| state.set_glass_enabled(true));
+    for disabled in [false, true, false] {
+        runtime.update(|state, _| state.blur.disabled = disabled);
+        runtime.frame(0.016);
+        let settings = &runtime.state.settings;
+        assert!(settings.glass_enabled);
+        assert_eq!(
+            runtime.state.requested_backdrop == Some(WindowBackdrop::None),
+            disabled
+        );
+        assert_eq!(
+            crate::ui::theme::for_settings(settings, true).window.a == 1.0,
+            disabled
+        );
+    }
+}
+
+#[cfg(target_os = "linux")]
+#[test]
 fn compositor_blur_follows_window_glass_and_page_fullscreen() {
     use elaris_ui::WindowBackdrop;
 

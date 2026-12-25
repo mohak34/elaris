@@ -270,7 +270,8 @@ pub(crate) fn poll(state: &mut AppState, clock: f64, tx: &mut Tx) -> bool {
     {
         use elaris_ui::WindowBackdrop;
 
-        let backdrop = if state.settings.glass_enabled && !page_fullscreen {
+        polled.changed |= state.blur.poll();
+        let backdrop = if state.settings.glass_enabled && !state.blur.disabled && !page_fullscreen {
             WindowBackdrop::Blur
         } else {
             WindowBackdrop::None

@@ -30,7 +30,7 @@ pub(crate) fn view(state: &AppState, cx: &mut Cx<AppState>) -> El {
     if gallery::requested() {
         return gallery::view(state, cx);
     }
-    theme::follow_system(cx);
+    theme::follow_system(state, cx);
     let theme = theme::for_settings(&state.settings, cx.system_dark());
     if state.settings.reduce_motion {
         cx.reduced_motion(true);

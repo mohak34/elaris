@@ -32,9 +32,10 @@ New and reset profiles start with a **Solid** window. Right-click the sidebar an
 **Settings → Appearance → Window effects**. Existing profiles keep their saved choice.
 
 The compositor controls the blur. If it offers no blur support or the system asks for reduced
-transparency, Elaris uses a solid background. Some compositors still advertise blur when it is
-switched off. In that case wallpaper details can show through, so the tint keeps a minimum
-strength even at maximum transparency.
+transparency, Elaris uses a solid background. On Hyprland, Elaris also checks the desktop’s
+blur switch at startup and when the window regains focus. Glass returns when blur is available
+again. The tint keeps a minimum strength even at maximum transparency for compositors that
+advertise blur without applying it.
 
 ## Spare renderer
 

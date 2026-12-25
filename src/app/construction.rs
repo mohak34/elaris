@@ -206,6 +206,8 @@ impl AppState {
             window_size: None,
             #[cfg(target_os = "linux")]
             requested_backdrop: None,
+            #[cfg(target_os = "linux")]
+            blur: Default::default(),
             clear_data: None,
             clear_data_failures: Default::default(),
             clear_data_answers: Vec::new(),

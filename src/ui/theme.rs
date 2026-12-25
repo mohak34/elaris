@@ -45,9 +45,15 @@ thread_local! {
     static REDUCED_TRANSPARENCY: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
-pub(super) fn follow_system(cx: &elaris_ui::Cx<crate::app::AppState>) {
+pub(super) fn follow_system(
+    _state: &crate::app::AppState,
+    cx: &elaris_ui::Cx<crate::app::AppState>,
+) {
     follow_system_contrast(cx.system_increased_contrast());
-    follow_compositor_blur(cx.window_backdrop_supported(elaris_ui::WindowBackdrop::Blur));
+    let blur = cx.window_backdrop_supported(elaris_ui::WindowBackdrop::Blur);
+    #[cfg(target_os = "linux")]
+    let blur = blur && !_state.blur.disabled;
+    follow_compositor_blur(blur);
     REDUCED_TRANSPARENCY.set(cx.system_reduced_transparency());
 }
 
