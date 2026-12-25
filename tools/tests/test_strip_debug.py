@@ -102,7 +102,10 @@ class StripDebug(unittest.TestCase):
                        if line.endswith(" T answer"))
         build_id = self.output("readelf", "-n", self.library).split("Build ID: ")[1].split()[0]
         indexed = self.symbols / f".build-id/{build_id[:2]}/{build_id[2:]}.debug"
-        self.assertIn("answer.c:1", self.output("addr2line", "-e", indexed, address))
+        # Compilers differ on which line a function starts at, so the unstripped original decides.
+        source_line = self.output("addr2line", "-e", original, address)
+        self.assertRegex(source_line, r"/answer\.c:[1-9]")
+        self.assertEqual(self.output("addr2line", "-e", indexed, address), source_line)
 
     def test_a_second_run_keeps_the_binaries_and_the_only_copy_of_the_symbols(self):
         self.assertEqual(self.strip().returncode, 0)
