@@ -1,5 +1,6 @@
 """Separating debug symbols from a bundled Linux prefix."""
 
+import importlib.util
 import os
 import shutil
 import subprocess
@@ -8,6 +9,7 @@ import tempfile
 import unittest
 import zlib
 from pathlib import Path
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[2]
 SCRIPT = ROOT / "packaging/linux/strip-debug.py"
@@ -147,6 +149,53 @@ class StripDebug(unittest.TestCase):
                 self.assertEqual(self.snapshot(), before)
                 self.assertFalse(self.symbols.exists())
                 self.assertFalse(list(self.root.glob(".elaris-strip-*")))
+
+    def test_a_failed_replacement_is_rolled_back(self):
+        spec = importlib.util.spec_from_file_location("strip_debug", SCRIPT)
+        script = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(script)
+        linked = self.root / "built-library"
+        os.link(self.library, linked)
+        before = self.snapshot()
+        inodes = {path: path.stat().st_ino for path in before}
+        replace = os.replace
+        failing = set()
+
+        def fail(source, target):
+            # The binary is replaced before the library, so a failing library leaves work to undo.
+            if (Path(source).relative_to(self.root).parts[0].rsplit("-", 1)[0], target) in failing:
+                raise PermissionError(f"cannot write {target}")
+            replace(source, target)
+
+        def strip():
+            with mock.patch("os.replace", fail):
+                script.strip_prefix(self.prefix, self.symbols)
+
+        failing.add((".elaris-strip", self.library))
+        with self.assertRaisesRegex(PermissionError, "cannot write"):
+            strip()
+        self.assertEqual(self.snapshot(), before)
+        self.assertEqual({path: path.stat().st_ino for path in before}, inodes)
+        self.assertFalse(self.symbols.exists())
+        self.assertFalse(list(self.root.glob(".elaris-*")))
+
+        failing.add((".elaris-originals", self.binary))
+        with self.assertRaisesRegex(OSError, "could not restore bin/elaris, originals kept in"):
+            strip()
+        [originals] = self.root.glob(".elaris-*")
+        self.assertEqual((originals / "bin/elaris").read_bytes(), before[self.binary])
+        self.assertEqual(self.library.read_bytes(), before[self.library])
+        self.assertTrue((self.symbols / "bin/elaris.debug").is_file())
+
+        # Undo by hand as the message says, then a retry succeeds.
+        replace(originals / "bin/elaris", self.binary)
+        shutil.rmtree(originals)
+        shutil.rmtree(self.symbols)
+        failing.clear()
+        strip()
+        self.assertEqual(linked.read_bytes(), before[self.library])
+        self.assertLess(self.library.stat().st_size, len(before[self.library]))
+        self.assertFalse(list(self.root.glob(".elaris-*")))
 
 
 if __name__ == "__main__":
