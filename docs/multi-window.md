@@ -13,7 +13,10 @@ in this window. If none exists, Create a Space opens with the profile selected. 
 leaves the current Space alone. Settings also offers an explicit new window. A private
 window switches profiles by focusing or opening an ordinary window.
 
-A Space sets the default profile for new tabs. Changing that default leaves existing tabs
+A Space sets the default profile for new tabs. A named container follows its opener,
+including into a new tab, a popup, Peek or a mini window. **Open in Container** opens
+a separate copy of the address in the selected session of the source profile.
+Changing the Space default leaves existing tabs
 with their original owners. The New Tab menu can also select a different profile for one
 tab; one for the default profile opens on an extension's New Tab page, when it has one, in
 any Space. A New Tab opened before the engine first says whether an extension has such a page
@@ -31,14 +34,18 @@ Space hands its favourites to the Space that takes its tabs if the profiles matc
 the setting off shares every favourite again and remembers where each was. A favourite
 moved to another window is kept in the Space on screen there.
 
-Only ordinary Default tabs can show the installed extensions, even in a Space that mixes
-profiles. Installing an extension also requires a connected engine.
+Only tabs in the Default profile’s ordinary container can manage installed extensions,
+even in a Space that mixes profiles. Installing an extension also requires a connected engine.
 
 ## Startup and restore
 
 The Default profile stores the application's collection of ordinary window snapshots.
 Version 7 records each Space's profile, each tab's owner and the Space each favourite is
-kept in. Older snapshots inherit their
+kept in. Windows with named containers use version 8 and record a profile and container
+for every tab, including favourites and ordinary tabs. Missing entries, invalid IDs and
+profile mismatches invalidate the snapshot. A missing container leaves its tabs out
+and preserves the original file. Windows through version 7 use their original container.
+Snapshots from before version 7 inherit their
 saved profile, or Default if none was recorded. If a profile cannot open, its tabs are
 skipped, never reopened as Default. Remaining Spaces that lost their profile use Default
 for new tabs. The original session file is held against writes to preserve recovery data.

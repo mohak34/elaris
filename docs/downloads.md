@@ -6,6 +6,11 @@ another profile is named only while its page is on screen. Private windows have 
 profile; closing the last private window of a profile forgets that list, but does not remove files
 already saved to disk.
 
+Named containers share the profile’s downloads list. The transfer runs in the
+initiating tab’s session, and the saved entry records the container for **Retry**.
+If that container has been removed, Elaris refuses the retry. Files already saved
+on disk remain in place.
+
 Elaris uses the pinned Ladybird `LibWebView::FileDownloader` for page initiated and direct HTTP(S) downloads. The bridge does not implement HTTP, write response bodies, or maintain a second transfer engine.
 
 ## Ladybird integration

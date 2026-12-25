@@ -284,6 +284,20 @@ operations.
 
 ## From Elaris UI to Ladybird
 
+A tab’s `Site` carries its profile and, for a named container, a lease on that
+profile’s container registry entry. The host still uses the profile’s services.
+The engine handle used for each view claims its `(ProfileId, ContainerId)` before
+the first load. A prepared navigation or popup retains that pair, including when
+its destination window has no opener tab. The native session retains both leases
+while a view, download or pending clear still uses it. The browser lists downloads
+by profile and keeps the container ID for retries.
+
+Container 1 is the ordinary session. Named IDs are allocated inside the profile’s
+`containers` registry with the same lock, ownership marker, recovery and deletion
+fence used for profiles. A name or colour never selects a directory. The name leads
+the title so it remains distinguishable when a long page title is clipped or two
+containers share a colour. Compact tiles retain the accessible name.
+
 1. Elaris UI calls `app::poll`. The browser sends changed viewport, focus, visibility and first-load
    state to the engine without waiting for a reply.
 2. Commands travel over a channel. They wake Ladybird's event loop with a bridge waker.

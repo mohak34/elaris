@@ -39,28 +39,51 @@ keep_spare_renderer = false
 
 ## Switching profiles
 
-In **Settings → General → Profiles**, **Same window** saves the current session, closes
-its pages and loads the selected profile in the same native window. Finish active downloads
-first. **Open a new window** always creates a fresh window. Turn on **Close previous window**
+In **Settings → General → Profiles**, **Same window** switches to the last Space used
+by the selected profile or offers to create one. Existing tabs keep their profile and
+container. **Open a new window** creates a fresh window. Turn on **Close previous window**
 to request closing the original once the new one is ready. Pages can still ask about unsaved
 work. These preferences belong to the profile you switch from.
-
-Spaces within a profile share site data. Use separate profiles for different accounts.
-System credentials and passkeys are shared across profiles.
-
-Extensions belong to the default profile. In a regular window, open `elaris://extensions`
-and select an extension's details to **Allow in private windows**. Access is off by default;
-granting it lets that extension see or change private browsing activity in this profile.
-Other profiles do not inherit the grant.
-
-Session cookies survive a restart only when Elaris restores tabs for that profile.
-Clearing cookies on quit takes precedence over restoration.
 
 ```toml
 [profiles]
 switch = "same-window" # or "new-window"
 close_previous_window = false
 ```
+
+## Site containers
+
+In **Settings → General → Profiles → Site containers**, choose **New Container**, enter
+a name and pick a colour. In an ordinary window, right-click a tab or a link and choose
+**Open in Container**. The address opens in a new tab. Your original tab and its form
+stay in place. Choose **Default** to open a copy outside a named container. On a
+focused tab, Shift+F10 opens the same menu; use the arrow keys and Enter to choose.
+The New Tab menu also lists containers.
+
+The name and colour identify the account before the page title. A new tab opened
+from a named tab inherits its container. Choosing a profile explicitly starts in
+that profile’s default container. Spaces organise tabs; moving one keeps its sign-in.
+Elaris never assigns a container based on the website.
+
+Each container uses its own Ladybird session for cookies, website storage and cache.
+Bookmarks, history, settings, site permission decisions and the downloads list belong
+to the profile. System credentials and passkeys are shared across profiles. Containers
+provide no network anonymity. Private windows cannot use named containers.
+
+Close the container’s tabs in every window and finish its downloads before deleting
+it in Settings. Saved windows can also keep it in use. Deletion erases the container’s
+site data. Shared history and files you downloaded remain. **Clear browsing data**
+includes every container of the selected profile. A page’s cache command targets
+only its own session.
+
+Extensions belong to the default profile’s default container. In a regular window,
+open `elaris://extensions` and select an extension's details to **Allow in private
+windows**. Access is off by default;
+granting it lets that extension see or change private browsing activity in this profile.
+Other profiles do not inherit the grant.
+
+Session cookies are requested on startup for the sessions whose web tabs Elaris restores.
+Clearing cookies on quit takes precedence over restoration.
 
 ## Elaris Shields
 
