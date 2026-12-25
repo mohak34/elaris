@@ -1309,7 +1309,9 @@ mod tests {
             browser
                 .move_tab_to(favourite, TabSection::Favourite, 0)
                 .unwrap();
-            let work = browser.create_space("Work", None, None).unwrap();
+            let work = browser
+                .create_space("Work", None, None, browser.active_profile())
+                .unwrap();
             browser.focus_space(work);
             let [a, b, c, d] = ["a.example", "b.example", "c.example", "d.example"]
                 .map(|url| browser.open_tab(url).unwrap());
