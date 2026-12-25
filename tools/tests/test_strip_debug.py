@@ -24,7 +24,12 @@ class ReleaseWorkflow(unittest.TestCase):
                  "- name: Upload Linux debug symbols")
         positions = [workflow.index(step) for step in steps]
         self.assertEqual(positions, sorted(positions))
-        self.assertNotIn("id:", workflow[positions[-1]:].split("uses:")[0])
+        upload = workflow[positions[-1]:].split("uses:")[0]
+        self.assertNotIn(" id:", upload)
+        # A failed smoke test or package still uploads the stripped prefix, which is little use without its symbols.
+        self.assertIn("if: always() && steps.debug-symbols.outcome == 'success' && github.event_name != 'pull_request'",
+                      upload)
+        self.assertIn("id: debug-symbols\n", workflow[:positions[1]].rsplit("- name:", 1)[1])
 
 
 @unittest.skipUnless(

@@ -175,7 +175,8 @@ shipped binaries. `./elaris bundle` on its own, development runtimes and the rel
 The symbols are the `Elaris-<version>-linux-<arch>.debug-symbols.tar.gz` artifact of the workflow run and are not attached
 to the release. Actions deletes them after 90 days for a tagged release and 14 days for a canary or manual build, or sooner
 if the repository's limit is lower. Download them earlier if a build will need diagnosing for longer. They match only the
-binaries of the same run, including its `.deb`, `.rpm` and AppImage.
+binaries of the same run, including its `.deb`, `.rpm` and AppImage. If a later step fails, they are still uploaded and
+match the run's `elaris-linux-<arch>-build` artifact.
 
 The archive mirrors the bundle (`Elaris/bin/<name>.debug`) and indexes binaries that have a build ID under
 `Elaris/.build-id`. Extract it and point the debugger at it:

@@ -149,6 +149,7 @@ jobs:
       # Everything after this step tests, checksums and packages the stripped files. The executable and engine caches
       # hold their own unstripped copies.
       - name: Separate Linux debug symbols
+        id: debug-symbols
         run: |
           python3 packaging/linux/strip-debug.py build/linux/Elaris build/linux/symbols/Elaris
           mkdir -p dist
@@ -332,9 +333,10 @@ jobs:
           if-no-files-found: error
           retention-days: 14
 
-      # Kept out of artifact-ids, so the publish jobs never attach it to a release.
+      # Kept out of artifact-ids, so the publish jobs never attach it to a release. Like the install prefix, it is
+      # uploaded even if a later step failed.
       - name: Upload Linux debug symbols
-        if: github.event_name != 'pull_request'
+        if: always() && steps.debug-symbols.outcome == 'success' && github.event_name != 'pull_request'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: Elaris-${{ env.ELARIS_VERSION }}-linux-${{ env.ELARIS_LINUX_ARCH }}.debug-symbols.tar.gz
