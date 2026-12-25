@@ -595,16 +595,17 @@ impl Browser {
         let Some(engine) = &self.engine else {
             return;
         };
-        let engine = engine.batch();
-        // Each page's commands go through the handle of the profile it lives in.
+        let pass = engine.batch();
+        // Each page's commands go through the handle of the profile it lives in, and the whole
+        // pass wakes the engine once.
         let batches: std::collections::HashMap<_, _> = self
             .engines
             .iter()
-            .map(|(profile, engine)| (*profile, engine.batch()))
+            .map(|(profile, engine)| (*profile, pass.through(engine)))
             .collect();
         // Before any first load, so the first page lays out in the right scheme.
         if let Some(command) = self.color_scheme_command() {
-            engine.send(command);
+            pass.send(command);
         }
         let window = &self.window;
         let scale = window.scale.get();
@@ -652,7 +653,8 @@ impl Browser {
                 && let Some(engine) = tab.handle(&self.engines)
             {
                 tab.engine.focused = false;
-                engine.send(Command::View(tab.id(), ViewCommand::Focus(false)));
+                pass.through(&engine)
+                    .send(Command::View(tab.id(), ViewCommand::Focus(false)));
             }
         }
         let scheme_known = window.applied_dark.get().is_some();
@@ -673,7 +675,7 @@ impl Browser {
                 continue;
             }
             let named = tab.container().and_then(|_| tab.handle(&self.engines));
-            let batch = named.as_ref().map(Engine::batch);
+            let batch = named.as_ref().map(|engine| pass.through(engine));
             let Some(engine) = (if tab.container().is_some() {
                 batch.as_ref()
             } else {

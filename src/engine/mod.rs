@@ -43,6 +43,7 @@ pub(crate) use owner::Owner;
 use std::cell::Cell;
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::fmt;
+use std::rc::Rc;
 use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
 use std::sync::mpsc::{Receiver, Sender, TryRecvError};
 use std::sync::{Arc, Mutex, OnceLock};
@@ -343,17 +344,32 @@ pub(crate) struct Engine {
     wake: Wake,
 }
 
-/// Queues commands in order and wakes the engine on drop, including on early returns.
+/// Queues commands in order and wakes the engine on drop, including on early returns. Batches
+/// joined by [`Self::through`] wake it once, when the last of them drops.
 pub(crate) struct CommandBatch<'a> {
     engine: &'a Engine,
+    wake: Rc<BatchWake>,
+}
+
+struct BatchWake {
+    wake: Wake,
     queued: Cell<bool>,
 }
 
 impl CommandBatch<'_> {
+    /// This batch for commands of another owner on the same engine, sent through its `engine`.
+    pub(crate) fn through<'b>(&self, engine: &'b Engine) -> CommandBatch<'b> {
+        debug_assert!(Arc::ptr_eq(&self.wake.wake, &engine.wake));
+        CommandBatch {
+            engine,
+            wake: Rc::clone(&self.wake),
+        }
+    }
+
     pub(crate) fn send(&self, command: Command) {
         let command = self.engine.scoped(command);
         if self.engine.queue(command) {
-            self.queued.set(true);
+            self.wake.queued.set(true);
         }
     }
 
@@ -368,10 +384,10 @@ impl CommandBatch<'_> {
     }
 }
 
-impl Drop for CommandBatch<'_> {
+impl Drop for BatchWake {
     fn drop(&mut self) {
         if self.queued.get()
-            && let Some(wake) = self.engine.wake.get()
+            && let Some(wake) = self.wake.get()
         {
             wake();
         }
@@ -793,7 +809,10 @@ impl Engine {
     pub(crate) fn batch(&self) -> CommandBatch<'_> {
         CommandBatch {
             engine: self,
-            queued: Cell::new(false),
+            wake: Rc::new(BatchWake {
+                wake: Arc::clone(&self.wake),
+                queued: Cell::new(false),
+            }),
         }
     }
 
