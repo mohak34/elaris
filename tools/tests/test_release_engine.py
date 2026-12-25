@@ -390,6 +390,23 @@ class ExactReleaseEngine(unittest.TestCase):
             self.assertEqual(trace, ["cargo", ("package", executable, True)])
             self.assertIn("reused exact output", native.BUILD_INFO.read_text())
 
+    def test_linux_abi_ignores_only_the_runner_kernel(self):
+        def abi(*packages):
+            answers = {"dpkg-query": "\n".join(packages)}
+            with patch.object(native, "_output", side_effect=lambda *command: answers.get(command[0], "same")), \
+                 patch.object(native.Path, "read_text", return_value="os-release"):
+                return native._linux_abi()
+
+        shared = ["libc6:amd64=2.39", "libc6-dev:amd64=2.39", "linux-libc-dev:amd64=6.8", "clang-22=22.1"]
+        azure = ["linux-azure=7.0.0-1020", "linux-image-7.0.0-1020-azure=7.0.0-1020", "linux-tools-common=6.8",
+                 "linux-headers-azure=7.0.0-1020", "linux-modules-extra-7.0.0-1020-azure=7.0.0-1020"]
+        aws = ["linux-aws=7.0.0-1018", "linux-image-7.0.0-1018-aws:amd64=7.0.0-1018"]
+        self.assertEqual(abi(*shared, *azure), abi(*shared, *aws))
+        self.assertEqual(abi(*shared, *azure)[-1], sorted(shared))
+        for changed in shared:
+            packages = [name + ".1" if name == changed else name for name in shared]
+            self.assertNotEqual(abi(*packages, *azure), abi(*shared, *azure), changed)
+
     def test_key_changes_for_native_input_not_rust_only_change(self):
         cargo = native.ROOT / "Cargo.toml"
         cargo.write_text('[workspace.package]\nversion = "0.1.0"\n')

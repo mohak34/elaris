@@ -107,12 +107,20 @@ def prepare_key() -> str:
     return key(record_host=True)
 
 
+# Hosted runners of one image version boot different cloud kernels. Nothing in the build links against these;
+# linux-libc-dev, which provides the kernel headers that programs compile with, does not match.
+HOST_KERNEL_PACKAGE = re.compile(r"linux-(?:image|modules|headers|tools|cloud-tools|aws|azure)(?:-[^=]*)?(?::[^=]*)?=")
+
+
 def _linux_abi() -> list:
     return [
         _output("ldd", "--version"),
         _output("dpkg", "--print-architecture"),
         Path("/etc/os-release").read_text(),
-        sorted(_output("dpkg-query", "-W", "-f=${binary:Package}=${Version}\\n").splitlines()),
+        sorted(
+            package for package in _output("dpkg-query", "-W", "-f=${binary:Package}=${Version}\\n").splitlines()
+            if not HOST_KERNEL_PACKAGE.match(package)
+        ),
     ]
 
 
@@ -138,6 +146,9 @@ def _build_host(versions: dict, *, artifact: bool, record: bool) -> str:
         packages = [_output("sw_vers", "-buildVersion"), sorted(_output("brew", "list", "--versions").splitlines())]
     else:
         packages = _linux_abi()
+        if record:
+            # Two runs' logs show which package changed an otherwise identical key.
+            print("::group::Host packages in the Ladybird key", *packages[-1], "::endgroup::", sep="\n", file=sys.stderr)
     host = [packages, versions]
     digest = hashlib.sha256(_json(host)).hexdigest()
     if record:

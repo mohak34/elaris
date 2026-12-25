@@ -97,7 +97,8 @@ Each architecture has two exact caches:
 - **Patched Ladybird engine.** A hit skips native compilation and restores only runtime helpers, shared
   libraries, resources and macOS signing entitlements, never CMake or Ninja state. The key covers the Ladybird pin,
   bridge and patches, native build tooling, app version embedded in LibWebView, portable CPU flags, runner ABI and
-  the Chromium HSTS preload data. Rust UI edits alone reuse Ladybird. Bumping the workspace version currently
+  the Chromium HSTS preload data. The ABI input lists every Debian package except the runner's own kernel, which
+  differs between hosts of the same image. Rust UI edits alone reuse Ladybird. Bumping the workspace version currently
   rebuilds it because LibWebView compiles that version into the engine.
 - **Elaris executable.** An exact hit skips the release Cargo build. The key covers the Elaris commit and channel,
   Rust toolchain and build settings, and exact native engine key. The cached binary is checked against the bridge
