@@ -1937,11 +1937,21 @@ fn picking_and_restoring_elements_edits_only_the_pages_profile_in_place() {
     assert!(state.site_shields().unwrap().hidden);
     state.apply_shields(crate::shields::Action::Restore, &mut tx);
     assert_eq!(state.custom_content_blocker_filters.text, "! work\n");
+    assert!(!state.poll_shields_picker(&polled, &mut tx));
+
+    // A second window changed Work's rules while the removal was being reviewed.
+    settings.content_blocking.custom_filters = "! edited\nwork.example###ad".into();
+    services.shared().publish_settings(&settings);
+    assert!(state.poll_shields_picker(&polled, &mut tx));
+    assert!(state.element_review().is_none());
+    assert!(state.content_blocking_dialog.is_none());
+    state.apply_shields(crate::shields::Action::Restore, &mut tx);
+    assert_eq!(state.custom_content_blocker_filters.text, "! edited\n");
     confirm(&mut state, &mut tx);
     assert!(!state.site_shields().unwrap().hidden);
     assert_eq!(
         state.site_preferences().0.content_blocking.custom_filters,
-        "! work\n"
+        "! edited\n"
     );
     crate::app::unregister_window(state.window_id);
 }
