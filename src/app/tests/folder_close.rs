@@ -71,6 +71,7 @@ fn remember(state: &mut AppState, url: &str) {
         pinned_page: None,
         custom_title: None,
         profile: elaris_core::context::ProfileId::DEFAULT,
+        container: elaris_core::context::ContainerId::DEFAULT,
         folder: None,
         space: state.browser.active_space(),
         favourite_space: None,

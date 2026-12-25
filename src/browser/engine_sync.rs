@@ -81,7 +81,7 @@ impl Browser {
             .into_iter()
             .flat_map(|(profile, engine)| {
                 engine
-                    .updates_for(tab_ids, self.private)
+                    .profile_updates(tab_ids, self.private)
                     .into_iter()
                     .map(move |update| (profile, update))
             })
@@ -364,8 +364,10 @@ impl Browser {
                         && self.opener_space(source).is_some()
                         && !InternalRoute::is_internal_address(&url)
                     {
-                        let tab = self.insert_prepared(source, url, request, activate);
-                        if !activate && self.selection.active() != Some(tab) {
+                        if let Some(tab) = self.insert_prepared(source, url, request, activate)
+                            && !activate
+                            && self.selection.active() != Some(tab)
+                        {
                             polled.background_tabs.push(tab);
                         }
                         polled.changed = true;
@@ -408,8 +410,16 @@ impl Browser {
                 }
                 Update::ContextImage(..) | Update::ContextMenu(..) | Update::Clipboard(..) => {}
                 Update::Failed(_) => unreachable!("terminal failures are shared by the engine"),
-                Update::Download(id, update, _) => {
-                    let started = self.downloads_of(profile).apply(id, update, self.private);
+                Update::Download(id, update, origin) => {
+                    let container = match origin {
+                        elaris_core::context::ContextKey::Persistent(_, id) => id,
+                        elaris_core::context::ContextKey::Private(_) => {
+                            elaris_core::context::ContainerId::DEFAULT
+                        }
+                    };
+                    let started =
+                        self.downloads_of(profile)
+                            .apply_in(id, update, self.private, container);
                     polled
                         .started_downloads
                         .extend(started.map(|filename| (profile, filename)));
@@ -502,8 +512,7 @@ impl Browser {
     /// Asks the engine to describe its processes for the Task Manager in `tab`. Returns false
     /// without an engine, which has no processes to describe.
     pub(crate) fn request_processes(&self, tab: TabId) -> bool {
-        self.engine
-            .as_ref()
+        self.tab_engine(tab)
             .map(|engine| engine.application().send(Command::Processes(tab)))
             .is_some()
     }
@@ -545,10 +554,7 @@ impl Browser {
 
     /// Native pages have no registered view, so check their owner before using app authority.
     pub(crate) fn extensions_allowed(&self, id: TabId) -> bool {
-        !self.private
-            && self
-                .tab(id)
-                .is_some_and(|tab| tab.profile() == ProfileId::DEFAULT)
+        !self.private && self.tab(id).is_some_and(Tab::default_context)
     }
 
     fn default_extension_engine(&self) -> Option<&Engine> {
@@ -564,7 +570,7 @@ impl Browser {
 
     /// Ends the engine process with Ladybird's child ID `id`, for the Task Manager in `tab`.
     pub(crate) fn end_process(&self, tab: TabId, id: u64, pid: i64) {
-        if let Some(engine) = &self.engine {
+        if let Some(engine) = self.tab_engine(tab) {
             engine.application().send(Command::EndProcess(tab, id, pid));
         }
     }
@@ -643,7 +649,7 @@ impl Browser {
         {
             if tab.engine.focused
                 && input_page != Some(tab.id())
-                && let Some(engine) = batches.get(&tab.profile())
+                && let Some(engine) = tab.handle(&self.engines)
             {
                 tab.engine.focused = false;
                 engine.send(Command::View(tab.id(), ViewCommand::Focus(false)));
@@ -666,7 +672,13 @@ impl Browser {
             if tab.is_internal() {
                 continue;
             }
-            let Some(engine) = batches.get(&tab.profile()) else {
+            let named = tab.container().and_then(|_| tab.handle(&self.engines));
+            let batch = named.as_ref().map(Engine::batch);
+            let Some(engine) = (if tab.container().is_some() {
+                batch.as_ref()
+            } else {
+                batches.get(&tab.profile())
+            }) else {
                 continue;
             };
             let id = tab.id();

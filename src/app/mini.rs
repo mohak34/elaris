@@ -17,12 +17,17 @@ pub(super) enum MiniStart {
     /// A web address another app asked to open.
     Url(String),
     Link {
+        site: crate::tab::Site,
         source: TabId,
         url: String,
         request: u64,
     },
     /// A popup a page opened. It waits for the engine, then takes over the pending view.
-    Popup { source: TabId, request: u64 },
+    Popup {
+        source: TabId,
+        request: u64,
+        site: crate::tab::Site,
+    },
 }
 
 static MINI_WINDOWS: OnceLock<Mutex<HashSet<u64>>> = OnceLock::new();
@@ -73,6 +78,7 @@ impl AppState {
         let profile = self.browser.page(source)?.profile();
         let window = self.empty_window_in(profile)?;
         Some(window.into_mini(MiniStart::Link {
+            site: self.browser.page(source)?.site(),
             source,
             url: url.to_owned(),
             request,
@@ -87,10 +93,11 @@ impl AppState {
     /// Ladybird adopts the view in the opener's session. Its UI must use the same profile.
     pub(super) fn popup_window(&self, source: TabId, request: u64) -> Option<Self> {
         let profile = self.browser.page(source)?.profile();
-        Some(
-            self.empty_window_in(profile)?
-                .into_mini(MiniStart::Popup { source, request }),
-        )
+        Some(self.empty_window_in(profile)?.into_mini(MiniStart::Popup {
+            source,
+            request,
+            site: self.browser.page(source)?.site(),
+        }))
     }
 
     fn into_mini(mut self, start: MiniStart) -> Self {
@@ -135,16 +142,23 @@ pub(super) fn poll(state: &mut AppState, tx: &mut Tx) -> bool {
             true
         }
         Some(MiniStart::Link {
+            site,
             source,
             url,
             request,
         }) if state.browser.engine_ready() => {
-            state.browser.insert_prepared(source, url, request, true);
+            state
+                .browser
+                .adopt_prepared(source, url, request, true, site);
             tx.focus(focus_key(&state.browser), false);
             true
         }
-        Some(MiniStart::Popup { source, request }) if state.browser.engine_ready() => {
-            state.browser.insert_popup(source, request, true);
+        Some(MiniStart::Popup {
+            source,
+            request,
+            site,
+        }) if state.browser.engine_ready() => {
+            state.browser.adopt_popup(source, request, true, site);
             tx.focus(focus_key(&state.browser), false);
             true
         }
@@ -198,6 +212,13 @@ pub(crate) fn open_in_browser(state: &mut AppState, tx: &mut Tx) {
 fn destination(state: &AppState, url: &str) -> Option<AppState> {
     // Check first: a window that cannot open must not take the closed window's pins with it.
     elaris_core::address::url_for_address(url).ok()?;
+    if let Some(page) = state
+        .browser
+        .active_tab()
+        .filter(|page| page.container().is_some())
+    {
+        return state.link_window(page.id(), url, false);
+    }
     state.related_window(Some(url), false)
 }
 
@@ -264,11 +285,18 @@ mod tests {
         let host =
             crate::profiles::host(crate::storage::Paths::for_profile_root(root.path())).unwrap();
         let work = host.create("Work").unwrap();
+        let container = host
+            .services(work)
+            .unwrap()
+            .lease()
+            .create_container("Mail", "blue")
+            .unwrap();
         let mut opener = AppState::new(None);
         opener.represent_profile(work.raw()).unwrap();
         let (engine, fake) = Engine::fake();
-        opener.browser.connect(engine);
+        opener.browser.connect(engine.clone());
         let space = opener.browser.active_space();
+        let site = opener.browser.site(work, container).unwrap();
         let source = opener
             .browser
             .restore_tab_into(
@@ -277,7 +305,7 @@ mod tests {
                 false,
                 TabSection::Regular,
                 space,
-                work,
+                site,
             )
             .unwrap();
         opener.browser.activate_tab(source);
@@ -287,9 +315,17 @@ mod tests {
             .unwrap();
         opener.browser.poll();
         let preview = opener.browser.peek.as_ref().unwrap().page.id();
-        let popup = opener.popup_window(preview, 2).unwrap();
+        let mut popup = opener.popup_window(preview, 2).unwrap();
         assert!(popup.is_mini());
         assert_eq!(popup.window_profile(), work);
+        popup.browser.connect(engine);
+        super::poll(&mut popup, &mut elaris_ui::Tx::default());
+        let page = popup.browser.active_tab().unwrap();
+        assert_eq!(page.container_id(), container);
+        assert!(fake.commands.try_iter().any(|cmd| matches!(
+            cmd, crate::engine::Command::AdoptPopup { source, tab, .. }
+                if source == preview && tab == page.id()
+        )));
         crate::app::unregister_window(popup.window_id);
         crate::app::unregister_window(opener.window_id);
     }

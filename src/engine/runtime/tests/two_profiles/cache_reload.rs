@@ -12,15 +12,25 @@ pub(super) fn session_cache_reload(
     registry: &ProfileRegistry,
 ) {
     let [x, y] = ["Cache X", "Cache Y"].map(|name| registry.create(name).unwrap());
-    let second = ContainerId::from_raw(2).unwrap();
+    let second = registry
+        .acquire(x)
+        .unwrap()
+        .create_container("Two", "blue")
+        .unwrap();
     let handle = |profile, container| {
+        let lease = registry.acquire(profile).unwrap();
+        let lease = if container == ContainerId::DEFAULT {
+            lease
+        } else {
+            lease.in_container(container).unwrap()
+        };
         engine
             .owned_by(Owner {
                 profile,
                 container,
                 private: false,
             })
-            .leased_by(Some(Arc::new(registry.acquire(profile).unwrap())))
+            .leased_by(Some(Arc::new(lease)))
     };
     let (hx, hx2, hy) = (
         handle(x, ContainerId::DEFAULT),

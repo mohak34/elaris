@@ -10,6 +10,25 @@ impl Runtime {
     /// Applies `command`, returning the error to report if it failed. Commands for a tab that
     /// has closed are dropped: the browser may have sent them before it closed the tab.
     pub(super) fn dispatch(&mut self, command: Command) -> Option<Update> {
+        use crate::engine::SessionCommand;
+        // The engine's built-in session has its own commands. Keep its profile preferences
+        // available to named sessions too, including ones opened after this command.
+        let preference = match &command {
+            Command::SetAutoplay(default, sites) => {
+                Some(SessionCommand::Autoplay(*default, sites.clone()))
+            }
+            Command::SetForceDark(on, sites) => Some(SessionCommand::ForceDark(*on, sites.clone())),
+            Command::SetPermissionDefault(kind, blocked) => {
+                Some(SessionCommand::PermissionDefault(*kind, *blocked))
+            }
+            Command::SetPermission(origin, kind, state) => {
+                Some(SessionCommand::Permission(origin.clone(), *kind, *state))
+            }
+            Command::SetPermissions(store) => Some(SessionCommand::Permissions(store.clone())),
+            _ => None,
+        };
+        let failure = preference
+            .and_then(|setting| self.change_session_setting(ContextKey::DEFAULT, setting));
         let report_surfaces = perf::enabled()
             && matches!(
                 command,
@@ -201,6 +220,7 @@ impl Runtime {
                 .map(|error| Update::EndProcessFailed(tab, error)),
             Command::SetDownloadDirectory(path) => {
                 configure_download_directory(&mut self.ladybird, path.as_deref())
+                    .and_then(|_| self.change_download_directory(ContextKey::DEFAULT, path))
                     .err()
                     .map(|error| Update::DownloadDirectoryFailed(error, ContextKey::DEFAULT))
             }
@@ -219,7 +239,7 @@ impl Runtime {
         if report_surfaces {
             self.report_surfaces();
         }
-        update
+        update.or(failure)
     }
 
     fn apply_tab_command(&mut self, command: Command) -> Option<Update> {

@@ -3,16 +3,39 @@
 ## Current host behavior
 
 An ordinary window can show Spaces from several profiles. The Space chooses the default
-for new tabs. Each tab keeps its own profile on restore. Choosing a profile in Edit Space
-reopens its pinned and regular tabs that use another profile in fresh views. The application stores
-ordinary window snapshots together in Default, separately from each profile's history and
-download records. See [Profiles and Spaces](multi-window.md#profiles-and-spaces) for switching,
-missing owners and relaunch behavior.
+for new tabs. Each tab keeps its own profile and container on restore. Choosing a
+profile in Edit Space reopens its pinned and regular tabs that use another profile in
+fresh views. A named container holds a lease on its profile and a second one on its own
+registry entry. Its persistent session uses distinct `data/Identity-N` and
+`cache/Identity-N` roots under that entry. See
+[Site containers](configuration.md#site-containers). The application stores ordinary
+window snapshots together in Default, separately from each profile's history and
+download records. See [Profiles and Spaces](multi-window.md#profiles-and-spaces) for
+switching, missing owners and relaunch behavior.
 
 The Extensions manager checks the tab owner even on native pages without a web view.
-Private and non-Default tabs cannot list or manage Default's extensions. UI-only builds
+Private tabs, named containers and other profiles cannot list or manage Default's extensions. UI-only builds
 cannot install packages. Host tests exercise command routing and restore, not native
 website storage isolation. Platform passkeys still use shared OS services.
+
+### Verifying site containers
+
+With the [bridge and helper processes](../bridge/README.md) built for testing,
+run the probes separately so each process owns its Ladybird application:
+
+```sh
+export ELARIS_SESSION_PROBES=1 ELARIS_LADYBIRD_LIB_DIR="$PWD/build/cpp-ladybird/lib"
+cargo test --locked -p elaris --features ladybird-bridge --lib two_profiles_keep_native_website_data_apart_and_across_restarts
+cargo test --locked -p elaris --features ladybird-bridge --bin elaris views_open_in_their_own_profiles_session_and_never_the_default
+ctest --test-dir build/cpp-ladybird --output-on-failure -R 'elaris_ladybird_(download_smoke|session_tls)'
+```
+
+The library test checks partitioned cookies and HSTS in sibling containers and a
+second profile. The browser test checks restored owners, shared settings and which
+reloads reach the network. The C++ fixtures exercise native sessions directly for
+HTTP cookies, local storage, IndexedDB, OPFS, Cache Storage and service worker
+registration, fetch and retirement. A Rust type check cannot establish those
+results. Earlier measurements below apply only to the named builds.
 
 ## Historical evidence at d43b0f6e (2026.50.2) and later milestones
 

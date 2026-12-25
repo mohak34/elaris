@@ -289,6 +289,9 @@ impl AppState {
             site_filter: TextEdit::default(),
             spaces_ui: Default::default(),
             profile_editor: false,
+            container_editor: None,
+            container_delete: None,
+            containers: Default::default(),
             profile_picker_open: false,
             profile_target: None,
             profile_color: None,
@@ -543,8 +546,25 @@ impl AppState {
     }
 
     pub(super) fn link_window(&self, source: TabId, url: &str, private: bool) -> Option<Self> {
-        let profile = self.browser.page(source)?.profile();
-        let window = self.empty_window_in(profile)?;
+        let page = self.browser.page(source)?;
+        let mut window = self.empty_window_in(page.profile())?;
+        if !private && page.container().is_some() {
+            window.adopt_closed_pins();
+            let space = window.browser.active_space();
+            let tab = window
+                .browser
+                .restore_tab_into(
+                    url,
+                    "",
+                    false,
+                    crate::tab::TabSection::Regular,
+                    space,
+                    page.site(),
+                )
+                .ok()?;
+            window.browser.activate_tab(tab);
+            return Some(window);
+        }
         Some(window.start_related(Some(url), private))
     }
 

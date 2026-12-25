@@ -34,13 +34,14 @@ impl AppState {
 
     /// Reads the profiles again when any window changed them. Cheap when nothing did.
     pub(crate) fn sync_profile_directory(&mut self) -> bool {
+        let containers_changed = self.sync_containers();
         let revision = profiles::directory_revision();
         if revision == self.profile_directory_revision && !self.profile_directory.is_empty() {
-            return false;
+            return containers_changed;
         }
         self.profile_directory_revision = revision;
         let Some(listed) = profiles::opened().and_then(|host| host.list().ok()) else {
-            return false;
+            return containers_changed;
         };
         let changed = listed != self.profile_directory;
         if changed {
@@ -53,7 +54,7 @@ impl AppState {
             }
         }
         self.profile_directory = listed;
-        changed
+        changed || containers_changed
     }
 
     /// The registry's record of this window's own profile.
@@ -143,6 +144,8 @@ impl AppState {
     }
 
     pub(crate) fn edit_profile(&mut self, profile: Option<ProfileInfo>) {
+        self.container_editor = None;
+        self.container_delete = None;
         self.profile_picker_open = profile.is_some();
         self.profile_actions_menu = None;
         self.profile_delete_confirm = None;
@@ -155,12 +158,17 @@ impl AppState {
     }
 
     pub(crate) fn close_profile_editor(&mut self) {
+        self.container_editor = None;
         self.profile_editor = false;
         self.profile_error = None;
         self.profile_name.clear();
     }
 
     pub(crate) fn save_profile(&mut self) {
+        if let Some(profile) = self.container_editor {
+            self.save_container(profile);
+            return;
+        }
         let name = self.profile_name.text.trim();
         if name.is_empty() {
             self.profile_error = Some("Enter a profile name.".into());

@@ -84,6 +84,7 @@ impl super::AppState {
             .filter(|tab| {
                 !self.browser.private
                     && (self.omnibox.mode != omnibox::Mode::New
+                        || tab.container().is_some()
                         || tab.internal.as_ref().is_some_and(InternalRoute::is_new_tab))
             })
             .map_or_else(|| self.browser.active_profile(), Tab::profile)
@@ -156,9 +157,25 @@ impl super::AppState {
         source: TabId,
         query: &str,
     ) -> Result<TabId, crate::browser::Error> {
-        let profile = self.page_profile(source);
+        let site = self
+            .browser
+            .page(source)
+            .ok_or(crate::browser::Error::NoSuchTab(source))?
+            .site();
+        let profile = site.profile;
         let settings = self.settings_of(profile);
         let url = settings.search_url_with(self.default_engine_of(profile, &settings), query);
+        if site.container.is_some() {
+            let tab = self.browser.restore_tab_into(
+                &url,
+                "",
+                false,
+                TabSection::Regular,
+                self.browser.active_space(),
+                site,
+            )?;
+            return self.bring_to_front(tab, true);
+        }
         self.open_tab_in_front_as(&url, profile)
     }
 
@@ -676,7 +693,13 @@ impl super::AppState {
             }
             (omnibox::Mode::Current, Some(tab), _, None) => self.browser.navigate(tab, url)?,
             // A page beside a pinned one of another profile stays in that profile.
-            (_, _, _, None) if self.omnibox_profile() != self.browser.active_profile() => {
+            (_, _, _, None)
+                if self.omnibox_profile() != self.browser.active_profile()
+                    && self
+                        .browser
+                        .active_tab()
+                        .is_none_or(|tab| tab.container().is_none()) =>
+            {
                 self.open_tab_in_front_as(url, self.omnibox_profile())?;
             }
             (_, _, _, _) => {
@@ -725,7 +748,11 @@ impl super::AppState {
 
     /// Shows `tab`, moved to the top first when it was `added` and new tabs go there. A New Tab
     /// opened before the engine named the extension page for it waits to be replaced by that page.
-    fn bring_to_front(&mut self, tab: TabId, added: bool) -> Result<TabId, crate::browser::Error> {
+    pub(super) fn bring_to_front(
+        &mut self,
+        tab: TabId,
+        added: bool,
+    ) -> Result<TabId, crate::browser::Error> {
         if added && !self.horizontal_tabs() && self.settings.new_tab_position == NewTabPosition::Top
         {
             self.browser.move_tab_to(tab, TabSection::Regular, 0)?;
@@ -735,6 +762,7 @@ impl super::AppState {
                 .internal
                 .as_ref()
                 .is_some_and(InternalRoute::is_new_tab)
+            && page.default_context()
             && self.browser.awaiting_extension_bindings(page.profile())
             && let Some(page) = self.browser.tab_mut(tab)
         {

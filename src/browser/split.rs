@@ -368,7 +368,7 @@ impl Browser {
         self.send(source, super::ViewCommand::PrepareContext(request));
         // The prepared navigation loads only in the session of the page that prepared it.
         let space = self.opener_space(source).unwrap_or(self.active_space);
-        let profile = self.tab(source)?.profile();
+        let profile = self.tab(source)?.site();
         let tab = self.insert_tab_in(
             url,
             String::new(),

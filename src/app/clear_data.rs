@@ -194,11 +194,32 @@ impl super::AppState {
                 elaris_core::log::warn!("storage", "could not mark quit cleanup pending: {error}");
             }
 
-            let engine_data: Vec<_> = profiles
-                .iter()
-                .filter_map(QuitCleanup::engine_data)
-                .collect();
             let mut failures = unread;
+            let mut engine_data = Vec::new();
+            for profile in &profiles {
+                let Some((scope, data)) = profile.engine_data() else {
+                    continue;
+                };
+                engine_data.push((scope, data));
+                let Some(lease) = &profile.lease else {
+                    continue;
+                };
+                match lease.container_leases() {
+                    Ok(leases) => {
+                        for lease in leases {
+                            let key = ContextKey::Persistent(profile.profile, lease.container_id());
+                            engine_data.push((
+                                Some(SessionScope {
+                                    key,
+                                    lease: Arc::new(lease),
+                                }),
+                                data,
+                            ));
+                        }
+                    }
+                    Err(error) => failures.push(format!("could not clear containers: {error}")),
+                }
+            }
             if !engine_data.is_empty()
                 && let Err(error) = Engine::clear_on_quit(engine_data)
             {
@@ -329,8 +350,23 @@ impl super::AppState {
                 self.restart_history_page(tx);
             }
         }
-        if let Some(answer) = self.browser.clear_browsing_data(since, dialog.engine) {
+        if let Some(answer) = self.browser.clear_browsing_data(since, dialog.engine, None) {
             self.await_clear(tx, profile, ENGINE_DATA_NOT_CLEARED, Some(answer));
+            if let Some(lease) = self.browser.profile_lease(profile) {
+                match lease.container_leases() {
+                    Ok(leases) => {
+                        for lease in leases {
+                            let answer = self.browser.clear_browsing_data(
+                                since,
+                                dialog.engine,
+                                Some(&Arc::new(lease)),
+                            );
+                            self.await_clear(tx, profile, ENGINE_DATA_NOT_CLEARED, answer);
+                        }
+                    }
+                    Err(_) => self.fail_clear_data(tx, profile, ENGINE_DATA_NOT_CLEARED),
+                }
+            }
         }
     }
 

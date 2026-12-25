@@ -18,7 +18,6 @@ use crate::{
     tab::{Tab, TabId},
     ui::theme::Theme,
 };
-use elaris_core::context::ProfileId;
 
 /// The menu's key, which the native page menu shares for the same highlight and dismissal.
 pub(crate) const KEY: &str = "page-context-menu";
@@ -76,7 +75,7 @@ fn file_name(url: &str, fallback: &str) -> String {
 fn save_as(
     title: &'static str,
     url: String,
-    profile: ProfileId,
+    profile: crate::tab::Site,
     fallback: &'static str,
     tx: &mut Tx,
 ) {
@@ -95,7 +94,7 @@ fn save_as(
             }
         };
         let request = elaris_core::downloads::Request::new(url.clone()).destination(path);
-        if let Err(error) = s.browser.start_download(request, profile) {
+        if let Err(error) = s.browser.start_download(request, profile.clone()) {
             elaris_core::log::warn!("ui", "cannot start the download: {error}");
         }
     });
@@ -382,27 +381,37 @@ pub(crate) fn view(state: &AppState, theme: &Theme, layer: &mut Vec<El>) {
         );
         let url = info.url.clone();
         if !info.image && opens_elsewhere(&url) {
+            menu = crate::ui::profiles::container_menu(state, menu, Some(tab), &url);
             menu = menu.separator();
             menu = link_destinations(menu, state, id, request, &url);
         }
         // Private windows keep nothing on disk they weren't asked to.
         if !state.browser.private {
             let save_url = url.clone();
-            let profile = state
-                .browser
-                .page(id)
-                .map_or(ProfileId::DEFAULT, Tab::profile);
+            let profile = tab.site();
             if !info.image && opens_elsewhere(&url) {
                 menu = menu.separator();
             }
             menu = menu.item(
                 if info.image {
                     item(id, "Save Image As…", move |_, tx| {
-                        save_as("Save Image As", save_url.clone(), profile, "image", tx)
+                        save_as(
+                            "Save Image As",
+                            save_url.clone(),
+                            profile.clone(),
+                            "image",
+                            tx,
+                        )
                     })
                 } else {
                     item(id, "Save Link As…", move |_, tx| {
-                        save_as("Save Link As", save_url.clone(), profile, "download", tx)
+                        save_as(
+                            "Save Link As",
+                            save_url.clone(),
+                            profile.clone(),
+                            "download",
+                            tx,
+                        )
                     })
                 }
                 .icon(&icons::DOWNLOAD),

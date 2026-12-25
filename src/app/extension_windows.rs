@@ -47,7 +47,7 @@ pub(super) struct Window {
 
 /// Whether extensions may know `tab` and change it.
 fn known(tab: &Tab) -> bool {
-    tab.engine.opened && tab.profile() == ProfileId::DEFAULT
+    tab.engine.opened && tab.default_context()
 }
 
 impl AppState {
@@ -95,7 +95,7 @@ impl AppState {
         report.pinned = tabs.partition_point(|tab| tab.section() != TabSection::Regular);
         report.current = tabs
             .iter()
-            .position(|tab| Some(tab.id()) == active && tab.profile() == ProfileId::DEFAULT);
+            .position(|tab| Some(tab.id()) == active && tab.default_context());
         if moved.is_none()
             && let Some(last) = &self.extension_window.last
             && last.bounds == report.bounds
@@ -250,11 +250,7 @@ impl AppState {
                 }
                 // Closing the window would also end pages the extension may not know of.
                 WindowAction::RemoveWindow
-                    if self
-                        .browser
-                        .tabs()
-                        .iter()
-                        .any(|tab| tab.profile() != ProfileId::DEFAULT) =>
+                    if self.browser.tabs().iter().any(|tab| !tab.default_context()) =>
                 {
                     self.answer_window(id, Err("Window holds tabs of another profile"));
                 }

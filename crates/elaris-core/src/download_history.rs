@@ -21,6 +21,8 @@ static RUN: LazyLock<u64> = LazyLock::new(|| RandomState::new().hash_one(std::pr
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 struct Record {
+    #[serde(default = "ordinary_container")]
+    container: u64,
     filename: String,
     source_url: String,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -40,6 +42,10 @@ struct Record {
     /// starting at the beginning of their second.
     #[serde(default, skip_serializing_if = "is_zero")]
     started_at_nanos: u32,
+}
+
+fn ordinary_container() -> u64 {
+    crate::context::ContainerId::DEFAULT.raw()
 }
 
 fn is_zero(nanos: &u32) -> bool {
@@ -91,6 +97,7 @@ fn record(download: &Download) -> Option<Record> {
         .duration_since(UNIX_EPOCH)
         .unwrap_or_default();
     Some(Record {
+        container: download.container.raw(),
         filename: download.filename.clone(),
         source_url: download.source_url.clone(),
         browser_generated: download.browser_generated,
@@ -112,6 +119,7 @@ fn download(record: Record) -> Option<Download> {
     };
     let mut download = Download::pending(id, &Request::new(&record.source_url), record.source_url);
     download.from_previous_session = true;
+    download.container = crate::context::ContainerId::from_raw(record.container)?;
     download.browser_generated = record.browser_generated;
     download.filename = record.filename;
     download.destination = record.destination;
@@ -142,6 +150,23 @@ mod tests {
         download.destination = Some(PathBuf::from("/tmp/a.zip"));
         download.started_at = UNIX_EPOCH + Duration::from_secs(1_700_000_000);
         download
+    }
+
+    #[test]
+    fn a_retry_keeps_its_container_after_restart_and_rejects_zero() {
+        let mut failed = finished(Status::Failed, false);
+        failed.container = crate::context::ContainerId::from_raw(7).unwrap();
+        let saved = encode(&[failed.clone()]).unwrap();
+        let mut record = serde_json::from_str::<Vec<Record>>(&saved)
+            .unwrap()
+            .pop()
+            .unwrap();
+        assert_eq!(
+            download(record.clone()).unwrap().container,
+            failed.container
+        );
+        record.container = 0;
+        assert!(download(record).is_none());
     }
 
     #[test]

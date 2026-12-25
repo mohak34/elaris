@@ -353,14 +353,27 @@ fn every_container_of_every_profile_has_native_roots_of_its_own() {
     let other = registry.create("Other").unwrap();
     let default = registry.acquire(ProfileId::DEFAULT).unwrap();
     let second = registry.acquire(other).unwrap();
-    let extra = ContainerId::from_raw(2).unwrap();
+    let extra = default.create_container("Work", "blue").unwrap();
+    for (name, color) in [
+        ("Work", "pink"),
+        (" work ", "blue"),
+        ("Default", "gray"),
+        ("", "blue"),
+        ("Home", "invalid"),
+    ] {
+        assert!(default.create_container(name, color).is_err());
+    }
+    assert_eq!(second.create_container("Work", "blue").unwrap(), extra);
+    assert!(default.native_roots(extra).is_err());
+    let first_site = default.in_container(extra).unwrap();
+    let other_site = second.in_container(extra).unwrap();
 
     // The default container of the default profile is the engine's own session on the legacy layout.
     assert_eq!(default.native_roots(ContainerId::DEFAULT).unwrap(), None);
     let roots = [
-        default.native_roots(extra).unwrap().unwrap(),
+        first_site.native_roots(extra).unwrap().unwrap(),
         second.native_roots(ContainerId::DEFAULT).unwrap().unwrap(),
-        second.native_roots(extra).unwrap().unwrap(),
+        other_site.native_roots(extra).unwrap().unwrap(),
     ];
     for (index, one) in roots.iter().enumerate() {
         assert!(one.data.is_absolute() && one.cache.is_absolute());
@@ -376,6 +389,19 @@ fn every_container_of_every_profile_has_native_roots_of_its_own() {
             .data
             .starts_with(registry.paths(other).application_dir)
     );
+    assert_eq!(
+        default.delete_container(extra).unwrap_err().kind(),
+        io::ErrorKind::WouldBlock
+    );
+    fs::create_dir(&roots[0].data).unwrap();
+    fs::create_dir(&roots[2].data).unwrap();
+    drop(first_site);
+    default.delete_container(extra).unwrap();
+    assert!(!roots[0].data.exists());
+    assert!(roots[2].data.exists());
+    assert!(default.in_container(extra).is_err());
+    assert_ne!(default.create_container("Work", "blue").unwrap(), extra);
+    assert!(second.delete_container(ContainerId::DEFAULT).is_err());
 }
 
 #[test]

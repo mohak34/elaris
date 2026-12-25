@@ -743,6 +743,23 @@ impl Engine {
         }
     }
 
+    pub(crate) fn in_container(
+        &self,
+        lease: &Arc<elaris_core::profiles::ProfileLease>,
+    ) -> Option<Self> {
+        if self.owner.private || self.owner.profile != lease.id() {
+            return None;
+        }
+        Some(Self {
+            owner: Owner {
+                container: lease.container()?.id,
+                ..self.owner
+            },
+            lease: Some(Arc::clone(lease)),
+            ..self.clone()
+        })
+    }
+
     /// This handle for a browser that is, or is not, private. The profile stays as it was.
     pub(crate) fn in_mode(&self, private: bool) -> Self {
         self.owned_by(Owner {
@@ -772,10 +789,30 @@ impl Engine {
     }
 
     /// Takes only updates owned by this window's tabs. Other windows' notifications remain queued.
+    #[cfg(test)]
     pub(crate) fn updates_for(
         &self,
         tabs: impl FnOnce() -> Vec<TabId>,
         private: bool,
+    ) -> Vec<Update> {
+        self.take_updates(tabs, private, false)
+    }
+
+    /// A browser lists transfers from every persistent context of the owning profile,
+    /// including transfers whose final tab has closed.
+    pub(crate) fn profile_updates(
+        &self,
+        tabs: impl FnOnce() -> Vec<TabId>,
+        private: bool,
+    ) -> Vec<Update> {
+        self.take_updates(tabs, private, true)
+    }
+
+    fn take_updates(
+        &self,
+        tabs: impl FnOnce() -> Vec<TabId>,
+        private: bool,
+        profile_wide: bool,
     ) -> Vec<Update> {
         let mut pending = self
             .updates
@@ -875,7 +912,9 @@ impl Engine {
             // download only to private windows. Other windows' updates stay queued.
             if let Some(origin) = update.origin() {
                 let private_mismatch = matches!(&update, Update::Download(_, download, _) if download.private != private);
-                if origin != window || private_mismatch {
+                let shared = profile_wide
+                    && matches!((origin, window), (ContextKey::Persistent(p, _), ContextKey::Persistent(q, _)) if p == q);
+                if (origin != window && !shared) || private_mismatch {
                     hold(&mut retained, update);
                     continue;
                 }

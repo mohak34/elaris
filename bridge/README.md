@@ -22,7 +22,7 @@ engine's default session and registry, regardless of their Space. Only the defau
 ordinary tabs can manage it: Elaris checks the manager tab's owner before showing cached
 extensions or sending commands, since a native page has no Ladybird view to check.
 `elaris_ladybird_create_default_private_view` allows extensions with an explicit private-window
-grant. Other profiles, their private windows and `elaris_ladybird_create_private_view` stay
+grant. Named containers, other profiles, their private windows and `elaris_ladybird_create_private_view` stay
 isolated. Native messaging uses Ladybird's permission and host manifest checks. Elaris reserves
 browser shortcuts before dispatching extension commands and uses new-tab overrides only for
 ordinary tabs of the default profile.

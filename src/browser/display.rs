@@ -144,7 +144,7 @@ impl Browser {
         self.window.suspended = true;
         self.dismiss_peek();
         for tab in &mut self.tabs {
-            let Some(engine) = self.engines.get(&tab.profile()) else {
+            let Some(engine) = tab.handle(&self.engines) else {
                 continue;
             };
             if tab.is_internal() || !tab.engine.opened {

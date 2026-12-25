@@ -77,6 +77,7 @@ mod keyboard;
 mod lifecycle;
 mod memory_saver;
 pub(crate) use memory_saver::freed as memory_saver_freed;
+mod containers;
 mod fonts;
 mod fullscreen;
 mod mini;

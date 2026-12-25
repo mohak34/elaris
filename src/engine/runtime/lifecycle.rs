@@ -93,7 +93,7 @@ impl Runtime {
         let lease = match self.sessions.get(&key) {
             Some(held) => Arc::clone(held),
             None => lease
-                .filter(|lease| lease.id() == profile)
+                .filter(|lease| lease.id() == profile && lease.container_id() == container)
                 .ok_or("a context outside the default needs its profile's lease")?,
         };
         // Also refuses a profile whose deletion has begun, whether or not its session is open.
@@ -111,6 +111,7 @@ impl Runtime {
         // A session never runs without what its profile chose for it. One that cannot be set up
         // is closed again rather than left to run on the engine's own defaults.
         self.sessions.insert(key, lease);
+        self.inherit_settings(key);
         if let Err(error) = self.apply_session_settings(key) {
             if self.ladybird.close_context(key).is_ok() {
                 self.sessions.remove(&key);
@@ -167,6 +168,10 @@ impl Runtime {
         self.ladybird.close_context(key)?;
         self.sessions.remove(&key);
         self.retiring.remove(&key);
+        if matches!(key, ContextKey::Persistent(_, id) if id != elaris_core::context::ContainerId::DEFAULT)
+        {
+            self.session_settings.remove(&key);
+        }
         // A reopened session numbers its transfers again from the start.
         self.native_download_ids
             .retain(|(session, _), _| *session != Some(key));

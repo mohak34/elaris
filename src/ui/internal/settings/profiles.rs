@@ -25,12 +25,12 @@ pub(super) static PROFILES: Entry = Entry::new(
     "Profiles",
     "Profiles keep history, bookmarks, settings and site data separate. They share passkeys and system credentials.",
 )
-.keywords(&["accounts", "people", "users", "switch", "work", "personal"]);
+.keywords(&["accounts", "people", "users", "switch", "work", "personal", "containers", "sign-ins"]);
 
 pub(super) static ASK_NEW_TAB_PROFILE: Entry = Entry::new(
     "ask-new-tab-profile",
     "Ask which profile to use for each new tab",
-    "Clicking New Tab lists your profiles. The keyboard shortcut still uses the space's profile.",
+    "Clicking New Tab lists your profiles. The shortcut keeps a named container or uses the space’s profile.",
 )
 .keywords(&["new tab", "container", "profile", "menu"]);
 
@@ -61,6 +61,90 @@ pub(super) fn profiles(cx: &mut PageContext) -> El {
     }
     for profile in cx.state.profile_list() {
         rows.push(profile_row(cx, profile));
+    }
+    let profile = cx.state.window_profile();
+    if !cx.state.browser.private && cx.state.browser.profile_lease(profile).is_some() {
+        rows.push(
+            row()
+                .w_full()
+                .center_y()
+                .gap(space::S2)
+                .flex_wrap()
+                .child(
+                    text("Site containers")
+                        .font(type_::TITLE)
+                        .color(cx.theme.text)
+                        .grow(1.0),
+                )
+                .child(
+                    Button::new("New Container")
+                        .icon(&icons::PLUS)
+                        .on_press(move |state: &mut AppState| state.edit_container(profile))
+                        .build(&cx.kit)
+                        .key("container-create"),
+                ),
+        );
+        rows.push(text("Use separate sign-ins and site data in this profile. Right-click a tab or link and choose Open in Container to open a copy.")
+            .font(type_::BODY).color(cx.theme.text_muted).wrap());
+        match cx.state.containers_of(profile) {
+            Err(error) => rows.push(
+                text(format!("Could not read containers: {error}"))
+                    .role("alert")
+                    .color(cx.theme.danger)
+                    .wrap(),
+            ),
+            Ok(entries) => {
+                for info in entries {
+                    let id = info.id;
+                    let confirm = cx.state.container_delete == Some((profile, id));
+                    let mut line = row()
+                        .w_full()
+                        .center_y()
+                        .gap(space::S2)
+                        .child(profiles::container_dot(info))
+                        .child(
+                            text(info.name.clone())
+                                .font(type_::BODY)
+                                .color(cx.theme.text)
+                                .grow(1.0)
+                                .min_w(0.0)
+                                .truncate(),
+                        );
+                    if !confirm {
+                        line = line.child(
+                            Button::new("Delete…")
+                                .variant(ButtonVariant::Neutral)
+                                .on_press(move |state: &mut AppState| {
+                                    state.container_delete = Some((profile, id))
+                                })
+                                .build(&cx.kit)
+                                .key(format!("delete-container-{}", id.raw()))
+                                .label(format!("Delete {} container", info.name)),
+                        );
+                    }
+                    rows.push(line);
+                    if confirm {
+                        rows.push(text(format!("Delete “{}” and permanently erase its cookies, cache and site data? Shared history and downloaded files will remain.", info.name))
+                        .font(type_::BODY).color(cx.theme.text).wrap());
+                        rows.push(
+                            actions([
+                                Button::new("Delete Container")
+                                    .variant(ButtonVariant::Danger)
+                                    .on_press(move |state: &mut AppState| {
+                                        state.delete_container(profile, id)
+                                    })
+                                    .build(&cx.kit),
+                                Button::new("Cancel")
+                                    .variant(ButtonVariant::Neutral)
+                                    .on_press(|state: &mut AppState| state.container_delete = None)
+                                    .build(&cx.kit),
+                            ])
+                            .flex_wrap(),
+                        );
+                    }
+                }
+            }
+        }
     }
     rows.extend(super::general::profile_switch(cx));
     rows.push(super::row::preference(

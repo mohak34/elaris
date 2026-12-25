@@ -28,7 +28,7 @@ impl super::AppState {
         });
     }
 
-    /// The profile and container this window's tabs belong to.
+    /// The window's base identity. Individual tabs may use another profile or container.
     pub(super) fn session_identity(&self) -> SessionIdentity {
         let owner = self.engine_owner();
         SessionIdentity {
@@ -73,6 +73,28 @@ impl super::AppState {
         {
             return None;
         }
+        let unavailable: Vec<_> = session
+            .tab_owners()
+            .into_iter()
+            .enumerate()
+            .filter_map(|(index, owner)| {
+                let profile = self.browser.profile_by_raw(owner);
+                let id = session
+                    .tab_container(index)
+                    .and_then(elaris_core::context::ContainerId::from_raw);
+                profile
+                    .zip(id)
+                    .and_then(|(profile, id)| self.browser.site(profile, id))
+                    .is_none()
+                    .then_some(index)
+            })
+            .collect();
+        if !unavailable.is_empty() {
+            refuse(self, "tabs with unavailable containers");
+            self.address_error =
+                Some("Some containers are unavailable. The saved session was preserved.".into());
+            session.retain_tabs(|index, _| unavailable.binary_search(&index).is_err());
+        }
         kept.then_some(session)
     }
 
@@ -109,7 +131,7 @@ impl super::AppState {
                 .iter()
                 .filter(|tab| !tab.is_internal() && opened.contains(&tab.id()));
             self.restored_session_profiles
-                .extend(web_tabs.map(crate::tab::Tab::profile));
+                .extend(web_tabs.map(|tab| (tab.profile(), tab.container_id())));
         }
         let active = restored
             .get(session.active_tab)
@@ -140,7 +162,10 @@ impl super::AppState {
     #[cfg(feature = "ladybird-bridge")]
     pub(super) fn restores_default_cookies(&self) -> bool {
         use elaris_core::context::ProfileId;
-        if self.restored_session_profiles.contains(&ProfileId::DEFAULT) {
+        if self.restored_session_profiles.contains(&(
+            ProfileId::DEFAULT,
+            elaris_core::context::ContainerId::DEFAULT,
+        )) {
             return true;
         }
         if self.settings.startup != elaris_core::settings::StartupMode::RestoreSession
@@ -396,6 +421,7 @@ impl super::AppState {
             |index| tabs.get(index).map_or(0, |tab| tab.profile().raw()),
         );
         session.set_favourite_spaces(|index| tabs.get(index).and_then(Tab::favourite_space));
+        session.set_containers(tabs.iter().map(|tab| tab.container_id().raw()));
         let shared = self.session_shared();
         let cleared = shared
             .history_cleared

@@ -141,7 +141,7 @@ impl Runtime {
 
     /// Records where a profile saves downloads and tells its sessions that are open, private one
     /// included. Those that are not open take it when they open.
-    fn change_download_directory(
+    pub(super) fn change_download_directory(
         &mut self,
         key: ContextKey,
         path: Option<PathBuf>,
@@ -158,6 +158,9 @@ impl Runtime {
         if self.sessions.contains_key(&key) {
             self.apply_download_directory(key)?;
         }
+        for other in self.named_sessions(key) {
+            self.apply_download_directory(other)?;
+        }
         if self.private_views_open(key.profile()) {
             self.apply_private_download_directory(key.profile())?;
         }
@@ -172,7 +175,8 @@ impl Runtime {
     }
 
     pub(super) fn apply_download_directory(&mut self, key: ContextKey) -> Result<(), String> {
-        let directory = self.download_dirs.get(&key).map(PathBuf::as_path);
+        let ordinary = ContextKey::Persistent(key.profile(), ContainerId::DEFAULT);
+        let directory = self.download_dirs.get(&ordinary).map(PathBuf::as_path);
         self.ladybird.set_context_download_directory(key, directory)
     }
 
