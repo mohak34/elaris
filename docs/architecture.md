@@ -449,8 +449,10 @@ On close or quit, App queues the current session and waits up to 30 seconds for 
 to acknowledge the queue. The worker still owns all disk I/O and replaces the session atomically.
 The acknowledgement means earlier commands finished processing. It tries an unsaved session, failed or
 still waiting, once and reports an error if that fails. Failures of other writes are not part of the result.
-Process-exit handlers still request worker shutdown and join the storage and engine threads when the
-host runs those handlers. A forced exit or stalled disk can still leave pending work.
+Every normal quit then waits up to 10 seconds for the engine thread, which saves recent cookies as it
+stops. Process-exit handlers also request worker shutdown and join the storage and engine threads when
+the host runs those handlers, which a normal quit does not. A forced exit or stalled disk can still
+leave pending work.
 
 See [Design and visual verification](ui-design.md) for native UI conventions and checks.
 

@@ -91,6 +91,15 @@ pub(crate) fn forget_deleted_profile(profile: ProfileId) {
     }
 }
 
+/// Waits for the engine to stop and save, for a bounded time, then runs `last`. Call it as the
+/// process ends, once every window has gone.
+pub(crate) fn finish(last: impl FnOnce()) {
+    #[cfg(feature = "ladybird-bridge")]
+    thread::finish(last);
+    #[cfg(not(feature = "ladybird-bridge"))]
+    last();
+}
+
 pub(crate) fn wake_all_windows() {
     let wakers = WINDOW_WAKERS
         .lock()

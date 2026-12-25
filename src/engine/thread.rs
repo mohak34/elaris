@@ -32,10 +32,8 @@ const ENGINE_LOST: &str = "The web engine stopped";
 /// The waker for the current backend, which a restart replaces.
 type WakerSlot<B> = Arc<Mutex<Option<<B as Backend>::Waker>>>;
 
-/// What the process needs to finish the engine as it exits. Rune ends the process from within
-/// its event loop once the window has gone, so the only place left to wait for the engine
-/// without the UI waiting too is an exit handler. Ladybird allows one application per process,
-/// so there is at most one engine.
+/// What the process needs to finish the engine as it exits, once the windows have gone and nothing
+/// is seen to wait. Ladybird allows one application per process, so there is at most one engine.
 struct Running {
     thread: JoinHandle<()>,
     commands: Sender<Command>,
@@ -48,33 +46,50 @@ unsafe extern "C" {
     fn atexit(callback: extern "C" fn()) -> i32;
 }
 
-/// Stops the engine if the browser has not, and waits for it, so its helper processes exit and no
-/// Ladybird code is running when the process tears down Ladybird's statics. Exit handlers run in
-/// reverse order of registration, so this runs before those, which Ladybird registered as it
-/// started, earlier than this.
-extern "C" fn finish_at_exit() {
+/// How long a quit waits for the engine. Ladybird can fail to stop when a helper process is already
+/// wedged, and a quit must still end.
+const FINISH_TIMEOUT: Duration = Duration::from_secs(10);
+
+impl Running {
+    /// Stops the engine if the browser has not, and waits for its thread. Returns false if it is
+    /// still running after `limit`.
+    fn finish(self, limit: Duration) -> bool {
+        // The browser may have queued a shutdown already. Repeating it is safe, and covers exits
+        // that did not run its quit hook.
+        request_shutdown(&self.commands, &self.wake);
+        let (finished, receive) = std::sync::mpsc::sync_channel(1);
+        std::thread::spawn(move || {
+            let _ = self.thread.join();
+            let _ = finished.send(());
+        });
+        receive.recv_timeout(limit).is_ok()
+    }
+}
+
+/// Finishes the engine, then runs `last`. Ladybird writes the cookies and HSTS policies of its last
+/// 30 seconds only as it stops, so every quit must come through here before the process ends. If the
+/// engine does not stop in time, the process ends after `last`, as Ladybird's statics cannot be torn
+/// down under it. Finishing again only runs `last`.
+pub(super) fn finish(last: impl FnOnce()) {
     let running = RUNNING
         .lock()
         .unwrap_or_else(|error| error.into_inner())
         .take();
-    if let Some(running) = running {
-        // Rune's quit hook can queue shutdown before this exit handler runs. Repeating it is
-        // safe, and covers OS exits that did not run the hook.
-        request_shutdown(&running.commands, &running.wake);
-        // Ladybird shutdown can occasionally fail to return when a helper process is already
-        // wedged. Never leave macOS Command-Q (or SIGTERM) hanging forever in atexit.
-        // Give the normal path time to tear down cleanly, then terminate the process so the
-        // user can relaunch instead of being left with an unresponsive browser.
-        let (finished, receive) = std::sync::mpsc::sync_channel(0);
-        std::thread::spawn(move || {
-            let _ = running.thread.join();
-            let _ = finished.send(());
-        });
-        if receive.recv_timeout(Duration::from_secs(10)).is_err() {
-            eprintln!("Elaris: engine shutdown timed out; terminating");
-            unsafe { libc::_exit(1) };
-        }
+    let finished = running.is_none_or(|running| running.finish(FINISH_TIMEOUT));
+    last();
+    if !finished {
+        eprintln!("Elaris: engine shutdown timed out; terminating");
+        // SAFETY: `_exit` ends the process without running anything of this process's.
+        unsafe { libc::_exit(1) };
     }
+}
+
+/// Finishes the engine on an exit that did not, so its helper processes exit and no Ladybird code
+/// is running when the process tears down Ladybird's statics. Exit handlers run in reverse order of
+/// registration, so this runs before those, which Ladybird registered as it started, earlier than
+/// this. A normal quit skips exit handlers and calls [`finish`] itself.
+extern "C" fn finish_at_exit() {
+    finish(|| {});
 }
 
 /// Wake the engine if startup has installed its waker. Otherwise the queued command is seen
@@ -904,6 +919,40 @@ mod tests {
             engine.updates.forgetting().values().collect::<Vec<_>>(),
             [&vec![private.generation()]]
         );
+    }
+
+    #[test]
+    fn finishing_waits_for_what_the_engine_saves_as_it_stops() {
+        let (commands, received) = channel();
+        let saved = Arc::new(AtomicBool::new(false));
+        let saving = Arc::clone(&saved);
+        let thread = std::thread::spawn(move || {
+            assert!(matches!(received.recv(), Ok(Command::Shutdown)));
+            std::thread::sleep(Duration::from_millis(50));
+            saving.store(true, Ordering::SeqCst);
+        });
+        let running = Running {
+            thread,
+            commands,
+            wake: Wake::default(),
+        };
+        assert!(running.finish(Duration::from_secs(10)));
+        assert!(saved.load(Ordering::SeqCst));
+    }
+
+    #[test]
+    fn finishing_gives_up_on_an_engine_that_does_not_stop() {
+        let (commands, _received) = channel();
+        let (release, wedged) = channel::<()>();
+        let running = Running {
+            thread: std::thread::spawn(move || {
+                let _ = wedged.recv();
+            }),
+            commands,
+            wake: Wake::default(),
+        };
+        assert!(!running.finish(Duration::from_millis(20)));
+        drop(release);
     }
 
     #[test]

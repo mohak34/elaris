@@ -150,8 +150,11 @@ fn main() {
 
 fn finish_shutdown() {
     startup_perf::write_report();
-    #[cfg(all(target_os = "linux", feature = "linux-updates"))]
-    app::linux_updates::finish();
+    // An approved update replaces this process with the new version, so the engine finishes first.
+    engine::finish(|| {
+        #[cfg(all(target_os = "linux", feature = "linux-updates"))]
+        app::linux_updates::finish();
+    });
 }
 
 fn app_spec(init: fn() -> app::AppState, mini: bool) -> AppSpec<app::AppState> {
