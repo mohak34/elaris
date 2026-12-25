@@ -549,28 +549,41 @@ fn keyboard_creates_a_space_and_jumps_back_by_number() {
 }
 
 #[test]
-fn making_a_space_shows_a_hidden_sidebar_for_its_page() {
+fn the_new_space_shortcut_leaves_a_hidden_sidebar_hidden() {
+    use elaris_ui::{Key, KeyEvent, Mods};
     let mut window = window();
-    let first = window.state.browser.active_space();
-    window.update(|state, _| state.sidebar.collapsed = true);
-    window.frame(1.0);
-    window.update(|state, tx| state.open_space_editor(Some(first), tx));
-    assert!(window.state.sidebar.collapsed, "editing needs no sidebar");
-    window.update(|state, tx| {
-        state.close_space_editor();
-        state.open_space_editor(None, tx);
-    });
-    for _ in 0..60 {
-        window.frame(0.016);
-    }
-    assert!(!window.state.sidebar.collapsed);
-    let ([_, _, width, _], _) = window.presented("sidebar").unwrap();
-    assert!((width - window.state.sidebar.width).abs() < 0.5, "{width}");
-    let ([x, y, w, h], _) = window.presented("space-cancel").unwrap();
-    window.pointer_down(x + w / 2.0, y + h / 2.0);
-    window.pointer_up(x + w / 2.0, y + h / 2.0);
-    window.frame(0.016);
+    window.on_key = Some(crate::shortcuts::on_key);
+    window.state.sidebar.collapsed = true;
+    window.state.settings.sidebar_collapsed = true;
+    let press = |window: &mut Runtime<AppState>, key, mods| {
+        window.key(KeyEvent { key, mods });
+        for _ in 0..60 {
+            window.frame(0.016);
+        }
+        let state = &window.state;
+        assert!(state.sidebar.collapsed && !state.sidebar.peeking);
+        assert!(state.settings.sidebar_collapsed, "the preference is kept");
+    };
+    let chord = Mods {
+        cmd: true,
+        alt: true,
+        ..Default::default()
+    };
+    press(&mut window, Key::Command('n'), chord);
+    assert!(window.presented("space-creator").is_some());
+    press(&mut window, Key::Escape, Mods::default());
     assert!(!window.state.making_space());
+    assert_eq!(window.state.browser.spaces().len(), 2);
+
+    press(&mut window, Key::Command('n'), chord);
+    press(&mut window, Key::Text("Reading".into()), Mods::default());
+    press(&mut window, Key::Enter, Mods::default());
+    assert!(!window.state.making_space());
+    let browser = &window.state.browser;
+    assert_eq!(
+        browser.spaces().get(browser.active_space()).unwrap().name,
+        "Reading"
+    );
 }
 
 #[test]
