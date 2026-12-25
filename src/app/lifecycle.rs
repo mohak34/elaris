@@ -456,16 +456,29 @@ pub(crate) fn shut_down(state: &mut AppState, _: &mut Tx) {
     }
 }
 
-fn closing_stores(
-    state: &AppState,
-) -> impl Iterator<Item = std::sync::Arc<crate::storage::Storage>> {
-    let session = state.session_storage().filter(|store| {
-        !state
-            .storage
-            .as_ref()
-            .is_some_and(|active| std::sync::Arc::ptr_eq(store, active))
-    });
-    state.storage.clone().into_iter().chain(session)
+/// Each store this window can have queued writes in, once: the active profile's, the one its session
+/// is saved in and those of its other open profiles.
+pub(super) fn closing_stores(state: &AppState) -> Vec<std::sync::Arc<crate::storage::Storage>> {
+    let others = state
+        .represented
+        .values()
+        .map(|services| std::sync::Arc::clone(services.storage()));
+    let mut stores: Vec<std::sync::Arc<crate::storage::Storage>> = Vec::new();
+    for store in state
+        .storage
+        .clone()
+        .into_iter()
+        .chain(state.session_storage())
+        .chain(others)
+    {
+        if !stores
+            .iter()
+            .any(|kept| std::sync::Arc::ptr_eq(kept, &store))
+        {
+            stores.push(store);
+        }
+    }
+    stores
 }
 
 /// Reopen an existing queued window, or create a fresh one after the final window was closed.

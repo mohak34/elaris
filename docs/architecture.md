@@ -445,8 +445,9 @@ own search field. Other internal pages show the Find unavailable message.
 Elaris UI connects the storage wake callback when the window is ready, including UI-only builds.
 The callback schedules a poll after the worker publishes configuration or history updates.
 
-On close or quit, App queues the current session and waits up to 30 seconds for the storage worker
-to acknowledge the queue. The worker still owns all disk I/O and replaces the session atomically.
+On quit, App queues the current session and waits up to 30 seconds for the storage worker of each
+profile open in the window to acknowledge its queue. Closing a window queues the same flush without
+waiting. The workers still own all disk I/O and replace the session atomically.
 The acknowledgement means earlier commands finished processing. It tries an unsaved session, failed or
 still waiting, once and reports an error if that fails. Failures of other writes are not part of the result.
 Every normal quit then waits up to 10 seconds for the engine thread, which saves recent cookies as it

@@ -2676,3 +2676,42 @@ fn closing_a_profiles_last_private_window_forgets_only_its_own_private_downloads
     crate::app::window_closed(&mut personal, &mut Tx::default());
     assert!(personal.browser.downloads().is_empty());
 }
+
+/// Nothing joins the storage workers after a normal quit, so `shut_down` has to wait for the store
+/// of a profile that is neither on screen nor the one the window's session is saved in.
+#[test]
+fn quitting_waits_for_the_writes_of_every_open_profile() {
+    let root = tempfile::tempdir().unwrap();
+    let host =
+        crate::profiles::host(elaris_core::paths::Paths::for_profile_root(root.path())).unwrap();
+    let work = host.create("Work").unwrap();
+    let other = host.create("Other").unwrap();
+    let mut state = AppState::new(None);
+    for profile in [work, other] {
+        state.represent_profile(profile.raw()).unwrap();
+    }
+    state.bind_profile(host.services(work).unwrap());
+    let third = host.services(other).unwrap();
+    let is_third = |store: &std::sync::Arc<crate::storage::Storage>| {
+        std::sync::Arc::ptr_eq(store, third.storage())
+    };
+    assert!(!state.storage.as_ref().is_some_and(is_third));
+    assert!(!state.session_storage().as_ref().is_some_and(is_third));
+
+    // Work is both on screen and among the open profiles, and is still listed once.
+    let stores = crate::app::lifecycle::closing_stores(&state);
+    assert_eq!(stores.len(), 3);
+    assert_eq!(stores.iter().filter(|store| is_third(store)).count(), 1);
+    drop(stores);
+
+    // The second launch is an upgrade, whose callback holds the worker before the queued write.
+    third.storage().record_launch("9998.0.0", || {});
+    third.storage().record_launch("9999.0.0", || {
+        std::thread::sleep(std::time::Duration::from_millis(500));
+    });
+    third.storage().save_download_history(Vec::new()).unwrap();
+    let saved = &third.paths().download_history_file;
+    assert!(!saved.exists());
+    crate::app::shut_down(&mut state, &mut Tx::default());
+    assert!(saved.exists());
+}
