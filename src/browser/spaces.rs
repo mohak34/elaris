@@ -451,7 +451,8 @@ impl Browser {
         tab.section() != TabSection::Favourite && tab.profile() != self.space_profile(tab.space())
     }
 
-    /// Only a Space's own pages need to unload. Favourites stay with their profile.
+    /// The pages a Space's new profile reopens. Favourites and tabs in a named container stay
+    /// with their owner: container numbers only mean something inside one profile.
     pub(crate) fn space_profile_targets(
         &self,
         space: SpaceId,
@@ -463,6 +464,7 @@ impl Browser {
             .filter(move |(_, tab)| {
                 tab.space() == space
                     && tab.section() != TabSection::Favourite
+                    && tab.container().is_none()
                     && tab.profile() != profile
             })
             .map(|(index, tab)| (index, tab.id()))

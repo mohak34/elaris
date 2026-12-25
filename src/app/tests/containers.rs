@@ -133,6 +133,102 @@ fn moving_to_a_space_with_the_same_container_number_keeps_the_original_login() {
 }
 
 #[test]
+fn changing_a_space_profile_leaves_container_tabs_with_their_owner() {
+    let root = tempfile::tempdir().unwrap();
+    let host = crate::profiles::host(Paths::for_profile_root(root.path())).unwrap();
+    let home = ProfileId::DEFAULT;
+    let work = host.create("Work").unwrap();
+    let [id, same_number] = [home, work].map(|profile| {
+        host.services(profile)
+            .unwrap()
+            .lease()
+            .create_container("Mail", "blue")
+            .unwrap()
+    });
+    assert_eq!(id, same_number);
+    let mut state = AppState::new(Some("https://news.example.test/"));
+    state.represent_profile(work.raw()).unwrap();
+    let (engine, fake) = Engine::fake();
+    state.browser.connect(engine);
+    let mut tx = Tx::default();
+    let space = state.browser.active_space();
+    let ordinary = state.browser.active_tab().unwrap().id();
+    let pinned = state
+        .browser
+        .open_tab("https://docs.example.test/")
+        .unwrap();
+    state
+        .browser
+        .move_tab_to(pinned, TabSection::Pinned, 0)
+        .unwrap();
+    let existing = state
+        .browser
+        .open_tab_as("https://work.example.test/", work)
+        .unwrap();
+    let [regular_mail, pinned_mail] = [TabSection::Regular, TabSection::Pinned].map(|section| {
+        state.open_in_container(home, id, MAIL, &mut tx);
+        let tab = state.browser.active_tab().unwrap().id();
+        state.browser.move_tab_to(tab, section, 0).unwrap();
+        // A loaded page would be asked before it unloads.
+        state.browser.tab_mut(tab).unwrap().engine.pending_load = None;
+        tab
+    });
+    fake.commands.try_iter().for_each(drop);
+
+    state.open_space_editor(Some(space), &mut tx);
+    state.pick_space_profile(work);
+    state.save_space_editor(&mut tx);
+
+    let browser = &state.browser;
+    assert_eq!(browser.space_profile(space), work);
+    assert_eq!(browser.active_tab().unwrap().id(), pinned_mail);
+    assert!(browser.tab(ordinary).is_none() && browser.tab(pinned).is_none());
+    assert_eq!(browser.tab(existing).unwrap().profile(), work);
+    for (tab, section) in [
+        (regular_mail, TabSection::Regular),
+        (pinned_mail, TabSection::Pinned),
+    ] {
+        let page = browser.tab(tab).unwrap();
+        assert_eq!((page.url.as_str(), page.section()), (MAIL, section));
+        assert_eq!((page.profile(), page.container_id()), (home, id));
+        assert_eq!(
+            browser.tab_engine(tab).unwrap().context(),
+            ContextKey::Persistent(home, id)
+        );
+    }
+    assert!(
+        browser
+            .tabs()
+            .iter()
+            .all(|tab| { tab.container().is_some() || (tab.profile() == work && tab.url != MAIL) })
+    );
+    for command in fake.commands.try_iter() {
+        assert!(
+            !matches!(command, Command::PreflightClose(tab) | Command::Close(tab)
+                if tab == regular_mail || tab == pinned_mail)
+        );
+        assert!(!matches!(command, Command::Open(_, _, context, ..)
+            if context.key == ContextKey::Persistent(work, id)));
+    }
+
+    let saved = state.session_snapshot();
+    assert!(saved.is_supported());
+    let mut restored = AppState::new(None);
+    restored.restore_session(&saved);
+    let owners: Vec<_> = restored
+        .browser
+        .tabs()
+        .iter()
+        .filter(|tab| tab.url == MAIL)
+        .map(|tab| (tab.space(), tab.profile(), tab.container_id()))
+        .collect();
+    assert_eq!(owners, [(space, home, id); 2]);
+    for window in [state, restored] {
+        crate::app::unregister_window(window.window_id);
+    }
+}
+
+#[test]
 fn container_download_retries_in_its_session_or_fails_if_deleted() {
     use crate::engine::Update;
     use elaris_core::downloads::Request;
