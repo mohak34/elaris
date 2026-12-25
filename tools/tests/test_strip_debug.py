@@ -153,12 +153,33 @@ class StripDebug(unittest.TestCase):
                 self.assertIn(message, result.stderr)
                 self.assertEqual(self.snapshot(), before)
                 self.assertFalse(self.symbols.exists())
-                self.assertFalse(list(self.root.glob(".elaris-strip-*")))
+                self.assertFalse(list(self.root.rglob(".elaris-strip-*")))
 
-    def test_a_failed_replacement_is_rolled_back(self):
+    def load_script(self):
         spec = importlib.util.spec_from_file_location("strip_debug", SCRIPT)
         script = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(script)
+        return script
+
+    def test_symbols_someone_else_creates_meanwhile_are_kept(self):
+        before = self.snapshot()
+        existing = self.symbols / "bin/existing"
+        run = subprocess.run
+
+        def create_then_run(*arguments, **options):
+            existing.parent.mkdir(parents=True, exist_ok=True)
+            existing.write_text("not ours\n")
+            return run(*arguments, **options)
+
+        with mock.patch("subprocess.run", create_then_run), self.assertRaises(OSError):
+            self.load_script().strip_prefix(self.prefix, self.symbols)
+        self.assertEqual([path for path in self.symbols.rglob("*") if path.is_file()], [existing])
+        self.assertEqual(existing.read_text(), "not ours\n")
+        self.assertEqual(self.snapshot(), before)
+        self.assertFalse(list(self.root.rglob(".elaris-*")))
+
+    def test_a_failed_replacement_is_rolled_back(self):
+        script = self.load_script()
         linked = self.root / "built-library"
         os.link(self.library, linked)
         before = self.snapshot()
@@ -182,25 +203,24 @@ class StripDebug(unittest.TestCase):
         self.assertEqual(self.snapshot(), before)
         self.assertEqual({path: path.stat().st_ino for path in before}, inodes)
         self.assertFalse(self.symbols.exists())
-        self.assertFalse(list(self.root.glob(".elaris-*")))
+        self.assertFalse(list(self.root.rglob(".elaris-*")))
 
         failing.add((".elaris-originals", self.binary))
         with self.assertRaisesRegex(OSError, "could not restore bin/elaris, originals kept in"):
             strip()
-        [originals] = self.root.glob(".elaris-*")
+        [originals] = self.root.rglob(".elaris-*")
         self.assertEqual((originals / "bin/elaris").read_bytes(), before[self.binary])
         self.assertEqual(self.library.read_bytes(), before[self.library])
-        self.assertTrue((self.symbols / "bin/elaris.debug").is_file())
+        self.assertFalse(self.symbols.exists())
 
         # Undo by hand as the message says, then a retry succeeds.
         replace(originals / "bin/elaris", self.binary)
         shutil.rmtree(originals)
-        shutil.rmtree(self.symbols)
         failing.clear()
         strip()
         self.assertEqual(linked.read_bytes(), before[self.library])
         self.assertLess(self.library.stat().st_size, len(before[self.library]))
-        self.assertFalse(list(self.root.glob(".elaris-*")))
+        self.assertFalse(list(self.root.rglob(".elaris-*")))
 
 
 if __name__ == "__main__":

@@ -91,19 +91,20 @@ def read_image(path: Path) -> Image | None:
 
 
 def install(prefix: Path, stripped: Path, names: list[Path], staged: Path, symbols: Path) -> None:
-    """Put the symbols and stripped binaries in place, or on failure put every original file back.
+    """Put the stripped binaries and then the symbols in place, or on failure put every original file back.
 
     Originals are moved aside rather than copied, so rolling back restores the same files, hard links included. If one
-    cannot be put back, the symbols and the remaining originals are kept and the error says where.
+    cannot be put back, it is kept and the error says where. The symbols come last, in one rename that fails if someone
+    else has put files there meanwhile, so nothing at that path ever needs removing.
     """
     originals = Path(tempfile.mkdtemp(prefix=".elaris-originals-", dir=prefix.parent))
     try:
         for name in names:
             (originals / name).parent.mkdir(parents=True, exist_ok=True)
-        shutil.move(staged, symbols)
         for name in names:
             os.replace(prefix / name, originals / name)
             os.replace(stripped / name, prefix / name)
+        os.rename(staged, symbols)
     except BaseException as error:
         stuck = []
         for name in names:
@@ -115,8 +116,6 @@ def install(prefix: Path, stripped: Path, names: list[Path], staged: Path, symbo
         if stuck:
             raise OSError(f"{error}; could not restore {', '.join(stuck)}, originals kept in {originals}") from error
         shutil.rmtree(originals, ignore_errors=True)
-        if symbols.exists():
-            shutil.rmtree(symbols)
         raise
     shutil.rmtree(originals, ignore_errors=True)
 
@@ -124,7 +123,7 @@ def install(prefix: Path, stripped: Path, names: list[Path], staged: Path, symbo
 def strip_prefix(prefix: Path, symbols: Path) -> int:
     """Strip every binary with debug information and return the bytes saved.
 
-    Everything is prepared and checked in a scratch directory first, and a failed replacement is rolled back, so a
+    Everything is prepared and checked in scratch directories first, and a failed replacement is rolled back, so a
     failure leaves the prefix as it was. Binaries are replaced rather than rewritten, so a file hard-linked into the
     prefix is never changed through it.
     """
@@ -133,8 +132,10 @@ def strip_prefix(prefix: Path, symbols: Path) -> int:
     if symbols.exists():
         raise ValueError(f"symbols already exist: {symbols}")
     symbols.parent.mkdir(parents=True, exist_ok=True)
-    with tempfile.TemporaryDirectory(prefix=".elaris-strip-", dir=prefix.parent) as temporary:
-        stripped, staged = Path(temporary, "stripped"), Path(temporary, "symbols")
+    # Each scratch directory is beside its destination, which may be on another filesystem, so files can be renamed.
+    with tempfile.TemporaryDirectory(prefix=".elaris-strip-", dir=prefix.parent) as binaries, \
+            tempfile.TemporaryDirectory(prefix=".elaris-symbols-", dir=symbols.parent) as debug_files:
+        stripped, staged = Path(binaries, "stripped"), Path(debug_files, "symbols")
         names = []
         for source in sorted(prefix.rglob("*")):
             if source.is_symlink() or not source.is_file():
