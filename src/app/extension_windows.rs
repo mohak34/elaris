@@ -41,7 +41,8 @@ pub(super) struct Window {
     last: Option<WindowReport>,
     pub(super) opening: Option<(u64, Box<WindowRequest>)>,
     removing: Option<u64>,
-    moving: Option<(u64, TabId)>,
+    /// The request to move a tab to another window, the tab, and whether the move landed.
+    moving: Option<(u64, TabId, bool)>,
     resizing: Vec<(u64, Option<u64>)>,
 }
 
@@ -152,11 +153,20 @@ impl AppState {
         if undecided && !closing {
             return;
         }
-        let Some((id, tab)) = self.extension_window.moving.take() else {
+        let Some((id, tab, landed)) = self.extension_window.moving.take() else {
             return;
         };
-        let moved = !undecided && self.browser.tab(tab).is_none();
+        // A closing window may not have taken note of its committed move yet. A missing tab
+        // proves nothing: it may have closed, or reopened in another profile.
+        let moved = landed || super::transfer::committed(self.window_id, tab);
         self.answer_window(id, moved.then_some(None).ok_or("Tab transfer failed"));
+    }
+
+    /// Notes that `tabs` landed in another window, for the answer to a pending move.
+    pub(super) fn extension_move_landed(&mut self, tabs: &[TabId]) {
+        if let Some((_, tab, landed)) = &mut self.extension_window.moving {
+            *landed |= tabs.contains(tab);
+        }
     }
 
     /// Tells extensions that a window which stopped using the Default profile is gone, and
@@ -269,7 +279,7 @@ impl AppState {
                     if let Ok(tab) = self.extension_tab(raw)
                         && self.request_extension_transfer(tab, destination, index)
                     {
-                        self.extension_window.moving = Some((id, tab));
+                        self.extension_window.moving = Some((id, tab, false));
                     } else {
                         self.answer_window(id, Err("Could not transfer tab"));
                     }
@@ -786,7 +796,7 @@ mod tests {
         source.poll_extension_windows(false, &mut tx);
 
         request(&source, &destination, &[last], 0);
-        source.extension_window.moving = Some((9, last));
+        source.extension_window.moving = Some((9, last, false));
         assert!(destination.advance_tab_transfer(&mut tx));
         assert!(source.advance_tab_transfer(&mut tx));
         sent(&fake);
@@ -811,6 +821,44 @@ mod tests {
                 answers.as_slice(),
                 [Command::WindowRequestDone(9, Ok(None))]
             ),
+            "{answers:?}"
+        );
+        super::super::unregister_window(source.window_id);
+        super::super::unregister_window(destination.window_id);
+    }
+
+    #[test]
+    fn a_move_cancelled_by_a_profile_change_fails_though_its_tab_is_gone() {
+        use super::super::transfer::{
+            in_progress,
+            tests::{request, work_tab_between_default_windows},
+        };
+        let (_host, _root, work, mut source, mut destination, _) =
+            work_tab_between_default_windows();
+        let (engine, fake) = Engine::fake();
+        source.browser.connect(engine.clone());
+        destination.browser.connect(engine);
+        let tab = source.browser.tabs()[0].id();
+        let mut tx = Tx::default();
+        source.poll_extension_windows(false, &mut tx);
+
+        request(&source, &destination, &[tab], 0);
+        source.extension_window.moving = Some((9, tab, false));
+        assert!(destination.advance_tab_transfer(&mut tx));
+        source.switch_to_profile(work, &mut tx);
+        assert!(source.browser.tab(tab).is_none(), "reopened as a new tab");
+        assert!(source.advance_tab_transfer(&mut tx));
+        assert!(!in_progress());
+        assert!(destination.browser.tab(tab).is_none());
+
+        sent(&fake);
+        source.poll_extension_windows(false, &mut tx);
+        let answers = sent(&fake)
+            .into_iter()
+            .filter(|c| matches!(c, Command::WindowRequestDone(..)))
+            .collect::<Vec<_>>();
+        assert!(
+            matches!(answers.as_slice(), [Command::WindowRequestDone(9, Err(_))]),
             "{answers:?}"
         );
         super::super::unregister_window(source.window_id);

@@ -72,6 +72,17 @@ pub(super) fn undecided(id: u64) -> bool {
     })
 }
 
+/// Whether `tab` landed in another window, and its window `source` has yet to take note.
+pub(super) fn committed(source: u64, tab: TabId) -> bool {
+    TRANSFER.with_borrow(|pending| {
+        pending.as_ref().is_some_and(|transfer| {
+            transfer.source == source
+                && transfer.tabs.contains(&tab)
+                && matches!(transfer.phase, Phase::Committed(..))
+        })
+    })
+}
+
 /// Says why an edit waits for a moving tab, which no window's session holds until it lands.
 pub(super) const WAIT: &str = "A tab is moving between windows. Try again when it lands.";
 
@@ -388,6 +399,7 @@ impl AppState {
                 Phase::Committed(session, revision) if id == transfer.source => {
                     self.last_saved_session = Some(*session);
                     self.saved_session_revision = revision;
+                    self.extension_move_landed(&transfer.tabs);
                     retire = true;
                     self.tab_drag.cancel();
                     // A window keeps its spaces open when the user set them up, and its live
