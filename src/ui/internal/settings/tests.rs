@@ -921,3 +921,122 @@ fn profile_editor_round_trip() {
         assert_eq!(host.list().unwrap().len(), 1);
     }
 }
+
+/// Set Profile in the sidebar's own menu, for a profile made in Settings after the space was.
+#[test]
+fn a_profile_made_in_settings_is_set_on_the_space_on_screen() {
+    use elaris_core::context::ProfileId;
+    use elaris_session::internal::InternalPage;
+
+    fn settle(ui: &mut Runtime<AppState>) {
+        for _ in 0..60 {
+            ui.frame(0.016);
+        }
+    }
+
+    for settings_only in [true, false] {
+        let case = format!("settings_only={settings_only}");
+        let dir = tempfile::tempdir().unwrap();
+        let paths = elaris_core::paths::Paths::for_profile_root(dir.path());
+        let host = crate::profiles::host(paths.clone()).unwrap();
+        let mut ui = Runtime::new(
+            AppState::new(None),
+            crate::ui::view,
+            (1280.0, 860.0),
+            Env::new(false, 1.0),
+        );
+        ui.poll = Some(crate::app::poll);
+        settle(&mut ui);
+        let home = ui.state.browser.active_space();
+
+        ui.update(|state, tx| state.open_space_editor(None, tx));
+        settle(&mut ui);
+        click(&mut ui, "space-name");
+        ui.paste("Reading");
+        ui.frame(0.016);
+        click(&mut ui, "space-save");
+        settle(&mut ui);
+        let made = ui.state.browser.active_space();
+        assert_ne!(made, home, "{case}");
+        assert_eq!(ui.state.browser.space_profile(made), ProfileId::DEFAULT);
+
+        // The other space holds Settings when this one is to stay empty.
+        if !settings_only {
+            ui.update(|state, tx| state.switch_space(home, tx));
+            settle(&mut ui);
+        }
+        ui.update(|state, tx| {
+            crate::app::open_settings(state, tx);
+            state.show_settings_category("settings-general");
+        });
+        settle(&mut ui);
+        click(&mut ui, "profile-create");
+        click(&mut ui, "profile-name");
+        ui.paste("Work");
+        ui.frame(0.016);
+        click(&mut ui, "profile-save");
+        assert_eq!(ui.state.profile_error, None, "{case}");
+        let work = host.list().unwrap().pop().unwrap();
+        assert_eq!(work.name, "Work", "{case}");
+        let work = work.id;
+
+        for space in [home, made] {
+            ui.update(|state, tx| state.switch_space(space, tx));
+            settle(&mut ui);
+        }
+        let tabs = usize::from(settings_only);
+        assert_eq!(ui.state.browser.space_tab_count(made), tabs, "{case}");
+
+        let [x, y, width, height] = rect(&ui, "tabs-scroll").unwrap();
+        let (x, y) = (x + width / 2.0, y + height - 12.0);
+        ui.pointer_move(x, y);
+        ui.secondary_down(x, y);
+        ui.secondary_up(x, y);
+        settle(&mut ui);
+        let rows = open_submenu(&mut ui, "sidebar-context-menu", "Set Profile");
+        settle(&mut ui);
+        let row = menu_row(&ui, &rows, "Work");
+        click(&mut ui, &row);
+        settle(&mut ui);
+
+        assert!(ui.state.spaces_ui.editor.is_none(), "{case}");
+        assert!(rect(&ui, "space-creator").is_none(), "{case}");
+        assert_eq!(ui.state.profile_error, None, "{case}");
+
+        let check = |state: &AppState, when: &str| {
+            let browser = &state.browser;
+            assert_eq!(browser.spaces().len(), 2, "{case}, {when}");
+            assert_eq!(browser.active_space(), made, "{case}, {when}");
+            assert_eq!(browser.space_profile(made), work, "{case}, {when}");
+            assert_eq!(
+                browser.space_profile(home),
+                ProfileId::DEFAULT,
+                "{case}, {when}"
+            );
+            assert_eq!(browser.space_tab_count(made), tabs, "{case}, {when}");
+            assert_eq!(
+                browser
+                    .internal_tab_of(InternalPage::Settings, work)
+                    .is_some(),
+                settings_only,
+                "{case}, {when}"
+            );
+        };
+        check(&ui.state, "after Set Profile");
+
+        ui.state.persist_session_if_changed();
+        host.services(ProfileId::DEFAULT)
+            .unwrap()
+            .storage()
+            .flush_on_close()
+            .unwrap();
+        let window = ui.state.window_id;
+        drop((ui, host));
+        crate::app::unregister_window(window);
+
+        let _host = crate::profiles::host(paths).unwrap();
+        let restored = AppState::new(None);
+        check(&restored, "after a relaunch");
+        crate::app::unregister_window(restored.window_id);
+    }
+}
