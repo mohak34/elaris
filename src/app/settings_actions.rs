@@ -824,8 +824,12 @@ impl super::AppState {
 
     /// Applies and saves an edit from the Customize popover.
     pub(crate) fn apply_customize(&mut self, change: crate::ui::customize::Change) {
-        let crate::ui::customize::Change::Blur(value) = change;
-        self.set_tint_opacity(value);
+        use crate::ui::customize::Change;
+        match change {
+            #[cfg(target_os = "linux")]
+            Change::Glass(enabled) => self.set_glass_enabled(enabled),
+            Change::Blur(value) => self.set_tint_opacity(value),
+        }
     }
 
     pub(crate) fn set_grain_enabled(&mut self, enabled: bool) {

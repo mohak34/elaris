@@ -1513,6 +1513,7 @@ fn site_force_dark_rejects_noncanonical_hosts_and_values() {
 #[test]
 fn glass_style_and_grain_default_round_trip_and_reject_bad_values() {
     let defaults = parse("").unwrap().settings;
+    assert_eq!(defaults.glass_enabled, !cfg!(target_os = "linux"));
     assert_eq!(defaults.glass_style, GlassStyle::Frosted);
     assert_eq!(defaults.tint_opacity, 20);
     assert!(!defaults.grain_enabled);
@@ -1636,6 +1637,10 @@ fn reset_restores_defaults_but_keeps_permissions_engines_and_custom_filters() {
     .expect("write customised config");
     reset_settings(&path).expect("reset settings");
     let loaded = load_or_create(&path).expect("load reset config");
+    assert_eq!(
+        loaded.settings.glass_enabled,
+        Settings::default().glass_enabled
+    );
     assert_eq!(loaded.settings.glass_style, GlassStyle::Frosted);
     assert_eq!(loaded.settings.search_engine, SearchEngine::Google);
     assert_eq!(loaded.settings.custom_search_engines.len(), 1);

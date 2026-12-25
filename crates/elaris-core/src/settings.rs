@@ -1008,7 +1008,7 @@ impl Default for Settings {
             startup: StartupMode::RestoreSession,
             profile_switch_mode: ProfileSwitchMode::default(),
             close_previous_window: false,
-            glass_enabled: true,
+            glass_enabled: !cfg!(target_os = "linux"),
             glass_style: GlassStyle::Frosted,
             tint_opacity: 20,
             grain_enabled: false,
