@@ -3,6 +3,38 @@
 use super::*;
 
 #[test]
+fn new_space_from_the_floating_sidebar_shows_a_usable_creator() {
+    let mut state = AppState::new(Some("elaris://settings"));
+    state.sidebar.collapsed = true;
+    state.settings.sidebar_collapsed = true;
+    let mut runtime = peeking_runtime(state);
+    click(&mut runtime, "space-actions");
+    let new_space = runtime
+        .elements()
+        .into_iter()
+        .find(|item| item.label.as_deref() == Some("New Space…"))
+        .unwrap();
+    click(&mut runtime, new_space.key.as_deref().unwrap());
+    assert!(runtime.state.making_space());
+    let ([_, _, width, _], _) = runtime.presented("sidebar").unwrap();
+    assert!((width - runtime.state.sidebar.width).abs() < 0.5, "{width}");
+    assert!(runtime.state.settings.sidebar_collapsed);
+
+    runtime.key(elaris_ui::KeyEvent {
+        key: elaris_ui::Key::Text("Reading".into()),
+        mods: Mods::default(),
+    });
+    settle(&mut runtime);
+    click(&mut runtime, "space-save");
+    let browser = &runtime.state.browser;
+    assert_eq!(
+        browser.spaces().get(browser.active_space()).unwrap().name,
+        "Reading"
+    );
+    assert!(!runtime.state.making_space());
+}
+
+#[test]
 fn a_floating_sidebar_reveals_and_runs_its_address_buttons() {
     // A hidden toolbar floats the address with the sidebar; a kept one holds it in the toolbar.
     for kept_toolbar in [false, true] {

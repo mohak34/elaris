@@ -3,7 +3,7 @@
 use elaris_ui::{Cx, El, NativeControlSize, NativeSwitch, NativeValue, col, icon, row, text};
 use elaris_ui_kit::Switch;
 
-use super::content::{Apply, note, press, row_icon, title_stack};
+use super::content::{Edit, note, press, row_icon, title_stack};
 use crate::shields::{Action, Site};
 use crate::site_controls::{SiteControlEvent, SiteControlPresentation, SiteControlsPage};
 use crate::ui::components::rule::hairline;
@@ -58,7 +58,7 @@ fn protection_switch<S: 'static>(
     theme: &Theme,
     presentation: &SiteControlPresentation,
     site: &Site,
-    apply: Apply<S>,
+    apply: Edit<'_, S>,
 ) -> El {
     let temporary = presentation.private || (site.paused && !site.excluded);
     let (key, action) = if temporary {
@@ -70,16 +70,18 @@ fn protection_switch<S: 'static>(
     let on = site.enabled && !site.paused && !site.excluded;
     let label = "Elaris Shields for this site";
     let kit = theme.kit(theme.overlay_panel);
+    let toggle = apply.on(SiteControlEvent::Shields(action));
     let fallback = Switch::new(on)
         .label(label)
         .hide_label()
         .on_toggle_tx(move |state: &mut S, tx| {
             if enabled {
-                apply(state, SiteControlEvent::Shields(action), tx);
+                toggle(state, tx);
             }
         })
         .build(&kit)
         .disabled(!enabled);
+    let toggle = apply.on(SiteControlEvent::Shields(action));
     cx.native_view(
         key,
         NativeSwitch::new(on)
@@ -92,7 +94,7 @@ fn protection_switch<S: 'static>(
     )
     .on_native_value_change_tx(move |state: &mut S, value, tx| {
         if enabled && matches!(value, NativeValue::Boolean(next) if next != on) {
-            apply(state, SiteControlEvent::Shields(action), tx);
+            toggle(state, tx);
         }
     })
 }
@@ -102,7 +104,7 @@ pub(super) fn summary<S: 'static>(
     theme: &Theme,
     presentation: &SiteControlPresentation,
     site: &Site,
-    apply: Apply<S>,
+    apply: Edit<'_, S>,
 ) -> El {
     let (status, _) = status(site);
     let detail = match site.blocked {
@@ -157,7 +159,7 @@ fn action_row<S: 'static>(
     presentation: &SiteControlPresentation,
     site: &Site,
     action: Action,
-    apply: Apply<S>,
+    apply: Edit<'_, S>,
 ) -> El {
     let (key, glyph, label) = match action {
         Action::ToggleSite => unreachable!("handled by the protection switch"),
@@ -246,7 +248,7 @@ pub(super) fn body<S: 'static>(
     cx: &mut Cx<S>,
     theme: &Theme,
     presentation: &SiteControlPresentation,
-    apply: Apply<S>,
+    apply: Edit<'_, S>,
 ) -> El {
     let Some(site) = &presentation.shields else {
         return note("Shields are unavailable on this page.", theme);

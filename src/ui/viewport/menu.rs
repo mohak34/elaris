@@ -18,6 +18,7 @@ use crate::{
     tab::{Tab, TabId},
     ui::theme::Theme,
 };
+use elaris_core::context::ProfileId;
 
 /// The menu's key, which the native page menu shares for the same highlight and dismissal.
 pub(crate) const KEY: &str = "page-context-menu";
@@ -71,11 +72,11 @@ fn file_name(url: &str, fallback: &str) -> String {
         .to_owned()
 }
 
-/// Asks where to save `url`, then downloads it there.
+/// Asks where to save `url`, then downloads it there in `profile`, the page's.
 fn save_as(
-    state: &AppState,
     title: &'static str,
     url: String,
+    profile: ProfileId,
     fallback: &'static str,
     tx: &mut Tx,
 ) {
@@ -84,23 +85,20 @@ fn save_as(
         file_name: Some(file_name(&url, fallback)),
         ..Default::default()
     };
-    tx.save_file(
-        options,
-        state.profile_dialog(move |s: &mut AppState, result, _| {
-            let path = match result {
-                Ok(Some(path)) => path,
-                Ok(None) => return,
-                Err(error) => {
-                    elaris_core::log::warn!("ui", "save dialog failed: {error}");
-                    return;
-                }
-            };
-            let request = elaris_core::downloads::Request::new(url.clone()).destination(path);
-            if let Err(error) = s.browser.start_download(request) {
-                elaris_core::log::warn!("ui", "cannot start the download: {error}");
+    tx.save_file(options, move |s: &mut AppState, result, _| {
+        let path = match result {
+            Ok(Some(path)) => path,
+            Ok(None) => return,
+            Err(error) => {
+                elaris_core::log::warn!("ui", "save dialog failed: {error}");
+                return;
             }
-        }),
-    );
+        };
+        let request = elaris_core::downloads::Request::new(url.clone()).destination(path);
+        if let Err(error) = s.browser.start_download(request, profile) {
+            elaris_core::log::warn!("ui", "cannot start the download: {error}");
+        }
+    });
 }
 
 /// Whether a link can open by its address in another window or tab. Ladybird keeps every other
@@ -390,17 +388,21 @@ pub(crate) fn view(state: &AppState, theme: &Theme, layer: &mut Vec<El>) {
         // Private windows keep nothing on disk they weren't asked to.
         if !state.browser.private {
             let save_url = url.clone();
+            let profile = state
+                .browser
+                .page(id)
+                .map_or(ProfileId::DEFAULT, Tab::profile);
             if !info.image && opens_elsewhere(&url) {
                 menu = menu.separator();
             }
             menu = menu.item(
                 if info.image {
-                    item(id, "Save Image As…", move |state, tx| {
-                        save_as(state, "Save Image As", save_url.clone(), "image", tx)
+                    item(id, "Save Image As…", move |_, tx| {
+                        save_as("Save Image As", save_url.clone(), profile, "image", tx)
                     })
                 } else {
-                    item(id, "Save Link As…", move |state, tx| {
-                        save_as(state, "Save Link As", save_url.clone(), "download", tx)
+                    item(id, "Save Link As…", move |_, tx| {
+                        save_as("Save Link As", save_url.clone(), profile, "download", tx)
                     })
                 }
                 .icon(&icons::DOWNLOAD),
@@ -441,10 +443,10 @@ pub(crate) fn view(state: &AppState, theme: &Theme, layer: &mut Vec<El>) {
             }))
             .separator()
             .item(item(id, "Take Screenshot", move |s, _| {
-                s.browser.send(id, ViewCommand::Screenshot { full: false })
+                s.browser.take_screenshot(id, false)
             }))
             .item(item(id, "Screenshot Full Page", move |s, _| {
-                s.browser.send(id, ViewCommand::Screenshot { full: true })
+                s.browser.take_screenshot(id, true)
             }))
             .separator();
         menu = bookmark_item(menu, state, tab).separator();
@@ -464,18 +466,13 @@ pub(crate) fn view(state: &AppState, theme: &Theme, layer: &mut Vec<El>) {
             }));
         }
         if let Some((query, quoted)) = search_text(&info.selection) {
-            let engine = state
-                .settings
-                .search_engine_label(state.default_search_engine());
+            let engine = state.page_search_label(id);
             menu = menu.item(
                 item(
                     id,
                     &format!("Search {engine} for \u{201c}{quoted}\u{201d}"),
                     move |s, _| {
-                        let url = s
-                            .settings
-                            .search_url_with(s.default_search_engine(), &query);
-                        if let Err(error) = s.open_tab_in_front(&url) {
+                        if let Err(error) = s.search_from_page(id, &query) {
                             s.address_error = Some(error.to_string());
                         }
                     },
@@ -551,12 +548,12 @@ fn link_destinations(menu: Menu, state: &AppState, id: TabId, request: u64, url:
     let private = state.browser.private;
     let window_url = url.to_owned();
     let mut menu = menu.item(item(id, "Open Link in New Window", move |state, tx| {
-        state.open_related_window(Some(&window_url), private, tx);
+        state.open_link_window(id, &window_url, private, tx);
     }));
     if !private {
         let private_url = url.to_owned();
         menu = menu.item(item(id, "Open Link in Private Window", move |state, tx| {
-            state.open_related_window(Some(&private_url), true, tx);
+            state.open_link_window(id, &private_url, true, tx);
         }));
     }
     let mini_url = url.to_owned();
@@ -590,10 +587,12 @@ fn link_destinations(menu: Menu, state: &AppState, id: TabId, request: u64, url:
 /// Bookmarks the page, or removes its bookmark, as the tab menu does.
 fn bookmark_item(menu: Menu, state: &AppState, tab: &Tab) -> Menu {
     let id = tab.id();
-    let bookmarked = state
-        .bookmarks()
-        .find_url(&tab.url)
-        .map(|bookmark| bookmark.id);
+    let bookmarked = state.is_bookmarked(tab).then(|| tab.url.clone());
+    let glyph = if bookmarked.is_some() {
+        &icons::STAR_FILLED
+    } else {
+        &icons::STAR
+    };
     menu.item(
         item(
             id,
@@ -602,15 +601,11 @@ fn bookmark_item(menu: Menu, state: &AppState, tab: &Tab) -> Menu {
             } else {
                 "Bookmark Page"
             },
-            move |s, tx| match bookmarked {
-                Some(bookmark) => s.remove_bookmark_with_toast(bookmark, tx),
+            move |s, tx| match &bookmarked {
+                Some(url) => s.remove_tab_bookmark(id, url, tx),
                 None => s.bookmark_tab_with_toast(id, false, tx),
             },
         )
-        .icon(if bookmarked.is_some() {
-            &icons::STAR_FILLED
-        } else {
-            &icons::STAR
-        }),
+        .icon(glyph),
     )
 }

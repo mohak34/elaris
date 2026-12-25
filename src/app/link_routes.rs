@@ -245,7 +245,10 @@ mod tests {
     #[test]
     fn routes_external_web_links_by_order_and_exact_domain_boundaries() {
         let mut state = AppState::new(Some("start.example"));
-        let work = state.browser.create_space("Work", None, None).unwrap();
+        let work = state
+            .browser
+            .create_space("Work", None, None, elaris_core::context::ProfileId::DEFAULT)
+            .unwrap();
         let mut tx = elaris_ui::Tx::default();
         assert!(!state.route_external("https://github.com/", &mut tx));
         for (host, space, scope) in [

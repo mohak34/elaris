@@ -7,16 +7,12 @@
 use elaris_core::context::ProfileId;
 use elaris_core::profiles::ProfileInfo;
 use elaris_core::settings::ProfileSwitchMode;
-use elaris_ui::{Tx, WindowHandle};
+use elaris_ui::Tx;
 use std::time::{Duration, Instant};
 
 use super::AppState;
 use crate::profiles;
-
-pub(super) enum ProfileSwitch {
-    Approved(ProfileId),
-    WaitingForWindow(WindowHandle, Instant),
-}
+use crate::toast::Toast;
 
 impl AppState {
     pub(crate) fn profile_dialog(
@@ -73,36 +69,36 @@ impl AppState {
         super::open_windows_of(id) > 0
     }
 
+    /// Switches this window to `id`: shows the space of `id` it used last, or opens Create a
+    /// Space with `id` picked when no space here browses with it. No tab changes profile. When
+    /// Settings ask for it, and from a private or mini window, a separate window opens instead.
     pub(crate) fn switch_to_profile(&mut self, id: ProfileId, tx: &mut Tx) {
-        if id == self.window_profile()
-            || self.profile_switch.is_some()
-            || !self.closing_tabs.is_empty()
-        {
-            return;
-        }
         self.profile_error = None;
-        if self.settings.profile_switch_mode == ProfileSwitchMode::NewWindow
-            || self.browser.private
-            || self.mini
-        {
-            match self.prepare_profile(id, None) {
+        let spaces = self.has_spaces();
+        if !spaces || self.settings.profile_switch_mode == ProfileSwitchMode::NewWindow {
+            if id == self.window_profile() || self.profile_switch.is_some() {
+                return;
+            }
+            match Self::new_window_for_profile(id) {
                 Ok(next) => {
                     let (window, _) = crate::queue_browser_window(next, None);
-                    if self.settings.close_previous_window && !self.browser.private && !self.mini {
-                        self.profile_switch =
-                            Some(ProfileSwitch::WaitingForWindow(window, Instant::now()));
+                    if spaces && self.settings.close_previous_window {
+                        self.profile_switch = Some((window, Instant::now()));
+                        tx.wake_after(Duration::from_millis(50));
                     }
                 }
                 Err(error) => self.profile_switch_failed(error, tx),
             }
-        } else if !self.session_persistence_blocked() {
-            let tabs = self
-                .browser
-                .tabs()
-                .iter()
-                .map(crate::tab::Tab::id)
-                .collect();
-            self.begin_close(tabs, super::tabs::CloseAction::SwitchProfile(id));
+        } else if let Some(space) = self.browser.last_space_of(id) {
+            self.switch_space(space, tx);
+        } else if self.profile_directory.iter().any(|profile| {
+            profile.id == id && profile.state == elaris_core::profiles::ProfileState::Active
+        }) {
+            // Saving the space opens the profile; cancelling leaves it unheld.
+            self.open_space_editor(None, tx);
+            self.pick_space_profile(id);
+        } else {
+            self.profile_switch_failed("This profile cannot be opened.".into(), tx);
         }
     }
 
@@ -112,97 +108,36 @@ impl AppState {
         self.profile_error = Some(error);
     }
 
-    fn prepare_profile(&self, id: ProfileId, reuse: Option<u64>) -> Result<Self, String> {
-        let host = profiles::opened().ok_or("Profiles are unavailable.")?;
-        self.prepare_profile_in(host, id, reuse)
-    }
-
-    pub(super) fn prepare_profile_in(
-        &self,
-        host: &profiles::Profiles,
-        id: ProfileId,
-        reuse: Option<u64>,
-    ) -> Result<Self, String> {
-        let services = host.services(id).map_err(|error| error.to_string())?;
-        if reuse.is_some() {
-            if self.session_persistence_blocked()
-                || super::transfer::in_progress()
-                || self.browser.has_unfinished_downloads()
-            {
-                return Err(
-                    "Finish active transfers before switching profiles in this window.".into(),
-                );
+    /// Opens a separate window of `id`, whose settings, history and website data are its own.
+    pub(crate) fn open_profile_window(&mut self, id: ProfileId) {
+        match Self::new_window_for_profile(id) {
+            Ok(window) => {
+                crate::queue_browser_window(window, None);
+                self.profile_error = None;
             }
-            let storage = self
-                .storage
-                .as_ref()
-                .ok_or("Cannot save the current profile.")?;
-            let session = self.session_snapshot();
-            let mut windows = self.shared.sessions();
-            let mut staged = windows.clone();
-            staged.store(self.window_id, session);
-            if super::open_windows_of(self.window_profile()) > 1 {
-                staged.remove(self.window_id);
-            } else {
-                staged.close_final(self.window_id);
-            }
-            storage.commit_merged_session(staged.snapshot())?;
-            *windows = staged;
+            Err(error) => self.profile_error = Some(error),
         }
-        Ok(Self::profile_window(services, reuse))
     }
 
+    /// Closes this window once the one a profile switch opened in its place is ready.
     pub(super) fn poll_profile_switch(&mut self, tx: &mut Tx) -> bool {
-        match self.profile_switch.take() {
-            None => return false,
-            Some(ProfileSwitch::WaitingForWindow(window, started)) => {
-                if window.is_ready() {
-                    self.confirm_window_close(tx);
-                } else if started.elapsed() < Duration::from_secs(10) {
-                    self.profile_switch = Some(ProfileSwitch::WaitingForWindow(window, started));
-                    tx.wake_after(Duration::from_millis(50));
-                    return false;
-                } else {
-                    self.profile_error = Some("The new window did not become ready.".into());
-                }
-            }
-            Some(ProfileSwitch::Approved(id)) => {
-                match self.prepare_profile(id, Some(self.window_id)) {
-                    Ok(next) => self.install_profile(next, tx),
-                    Err(error) => self.profile_switch_failed(error, tx),
-                }
-            }
+        let Some((window, started)) = self.profile_switch.take() else {
+            return false;
+        };
+        if window.is_ready() {
+            self.confirm_window_close(tx);
+            self.replaced_by_window = true;
+        } else if started.elapsed() < Duration::from_secs(10) {
+            self.profile_switch = Some((window, started));
+            tx.wake_after(Duration::from_millis(50));
+            return false;
+        } else {
+            self.profile_error = Some("The new window did not become ready.".into());
         }
         true
     }
 
-    pub(super) fn install_profile(&mut self, mut next: Self, tx: &mut Tx) {
-        self.close_extension_window();
-        self.filter_file_import.cancel();
-        super::detach::closing(self);
-        super::cross_window_drag::clear(self.window_id);
-        self.release_bookmark_fetches();
-        if let Some(storage) = &self.storage {
-            storage.history().forget_window(self.window_id);
-        }
-        next.dropdown_generation = self.dropdown_generation.wrapping_add(1);
-        next.browser.inherit_window_display(&self.browser);
-        let waker = self.window_waker.take();
-        self.browser.close_window_views();
-        *self = next;
-        self.sync_profile_directory();
-        if let Some(waker) = waker {
-            super::lifecycle::start_profile_workers(self, waker);
-        }
-        crate::restore_additional_windows(self);
-        let focus = if self.omnibox.open {
-            "omnibox-input"
-        } else {
-            crate::ui::viewport::focus_key(&self.browser)
-        };
-        tx.focus_when_shown(focus, false);
-    }
-
+    /// The profile of the space on screen, which the window's settings, history and data follow.
     pub(crate) fn window_profile(&self) -> ProfileId {
         self.engine_owner().profile
     }
@@ -260,12 +195,76 @@ impl AppState {
         self.profile_delete_confirm = None;
     }
 
-    /// Deletes `id` once nothing holds it. A profile with an open window says so and stays.
+    /// Deletes `id` as the user confirmed, once a storage that just closed has finished writing.
+    /// Refused while another confirmed deletion still waits for that.
+    pub(crate) fn confirm_delete_profile(&mut self, id: ProfileId, tx: &mut Tx) {
+        self.profile_delete_confirm = None;
+        if self
+            .profile_deletion
+            .is_some_and(|(pending, _)| pending != id)
+        {
+            self.profile_error =
+                Some("Another profile is still being deleted. Try again in a moment.".into());
+            return;
+        }
+        self.profile_error = None;
+        // Closes the profile if only this window kept it open.
+        self.retire_unused_profiles();
+        self.profile_deletion = Some((id, Instant::now()));
+        self.poll_profile_deletion(tx);
+    }
+
+    /// Carries out a confirmed deletion when the profile's last writes are done. When saved windows
+    /// that are not open still use it, offers to reopen them, since nothing else can take it out of
+    /// them. Whether the deletion was tried.
+    pub(super) fn poll_profile_deletion(&mut self, tx: &mut Tx) -> bool {
+        let Some((id, confirmed)) = self.profile_deletion else {
+            return false;
+        };
+        if confirmed.elapsed() < Duration::from_secs(10)
+            && profiles::opened().is_some_and(|host| host.saving(id))
+        {
+            tx.wake_after(Duration::from_millis(50));
+            return false;
+        }
+        self.profile_deletion = None;
+        self.delete_profile(id);
+        let saved = !self.browser.private
+            && self.profile_error.is_some()
+            && self
+                .session_shared()
+                .sessions()
+                .skipped()
+                .any(|session| session.uses_profile(id.raw()));
+        if !saved {
+            return true;
+        }
+        let offer = Toast::new("Saved windows still use this profile")
+            .detail("Reopen them to change their spaces and tabs")
+            .action("Restore", move |state, tx| {
+                let windows = state.reopen_skipped_windows(id);
+                if windows.is_empty() {
+                    state.toasts.show(tx, "Could not reopen the saved windows");
+                }
+                for window in windows {
+                    crate::queue_browser_window(window, None);
+                }
+            });
+        self.toasts.show(tx, offer);
+        true
+    }
+
+    /// Deletes `id` once nothing holds it. A profile that a space opens new tabs in, that owns
+    /// a tab or favourite, open or saved, or that has an open window, says so and stays.
     pub(crate) fn delete_profile(&mut self, id: ProfileId) {
         self.profile_delete_confirm = None;
-        let result = profiles::opened()
-            .ok_or_else(|| "profiles are not open".to_owned())
-            .and_then(|host| host.delete(id).map_err(|error| error.to_string()));
+        // A handle nothing uses would hold the profile's lease and block the deletion.
+        self.retire_unused_profiles();
+        let result = self.delete_unused_profile(id, || {
+            profiles::opened()
+                .ok_or_else(|| "profiles are not open".to_owned())
+                .and_then(|host| host.delete(id).map_err(|error| error.to_string()))
+        });
         self.profile_error = result.err();
         self.sync_profile_directory();
     }

@@ -7,9 +7,11 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 use super::Browser;
 use super::Error;
+use super::state::Zoom;
 use crate::engine::{Command, Surface, TabUpdate, ViewCommand};
 use crate::tab::{Tab, TabId, Trail};
 use elaris_core::address::url_for_address;
+use elaris_core::context::ProfileId;
 use elaris_core::permissions::PermissionStore;
 use elaris_session::internal::InternalRoute;
 
@@ -26,6 +28,7 @@ impl Browser {
             ));
         }
         let url = url_for_address(address).map_err(Error::Address)?;
+        self.navigations += 1;
         if let Some(tab) = self.tab(id) {
             self.decline_pending_install(tab);
         }
@@ -46,11 +49,12 @@ impl Browser {
             tab.surface = Surface::default();
             tab.engine = Default::default();
             tab.committed_url.clear();
-            if let Some(engine) = &self.engine {
+            if let Some(engine) = self.engines.get(&tab.profile()) {
                 setup.open(&engine.batch(), tab, None);
             }
         }
         tab.thumbnail = None;
+        tab.navigated_at = std::time::Instant::now();
         tab.omnibox_navigation = None;
         tab.url.clone_from(&url);
         tab.error = None;
@@ -71,6 +75,7 @@ impl Browser {
         id: TabId,
         route: InternalRoute,
     ) -> Result<(), Error> {
+        self.navigations += 1;
         let tab = self.tab(id).ok_or(Error::NoSuchTab(id))?;
         if let Some(existing) = self.settings_for_route(&route).filter(|other| *other != id) {
             self.activate_tab(existing);
@@ -101,13 +106,17 @@ impl Browser {
             return;
         };
         let (asleep, sleep_requested) = (tab.asleep, tab.engine.sleep_requested);
+        let profile = tab.profile();
         let mut internal = Tab::new_internal(id, route);
+        internal.set_profile(profile);
+        internal.set_space(tab.space());
         match resume {
             Some(trail) => internal.resume_trail(trail),
             None => internal.continue_trail(tab.take_trail()),
         }
         internal.set_space(tab.space());
         internal.set_section(tab.section());
+        internal.set_favourite_space(tab.favourite_space());
         internal.set_folder(tab.folder());
         internal.set_pinned_page(tab.pinned_page().cloned());
         internal.set_custom_title(tab.custom_title());
@@ -115,7 +124,7 @@ impl Browser {
         internal.zoom_override = tab.zoom_override;
         *tab = internal;
         self.forget_view_keys(id);
-        if let Some(engine) = &self.engine {
+        if let Some(engine) = self.engines.get(&profile) {
             if !asleep {
                 engine.send(Command::Close(id));
             }
@@ -151,7 +160,7 @@ impl Browser {
             return Ok(());
         }
         self.decline_pending_install(tab);
-        let engine = self.engine.clone();
+        let engine = self.tab_engine(id);
         let setup = self.view_setup();
         let tab = self.tab_mut(id).ok_or(Error::NoSuchTab(id))?;
         let pending_view_reset = if !tab.is_internal()
@@ -172,10 +181,13 @@ impl Browser {
         // A fresh tab, so nothing the old page was doing (audio, dialogs, fullscreen, its last
         // frame) outlives it.
         let mut fresh = Tab::new(id, page.url.clone());
+        fresh.set_profile(tab.profile());
+        fresh.set_space(tab.space());
         fresh.set_pinned_page(tab.pinned_page().cloned());
         fresh.set_custom_title(tab.custom_title());
         fresh.set_space(tab.space());
         fresh.set_section(tab.section());
+        fresh.set_favourite_space(tab.favourite_space());
         fresh.set_folder(tab.folder());
         fresh.title = page.title;
         fresh.set_favicon(favicon);
@@ -201,44 +213,73 @@ impl Browser {
         if let Some(engine) = &mut self.engine {
             *engine = engine.in_mode(true);
         }
-        self.site_zoom.clear();
+        for engine in self.engines.values_mut() {
+            *engine = engine.in_mode(true);
+        }
+        for zoom in self.zoom.values_mut() {
+            zoom.sites.clear();
+        }
     }
 
-    pub(crate) fn set_zoom_preferences(&mut self, default: u16, saved: &BTreeMap<String, u16>) {
-        if self.default_zoom == default && (self.private || &self.site_zoom == saved) {
+    /// `profile`'s page zoom: the default and the saved sites that differ from it.
+    pub(super) fn zoom_of(&self, profile: ProfileId) -> &Zoom {
+        static NONE: Zoom = Zoom::NONE;
+        self.zoom.get(&profile).unwrap_or(&NONE)
+    }
+
+    /// Sets `profile`'s page zoom and rezooms its pages, wherever they are.
+    pub(crate) fn set_zoom_preferences(
+        &mut self,
+        profile: ProfileId,
+        default: u16,
+        saved: &BTreeMap<String, u16>,
+    ) {
+        let current = self.zoom_of(profile);
+        if current.default == default && (self.private || &current.sites == saved) {
             return;
         }
-        let previous_default = std::mem::replace(&mut self.default_zoom, default);
+        let zoom = self.zoom.entry(profile).or_insert(Zoom::NONE);
+        let previous_default = std::mem::replace(&mut zoom.default, default);
         if !self.private {
-            self.site_zoom.clone_from(saved);
+            zoom.sites.clone_from(saved);
         }
-        self.refresh_zoom(previous_default);
+        self.refresh_zoom(profile, previous_default);
     }
 
-    fn refresh_zoom(&mut self, previous_default: u16) {
-        for tab in self.tabs.iter_mut().filter(|tab| !tab.is_internal()) {
+    fn refresh_zoom(&mut self, profile: ProfileId, previous_default: u16) {
+        let zoom = self.zoom.get(&profile).cloned().unwrap_or(Zoom::NONE);
+        let engine = self.engines.get(&profile);
+        for tab in self
+            .tabs
+            .iter_mut()
+            .filter(|tab| !tab.is_internal() && tab.profile() == profile)
+        {
             let previous = tab.zoom_override.unwrap_or(previous_default);
             if let Some(origin) = PermissionStore::origin(&tab.committed_url) {
-                tab.zoom_override = self.site_zoom.get(&origin).copied();
+                tab.zoom_override = zoom.sites.get(&origin).copied();
             }
-            let zoom = tab.zoom_override.unwrap_or(self.default_zoom);
-            if zoom != previous
+            let now = tab.zoom_override.unwrap_or(zoom.default);
+            if let Some(engine) = engine
+                && now != previous
                 && !tab.asleep
                 && tab.engine.opened
-                && let Some(engine) = &self.engine
             {
-                engine.send(Command::View(tab.id(), ViewCommand::SetZoom(zoom)));
+                engine.send(Command::View(tab.id(), ViewCommand::SetZoom(now)));
             }
         }
-        if previous_default != self.default_zoom
-            && let Some(peek) = &self.peek
+        if previous_default != zoom.default
+            && let Some(peek) = self
+                .peek
+                .as_ref()
+                .filter(|peek| peek.page.profile() == profile)
         {
-            self.send(peek.page.id(), ViewCommand::SetZoom(self.default_zoom));
+            self.send(peek.page.id(), ViewCommand::SetZoom(zoom.default));
         }
     }
 
     pub(crate) fn page_zoom(&self, tab: &Tab) -> u16 {
-        tab.zoom_override.unwrap_or(self.default_zoom)
+        tab.zoom_override
+            .unwrap_or(self.zoom_of(tab.profile()).default)
     }
 
     /// Apply the new site's preference only once Ladybird confirms the navigation.
@@ -247,9 +288,10 @@ impl Browser {
             return;
         };
         let previous = self.page_zoom(tab);
+        let saved = self.zoom_of(tab.profile());
         let override_zoom = PermissionStore::origin(&tab.committed_url)
-            .and_then(|origin| self.site_zoom.get(&origin).copied());
-        let zoom = override_zoom.unwrap_or(self.default_zoom);
+            .and_then(|origin| saved.sites.get(&origin).copied());
+        let zoom = override_zoom.unwrap_or(saved.default);
         if let Some(tab) = self.tab_mut(id) {
             tab.zoom_override = override_zoom;
         }
@@ -263,25 +305,31 @@ impl Browser {
         let Some(tab) = self.tab(id).filter(|tab| !tab.is_internal()) else {
             return;
         };
+        let saved = self.zoom_of(tab.profile());
         let override_zoom = match PermissionStore::origin(&tab.committed_url) {
-            Some(origin) => self.site_zoom.get(&origin).copied(),
+            Some(origin) => saved.sites.get(&origin).copied(),
             None => tab.zoom_override,
         };
+        let zoom = override_zoom.unwrap_or(saved.default);
         let asleep = tab.asleep;
         if let Some(tab) = self.tab_mut(id) {
             tab.zoom_override = override_zoom;
         }
-        let zoom = override_zoom.unwrap_or(self.default_zoom);
         if zoom != previous && !asleep {
             self.send(id, ViewCommand::SetZoom(zoom));
         }
     }
 
-    /// Returns a setting change only for an ordinary HTTP(S) site.
-    pub(crate) fn change_zoom(&mut self, id: TabId, delta: i16) -> Option<(String, Option<u16>)> {
+    /// Returns a setting change, for the tab's profile, only for an ordinary HTTP(S) site.
+    pub(crate) fn change_zoom(
+        &mut self,
+        id: TabId,
+        delta: i16,
+    ) -> Option<(ProfileId, String, Option<u16>)> {
         let tab = self.tab(id).filter(|tab| !tab.is_internal())?;
         let current = self.page_zoom(tab);
-        let default = self.default_zoom;
+        let profile = tab.profile();
+        let default = self.zoom_of(profile).default;
         let zoom = if delta == 0 {
             default
         } else {
@@ -294,12 +342,13 @@ impl Browser {
         self.zoom_changed = Some(id);
         let value = (delta != 0).then_some(zoom);
         if let Some(origin) = origin {
+            let sites = &mut self.zoom.entry(profile).or_insert(Zoom::NONE).sites;
             let previous = match value {
-                Some(zoom) => self.site_zoom.insert(origin.clone(), zoom),
-                None => self.site_zoom.remove(&origin),
+                Some(zoom) => sites.insert(origin.clone(), zoom),
+                None => sites.remove(&origin),
             };
-            self.refresh_zoom(default);
-            return (!self.private && value != previous).then_some((origin, value));
+            self.refresh_zoom(profile, default);
+            return (!self.private && value != previous).then_some((profile, origin, value));
         }
         if let Some(tab) = self.tab_mut(id) {
             tab.zoom_override = value;
@@ -323,7 +372,7 @@ impl Browser {
     pub(crate) fn reload_clearing_cache(&mut self, id: TabId) {
         if self.tab(id).is_some_and(|tab| !tab.is_internal()) {
             self.invalidate_find(id);
-            if let Some(engine) = &self.engine {
+            if let Some(engine) = self.tab_engine(id) {
                 engine.send(Command::ClearCacheAndReload(id));
             }
         }
@@ -390,8 +439,8 @@ impl Browser {
 
     fn link_source(&self, tab: &crate::tab::Tab) -> Option<TabId> {
         let source = self.tab(tab.link_source?)?;
-        (!tab.is_internal() && !tab.can_go_back && source.in_space(tab.space()))
-            .then_some(source.id())
+        let shown = self.tab_in_space(source, tab.space(), self.space_profile(tab.space()));
+        (!tab.is_internal() && !tab.can_go_back && shown).then_some(source.id())
     }
 
     pub(crate) fn can_go_back(&self, tab: &crate::tab::Tab) -> bool {

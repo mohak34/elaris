@@ -18,12 +18,7 @@ use crate::ui::theme::{self, Theme};
 pub(super) fn view(state: &AppState, theme: &Theme, overlays: &mut Vec<El>) {
     if let Some(peek) = &state.browser.peek {
         build(state, &peek.page, theme, None, overlays);
-    } else if let Some(panel) = state
-        .browser
-        .extension_sidebar
-        .as_ref()
-        .filter(|p| p.visible)
-    {
+    } else if let Some(panel) = state.browser.shown_sidebar() {
         build(
             state,
             &panel.page,

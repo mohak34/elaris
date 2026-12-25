@@ -375,11 +375,6 @@ pub enum Event {
         key: String,
         visible: bool,
     },
-    PermissionSaved {
-        origin: String,
-        key: String,
-        allowed: bool,
-    },
     CloseDecision(bool),
     FormPicker(Option<(u64, FormPicker)>),
     ContextMenu(PageMenu),

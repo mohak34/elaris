@@ -18,6 +18,12 @@ impl DownloadId {
         self.0
     }
 
+    /// The identifier whose value is `raw`, which [`Self::next`] must have given out in this
+    /// process.
+    pub(crate) fn from_this_process(raw: u64) -> Self {
+        Self(raw)
+    }
+
     /// Reserves a process-unique identifier for a new download.
     ///
     /// # Errors
@@ -412,8 +418,23 @@ impl DownloadList {
         self.items.push(item);
     }
 
+    /// Lists `history` before what is listed already. A record of a download that is listed only
+    /// gives it its start time, as the list has the later state.
     pub fn prepend_history(&mut self, mut history: Vec<Download>) {
-        history.retain(|item| !item.private);
+        let mut listed = false;
+        history.retain(
+            |record| match self.items.iter_mut().find(|item| item.id == record.id) {
+                Some(item) => {
+                    item.started_at = record.started_at;
+                    listed = true;
+                    false
+                }
+                None => !record.private,
+            },
+        );
+        if listed {
+            self.changed(false);
+        }
         if history.is_empty() {
             return;
         }
@@ -724,6 +745,76 @@ mod progress_tests {
         );
         list.retain(|_| false);
         assert_eq!(list.counts(false), DownloadCounts::default());
+    }
+
+    #[test]
+    fn a_restored_transfer_takes_up_only_its_own_failed_row() {
+        let mut list = DownloadList::default();
+        let mut failed = download(None, 5);
+        failed.status = Status::Failed;
+        failed.destination = Some("/downloads/file".into());
+        let id = failed.id;
+        let mut attempt = failed.clone();
+        attempt.id = DownloadId::next().unwrap();
+        let kept = attempt.id;
+        list.push(attempt);
+        list.push(failed);
+        let restored = Update {
+            filename: "file".into(),
+            source_url: "https://example.com/file".into(),
+            destination: Some("/downloads/file".into()),
+            status: Status::Paused,
+            bytes_downloaded: 5,
+            total_bytes: None,
+            error: None,
+            private: false,
+            can_resume: true,
+            retrying: false,
+            announced: true,
+            native_id: 1,
+        };
+        let another = DownloadId::next().unwrap();
+        list.apply(id, restored.clone(), false);
+        list.apply(another, restored, false);
+        let rows: Vec<_> = list
+            .items
+            .iter()
+            .map(|item| (item.id, item.status))
+            .collect();
+        assert_eq!(
+            rows,
+            [
+                (kept, Status::Failed),
+                (id, Status::Paused),
+                (another, Status::Paused)
+            ]
+        );
+    }
+
+    #[test]
+    fn a_transfer_restored_before_the_history_loads_is_listed_once() {
+        let mut list = DownloadList::default();
+        let mut failed = download(None, 5);
+        failed.status = Status::Failed;
+        failed.started_at = std::time::UNIX_EPOCH;
+        let mut restored = failed.clone();
+        restored.status = Status::Paused;
+        restored.started_at = std::time::SystemTime::now();
+        let mut unrelated = failed.clone();
+        unrelated.id = DownloadId::next().unwrap();
+        let expected = [
+            (unrelated.id, Status::Failed),
+            (restored.id, Status::Paused),
+        ];
+        list.push(restored);
+        list.prepend_history(vec![failed, unrelated]);
+        let rows: Vec<_> = list
+            .items
+            .iter()
+            .map(|item| (item.id, item.status))
+            .collect();
+        assert_eq!(rows, expected);
+        assert_eq!(list.items[1].started_at, std::time::UNIX_EPOCH);
     }
 
     #[test]

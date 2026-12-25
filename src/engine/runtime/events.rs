@@ -86,8 +86,7 @@ impl Runtime {
                 continue;
             }
             if let Event::Download(update) = event {
-                let origin = self.engine_download_origin(update.private);
-                updates.extend(self.download_update(None, origin, update));
+                updates.extend(self.engine_download_update(update));
                 continue;
             }
             if let Event::SessionCommand(session, update) = event {
@@ -95,6 +94,14 @@ impl Runtime {
                 continue;
             }
             if let Event::BrowsingDataCleared { request, cleared } = event {
+                if let Some((_, reply)) = self.data_clears.remove(&request) {
+                    reply.answer(if cleared {
+                        Ok(())
+                    } else {
+                        Err("Ladybird could not clear the selected data".to_owned())
+                    });
+                    continue;
+                }
                 if let Some(tab) = self.cache_reloads.remove(&request) {
                     if cleared {
                         self.previews.remove(tab);
@@ -116,32 +123,6 @@ impl Runtime {
                         "engine",
                         "Ladybird could not clear the selected browsing data"
                     );
-                }
-                continue;
-            }
-            if let Event::PermissionSaved {
-                origin,
-                key,
-                allowed,
-            } = event
-            {
-                use elaris_core::permissions::{PermissionKind, PermissionState};
-                if let Some(kind) = PermissionKind::from_key(&key) {
-                    let state = if allowed {
-                        PermissionState::Allow
-                    } else {
-                        PermissionState::Block
-                    };
-                    // A choice from a view that is gone cannot be attributed, so it is dropped
-                    // rather than offered to every window.
-                    if let Some(view) = self.views.get(&TabId::from_raw(id)) {
-                        updates.push(Update::PermissionSaved(
-                            origin,
-                            kind,
-                            state,
-                            view.view.context().key(),
-                        ));
-                    }
                 }
                 continue;
             }
@@ -386,8 +367,7 @@ impl Runtime {
                 Event::Download(_) | Event::SessionCommand(..) => {
                     unreachable!("download events are handled above")
                 }
-                Event::PermissionSaved { .. }
-                | Event::BrowsingDataCleared { .. }
+                Event::BrowsingDataCleared { .. }
                 | Event::WindowRequest(..)
                 | Event::ExtensionBindings(_) => {
                     unreachable!("browser-level events are handled above")

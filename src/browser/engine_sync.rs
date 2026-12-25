@@ -6,13 +6,38 @@ use super::{Browser, Polled, peek};
 use crate::engine::{Command, Engine, Update, ViewCommand};
 use crate::input;
 use crate::tab::{Tab, TabId};
+use elaris_core::context::ProfileId;
 use elaris_core::perf::{self, Stage};
 use elaris_session::internal::InternalRoute;
 
 impl Browser {
-    /// Forwards what changed to the engine and takes in what it reported. Rune calls it at the
-    /// start of every frame; it never blocks.
+    /// Closes every view once the engine has restarted, and says whether it did. The next
+    /// [`Self::poll_noticed`] opens them again, so whoever calls this can hand the new engine its
+    /// settings before any page loads.
+    pub(crate) fn notice_restart(&mut self) -> bool {
+        if !self.engine.as_ref().is_some_and(Engine::notice_restart) {
+            return false;
+        }
+        self.restart_unreported = true;
+        self.window.applied_dark.set(None);
+        self.window.applied_selection.set(None);
+        self.reopen_after_restart();
+        true
+    }
+
+    /// [`Self::notice_restart`] and [`Self::poll_noticed`] in one, for a browser with no settings
+    /// to hand a new engine.
+    #[cfg(test)]
     pub(crate) fn poll(&mut self) -> Polled {
+        self.notice_restart();
+        self.poll_noticed()
+    }
+
+    /// Forwards what changed to the engine and takes in what it reported. The app calls it at the
+    /// start of every frame, after [`Self::notice_restart`]; it never blocks. A restart since then
+    /// waits for the next frame, and until then the engine handle drops commands for views, so none
+    /// opens before that frame's settings.
+    pub(crate) fn poll_noticed(&mut self) -> Polled {
         if perf::enabled() {
             let now = Instant::now();
             if let Some(last) = self.last_poll.replace(now) {
@@ -21,39 +46,50 @@ impl Browser {
         }
         let mut polled = Polled::default();
         polled.committed.extend(self.promoted_visit.take());
-        // Before the sync, so the tabs on screen open their views again in this same poll.
-        if let Some(restarts) = self.engine.as_ref().map(Engine::restarts)
-            && restarts != self.engine_restarts
-        {
-            self.engine_restarts = restarts;
-            self.reopen_after_restart();
+        if std::mem::take(&mut self.restart_unreported) {
             polled.engine_restarted = true;
             polled.changed = true;
         }
         self.sync_engine();
-        let updates: Vec<Update> = self.engine.as_ref().map_or_else(Vec::new, |engine| {
-            engine.updates_for(
-                || {
-                    let mut tab_ids: Vec<_> = self.tabs.iter().map(Tab::id).collect();
-                    if let Some(peek) = &self.peek {
-                        tab_ids.push(peek.page.id());
-                    }
-                    tab_ids.extend(
-                        self.extension_sidebar
-                            .iter()
-                            .chain(&self.hidden_sidebars)
-                            .map(|p| p.page.id()),
-                    );
-                    tab_ids.extend(self.fetch_ids());
-                    tab_ids
-                },
-                self.private,
+        // Every profile's handle takes the notices that name its profile, such as downloads, so
+        // pages in spaces off screen still report them.
+        let active = self.active_profile();
+        let mut handles: Vec<(ProfileId, &Engine)> = self
+            .engine
+            .iter()
+            .map(|engine| (active, engine))
+            .chain(
+                self.engines
+                    .iter()
+                    .filter(|(profile, _)| **profile != active)
+                    .map(|(profile, engine)| (*profile, engine)),
             )
-        });
+            .collect();
+        if self.private {
+            handles.truncate(1);
+        }
+        let tab_ids = || {
+            let mut tab_ids: Vec<_> = self.tabs.iter().map(Tab::id).collect();
+            if let Some(peek) = &self.peek {
+                tab_ids.push(peek.page.id());
+            }
+            tab_ids.extend(self.sidebar_pages().map(Tab::id));
+            tab_ids.extend(self.fetch_ids());
+            tab_ids
+        };
+        let updates: Vec<(ProfileId, Update)> = handles
+            .into_iter()
+            .flat_map(|(profile, engine)| {
+                engine
+                    .updates_for(tab_ids, self.private)
+                    .into_iter()
+                    .map(move |update| (profile, update))
+            })
+            .collect();
         // Page events often arrive in bursts. A preceding event may have closed or
         // reordered tabs, so only reuse the position while the identity still matches.
         let mut last_index = 0;
-        for update in updates {
+        for (profile, update) in updates {
             if let Update::ViewReset(id, epoch) = &update {
                 if let Some(tab) = self.tab_mut(*id)
                     && tab.pending_view_reset == Some(*epoch)
@@ -200,17 +236,22 @@ impl Browser {
                     }
                     polled.changed |= tab.update(update);
                     if committed {
-                        polled
-                            .committed
-                            .push((id, tab.committed_url.clone(), tab.title.clone()));
+                        polled.committed.push((
+                            id,
+                            tab.profile(),
+                            tab.committed_url.clone(),
+                            tab.title.clone(),
+                        ));
                     }
                     if title_reported
                         && !tab.committed_url.is_empty()
                         && tab.url == tab.committed_url
                     {
-                        polled
-                            .titles
-                            .push((tab.committed_url.clone(), tab.title.clone()));
+                        polled.titles.push((
+                            tab.profile(),
+                            tab.committed_url.clone(),
+                            tab.title.clone(),
+                        ));
                     }
                     if session_changed {
                         self.mark_session_changed();
@@ -221,10 +262,6 @@ impl Browser {
                     if suggestions_changed {
                         self.bump_tabs_revision();
                     }
-                }
-                Update::PermissionSaved(origin, kind, state, _) => {
-                    polled.permission_choices.push((origin, kind, state));
-                    polled.changed = true;
                 }
                 Update::FormPicker(id, picker) => {
                     polled.form_pickers.push((id, picker));
@@ -304,8 +341,12 @@ impl Browser {
                     }
                 }
                 Update::Screenshot(id, result) => {
-                    polled.screenshots.push((id, result));
-                    polled.changed = true;
+                    let saved = result.is_ok();
+                    if let Some(owner) = self.finish_screenshot(id, result) {
+                        polled.downloads_changed.push(owner);
+                        polled.screenshots.push((owner, saved));
+                        polled.changed = true;
+                    }
                 }
                 Update::Activate(id) => polled.activate = Some(id),
                 Update::PopupClosed(id) => {
@@ -317,21 +358,14 @@ impl Browser {
                     polled.changed = true;
                 }
                 Update::NewTab(source, url, request, activate) => {
-                    if self.tab(source).is_some_and(|tab| !tab.is_internal())
+                    // The new tab browses with its opener's profile, in the opener's space,
+                    // whichever space is on screen by the time the engine asks.
+                    if self.page(source).is_some_and(|tab| !tab.is_internal())
+                        && self.opener_space(source).is_some()
                         && !InternalRoute::is_internal_address(&url)
                     {
-                        // Ladybird already parsed and authorized this navigation. Keep its referrer
-                        // and origin by transferring the descriptor instead of re-loading the URL.
-                        let tab = self.insert_tab(url);
-                        if let Some(tab) = self.tab_mut(tab) {
-                            tab.engine.pending_load = None;
-                            tab.link_source = Some(source);
-                        }
-                        self.send(tab, ViewCommand::LoadPrepared { source, request });
-                        self.join_source_folder(tab, source);
-                        if activate {
-                            self.activate_tab(tab);
-                        } else if self.selection.active() != Some(tab) {
+                        let tab = self.insert_prepared(source, url, request, activate);
+                        if !activate && self.selection.active() != Some(tab) {
                             polled.background_tabs.push(tab);
                         }
                         polled.changed = true;
@@ -375,23 +409,25 @@ impl Browser {
                 Update::ContextImage(..) | Update::ContextMenu(..) | Update::Clipboard(..) => {}
                 Update::Failed(_) => unreachable!("terminal failures are shared by the engine"),
                 Update::Download(id, update, _) => {
-                    polled.started_downloads.extend(self.download_list().apply(
-                        id,
-                        update,
-                        self.private,
-                    ));
+                    let started = self.downloads_of(profile).apply(id, update, self.private);
+                    polled
+                        .started_downloads
+                        .extend(started.map(|filename| (profile, filename)));
+                    polled.downloads_changed.push(profile);
                     polled.changed = true;
                 }
                 Update::DownloadStartFailed(id, error, _) => {
-                    self.download_list().record_error(id, error, true);
+                    self.downloads_of(profile).record_error(id, error, true);
+                    polled.downloads_changed.push(profile);
                     polled.changed = true;
                 }
                 Update::DownloadActionFailed(id, error, _) => {
-                    self.download_list().record_error(id, error, false);
+                    self.downloads_of(profile).record_error(id, error, false);
+                    polled.downloads_changed.push(profile);
                     polled.changed = true;
                 }
                 Update::DownloadDirectoryFailed(error, _) => {
-                    polled.download_directory_error = Some(error);
+                    polled.download_directory_errors.push((profile, error));
                     polled.changed = true;
                 }
                 Update::ContentBlockerRulesRejected(error, _) => {
@@ -406,11 +442,13 @@ impl Browser {
                 }
                 Update::WindowRequest(..)
                 | Update::ExtensionIcon(_)
-                | Update::ExtensionBindings(_) => {
+                | Update::ExtensionBindings(_)
+                | Update::PrivateDownloadsForgotten(_)
+                | Update::Restarted(_) => {
                     unreachable!("shared by the engine")
                 }
                 Update::Extensions(id, generation, visit, list) => {
-                    if generation == self.engine_restarts {
+                    if self.engine.as_ref().map(Engine::generation) == Some(generation) {
                         polled.extensions.push((id, visit, list));
                     }
                 }
@@ -446,8 +484,12 @@ impl Browser {
         }
         if self.take_download_change() {
             polled.changed = true;
-            polled.downloads_changed = true;
+            polled.downloads_changed.push(active);
         }
+        polled
+            .downloads_changed
+            .sort_unstable_by_key(|profile| profile.raw());
+        polled.downloads_changed.dedup();
         polled
     }
 
@@ -474,13 +516,11 @@ impl Browser {
         visit: u64,
         action: elaris::ladybird::ExtensionManagement,
     ) -> bool {
-        self.engine
-            .as_ref()
-            .filter(|_| self.engine_error.is_none())
+        self.extension_engine(tab)
             .map(|engine| {
                 engine.application().send(Command::Extensions(
                     tab,
-                    self.engine_restarts,
+                    engine.generation(),
                     visit,
                     action,
                 ))
@@ -488,27 +528,38 @@ impl Browser {
             .is_some()
     }
 
-    pub(crate) fn take_window_request(
-        &self,
-        accepts: impl Fn(&elaris::ladybird::WindowRequest) -> bool,
-    ) -> Option<(u64, Box<elaris::ladybird::WindowRequest>)> {
-        self.engine.as_ref()?.take_window_request(accepts)
+    /// The Default profile's handle, whose extensions see and change windows, private ones too.
+    /// None in a window that does not use that profile.
+    pub(crate) fn extension_window_engine(&self) -> Option<&Engine> {
+        self.engines
+            .get(&ProfileId::DEFAULT)
+            .filter(|_| self.engine_error.is_none())
+    }
+
+    /// The Default profile's handle, for its own extension controls in `tab`. None for a tab of
+    /// another profile, in a private window, or once the engine failed.
+    pub(crate) fn extension_engine(&self, tab: TabId) -> Option<&Engine> {
+        self.default_extension_engine()
+            .filter(|_| self.extensions_allowed(tab))
+    }
+
+    /// Native pages have no registered view, so check their owner before using app authority.
+    pub(crate) fn extensions_allowed(&self, id: TabId) -> bool {
+        !self.private
+            && self
+                .tab(id)
+                .is_some_and(|tab| tab.profile() == ProfileId::DEFAULT)
+    }
+
+    fn default_extension_engine(&self) -> Option<&Engine> {
+        self.engines
+            .get(&ProfileId::DEFAULT)
+            .filter(|engine| self.engine_error.is_none() && engine.manages_extensions())
     }
 
     pub(crate) fn extension_icons(&self) -> Option<crate::engine::ExtensionIcons> {
-        self.engine
-            .as_ref()
-            .filter(|_| !self.private && self.manages_extensions())
+        self.default_extension_engine()
             .map(crate::engine::Engine::extension_icons)
-    }
-
-    /// Whether this window's engine handle may manage extensions: the default profile's ordinary
-    /// windows only.
-    pub(crate) fn manages_extensions(&self) -> bool {
-        self.engine
-            .as_ref()
-            .filter(|_| self.engine_error.is_none())
-            .is_some_and(crate::engine::Engine::manages_extensions)
     }
 
     /// Ends the engine process with Ladybird's child ID `id`, for the Task Manager in `tab`.
@@ -539,6 +590,12 @@ impl Browser {
             return;
         };
         let engine = engine.batch();
+        // Each page's commands go through the handle of the profile it lives in.
+        let batches: std::collections::HashMap<_, _> = self
+            .engines
+            .iter()
+            .map(|(profile, engine)| (*profile, engine.batch()))
+            .collect();
         // Before any first load, so the first page lays out in the right scheme.
         if let Some(command) = self.color_scheme_command() {
             engine.send(command);
@@ -559,9 +616,8 @@ impl Browser {
             .and_then(|p| p.bounds)
             .map(|[x, y, ..]| [x, y]);
         let panel = self
-            .extension_sidebar
-            .as_ref()
-            .filter(|p| p.visible && self.fullscreen_tab().is_none())
+            .shown_sidebar()
+            .filter(|_| self.fullscreen_tab().is_none())
             .map(|p| {
                 (
                     p.page.id(),
@@ -585,7 +641,10 @@ impl Browser {
                     .map(|p| p.page.as_mut()),
             )
         {
-            if tab.engine.focused && input_page != Some(tab.id()) {
+            if tab.engine.focused
+                && input_page != Some(tab.id())
+                && let Some(engine) = batches.get(&tab.profile())
+            {
                 tab.engine.focused = false;
                 engine.send(Command::View(tab.id(), ViewCommand::Focus(false)));
             }
@@ -607,6 +666,9 @@ impl Browser {
             if tab.is_internal() {
                 continue;
             }
+            let Some(engine) = batches.get(&tab.profile()) else {
+                continue;
+            };
             let id = tab.id();
             let active = input_page == Some(id);
             let side = match &split {
@@ -626,7 +688,7 @@ impl Browser {
                 continue;
             }
             if tab.asleep || !tab.engine.opened {
-                setup.open(&engine, tab, None);
+                setup.open(engine, tab, None);
             }
             let applied = &mut tab.engine;
             let send = |command| engine.send(Command::View(id, command));

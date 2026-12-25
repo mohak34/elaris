@@ -33,7 +33,9 @@ pub(in crate::ui) use icon::{Speaker, dim_if_asleep, tab_icon, with_audio};
 pub(in crate::ui) use overlay::drag_overlay;
 #[cfg(target_os = "macos")]
 pub(crate) use overlay::floating_drag_preview;
-pub(in crate::ui) use row::{activate_pressed, close_pressed, end_button};
+pub(in crate::ui) use row::{
+    activate_pressed, close_pressed, end_button, spoken_label, with_owner_badge, with_owner_mark,
+};
 pub(in crate::ui) use sections::line_key;
 use sections::{divider, favourites, new_tab_button, section_rows, shows_pin_spot};
 
@@ -186,7 +188,10 @@ pub(super) fn ghost_page(
         page = page.child(header);
     }
     let new_tab = state.settings.new_tab_position;
-    let has_favourites = tabs(TabSection::Favourite).next().is_some();
+    let profile = state.browser.space_profile(space);
+    let has_favourites = state.browser.tabs().iter().any(|tab| {
+        tab.section() == TabSection::Favourite && state.browser.tab_in_space(tab, space, profile)
+    });
     // The real list opens with this divider when nothing is above its tabs.
     if pinned.is_none() && !has_favourites && regular.is_some() {
         page = page.child(divider("ghost-regular-divider", true, theme));

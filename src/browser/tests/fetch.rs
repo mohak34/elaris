@@ -7,7 +7,7 @@ fn opened(commands: &[Command]) -> Vec<TabId> {
     commands
         .iter()
         .filter_map(|command| match command {
-            Command::Open(id, _, false, _, _) => Some(*id),
+            Command::Open(id, _, context, _, _) if *context == ViewContext::DEFAULT => Some(*id),
             _ => None,
         })
         .collect()

@@ -93,6 +93,17 @@ pub(crate) struct Window {
     revision: u64,
 }
 
+impl Window {
+    /// Forgets what was read, for a window about to follow another profile's service.
+    pub fn rebind(&mut self) {
+        *self = Self {
+            #[cfg(feature = "ladybird-bridge")]
+            starting: self.starting,
+            ..Default::default()
+        };
+    }
+}
+
 impl Service {
     pub fn configure(&self, lease: Arc<ProfileLease>, config: &ContentBlocking, private: bool) {
         if private && self.sender.get().is_some() {
@@ -113,6 +124,12 @@ impl Service {
             sender
         });
         let _ = sender.send(Job::Configure(config.clone(), private));
+    }
+
+    /// Whether the saved filters, or a failure to read them, have been published.
+    #[cfg(feature = "ladybird-bridge")]
+    pub fn ready(&self) -> bool {
+        self.state.lock().unwrap().revision > 0
     }
 
     pub fn submit(&self, job: Job) -> bool {

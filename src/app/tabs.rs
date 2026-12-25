@@ -18,7 +18,6 @@ use elaris_core::settings::PinnedClose;
 const CLOSE_DECISION_TIMEOUT: Duration = Duration::from_secs(2);
 
 pub(super) enum CloseAction {
-    SwitchProfile(elaris_core::context::ProfileId),
     Archive,
     Tabs {
         keep: Option<TabId>,
@@ -158,10 +157,7 @@ impl super::AppState {
             .map(Tab::id)
             .filter(|id| self.tab_selected(*id))
             .collect();
-        let limit = self
-            .browser
-            .split_view_limit
-            .min(crate::browser::split::MAX_PANES);
+        let limit = self.browser.split_limit(tabs.iter().copied());
         (2..=limit).contains(&tabs.len()).then_some(tabs)
     }
 
@@ -539,6 +535,7 @@ impl super::AppState {
     /// Rune's close request (the close button, the system's Close): closes now when no page
     /// objects, otherwise once every page has agreed to unload.
     pub(crate) fn close_requested(&mut self, _: &mut Tx) -> bool {
+        self.replaced_by_window = false;
         #[cfg(target_os = "linux")]
         if self.holds_close_for_quit_dialog(crate::app::open_window_count()) {
             return false;
@@ -576,6 +573,7 @@ impl super::AppState {
     }
 
     pub(super) fn request_window_unload(&mut self, quit: bool, tx: &mut Tx) {
+        self.replaced_by_window = false;
         let targets = self.browser.tabs().iter().map(Tab::id).collect();
         if !self.closing_tabs.is_empty() {
             self.show_unload_prompt();
@@ -655,10 +653,9 @@ impl super::AppState {
     pub(super) fn begin_close(&mut self, targets: Vec<TabId>, action: CloseAction) -> bool {
         let (closes, keep) = match action {
             CloseAction::Tabs { keep } => (true, keep),
-            CloseAction::Archive
-            | CloseAction::SwitchProfile(_)
-            | CloseAction::Window { .. }
-            | CloseAction::Folder { .. } => (true, None),
+            CloseAction::Archive | CloseAction::Window { .. } | CloseAction::Folder { .. } => {
+                (true, None)
+            }
             CloseAction::Reset { .. } | CloseAction::Sleep { .. } | CloseAction::Unload { .. } => {
                 (false, None)
             }
@@ -717,10 +714,6 @@ impl super::AppState {
             }
             CloseAction::Tabs { keep } => keep,
             CloseAction::Window { .. } => return true,
-            CloseAction::SwitchProfile(id) => {
-                self.profile_switch = Some(super::profile_actions::ProfileSwitch::Approved(id));
-                return false;
-            }
             CloseAction::Reset { sleep, switch } => {
                 for tab in close.targets {
                     if switch {
@@ -826,11 +819,8 @@ impl super::AppState {
             || polled
                 .committed
                 .iter()
-                .any(|(tab, _, _)| close.targets.contains(tab));
-        if matches!(
-            close.action,
-            CloseAction::Window { .. } | CloseAction::SwitchProfile(_)
-        ) {
+                .any(|(tab, ..)| close.targets.contains(tab));
+        if matches!(close.action, CloseAction::Window { .. }) {
             close.cancelled |= self.browser.tabs().len() != close.targets.len();
         }
         match close.action {
@@ -848,12 +838,8 @@ impl super::AppState {
             .iter()
             .find_map(|&(tab, approved)| (tab == checking).then_some(approved))
             .or_else(|| {
-                close_decision_timed_out(&mut self.browser, checking, close.asked, tx).then_some(
-                    !matches!(
-                        close.action,
-                        CloseAction::Archive | CloseAction::SwitchProfile(_)
-                    ),
-                )
+                close_decision_timed_out(&mut self.browser, checking, close.asked, tx)
+                    .then_some(!matches!(close.action, CloseAction::Archive))
             });
         match decision {
             Some(true) if !close.cancelled => {
@@ -1186,6 +1172,7 @@ impl super::AppState {
         self.folder_move_search = elaris_ui::TextEdit::default();
         self.context_menu = Some((tab, point));
         self.context_folder = None;
+        self.context_new_tab = false;
     }
 
     pub(crate) fn context_menu(&self) -> Option<(Option<TabId>, PointerPress)> {
@@ -1196,6 +1183,7 @@ impl super::AppState {
         self.open_menu_submenu = None;
         self.context_menu = None;
         self.context_folder = None;
+        self.context_new_tab = false;
     }
 
     pub(crate) fn close_active(&mut self) {

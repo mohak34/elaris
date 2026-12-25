@@ -20,7 +20,7 @@ const SCROLL: &str = "extensions-scroll";
 
 pub(super) fn view(cx: &mut PageContext) -> PageLayout {
     let (state, theme) = (cx.state, cx.theme);
-    if !state.extension_controls_allowed() {
+    if !state.browser.extensions_allowed(cx.tab) {
         return PageLayout::new(
             SCROLL,
             &icons::EXTENSION,

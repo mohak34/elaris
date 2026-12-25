@@ -28,7 +28,10 @@ fn urls(state: &AppState) -> Vec<&str> {
 fn reopening_a_pane_preserves_its_live_partner_and_position_across_spaces() {
     let (mut state, [a, b, _]) = window();
     let home = state.browser.active_space();
-    let work = state.browser.create_space("Work", None, None).unwrap();
+    let work = state
+        .browser
+        .create_space("Work", None, None, elaris_core::context::ProfileId::DEFAULT)
+        .unwrap();
     state.browser.split = Split::of(&[b, a], 0.36);
     state.activate(b);
     state.close(b);
@@ -159,7 +162,10 @@ fn a_changed_partner_is_never_pulled_out_of_another_space_or_split() {
         let (mut state, [a, b, c]) = window();
         state.browser.split = Split::of(&[a, b], 0.5);
         state.close(b);
-        let work = state.browser.create_space("Work", None, None).unwrap();
+        let work = state
+            .browser
+            .create_space("Work", None, None, elaris_core::context::ProfileId::DEFAULT)
+            .unwrap();
         if moved {
             assert!(state.browser.move_tab_to_space(a, work));
         } else {
@@ -185,7 +191,10 @@ fn a_changed_partner_is_never_pulled_out_of_another_space_or_split() {
 fn a_deleted_space_does_not_leak_its_tabs_into_the_active_space() {
     let (mut state, [a, b, _]) = window();
     state.close(b);
-    let work = state.browser.create_space("Work", None, None).unwrap();
+    let work = state
+        .browser
+        .create_space("Work", None, None, elaris_core::context::ProfileId::DEFAULT)
+        .unwrap();
     state.switch_space(work, &mut Tx::default());
     state.browser.open_tab("gone.test").unwrap();
     state.clear_regular_tabs();
@@ -200,12 +209,18 @@ fn a_deleted_space_does_not_leak_its_tabs_into_the_active_space() {
 #[test]
 fn a_space_made_after_a_delete_does_not_take_the_deleted_spaces_tabs() {
     let (mut state, _) = window();
-    let work = state.browser.create_space("Work", None, None).unwrap();
+    let work = state
+        .browser
+        .create_space("Work", None, None, elaris_core::context::ProfileId::DEFAULT)
+        .unwrap();
     state.switch_space(work, &mut Tx::default());
     state.browser.open_tab("work.test").unwrap();
     state.clear_regular_tabs();
     state.browser.delete_space(work).unwrap();
-    let home = state.browser.create_space("Home", None, None).unwrap();
+    let home = state
+        .browser
+        .create_space("Home", None, None, elaris_core::context::ProfileId::DEFAULT)
+        .unwrap();
     assert_ne!(home, work, "a deleted space's id stays unused");
     // Reopening the Work tab finds its space gone, rather than putting it in Home.
     rescue(&mut state);
@@ -272,7 +287,10 @@ fn shortcut_reopens_an_ordinary_tab_in_its_original_space_and_slot() {
     let (mut state, [_, b, _]) = window();
     let home = state.browser.active_space();
     state.close(b);
-    let work = state.browser.create_space("Work", None, None).unwrap();
+    let work = state
+        .browser
+        .create_space("Work", None, None, elaris_core::context::ProfileId::DEFAULT)
+        .unwrap();
     state.switch_space(work, &mut Tx::default());
     state.browser.open_tab("work.test").unwrap();
 
@@ -301,4 +319,89 @@ fn shortcut_reopens_an_ordinary_tab_in_its_original_space_and_slot() {
     );
     assert!(state.recently_closed().is_empty());
     assert_eq!(state.browser.space_tab_count(work), 1);
+}
+
+/// Opens a favourite in `space` and closes it for good.
+fn close_favourite_in(state: &mut AppState, space: elaris_session::spaces::SpaceId) {
+    state.switch_space(space, &mut Tx::default());
+    let tab = state.browser.open_tab("fav.test").unwrap();
+    state
+        .browser
+        .move_tab_to(tab, TabSection::Favourite, 0)
+        .unwrap();
+    state.close_now(tab);
+    assert!(state.browser.tab(tab).is_none());
+}
+
+fn favourites(state: &AppState) -> Vec<&str> {
+    state
+        .browser
+        .section_tabs(TabSection::Favourite)
+        .map(|tab| tab.url.as_str())
+        .collect()
+}
+
+#[test]
+fn a_shared_favourite_reopens_after_the_space_it_closed_in_is_deleted() {
+    let (mut state, _) = window();
+    let home = state.browser.active_space();
+    let default = elaris_core::context::ProfileId::DEFAULT;
+    let work = state
+        .browser
+        .create_space("Work", None, None, default)
+        .unwrap();
+    close_favourite_in(&mut state, work);
+    state.browser.delete_space(work);
+    rescue(&mut state);
+    assert_eq!(state.browser.active_space(), home);
+    assert_eq!(favourites(&state), ["https://fav.test"]);
+    assert!(state.recently_closed().is_empty());
+}
+
+#[test]
+fn a_separate_favourite_reopens_in_its_own_space() {
+    let (mut state, _) = window();
+    let home = state.browser.active_space();
+    let default = elaris_core::context::ProfileId::DEFAULT;
+    let work = state
+        .browser
+        .create_space("Work", None, None, default)
+        .unwrap();
+    state.browser.set_separate_favourites(true);
+    close_favourite_in(&mut state, work);
+    state.switch_space(home, &mut Tx::default());
+    rescue(&mut state);
+    assert_eq!(state.browser.active_space(), work);
+    assert_eq!(favourites(&state), ["https://fav.test"]);
+}
+
+#[test]
+fn a_favourite_no_space_can_show_stays_in_the_closed_list() {
+    let (mut state, [first, ..]) = window();
+    let other = crate::profiles::other_profile_id();
+    state.browser.add_profile(other, None);
+    let work = state
+        .browser
+        .create_space("Work", None, None, other)
+        .unwrap();
+    state.close(first);
+    close_favourite_in(&mut state, work);
+    state.browser.delete_space(work);
+    assert_eq!(state.browser.tabs().len(), 2);
+
+    rescue(&mut state);
+    assert_eq!(state.browser.tabs().len(), 3, "the older tab reopens");
+    assert!(urls(&state).contains(&"https://first.test"));
+    rescue(&mut state);
+    assert_eq!(state.browser.tabs().len(), 3, "no tab opens out of sight");
+    assert_eq!(state.recently_closed().len(), 1);
+
+    let work = state
+        .browser
+        .create_space("Work", None, None, other)
+        .unwrap();
+    rescue(&mut state);
+    assert_eq!(state.browser.active_space(), work);
+    assert_eq!(favourites(&state), ["https://fav.test"]);
+    assert!(state.recently_closed().is_empty());
 }

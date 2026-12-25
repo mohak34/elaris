@@ -24,12 +24,14 @@ impl Runtime {
                 .err()
                 .map(|error| Update::DownloadStartFailed(id, error, ContextKey::DEFAULT)),
             Command::InSession(scope, operation) => self.session_download(scope, operation),
-            Command::DownloadAction(id, action, private) => self
-                .engine_download_action(id, action, private)
+            Command::DownloadAction(id, action, key) => self
+                .engine_download_action(id, action, key)
                 .err()
-                .map(|error| {
-                    Update::DownloadActionFailed(id, error, self.engine_download_origin(private))
-                }),
+                .map(|error| Update::DownloadActionFailed(id, error, key)),
+            Command::ForgetPrivateDownloads(profile) => {
+                self.forget_private_downloads(profile);
+                Some(Update::PrivateDownloadsForgotten(profile))
+            }
             Command::SetSpareRenderer(enabled) => self
                 .ladybird
                 .set_spare_renderer(enabled)
@@ -55,13 +57,12 @@ impl Runtime {
                 self.force_dark_sites = sites;
                 self.apply_force_dark().map(Update::Failed)
             }
-            Command::ClearBrowsingData(since, data) => self
-                .ladybird
-                .clear_browsing_data(since, data, 0)
-                .err()
-                .map(Update::Failed),
-            Command::ClearOnQuit(lease, data, finished) => {
-                let _ = finished.0.send(self.clear_on_quit(lease, data));
+            Command::ClearBrowsingData(since, data, reply) => {
+                self.clear_data(None, since, data, reply);
+                None
+            }
+            Command::ClearOnQuit(profiles, finished) => {
+                let _ = finished.0.send(self.clear_on_quit(profiles));
                 None
             }
             Command::SetPermissionDefault(kind, blocked) => self
@@ -235,16 +236,8 @@ impl Runtime {
                 let snapshot = self.views.get(&tab)?.view.shields_snapshot(logging).ok()?;
                 return Some(Update::Tab(tab, TabUpdate::Shields(snapshot)));
             }
-            Command::BindTab(tab, key, lease) => {
-                let bound = self.bind(key, lease);
-                if let Err(error) = &bound {
-                    elaris_core::log::warn!("engine", "cannot open a context: {error}");
-                }
-                self.bindings.insert(tab, bound);
-                return None;
-            }
-            Command::Open(tab, surface, private, display, revision) => {
-                (tab, self.open(tab, surface, private, display, revision))
+            Command::Open(tab, surface, context, display, revision) => {
+                (tab, self.open(tab, surface, context, display, revision))
             }
             Command::AdoptPopup {
                 source,
@@ -319,14 +312,36 @@ impl Runtime {
                 self.close_view(tab);
                 return Some(Update::ViewReset(tab, epoch));
             }
-            Command::View(tab, command) => {
+            Command::View(
+                tab,
+                ViewCommand::ReplyToPermission {
+                    request_id,
+                    choice,
+                    answer,
+                },
+            ) => {
                 let view = self.views.get_mut(&tab)?;
+                match view.view.reply_to_permission(request_id, choice) {
+                    Ok(true) => return self.keep_permission_answer(&answer?),
+                    result => (tab, result.map(drop)),
+                }
+            }
+            Command::View(tab, command) => {
+                // The browser waits for every screenshot it asked for, so each one answers.
+                let screenshot = matches!(command, ViewCommand::Screenshot { .. });
+                let Some(view) = self.views.get_mut(&tab) else {
+                    return screenshot
+                        .then(|| Update::Screenshot(tab, Err("The page is closed".into())));
+                };
                 self.previews.before_command(tab, view, &command);
                 let was_visible = view.visible;
                 let sleep = matches!(command, ViewCommand::Sleep { .. });
                 let handoff = matches!(command, ViewCommand::HostLayer(_));
                 let result = apply_to_view(view, command, &mut self.bitmap_spare);
                 self.hidden_frames_dirty |= handoff && !view.visible && view.holds_full_frame();
+                if screenshot && let Err(error) = result {
+                    return Some(Update::Screenshot(tab, Err(error)));
+                }
                 if sleep && let Err(error) = &result {
                     // Ladybird won't answer a request it failed, so the browser stops waiting.
                     elaris_core::log::warn!("engine", "could not put a tab to sleep: {error}");
@@ -376,6 +391,7 @@ impl Runtime {
             | Command::StartDownload(..)
             | Command::InSession(..)
             | Command::DownloadAction(..)
+            | Command::ForgetPrivateDownloads(_)
             | Command::SetDownloadDirectory(_)
             | Command::SetSpareRenderer(_)
             | Command::ClearBrowsingData(..)

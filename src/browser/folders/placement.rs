@@ -164,6 +164,15 @@ impl Browser {
         if self.private && section != TabSection::Regular {
             return Err(Error::PrivateSection);
         }
+        if section == TabSection::Favourite
+            && self
+                .last_space_of(self.tab(id).ok_or(Error::NoSuchTab(id))?.profile())
+                .is_none()
+        {
+            return Err(Error::Address(
+                "Favourites need a space with this tab's profile",
+            ));
+        }
         let others = self
             .section_tabs(section)
             .filter(|tab| tab.id() != id)
@@ -182,23 +191,22 @@ impl Browser {
         }
         if section == TabSection::Favourite {
             let source = self.tabs.iter().position(|tab| tab.id() == id).unwrap_or(0);
-            let tab = self.tabs.remove(source);
-            let start = self
-                .tabs
-                .partition_point(|tab| tab.section() == TabSection::Favourite);
-            let at = self.tabs[..start]
-                .iter()
-                .enumerate()
-                .filter(|(_, tab)| tab.section() == TabSection::Favourite)
-                .nth(index)
-                .map_or(start, |(at, _)| at);
-            self.tabs.insert(at, tab);
+            let mut tab = self.tabs.remove(source);
+            if tab.favourite_space().is_none() {
+                self.keep_favourite_in(&mut tab, space);
+            }
+            // The favourites on screen lead the list, so their index is the list's.
+            self.tabs.insert(index, tab);
+            if !self.shows(&self.tabs[index]) {
+                self.remove_from_split(id);
+            }
         } else {
             let slot = self.slot_for_index(section, folder, index);
             self.container_mut(section, folder)
                 .insert(slot, Node::Tab(id));
         }
         self.folders_changed();
+        self.reconcile_visible_selection();
         Ok(())
     }
 

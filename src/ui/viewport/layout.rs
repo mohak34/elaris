@@ -8,7 +8,6 @@ use super::overlay::{indicator, labeled_indicator};
 use super::panel::Panel;
 use super::panes::DropPreview;
 use crate::app::AppState;
-use crate::browser::split;
 use crate::tab::Tab;
 use crate::ui::theme::{self, Theme};
 use elaris_ui::El;
@@ -129,7 +128,7 @@ pub(super) fn view(
 
 fn add_split_pane_button(state: &AppState, theme: &Theme) -> Option<El> {
     let split = state.browser.displayed_split()?;
-    let room = split.pane_count < state.browser.split_view_limit.min(split::MAX_PANES);
+    let room = split.pane_count < state.browser.split_limit(split.tabs());
     (room && !split.panes().contains(&None)).then(|| {
         crate::ui::components::controls::floating_icon_button(
             "add-split-pane",

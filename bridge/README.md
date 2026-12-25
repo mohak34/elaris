@@ -17,13 +17,15 @@ renderer** in the default profile or force it on with `ELARIS_PREWARM_WEB_CONTEN
 
 ## Ladybird 2026.52.0
 
-The default profile owns Ladybird's installed extensions. Its ordinary Spaces share the engine's
-default session and registry. Only the default profile's ordinary windows can manage it.
+The default profile owns Ladybird's installed extensions. Ordinary Default tabs share the
+engine's default session and registry, regardless of their Space. Only the default profile's
+ordinary tabs can manage it: Elaris checks the manager tab's owner before showing cached
+extensions or sending commands, since a native page has no Ladybird view to check.
 `elaris_ladybird_create_default_private_view` allows extensions with an explicit private-window
 grant. Other profiles, their private windows and `elaris_ladybird_create_private_view` stay
 isolated. Native messaging uses Ladybird's permission and host manifest checks. Elaris reserves
-browser shortcuts before dispatching extension commands and uses new-tab overrides only in
-ordinary windows of the default profile.
+browser shortcuts before dispatching extension commands and uses new-tab overrides only for
+ordinary tabs of the default profile.
 An extension sidebar has its own view alongside the active page. It stays open across tab
 switches and can be resized without adding a tab to the user's session.
 
@@ -34,6 +36,13 @@ Ladybird view IDs. Window requests are delivered as application events and answe
 the engine thread after the UI reports the changes. Extension popouts use mini windows;
 moving a live tab uses the same handoff as detaching a tab. The engine-features fixture
 queries the current window, pins a tab and opens, resizes and removes a popup.
+
+Extensions run only in the default profile, so a window takes part only while it uses that
+profile. Tabs of other profiles are reported as unnamed slots and never as the current tab,
+and requests cannot name them. New windows and popouts open in the default profile, whichever
+space is on screen. An extension cannot close a window that also holds another profile's tabs, or
+one a tab is moving to or from. Requests that name a window no longer taking part are refused, as
+is an ordinary popout when only private windows take part.
 
 The build-tree `extension-registry` patch selects profile ownership in manual mode. The
 `extension-sessions` and `extension-resources` patches restrict the manager, content scripts,
@@ -186,7 +195,11 @@ and Cmd+Option-click on macOS or Ctrl+Alt-click on Linux (mini window)
 on HTTP, HTTPS and file links. Normal links, downloads and other modifier combinations keep
 their upstream activation paths.
 
-The `session-policies`, `session-policies-view` and `session-policies-network` patches give a `BrowsingSession` its own autoplay settings, blocking policy and filter snapshot. `Application::apply_session_policies` updates only that session's live clients; newly launched clients receive the same snapshot. Elaris opts out of Ladybird's profile-wide list loading and updates. The `session-filter-loader` patch selects the session's matcher for navigations, service worker script and preload requests, extension identity requests and CSP directives in the UI process. Each loader retains its snapshot through in-flight work. The renderer still uses Ladybird's existing process-local matcher; a renderer belongs to only one session. `persistent-session` also lets `ClearBrowsingDataOptions` name one session, so `clear_browsing_data` clears that session's stores, request-server caches and downloads and never another's. Drop each patch with the code that reads the new fields.
+The `session-policies`, `session-policies-view` and `session-policies-network` patches give a `BrowsingSession` its own autoplay settings, blocking policy and filter snapshot. `Application::apply_session_policies` updates only that session's live clients; newly launched clients receive the same snapshot. Elaris opts out of Ladybird's profile-wide list loading and updates. The `session-filter-loader` patch selects the session's matcher for navigations, service worker script and preload requests, extension identity requests and CSP directives in the UI process. Each loader retains its snapshot through in-flight work. The renderer still uses Ladybird's existing process-local matcher; a renderer belongs to only one session. `persistent-session` also lets `ClearBrowsingDataOptions` name one session, so `clear_browsing_data` clears that session's stores, request-server caches and downloads and never another's. A session whose `storage_guard` says the host no longer owns its directories is refused before anything is cleared. Drop each patch with the code that reads the new fields.
+
+The [session-download-path patch](patches/session-download-path.patch) lets a `BrowsingSession` choose where it saves what nobody picked a path for, through `BrowsingSession::choose_download_path`. The `download-session` and `save-session` patches resolve page downloads and screenshots through the session they belong to, so both need this one. Without a choice a session uses `Application::default_path_for_downloaded_file`, which is the default profile's folder. The bridge therefore gives every other session a choice when it opens, and an empty one means the platform Downloads directory. It changes `BrowsingSession.h`, so applying it rebuilds LibWebView and everything that includes it. Drop it when Ladybird resolves download paths per session.
+
+The [private-session-blocks patch](patches/private-session-blocks.patch) gives a private session's `PermissionManager` a list of blocked sites to honor in place of the ordinary session's. Ladybird's private session inherits the blocks of `Application::default_session`, which is the default profile's, so another profile's private windows would follow the wrong profile. The bridge sets the list for those windows only, from their own profile's blocks and never its grants. The patch stands alone and changes `PermissionManager.h`, so applying it rebuilds everything that includes that header. Drop it when Ladybird lets a private session name the session it inherits from.
 
 The [wheel-scroll-result patch](patches/wheel-scroll-result.patch) lets the host tell a wheel event that scrolled something sideways from one that did not. `LocalNavigable` counts the compositor's scroll offsets it adopts that moved a box along the x axis, and `EventLoop` finishes a wheel event the compositor scrolled with the new `EventResult::HandledScrolledHorizontally` when that count rose since the last wheel event. The bridge reports it as `WHEEL_RESULT` value 2 and Elaris keeps that gesture a scroll. The new value stays last in the enum: LibWeb's Rust code has its own `EventResult` and the two convert by value, so a value added earlier makes a key press the page cancelled read as dropped. Elastic overscroll moves no box, so it still allows a history swipe. Scrolling that another wheel event or a rendering update adopts in between can be counted for the neighbouring event.
 
@@ -236,7 +249,7 @@ bundle and the desktop notification daemon on the Linux session bus.
 
 Set `ELARIS_TEST_CAMERA=1` for the example to also check the camera: a blocked
 site gets `NotAllowedError`, and an unset one gets a `camera` prompt whose
-denial is saved. It needs no camera hardware. Run it with a real camera and
+denial the page accepts. It needs no camera hardware. Run it with a real camera and
 allow the prompt by hand to check the picture and the tab's camera indicator.
 
 Defaults can be edited in Elaris's `config.toml` using `ask` or `block`.

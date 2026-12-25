@@ -33,7 +33,7 @@ pub(crate) mod wayland;
 
 pub(crate) use commands::{
     Command, DownloadAction, PRIVATE_PERMISSION_KINDS, PrivateForceDarkChange,
-    PrivatePermissionChange, SessionCommand, SessionScope, ViewCommand,
+    PrivatePermissionChange, SessionCommand, SessionScope, ViewCommand, ViewContext,
 };
 use updates::hold;
 pub(crate) use updates::{TabUpdate, Update, update_tab};
@@ -41,12 +41,13 @@ pub(crate) use updates::{TabUpdate, Update, update_tab};
 pub(crate) use owner::Owner;
 
 use std::cell::Cell;
-use std::collections::{HashMap, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::fmt;
 use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
 use std::sync::mpsc::{Receiver, Sender, TryRecvError};
 use std::sync::{Arc, Mutex, OnceLock};
 
+use elaris_core::context::{ContextKey, ProfileId};
 use elaris_ui::Pixels;
 
 use crate::tab::TabId;
@@ -81,6 +82,13 @@ pub(crate) fn cpu_fallback() -> bool {
     return gpu::cpu_fallback();
     #[cfg(not(any(target_os = "macos", target_os = "linux")))]
     false
+}
+
+/// Drops what the engine keeps of a deleted profile's downloads, even while it restarts.
+pub(crate) fn forget_deleted_profile(profile: ProfileId) {
+    if let Some(Ok((_, engine))) = PROCESS_ENGINE.get() {
+        engine.forget_profile(profile);
+    }
 }
 
 pub(crate) fn wake_all_windows() {
@@ -235,6 +243,43 @@ impl PartialEq for QuitCleanupReply {
     }
 }
 
+/// Tells whoever asked for a clear how it ended, once. Dropping it unanswered, as a restart does
+/// with the requests it discards, tells a failure.
+#[derive(Debug)]
+pub(crate) struct ClearReply(Option<Sender<Result<(), String>>>);
+
+impl ClearReply {
+    pub(crate) fn new() -> (Self, Receiver<Result<(), String>>) {
+        let (reply, answer) = std::sync::mpsc::channel();
+        (Self(Some(reply)), answer)
+    }
+
+    #[cfg(any(test, feature = "ladybird-bridge"))]
+    pub(crate) fn answer(mut self, result: Result<(), String>) {
+        self.tell(result);
+    }
+
+    fn tell(&mut self, result: Result<(), String>) {
+        if let Some(reply) = self.0.take() {
+            let _ = reply.send(result);
+            wake_all_windows();
+        }
+    }
+}
+
+impl Drop for ClearReply {
+    fn drop(&mut self) {
+        self.tell(Err("the web engine did not finish clearing".to_owned()));
+    }
+}
+
+/// Each reply answers one request, so it equals only itself.
+impl PartialEq for ClearReply {
+    fn eq(&self, other: &Self) -> bool {
+        std::ptr::eq(self, other)
+    }
+}
+
 static PROCESS_ENGINE: OnceLock<Result<(std::path::PathBuf, Engine), String>> = OnceLock::new();
 
 /// Identifies both an engine surface and the UI navigation requests sent to it.
@@ -283,6 +328,8 @@ pub(crate) struct Engine {
     /// Whether this handle speaks for the application's own interface, which may send commands
     /// that no window of a profile or private session may.
     application: bool,
+    /// The restart count this handle's browser has caught up with, shared by the browser's handles.
+    generation: Arc<AtomicU64>,
     updates: Arc<SharedUpdates>,
     wake: Wake,
 }
@@ -296,7 +343,7 @@ pub(crate) struct CommandBatch<'a> {
 impl CommandBatch<'_> {
     pub(crate) fn send(&self, command: Command) {
         let command = self.engine.scoped(command);
-        if self.engine.admit(&command) && self.engine.commands.send(command).is_ok() {
+        if self.engine.queue(command) {
             self.queued.set(true);
         }
     }
@@ -308,9 +355,7 @@ impl CommandBatch<'_> {
         private: bool,
         display: elaris::engine_api::DisplayMetadata,
     ) {
-        let revision = surface.preview_source.revision();
-        self.engine.bind(|command| self.send(command), tab);
-        self.send(Command::Open(tab, surface, private, display, revision));
+        self.send(self.engine.open_command(tab, surface, private, display));
     }
 }
 
@@ -329,12 +374,53 @@ pub(crate) type ExtensionIcons = Arc<HashMap<String, Pixels>>;
 struct SharedUpdates {
     extension_icons: Mutex<ExtensionIcons>,
     extension_bindings: Mutex<Option<elaris::ladybird::ExtensionBindings>>,
+    /// Whether the first bindings of this run named a New Tab page.
+    first_new_tab: OnceLock<bool>,
     receiver: Mutex<Receiver<Update>>,
     pending: Mutex<VecDeque<Update>>,
     /// How many times the engine has been restarted after failing. Every window compares it with
-    /// the count it last saw, since an update would reach only one of them.
-    restarts: AtomicU64,
+    /// the count it last saw, since an update would reach only one of them. Held while a command is
+    /// queued and while a restart empties the queue, so none slips in between with an old count.
+    restarts: Mutex<u64>,
     failure: Mutex<(u64, String)>,
+    /// Profiles whose private downloads the engine was told to forget, with the restart count at
+    /// each request it has yet to answer, oldest first. Whatever arrives of them before the last
+    /// answer is dropped. A restart settles every request made before it.
+    forgetting: Mutex<HashMap<ProfileId, Vec<u64>>>,
+    /// Profiles deleted in this run, whose updates no window can receive. Locked after `pending`
+    /// and `receiver`.
+    deleted: Mutex<HashSet<ProfileId>>,
+    /// The engine thread's own record. Shared, as a command to it would be lost in a restart.
+    #[cfg(feature = "ladybird-bridge")]
+    interrupted: backend::Interrupted,
+}
+
+impl SharedUpdates {
+    fn forgetting(&self) -> std::sync::MutexGuard<'_, HashMap<ProfileId, Vec<u64>>> {
+        self.forgetting
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    fn deleted(&self) -> std::sync::MutexGuard<'_, HashSet<ProfileId>> {
+        self.deleted
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    /// Drops the requests to forget private downloads that `due` does not keep.
+    fn settle_forgetting(&self, mut due: impl FnMut(ProfileId, &mut Vec<u64>)) {
+        self.forgetting().retain(|profile, requests| {
+            due(*profile, requests);
+            !requests.is_empty()
+        });
+    }
+
+    fn restarts(&self) -> std::sync::MutexGuard<'_, u64> {
+        self.restarts
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
 }
 
 #[cfg_attr(not(feature = "ladybird-bridge"), allow(dead_code))]
@@ -363,6 +449,8 @@ impl Engine {
                 profile,
                 download_directory,
                 restore_session_cookies,
+                cookie_sessions: Default::default(),
+                interrupted: Default::default(),
             },
         );
         #[cfg(not(feature = "ladybird-bridge"))]
@@ -392,15 +480,19 @@ impl Engine {
             )
             .map(|engine| (profile.clone(), engine))
         }) {
-            Ok((owner, engine)) if owner == &profile => Ok(engine.clone()),
+            Ok((owner, engine)) if owner == &profile => Ok(Self {
+                generation: Arc::new(AtomicU64::new(engine.restarts())),
+                ..engine.clone()
+            }),
             Ok(_) => Err("engine already bound to another profile directory".into()),
             Err(error) => Err(error.clone()),
         }
     }
 
+    /// Clears each profile's engine data as its own settings ask: the default profile's in the
+    /// engine's own session (`None`), every other in its native session.
     pub(crate) fn clear_on_quit(
-        lease: Arc<elaris_core::profiles::ProfileLease>,
-        data: elaris::engine_api::BrowsingData,
+        profiles: Vec<(Option<SessionScope>, elaris::engine_api::BrowsingData)>,
     ) -> Result<(), String> {
         #[cfg(feature = "ladybird-bridge")]
         {
@@ -410,17 +502,16 @@ impl Engine {
                 .ok_or_else(|| "web engine is unavailable".to_owned())?;
             let (finished, pending) = std::sync::mpsc::channel();
             engine.application().send(Command::ClearOnQuit(
-                lease,
-                data,
+                profiles,
                 QuitCleanupReply(Arc::new(finished)),
             ));
             pending
-                .recv_timeout(std::time::Duration::from_secs(5))
+                .recv_timeout(std::time::Duration::from_secs(8))
                 .map_err(|error| format!("waiting for the web engine: {error}"))?
         }
         #[cfg(not(feature = "ladybird-bridge"))]
         {
-            let _ = (lease, data);
+            let _ = profiles;
             Err("web engine is unavailable".to_owned())
         }
     }
@@ -437,16 +528,26 @@ impl Engine {
         private: bool,
         display: elaris::engine_api::DisplayMetadata,
     ) {
-        let revision = surface.preview_source.revision();
-        self.bind(|command| self.send(command), tab);
-        self.send(Command::Open(tab, surface, private, display, revision));
+        self.send(self.open_command(tab, surface, private, display));
     }
 
-    /// Names this owner's context before its view opens, unless the engine serves it by default.
-    fn bind(&self, send: impl FnOnce(Command), tab: TabId) {
-        if !self.owner.is_engine_default() {
-            send(Command::BindTab(tab, self.owner.key(), self.lease.clone()));
-        }
+    fn open_command(
+        &self,
+        tab: TabId,
+        surface: Surface,
+        private: bool,
+        display: elaris::engine_api::DisplayMetadata,
+    ) -> Command {
+        let revision = surface.preview_source.revision();
+        let owner = Owner {
+            private,
+            ..self.owner
+        };
+        let context = ViewContext {
+            key: owner.key(),
+            lease: self.lease.clone(),
+        };
+        Command::Open(tab, surface, context, display, revision)
     }
 
     /// The command as this owner may send it: a setting of the engine's own session becomes one of
@@ -459,9 +560,10 @@ impl Engine {
             Command::SetForceDark(on, sites) => SessionCommand::ForceDark(on, sites),
             Command::SetAutoplay(default, sites) => SessionCommand::Autoplay(default, sites),
             Command::Shields(key, policy) if key == scope.key => SessionCommand::Shields(policy),
-            Command::ClearBrowsingData(since, data) => {
-                SessionCommand::ClearBrowsingData(since, data)
+            Command::ClearBrowsingData(since, data, reply) => {
+                SessionCommand::ClearBrowsingData(since, data, reply)
             }
+            Command::SetDownloadDirectory(path) => SessionCommand::Directory(path),
             Command::SetPermissionDefault(kind, blocked) => {
                 SessionCommand::PermissionDefault(kind, blocked)
             }
@@ -477,13 +579,51 @@ impl Engine {
 
     /// Queues `command` and wakes the engine for it.
     pub(crate) fn send(&self, command: Command) {
-        let command = self.scoped(command);
-        if self.admit(&command)
-            && self.commands.send(command).is_ok()
-            && let Some(wake) = self.wake.get()
-        {
+        self.try_send(command);
+    }
+
+    /// Queues `command` for the engine. False when the engine refuses it or has stopped.
+    pub(crate) fn try_send(&self, command: Command) -> bool {
+        let sent = self.queue(self.scoped(command));
+        if sent && let Some(wake) = self.wake.get() {
             wake();
         }
+        sent
+    }
+
+    /// Queues a command this owner may send. One for a view or transfer is dropped while the engine
+    /// has restarted and the browser has not noticed, as the restart drops those already queued:
+    /// what it names is gone, and nothing may open before the new engine has its settings.
+    fn queue(&self, command: Command) -> bool {
+        let restarts = self.updates.restarts();
+        if *restarts != self.generation() && command.needs_noticed_engine() {
+            return false;
+        }
+        self.admit(&command) && self.commands.send(command).is_ok()
+    }
+
+    /// The restart count this handle's browser has caught up with.
+    pub(crate) fn generation(&self) -> u64 {
+        self.generation.load(Ordering::Relaxed)
+    }
+
+    /// Catches this browser's handles up with the engine, reporting whether it had restarted.
+    pub(crate) fn notice_restart(&self) -> bool {
+        let restarts = self.restarts();
+        self.generation.swap(restarts, Ordering::Relaxed) != restarts
+    }
+
+    /// This handle for another browser, which notices restarts for itself.
+    pub(crate) fn for_browser(&self) -> Self {
+        Self {
+            generation: Arc::new(AtomicU64::new(self.generation())),
+            ..self.clone()
+        }
+    }
+
+    /// The context this handle acts for.
+    pub(crate) fn context(&self) -> ContextKey {
+        self.owner.key()
     }
 
     /// The session this owner's downloads run in, when it is not the engine's own.
@@ -521,6 +661,10 @@ impl Engine {
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .is_some()
+    }
+
+    pub(crate) fn first_bindings_had_new_tab(&self) -> bool {
+        self.updates.first_new_tab.get() == Some(&true)
     }
 
     pub(crate) fn extension_new_tab(&self) -> Option<String> {
@@ -576,6 +720,24 @@ impl Engine {
         lease: Option<Arc<elaris_core::profiles::ProfileLease>>,
     ) -> Self {
         Self {
+            lease,
+            ..self.clone()
+        }
+    }
+
+    /// This handle for `profile`'s views in the same container and mode, whose native session
+    /// `lease` keeps open.
+    #[cfg_attr(not(feature = "ladybird-bridge"), allow(dead_code))]
+    pub(crate) fn for_profile(
+        &self,
+        profile: elaris_core::context::ProfileId,
+        lease: Option<Arc<elaris_core::profiles::ProfileLease>>,
+    ) -> Self {
+        Self {
+            owner: Owner {
+                profile,
+                ..self.owner
+            },
             lease,
             ..self.clone()
         }
@@ -640,12 +802,16 @@ impl Engine {
         // The window's tab list is fixed for this batch. Page events often
         // arrive together, so only scan it once per run of the same tab.
         let mut last_owned = None;
+        let deleted = self.updates.deleted();
         while let Some(update) = pending.pop_front() {
             if matches!(update, Update::WindowRequest(..)) {
                 retained.push_back(update);
                 continue;
             }
             if let Update::ExtensionBindings(bindings) = update {
+                self.updates
+                    .first_new_tab
+                    .get_or_init(|| bindings.new_tab.is_some());
                 *self
                     .updates
                     .extension_bindings
@@ -682,6 +848,29 @@ impl Engine {
                 failure.1 = error;
                 continue;
             }
+            if let Update::PrivateDownloadsForgotten(profile) = update {
+                self.updates.settle_forgetting(|asked, requests| {
+                    if asked == profile {
+                        requests.remove(0);
+                    }
+                });
+                continue;
+            }
+            if let Update::Restarted(restarts) = update {
+                self.updates
+                    .settle_forgetting(|_, requests| requests.retain(|asked| *asked >= restarts));
+                continue;
+            }
+            if let Some(origin) = update.origin()
+                && deleted.contains(&origin.profile())
+            {
+                continue;
+            }
+            if let Some(ContextKey::Private(profile)) = update.origin()
+                && self.updates.forgetting().contains_key(&profile)
+            {
+                continue;
+            }
             // An update with an origin goes only to the windows of that context, and a private
             // download only to private windows. Other windows' updates stay queued.
             if let Some(origin) = update.origin() {
@@ -692,11 +881,11 @@ impl Engine {
                 }
             }
             match update_tab(&update) {
-                Some(id) if !id.is_live() => {}
                 Some(id) if last_owned == Some(id) || tabs.contains(&id) => {
                     last_owned = Some(id);
                     owned.push(update);
                 }
+                Some(id) if !id.is_live() => {}
                 Some(_) => retained.push_back(update),
                 None => owned.push(update),
             }
@@ -736,19 +925,10 @@ impl Engine {
         (failure.0 != seen).then(|| failure.clone())
     }
 
-    /// Drops queued notifications for a view that its owning window has destroyed.
+    /// Drops every notification reported so far for a view that its owning window has destroyed or
+    /// lost. A restart is counted after the old engine's last report, so for a window that has
+    /// noticed one this is all the old engine said of the tab.
     pub(crate) fn discard_tab_updates(&self, tab: TabId) {
-        let mut pending = self
-            .updates
-            .pending
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        pending.retain(|update| update_tab(update) != Some(tab));
-    }
-
-    /// Drops queued progress of private downloads once their session has ended, so a later
-    /// private window does not list them again.
-    pub(crate) fn discard_private_downloads(&self) {
         let mut pending = self
             .updates
             .pending
@@ -760,15 +940,72 @@ impl Engine {
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         pending.extend(receiver.try_iter());
-        pending.retain(
-            |update| !matches!(update, Update::Download(_, download, _) if download.private),
-        );
+        pending.retain(|update| update_tab(update) != Some(tab));
+    }
+
+    /// Drops what is queued of this private window's profile's private session, and whatever the
+    /// engine reports before it has read this, so a later private window does not list its
+    /// downloads again.
+    pub(crate) fn forget_private_downloads(&self) {
+        let profile = self.owner.profile;
+        let mut pending = self
+            .updates
+            .pending
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let receiver = self
+            .updates
+            .receiver
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        pending.extend(receiver.try_iter());
+        // Before the command is sent, as its answer can arrive at once.
+        self.updates
+            .forgetting()
+            .entry(profile)
+            .or_default()
+            .push(self.generation());
+        pending.retain(|update| update.origin() != Some(ContextKey::Private(profile)));
+        drop((pending, receiver));
+        // A restarted engine this window has not noticed knows none of them, and the old one's
+        // last reports were all queued above.
+        if !self.try_send(Command::ForgetPrivateDownloads(profile)) {
+            self.updates.settle_forgetting(|asked, requests| {
+                if asked == profile {
+                    requests.pop();
+                }
+            });
+        }
+    }
+
+    /// Drops what is queued of a deleted profile's transfers and whatever is reported of it later,
+    /// as none of its windows will read either.
+    fn forget_profile(&self, profile: ProfileId) {
+        #[cfg(feature = "ladybird-bridge")]
+        self.updates.interrupted.forget_profile(profile);
+        let mut pending = self
+            .updates
+            .pending
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let receiver = self
+            .updates
+            .receiver
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        pending.extend(receiver.try_iter());
+        self.updates.deleted().insert(profile);
+        pending.retain(|update| {
+            update
+                .origin()
+                .is_none_or(|origin| origin.profile() != profile)
+        });
     }
 
     /// How many times the engine has restarted after failing. A restart leaves every view closed,
     /// so a browser that sees this change opens its tabs again.
     pub(crate) fn restarts(&self) -> u64 {
-        self.updates.restarts.load(Ordering::Acquire)
+        *self.updates.restarts()
     }
 
     /// Asks the engine to close every view and stop, without waiting for it; the process waits
@@ -828,7 +1065,7 @@ pub(crate) struct FakeEngine {
 impl Engine {
     /// Plays the engine thread restarting Ladybird.
     pub(crate) fn fake_restart(&self) {
-        self.updates.restarts.fetch_add(1, Ordering::AcqRel);
+        *self.updates.restarts() += 1;
     }
 
     pub(crate) fn fake() -> (Self, FakeEngine) {
@@ -840,13 +1077,19 @@ impl Engine {
             lease: None,
             ownership: Arc::default(),
             application: false,
+            generation: Arc::default(),
             updates: Arc::new(SharedUpdates {
                 extension_icons: Mutex::default(),
                 extension_bindings: Mutex::default(),
+                first_new_tab: OnceLock::new(),
                 receiver: Mutex::new(updates),
                 pending: Mutex::new(VecDeque::new()),
-                restarts: AtomicU64::new(0),
+                restarts: Mutex::default(),
                 failure: Mutex::default(),
+                forgetting: Mutex::default(),
+                deleted: Mutex::default(),
+                #[cfg(feature = "ladybird-bridge")]
+                interrupted: Default::default(),
             }),
             wake: Wake::default(),
         };

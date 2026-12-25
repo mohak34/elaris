@@ -8,7 +8,7 @@ use crate::tab::{FolderId, Tab, TabSection};
 use crate::ui::components::controls::{CommandHint, icon_button};
 use crate::ui::components::menu::{Menu, MenuItem};
 use crate::ui::sidebar::hover;
-use crate::ui::sidebar::tabs::tab_icon;
+use crate::ui::sidebar::tabs::{spoken_label, tab_icon};
 use crate::ui::theme::{self, Theme};
 use crate::ui::toolbar::{self as areas, Bar};
 use crate::ui::{icons, omnibox, viewport};
@@ -24,7 +24,8 @@ pub(super) fn new_tab_button(theme: &Theme) -> El {
         theme,
     )
     .command_hint(crate::shortcuts::Shortcut::NewTab)
-    .on_press_tx(app::new_tab)
+    .on_press_tx(app::press_strip_new_tab)
+    .on_secondary_press(app::open_new_tab_menu)
 }
 
 /// The toolbar row below the tab strip: the toolbar's start area, the address bar, and its end
@@ -160,7 +161,7 @@ pub(super) fn overflow_menu(
             let depth = folders.len();
             path = folders;
             menu = menu.item(
-                MenuItem::new(tab.label())
+                MenuItem::new(spoken_label(state, tab))
                     .lead(tab_icon(state, tab, active == Some(id), theme::ICON, theme))
                     .checked(active == Some(id))
                     .indent(depth)

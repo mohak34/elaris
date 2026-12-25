@@ -26,7 +26,7 @@ use elaris_ui::{Cx, El, MotionSource, Transition, Tx, col, el, icon, row, text};
 use super::icons;
 use super::permission_prompt;
 use super::theme::{self, Theme};
-use crate::app::{self, AppState, BookmarkEditorOrigin};
+use crate::app::{self, AppState};
 use crate::platform::haptics::{self, Haptic};
 use crate::ui::components::controls::{CommandHint, row_button};
 use crate::ui::components::frosted::Frosted;
@@ -541,11 +541,7 @@ pub(super) fn address_popover_open(state: &AppState) -> bool {
             state.zoom_menu,
             Some((_, crate::ui::ZoomAnchor::AddressBar))
         )
-        || state
-            .bookmarks
-            .editor
-            .as_ref()
-            .is_some_and(|editor| editor.origin == BookmarkEditorOrigin::Address)
+        || state.address_bookmark_editor_open()
         || state.browser.extension_popup().is_some()
 }
 
@@ -659,12 +655,10 @@ fn body(
         );
     }
     body.child(fade(tabs::view(state, theme, reduced_motion, overlays)))
-        .children(super::downloads::strip(state, theme, reduced_motion))
-        .children(super::updates::indicator(
-            theme,
-            reduced_motion,
-            &state.update_outline_trim,
-        ))
+        .children(super::downloads::strip(state, theme, reduced_motion).map(fade))
+        .children(
+            super::updates::indicator(theme, reduced_motion, &state.update_outline_trim).map(fade),
+        )
         .children(super::feedback::trigger(state, theme).map(fade))
         .children(player::view(state, cx, theme).map(fade))
         .child(

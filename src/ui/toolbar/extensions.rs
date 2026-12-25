@@ -64,11 +64,9 @@ fn panel(state: &AppState, theme: &Theme) -> El {
             entries.push((item.id.as_str(), item.name.as_str(), None));
         }
     }
-    let entries =
-        state
-            .settings
-            .pinned_extensions
-            .menu_order(entries, |entry| entry.0, |entry| entry.1);
+    let entries = state
+        .pinned_extensions()
+        .menu_order(entries, |entry| entry.0, |entry| entry.1);
     let mut list = col()
         .w_full()
         .gap(space::S1)

@@ -38,16 +38,17 @@ pub(crate) fn shortcut(event: &KeyEvent) -> Option<Shortcut> {
 }
 
 pub(crate) fn extension_shortcut(browser: &Browser, event: &KeyEvent, tx: &Tx) -> bool {
-    let Some(engine) = browser
-        .engine
-        .as_ref()
-        .filter(|_| browser.engine_error().is_none())
+    let Some((id, page)) = browser
+        .input_page()
+        .and_then(|id| Some((id, browser.page(id)?)))
+        .filter(|(_, page)| page.engine.opened)
     else {
         return false;
     };
-    let Some(id) = browser
-        .input_page()
-        .filter(|id| browser.page(*id).is_some_and(|page| page.engine.opened))
+    let Some(engine) = browser
+        .engines
+        .get(&page.profile())
+        .filter(|_| browser.engine_error().is_none())
     else {
         return false;
     };
@@ -339,13 +340,7 @@ pub(crate) fn dispatch_with_repeat(
             }
             let target = (shortcut == Shortcut::EditSpace).then(|| state.browser.active_space());
             state.omnibox.close();
-            if target.is_none() && state.sidebar.collapsed {
-                ui::flip_sidebar(state, tx);
-            }
             state.open_space_editor(target, tx);
-            if state.spaces_ui.editor.is_some() {
-                tx.focus_when_shown("space-name", true);
-            }
         }
         Shortcut::SelectSpace(index) => {
             if state.has_spaces()

@@ -79,6 +79,8 @@ pub(super) const ENTRIES: &[&Entry] = &[
     &PROFILE_SWITCH,
     &CLOSE_PREVIOUS,
     &super::profiles::PROFILES,
+    &super::profiles::ASK_NEW_TAB_PROFILE,
+    &super::profiles::PROFILE_TABS_IN_OWN_SPACE,
 ];
 
 pub(super) fn sections(cx: &mut PageContext) -> Vec<El> {

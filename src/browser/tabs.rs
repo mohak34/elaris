@@ -5,6 +5,7 @@
 use super::Browser;
 use super::Error;
 use crate::tab::{Tab, TabId, TabSection};
+use elaris_core::context::ProfileId;
 use elaris_session::internal::{InternalPage, InternalRoute};
 
 impl Browser {
@@ -160,8 +161,17 @@ impl Browser {
     }
 
     pub(crate) fn internal_tab(&self, page: InternalPage) -> Option<TabId> {
-        self.tabs
+        self.shown_tabs()
             .iter()
+            .find(|tab| tab.internal.as_ref().and_then(InternalRoute::page) == Some(page))
+            .map(Tab::id)
+    }
+
+    /// [`Self::internal_tab`], of the tabs that browse with `profile`.
+    pub(crate) fn internal_tab_of(&self, page: InternalPage, profile: ProfileId) -> Option<TabId> {
+        self.shown_tabs()
+            .iter()
+            .filter(|tab| tab.profile() == profile)
             .find(|tab| tab.internal.as_ref().and_then(InternalRoute::page) == Some(page))
             .map(Tab::id)
     }

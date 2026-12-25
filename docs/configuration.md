@@ -125,6 +125,18 @@ with **Command+Shift+J** on macOS or **Ctrl+J** on Linux by default.
 hide_idle_button = true
 ```
 
+## Separate favourites by space
+
+Spaces with the same profile share their favourites. In **Settings → Tabs & sidebar → Pinned tabs**,
+turn on **Separate favourites by space** to show each favourite only in its own space. It
+applies to every profile and window. No favourite is lost either way, and turning it on
+again puts each back in its space.
+
+```toml
+[pinned_tabs]
+separate_favourites = true
+```
+
 ## Page zoom
 
 Set the default under **Settings → Site settings**. Zooming with the shortcut or zoom menu
@@ -237,16 +249,18 @@ it in Site Control Center and choose **Pin to Address Bar**. Choose **Unpin from
 to remove it. Address bar pins have `location = "address-bar"` in the same list.
 A pinned extension's button runs the extension on the active website tab, and
 opens the Extensions page where that website has no button for it. On Elaris pages the icon is
-dimmed and inactive. Buttons are matched to pins by extension ID. Pins are kept in `[extensions]` and
-drop out when the extension is removed:
+dimmed and inactive. Buttons are matched to pins by extension ID, so one drawn before another window
+removed its pin does nothing. Pins are kept in `[extensions]` of
+the default profile, whichever profile's space you pin from, and drop out when the extension is
+removed:
 
 ```toml
 [extensions]
 pinned = [{ id = "uBlock0@raymondhill.net", name = "uBlock Origin" }]
 ```
 
-A hidden sidebar always keeps its toggle atop the window. A mini window shows only back, forward
-and reload.
+A hidden sidebar always keeps its toggle atop the window. A mini window shows only the
+page's address and reload.
 
 ## Custom search engines
 

@@ -12,16 +12,40 @@ pub(crate) struct ExtensionSidebar {
 }
 
 impl Browser {
+    /// The open sidebar, while a page of its own profile is on screen. Another profile's pages
+    /// never show it, and it comes back with its own.
+    pub(crate) fn shown_sidebar(&self) -> Option<&ExtensionSidebar> {
+        let profile = self
+            .active_tab()
+            .map_or_else(|| self.active_profile(), Tab::profile);
+        self.extension_sidebar
+            .as_ref()
+            .filter(|panel| panel.visible && panel.page.profile() == profile)
+    }
+
+    /// Every extension sidebar page this window holds, on screen or not.
+    pub(super) fn sidebar_pages(&self) -> impl Iterator<Item = &Tab> {
+        self.extension_sidebar
+            .iter()
+            .chain(&self.hidden_sidebars)
+            .map(|panel| panel.page.as_ref())
+    }
+
     pub(super) fn open_extension_sidebar(&mut self, source: TabId, request: u64, name: String) {
-        if self.tab(source).is_none() || self.engine.is_none() {
+        let Some(profile) = self.tab(source).map(Tab::profile) else {
             return;
-        }
+        };
+        let Some(engine) = self.engines.get(&profile) else {
+            return;
+        };
         let id = TabId::next();
         let mut page = Box::new(Tab::new(id, "about:blank".into()));
         page.engine.pending_load = None;
         page.engine.opened = true;
         page.zoom_override = Some(100);
-        self.send_engine(Command::AdoptExtensionSidebar {
+        page.set_profile(profile);
+        page.set_space(self.active_space);
+        engine.send(Command::AdoptExtensionSidebar {
             source,
             request,
             tab: id,
@@ -128,8 +152,8 @@ impl Browser {
 
     fn release_sidebar(&self, panel: ExtensionSidebar) {
         let id = panel.page.id();
-        self.send_engine(Command::Close(id));
-        if let Some(engine) = &self.engine {
+        if let Some(engine) = self.engines.get(&panel.page.profile()) {
+            engine.send(Command::Close(id));
             engine.discard_tab_updates(id);
         }
         id.release();

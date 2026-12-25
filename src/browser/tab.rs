@@ -4,6 +4,7 @@
 //! last told about it. The browser owns every tab and is the only one to change them.
 
 use crate::engine::{Surface, TabUpdate, Thumbnail};
+use elaris_core::context::ProfileId;
 use elaris_core::permissions::{PermissionKind, PermissionState, PermissionStore};
 use elaris_core::settings::SiteForceDark;
 pub(crate) use elaris_session::find::FindState;
@@ -120,11 +121,30 @@ impl Default for ExtensionReview {
     }
 }
 
+/// What a New Tab opened before its window knew of an extension's page waits for.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) enum ExtensionPageWait {
+    #[default]
+    None,
+    /// The first answer the engine gives. If it names no page, the tab keeps its own, even when
+    /// an extension with one is installed before the tab is shown.
+    FirstAnswer,
+    /// The page the engine had already named when the window connected.
+    #[cfg_attr(not(any(feature = "ladybird-bridge", test)), allow(dead_code))]
+    Named,
+}
+
 pub(crate) struct Tab {
     id: TabId,
     section: TabSection,
-    /// The space a pinned or regular tab belongs to. Favourites belong to every space.
+    /// The space a pinned or regular tab belongs to. For a favourite it means nothing: see
+    /// `favourite_space`.
     space: SpaceId,
+    /// The space a favourite shows in while favourites are separate. Kept while they are shared,
+    /// so separating them again finds each where it was. None until it was first given one.
+    favourite_space: Option<SpaceId>,
+    /// The profile the page's view lives in, the profile of its space when it opened.
+    profile: ProfileId,
     /// The window folder holding the tab. [`crate::browser::Browser`] keeps each folder's tabs
     /// one unbroken run of pinned or regular tabs.
     folder: Option<FolderId>,
@@ -143,6 +163,9 @@ pub(crate) struct Tab {
     /// The name the user gave the tab, shown in place of `title`. Navigating keeps it.
     custom_title: Option<String>,
     pub(crate) loading: bool,
+    first_load_finished: bool,
+    /// Sticky even if a page replaces its only history entry and then returns.
+    pub(crate) left_landing_page: bool,
     pub(crate) load_progress: LoadProgress,
     pub(crate) ime_caret: Option<[i32; 4]>,
     pub(crate) hovered_link: String,
@@ -188,6 +211,8 @@ pub(crate) struct Tab {
     pub(crate) kept_awake: Vec<elaris_memory_saver::AwakeReason>,
     /// When the tab was last shown, from which Memory Saver judges how idle it is.
     pub(crate) last_seen: std::time::Instant,
+    /// A history clear excludes older pages from session restore until they navigate.
+    pub(crate) navigated_at: std::time::Instant,
     pub(crate) permissions_in_use: [bool; PermissionKind::ALL.len()],
     pub(crate) awaiting_close: bool,
     pub(crate) favicon: Option<Pixels>,
@@ -210,6 +235,8 @@ pub(crate) struct Tab {
     /// tab with no address to edit keeps it; a New Tab starts with it showing.
     pub(crate) omnibox_open: bool,
     pub(crate) zoom_override: Option<u16>,
+    /// Whether an extension's page may replace this New Tab once it is shown.
+    pub(crate) extension_page_wait: ExtensionPageWait,
     pub(crate) navigation_items: Vec<elaris::engine_api::NavigationItem>,
     pub(crate) navigation_request: u64,
     pub(crate) can_go_back: bool,
@@ -258,6 +285,9 @@ pub(crate) struct Applied {
     pub(crate) force_sleep: bool,
     /// The first page is a sleeping tab's, whose history Ladybird restores.
     pub(crate) restore: bool,
+    /// The screenshot the view was asked for, listed under this profile and address when it
+    /// answers. It goes with the view, so a moved tab keeps it and a closed view forgets it.
+    pub(crate) screenshot: Option<(ProfileId, String)>,
 }
 
 pub(crate) struct PageDialog {
@@ -320,6 +350,7 @@ impl Tab {
     }
 
     fn show_route(&mut self, route: InternalRoute) {
+        self.navigated_at = std::time::Instant::now();
         self.url = route.address();
         self.title = route.title().to_owned();
         self.internal = Some(route);
@@ -400,15 +431,20 @@ impl Tab {
             id,
             section: TabSection::Regular,
             space: SpaceId::FIRST,
+            favourite_space: None,
+            profile: ProfileId::DEFAULT,
             folder: None,
             pinned_page: None,
             awaiting_pinned_landing: false,
             url,
             committed_url: String::new(),
+            navigated_at: std::time::Instant::now(),
             omnibox_navigation: None,
             title: String::new(),
             custom_title: None,
             loading: false,
+            first_load_finished: false,
+            left_landing_page: false,
             load_progress: LoadProgress::default(),
             ime_caret: None,
             hovered_link: String::new(),
@@ -454,6 +490,7 @@ impl Tab {
             internal_trail: Trail::default(),
             web_history: (false, false),
             zoom_override: None,
+            extension_page_wait: ExtensionPageWait::None,
             navigation_items: Vec::new(),
             navigation_request: 0,
             can_go_back: false,
@@ -475,6 +512,19 @@ impl Tab {
         self.id
     }
 
+    /// Whether this is still a New Tab of the default profile that has gone nowhere else, which an
+    /// extension's page can replace.
+    pub(crate) fn is_fresh_default_new_tab(&self) -> bool {
+        self.profile() == ProfileId::DEFAULT
+            && self
+                .internal
+                .as_ref()
+                .is_some_and(InternalRoute::is_new_tab)
+            && self.section() == TabSection::Regular
+            && !self.can_go_back
+            && !self.can_go_forward
+    }
+
     pub(crate) fn section(&self) -> TabSection {
         self.section
     }
@@ -487,9 +537,21 @@ impl Tab {
         self.space = space;
     }
 
-    /// Whether the tab shows while `space` is on screen: favourites always do.
-    pub(crate) fn in_space(&self, space: SpaceId) -> bool {
-        self.section == TabSection::Favourite || self.space == space
+    pub(crate) fn favourite_space(&self) -> Option<SpaceId> {
+        self.favourite_space
+    }
+
+    pub(crate) fn set_favourite_space(&mut self, space: Option<SpaceId>) {
+        self.favourite_space = space;
+    }
+
+    pub(crate) fn profile(&self) -> ProfileId {
+        self.profile
+    }
+
+    /// Only before the view opens: an open view stays in the profile it opened in.
+    pub(crate) fn set_profile(&mut self, profile: ProfileId) {
+        self.profile = profile;
     }
 
     pub(crate) fn folder(&self) -> Option<FolderId> {
@@ -518,6 +580,9 @@ impl Tab {
     /// pinned on its current page; one going back to the list forgets its pinned page.
     pub(crate) fn set_section(&mut self, section: TabSection) {
         self.section = section;
+        if section != TabSection::Favourite {
+            self.favourite_space = None;
+        }
         if section != TabSection::Regular {
             self.link_source = None;
         }
@@ -696,6 +761,12 @@ impl Tab {
 
     pub(crate) fn update(&mut self, update: TabUpdate) -> bool {
         use crate::omnibox::Navigation;
+        if self.first_load_finished
+            && let TabUpdate::Navigation(url) | TabUpdate::NavigationCommitted(url) = &update
+            && url != &self.url
+        {
+            self.left_landing_page = true;
+        }
         let lookup = self
             .omnibox_navigation
             .as_ref()
@@ -876,6 +947,7 @@ impl Tab {
                 self.error = None;
             }
             TabUpdate::NavigationCommitted(url) => {
+                self.navigated_at = std::time::Instant::now();
                 self.shields = None;
                 self.authentication = None;
                 if std::mem::take(&mut self.awaiting_pinned_landing)
@@ -909,6 +981,7 @@ impl Tab {
                 if loading && !self.loading {
                     self.load_progress.start();
                 } else if !loading {
+                    self.first_load_finished = true;
                     self.load_progress.finish();
                 }
                 let changed = self.loading != loading || self.load_progress != progress;

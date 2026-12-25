@@ -17,7 +17,7 @@ use crate::ui::sidebar::drag::PreviewItem;
 use crate::ui::sidebar::hover;
 use crate::ui::sidebar::tabs::{
     Speaker, activate_pressed, close_pressed, dim_if_asleep, end_button, open_tab_menu,
-    tab_drag_handler, tab_icon, with_audio,
+    spoken_label, tab_drag_handler, tab_icon, with_audio, with_owner_badge, with_owner_mark,
 };
 use crate::ui::split_tabs::{self, SplitItem, Unit, units};
 use crate::ui::tab_name;
@@ -273,7 +273,7 @@ fn split_view(
             let icon = if folded {
                 split_tabs::badged_icon(state, tab, active, theme::ICON, theme)
             } else {
-                tab_icon(state, tab, active, theme::ICON, theme)
+                titled_icon(state, tab, active, width, theme)
             };
             let title = if tab_name::renaming(state, id) {
                 tab_name::field(state, id, theme)
@@ -289,7 +289,7 @@ fn split_view(
             let end = if folded {
                 split_tabs::folded_close(state, tab, theme)
             } else if width >= theme::HORIZONTAL_TAB_MIN {
-                end_button(state, tab, section, active, theme)
+                badged_end(state, tab, section, active, theme)
             } else {
                 None
             };
@@ -379,6 +379,30 @@ pub(in crate::ui) fn active_tab(connected: bool, tile: El, theme: &Theme) -> El 
         ))
 }
 
+/// The icon beside a tab's title. Where the tab is too narrow for a badge at its end, the icon
+/// carries that of an owner that is not its space's.
+fn titled_icon(state: &AppState, tab: &Tab, active: bool, width: f32, theme: &Theme) -> El {
+    let icon = tab_icon(state, tab, active, theme::ICON, theme);
+    if width >= theme::HORIZONTAL_TAB_MIN {
+        icon
+    } else {
+        with_owner_mark(state, tab, icon, theme::ICON, theme)
+    }
+}
+
+/// The buttons at the end of a tab with a title, and at rest the badge of an owner that is not
+/// its space's.
+fn badged_end(
+    state: &AppState,
+    tab: &Tab,
+    section: TabSection,
+    active: bool,
+    theme: &Theme,
+) -> Option<El> {
+    let end = end_button(state, tab, section, active, theme);
+    with_owner_badge(state, tab, active, end, theme::COMPACT_CLOSE_BUTTON, theme)
+}
+
 pub(in crate::ui) fn icon_only(tab: &Tab, width: f32) -> bool {
     let audio = if tab.playing_audio || tab.muted {
         theme::AUDIO_GAP + theme::AUDIO_BUTTON
@@ -394,7 +418,7 @@ fn tab_view(state: &AppState, tab: &Tab, width: f32, theme: &Theme) -> El {
     let section = tab.section();
     let label = tab.label();
     let mut tile = if !icon_only(tab, width) {
-        let icon = tab_icon(state, tab, active, theme::ICON, theme);
+        let icon = titled_icon(state, tab, active, width, theme);
         let color = if active { theme.text } else { theme.text_muted };
         let title = if tab_name::renaming(state, id) {
             tab_name::field(state, id, theme)
@@ -410,7 +434,7 @@ fn tab_view(state: &AppState, tab: &Tab, width: f32, theme: &Theme) -> El {
         )
         .hover_group()
         .children(if width >= theme::HORIZONTAL_TAB_MIN {
-            end_button(state, tab, section, active, theme)
+            badged_end(state, tab, section, active, theme)
         } else {
             split_tabs::folded_close(state, tab, theme)
         })
@@ -483,7 +507,7 @@ fn tab_actions(tile: El, state: &AppState, tab: &Tab, active: bool, members: Vec
     }
     let renaming = tab_name::renaming(state, id);
     let mut tile = tile
-        .label(tab.label())
+        .label(spoken_label(state, tab))
         .role("tab")
         .checked(active)
         .focusable(true);

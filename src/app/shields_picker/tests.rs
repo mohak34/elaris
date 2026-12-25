@@ -3,6 +3,7 @@
 use super::*;
 use crate::app::ContentBlockingDialog;
 use crate::engine::{Command, Engine, FakeEngine, TabUpdate, Update};
+use elaris_core::context::ProfileId;
 use elaris_ui::{Env, Key, KeyEvent, Runtime};
 
 const PAGE: &str = "https://news.example:8443/story";
@@ -93,7 +94,9 @@ fn escape_and_navigation_discard_late_results() {
         state.start_shields_picker(tx);
         state.pick_shields_element(id, [20., 30.]);
         assert!(!state.poll_shields_picker(&polled, tx));
-        polled.committed.push((id, PAGE.into(), String::new()));
+        polled
+            .committed
+            .push((id, ProfileId::DEFAULT, PAGE.into(), String::new()));
         assert!(state.poll_shields_picker(&polled, tx));
         assert!(!state.picking_element(id));
         assert!(state.content_blocking_dialog.is_none());

@@ -637,13 +637,13 @@ fn split_limit_switch_and_address_choices_stay_separate() {
 #[test]
 fn resetting_a_site_clears_its_permissions_zoom_and_dark_mode_only() {
     let mut state = AppState::new(None);
-    state.permission_store.set(
-        "https://example.com",
+    state.save_permission_choice(
+        "https://example.com".into(),
         PermissionKind::Camera,
         PermissionState::Allow,
     );
-    state.permission_store.set(
-        "https://other.test",
+    state.save_permission_choice(
+        "https://other.test".into(),
         PermissionKind::Camera,
         PermissionState::Block,
     );
@@ -895,7 +895,7 @@ fn profile_editor_round_trip() {
         assert_eq!(edited.name, "Studio");
         assert_eq!(edited.icon.as_deref(), Some("camera"));
         click(&mut ui, &actions);
-        click(&mut ui, &format!("{actions}-menu-item2"));
+        click(&mut ui, &format!("{actions}-menu-item3"));
         assert_eq!(host.list().unwrap().len(), 2);
         click(&mut ui, "profile-delete");
         assert_eq!(host.list().unwrap().len(), 1);

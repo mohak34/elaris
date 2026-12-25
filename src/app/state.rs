@@ -17,6 +17,7 @@ use crate::omnibox;
 use crate::storage::Storage;
 use crate::tab::{FolderId, Tab, TabId, TabSection};
 use crate::ui::SidebarState;
+use elaris_core::context::ProfileId;
 use elaris_core::permissions::PermissionStore;
 use elaris_core::settings::Settings;
 use elaris_session::Session;
@@ -25,6 +26,7 @@ use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::rc::Rc;
+use std::sync::mpsc::Receiver;
 
 /// A default browser change's result, if the job made one, and what the system said afterwards.
 pub(super) type DefaultBrowserAnswer = (Option<Result<(), String>>, Option<bool>);
@@ -40,9 +42,14 @@ pub(crate) struct RecentlyClosedTab {
     pub(super) section: TabSection,
     pub(super) pinned_page: Option<elaris_session::PinnedPage>,
     pub(super) custom_title: Option<String>,
+    /// The profile it browsed with, which it reopens in.
+    pub(super) profile: elaris_core::context::ProfileId,
     /// Reopening puts the tab back in this folder when it is still open in the same section.
     pub(super) folder: Option<FolderId>,
     pub(super) space: elaris_session::spaces::SpaceId,
+    /// The space a favourite is kept in while favourites are separate, even if they were shared
+    /// when it closed.
+    pub(super) favourite_space: Option<elaris_session::spaces::SpaceId>,
     /// Position among siblings, counting folders (even empty ones).
     pub(super) slot: usize,
     /// Set once this entry is reopened. Clones share it, so a folder's Undo can tell which of
@@ -61,7 +68,9 @@ impl RecentlyClosedTab {
     pub(super) fn from_tab(tab: &Tab, browser: &Browser) -> Self {
         use crate::browser::folders::Node;
         let space = if tab.section() == TabSection::Favourite {
-            browser.active_space()
+            browser
+                .favourite_home(tab)
+                .unwrap_or_else(|| browser.active_space())
         } else {
             tab.space()
         };
@@ -80,12 +89,14 @@ impl RecentlyClosedTab {
         .unwrap_or(usize::MAX);
         Self {
             space,
+            favourite_space: tab.favourite_space(),
             slot,
             url: tab.url.clone(),
             title: tab.title.clone(),
             section: tab.section(),
             pinned_page: tab.pinned_page().cloned(),
             custom_title: tab.custom_title().map(str::to_owned),
+            profile: tab.profile(),
             folder: tab.folder(),
             reopened: Rc::default(),
             order: 0,
@@ -111,22 +122,33 @@ pub(crate) struct PressRipple {
     pub(crate) until: f64,
 }
 
+type BookmarkHintCache = ((ProfileId, u64), Rc<[omnibox::BookmarkHint]>);
+
 /// State for one Rune window. Its Browser owns its tabs; process services are shared separately.
 pub(crate) struct AppState {
     pub(crate) window_id: u64,
     pub(super) extension_window: super::extension_windows::Window,
-    pub(super) window_waker: Option<elaris_ui::Waker>,
-    pub(super) profile_switch: Option<super::profile_actions::ProfileSwitch>,
+    /// The window a profile switch opened, and since when this one waits for it to be ready
+    /// before it closes.
+    pub(super) profile_switch: Option<(elaris_ui::WindowHandle, std::time::Instant)>,
+    /// The profile the user confirmed deleting, and when, until its last writes finish.
+    pub(super) profile_deletion: Option<(ProfileId, std::time::Instant)>,
+    /// A profile switch asked this window to close once its replacement was ready.
+    pub(super) replaced_by_window: bool,
     pub(crate) omnibox: omnibox::State,
     pub(crate) gallery: crate::ui::internal::Gallery,
-    pub(super) bookmark_hint_cache: RefCell<Option<(u64, Rc<[omnibox::BookmarkHint]>)>>,
+    pub(super) bookmark_hint_cache: RefCell<Option<BookmarkHintCache>>,
     /// The last omnibox suggestions, with every input they were computed from, so a frame that
     /// changed none of them reuses the result instead of recomputing it.
     pub(crate) suggestion_cache: RefCell<Option<(SuggestionCacheKey, Rc<[omnibox::Suggestion]>)>>,
     /// The open Clear Browsing Data dialog.
     pub(crate) clear_data: Option<clear_data::ClearDataDialog>,
-    /// The result of the last Clear Browsing Data request.
-    pub(crate) clear_data_status: Option<String>,
+    /// Why the last Clear Browsing Data request of a profile failed.
+    pub(super) clear_data_failures: HashMap<ProfileId, String>,
+    /// The parts of each profile's Clear Browsing Data request that have not answered yet.
+    pub(super) clear_data_answers: Vec<clear_data::ClearAnswer>,
+    /// Where the engine tells how the last request to clear a site page's cache went.
+    pub(crate) cache_clear_answer: Option<Receiver<Result<(), String>>>,
     /// The content-blocking dialog currently open in Settings.
     pub(crate) content_blocking_dialog: Option<super::ContentBlockingDialog>,
     pub(crate) shields: crate::shields::Window,
@@ -167,12 +189,24 @@ pub(crate) struct AppState {
     /// Identifies asynchronous selected-text reads so previous tabs cannot seed this query.
     pub(super) find_selection_request: u64,
     pub(crate) settings: Settings,
-    /// The settings, permissions and downloads this window shares with its profile's other windows.
+    /// The settings, permissions and downloads this window shares with the other windows of the
+    /// active space's profile.
     pub(crate) shared: std::sync::Arc<crate::profiles::ProfileShared>,
-    /// Keeps the profile's storage open while this window exists.
+    /// The active space's profile. Its storage stays open while this window exists.
     pub(super) _profile: Option<std::sync::Arc<crate::profiles::ProfileServices>>,
+    /// Every profile this window's spaces browse with, kept open while the window exists.
+    pub(super) represented: std::collections::HashMap<
+        elaris_core::context::ProfileId,
+        std::sync::Arc<crate::profiles::ProfileServices>,
+    >,
     /// Last revision of the profile's settings copied into this window.
     pub(super) shared_settings_revision: u64,
+    /// Last settings revision of each other represented profile whose zoom its tabs follow.
+    pub(super) represented_settings_revisions:
+        std::collections::HashMap<elaris_core::context::ProfileId, u64>,
+    /// What this window last read of each other represented profile's filters.
+    pub(super) represented_shields:
+        std::collections::HashMap<elaris_core::context::ProfileId, crate::shields::Window>,
     /// Last revision of the profile's permissions copied into this window.
     pub(super) shared_permissions_revision: u64,
     /// The last measured size of the persistent web profile and browsing history.
@@ -313,6 +347,10 @@ pub(crate) struct AppState {
     pub(super) window_was_closed: bool,
     pub(super) pending_detach: bool,
     pub(super) merged_away: bool,
+    /// Profiles this window opened to receive a tab move, let go once no move involves it.
+    pub(super) holds_transfer_profiles: bool,
+    /// The page an outside launch opened, until a snapshot finds the window changed.
+    pub(super) launched: std::cell::Cell<Option<super::session::Launch>>,
     /// Browser revision represented by `last_saved_session`.
     pub(super) saved_session_revision: u64,
     /// Whether this is a compact single-page window rather than a full browser window.
@@ -336,9 +374,16 @@ pub(crate) struct AppState {
     #[cfg(feature = "ladybird-bridge")]
     pub(super) storage_error: Option<String>,
     pub(super) last_saved_session: Option<Session>,
+    /// The profiles whose saved web pages this window restored, which need the session cookies
+    /// they were left with.
     #[cfg(feature = "ladybird-bridge")]
-    pub(super) restored_session_tabs: bool,
+    pub(super) restored_session_profiles: std::collections::HashSet<ProfileId>,
     pub(super) restored_windows: Vec<Session>,
+    /// Windows from before profiles shared one session file, which has since gone missing. They
+    /// open only if the user asks.
+    pub(super) recoverable_windows: Vec<Session>,
+    /// Whether some profile's older windows could not be read, so the ones above are not all.
+    pub(super) session_recovery_incomplete: bool,
     pub(super) history_revision: u64,
     pub(crate) history_page: HistoryPage,
     pub(super) archive: super::archive::ArchiveState,
@@ -375,6 +420,8 @@ pub(crate) struct AppState {
     pub(super) context_menu: Option<(Option<TabId>, PointerPress)>,
     /// The folder the open sidebar menu is for.
     pub(super) context_folder: Option<FolderId>,
+    /// The sidebar menu is the New Tab button's list of profiles.
+    pub(super) context_new_tab: bool,
     /// The folder whose icon picker is open, and where its menu was opened.
     pub(super) folder_style_picker: Option<(FolderId, PointerPress)>,
     /// The folder Delete Folder is asking about.

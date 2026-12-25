@@ -8,15 +8,14 @@ use std::sync::{Arc, Mutex, Once};
 use std::thread::JoinHandle;
 
 use elaris_core::bookmarks::Bookmarks;
-use elaris_core::config;
-use elaris_core::downloads::Download;
+use elaris_core::config::ConfigChange;
+use elaris_core::downloads::{Download, DownloadList};
 use elaris_core::history::{Cursor, History};
 use elaris_core::paths::{Paths, display_path};
-use elaris_core::permissions::{PermissionKind, PermissionState};
-use elaris_core::settings::SettingsChange;
 
 use super::bookmarks::{BookmarkFile, SaveError};
 use super::browsing_data;
+use super::config_saves::ConfigSaves;
 use super::history::{DownloadClear, HistoryEvent, HistoryMutation};
 use super::history_cache::{
     SharedHistory, notify, publish_history, refresh_history, update_search_cache,
@@ -29,11 +28,6 @@ use super::store::{ConfigEvent, StartupData, load_passport};
 
 pub(super) static WORKERS: Mutex<Vec<Worker>> = Mutex::new(Vec::new());
 static REGISTER_EXIT: Once = Once::new();
-
-pub(super) enum ClearTarget {
-    Window(u64),
-    Quit(Sender<Result<(), String>>),
-}
 
 pub(super) enum Command {
     RecordVisit(String, String),
@@ -51,18 +45,13 @@ pub(super) enum Command {
         Option<Sender<bool>>,
     ),
     HistoryMutation(u64, HistoryMutation),
+    /// Clears visits since a time in microseconds since the Unix epoch, or everything.
+    ClearHistory(Option<i64>, Sender<Result<(), String>>),
     SaveSessions(Snapshot, Option<Sender<Result<(), String>>>),
-    SaveSetting(SettingsChange),
-    SavePermission(String, PermissionKind, PermissionState),
-    SaveAutoplay(String, Option<elaris_core::permissions::AutoplayPolicy>),
-    /// The whole download list; only its finished ordinary downloads are written.
+    SaveConfig(ConfigChange),
+    /// A profile's ordinary downloads; only the finished ones are written.
     SaveDownloads(Vec<Download>),
-    ClearData {
-        target: ClearTarget,
-        history: bool,
-        since: Option<i64>,
-        downloads: Option<DownloadClear>,
-    },
+    ClearDownloads(DownloadClear, Sender<Result<(), String>>),
     StartupApplied,
     SaveBookmarks(String, Option<Sender<Result<(), String>>>),
     ReloadBookmarks(Box<Bookmarks>, Sender<Result<Bookmarks, String>>),
@@ -70,10 +59,16 @@ pub(super) enum Command {
     SavePassport(String),
     RecordLaunch(&'static str, Box<dyn FnOnce() + Send>),
     MeasureBrowsingData,
-    ReloadConfig,
+    /// Loads the configuration, and answers with how many changes had been queued by then.
+    ReloadConfig(u64),
+    /// Restores the default settings, then answers like `ReloadConfig`.
+    ResetConfig(u64),
+    ClearOnQuit(bool, bool, Sender<Result<(), String>>),
     /// Reports whether every ordinary session snapshot is saved.
     Flush(Sender<Result<(), String>>),
     FlushBarrier,
+    /// Drops what it carries, after every earlier write.
+    Release(Box<dyn Send>),
     Shutdown,
 }
 
@@ -128,6 +123,7 @@ extern "C" fn finish_workers_at_exit() {
 
 pub(super) struct ProfileFiles {
     pub(super) paths: Paths,
+    pub(super) config_saves: ConfigSaves,
     pub(super) startup_data: Arc<Mutex<Option<StartupData>>>,
     pub(super) bookmarks_save_error: SaveError,
     pub(super) session_writable: Arc<AtomicBool>,
@@ -144,6 +140,7 @@ pub(super) fn run_worker(
 ) {
     let ProfileFiles {
         paths,
+        mut config_saves,
         startup_data,
         bookmarks_save_error,
         session_writable,
@@ -157,7 +154,6 @@ pub(super) fn run_worker(
         history_file,
         profile_dir,
         session_file,
-        config_file,
         download_history_file,
         passport_file,
         ..
@@ -210,6 +206,13 @@ pub(super) fn run_worker(
     }
     let mut session_saves = SessionSaves::new(session_file, session_writable, Arc::clone(&metrics));
     let mut history_titles = HistoryTitles::default();
+    let publish_config = |event| {
+        config_events
+            .lock()
+            .expect("configuration event lock poisoned")
+            .push(event);
+        notify(&shared);
+    };
     let mut pending_command = None;
     loop {
         // Checked before every command, so a busy queue cannot hold up a due write.
@@ -249,7 +252,8 @@ pub(super) fn run_worker(
                 | Command::HistoryPage(..)
                 | Command::Archive(..)
                 | Command::HistoryMutation(..)
-                | Command::ClearData { .. }
+                | Command::ClearHistory(..)
+                | Command::ClearOnQuit(true, ..)
                 | Command::Flush(..)
                 | Command::FlushBarrier
         ) && let Some(history) = &history
@@ -352,39 +356,31 @@ pub(super) fn run_worker(
             }
             Command::HistoryMutation(window, mutation) => {
                 let result = history.as_ref().and_then(|history| {
-                    let result = match &mutation {
-                        HistoryMutation::Remove(urls) => history.remove_all(urls),
-                        HistoryMutation::RemoveArchived(urls) => history.remove_archived(urls),
-                        HistoryMutation::Clear => history.clear(),
-                    };
-                    if result.is_ok() {
-                        match &mutation {
-                            HistoryMutation::Remove(urls) => {
-                                for url in urls {
-                                    history_titles.forget(url);
-                                }
-                            }
-                            HistoryMutation::Clear => history_titles.clear(),
-                            HistoryMutation::RemoveArchived(_) => {}
-                        }
-                        refresh_after_deletion(history, &shared);
-                    }
-                    result.ok()
+                    mutate_history(history, &shared, &mut history_titles, &mutation).ok()
                 });
                 let message = match mutation {
                     HistoryMutation::Remove(_) => "Could not remove these addresses from history.",
                     HistoryMutation::RemoveArchived(_) => {
                         "Could not remove links from the archive."
                     }
-                    HistoryMutation::Clear => "Could not clear browsing history.",
+                    HistoryMutation::Clear | HistoryMutation::ClearSince(_) => {
+                        "Could not clear browsing history."
+                    }
                 };
-                publish_if_active(
-                    &shared,
-                    HistoryEvent::Mutation(
-                        window,
-                        result.map(|()| mutation).ok_or_else(|| message.to_owned()),
-                    ),
-                );
+                let active = shared
+                    .active_windows
+                    .lock()
+                    .expect("history window registry poisoned")
+                    .contains(&window);
+                if active {
+                    publish_history(
+                        &shared,
+                        HistoryEvent::Mutation(
+                            window,
+                            result.map(|()| mutation).ok_or_else(|| message.to_owned()),
+                        ),
+                    );
+                }
             }
             Command::SaveSessions(mut latest, None) => {
                 // Ordinary snapshots supersede adjacent snapshots. Keep the latest complete
@@ -409,13 +405,8 @@ pub(super) fn run_worker(
             Command::SaveSessions(snapshot, Some(finished)) => {
                 let _ = finished.send(session_saves.commit(&snapshot));
             }
-            Command::SaveSetting(change) => {
-                let result = config::write_change(&config_file, &change);
-                config_events
-                    .lock()
-                    .expect("configuration event lock poisoned")
-                    .push(ConfigEvent::Saved(result));
-                notify(&shared);
+            Command::SaveConfig(change) => {
+                publish_config(ConfigEvent::Saved(config_saves.save(change)));
             }
             Command::SaveBookmarks(encoded, finished) => {
                 let result = bookmark_file.save(encoded, finished.is_some());
@@ -450,14 +441,39 @@ pub(super) fn run_worker(
                     }
                 }
             }
+            Command::SaveDownloads(_) if downloads_protected => {
+                elaris_core::log::warn!(
+                    "storage",
+                    "not saving download history over the unreadable {}",
+                    display_path(&download_history_file)
+                );
+            }
             Command::SaveDownloads(mut downloads) => {
-                if downloads_protected {
-                    continue;
-                }
                 forget_cleared(&mut downloads, &shared);
                 if let Err(error) = write_download_history(&download_history_file, &downloads) {
                     elaris_core::log::error!("storage", "could not save download history: {error}");
                 }
+            }
+            Command::ClearHistory(since, finished) => {
+                let mutation = since.map_or(HistoryMutation::Clear, HistoryMutation::ClearSince);
+                let result = match &history {
+                    Some(history) => {
+                        mutate_history(history, &shared, &mut history_titles, &mutation)
+                    }
+                    None => Err("the history could not be opened".to_owned()),
+                };
+                answer_clear(&shared, &finished, "browsing history", result);
+            }
+            Command::ClearDownloads(clear, finished) => {
+                let result = clear_download_history(
+                    &download_history_file,
+                    clear,
+                    &mut downloads_protected,
+                    &startup_downloads,
+                    &shared,
+                )
+                .map_err(|error| error.to_string());
+                answer_clear(&shared, &finished, "download history", result);
             }
             Command::MeasureBrowsingData => {
                 let profile_dir = profile_dir.clone();
@@ -488,55 +504,24 @@ pub(super) fn run_worker(
                     );
                 }
             }
-            Command::SaveAutoplay(origin, policy) => {
-                let result = config::write_autoplay(&config_file, &origin, policy);
-                config_events
-                    .lock()
-                    .expect("configuration event lock poisoned")
-                    .push(ConfigEvent::Saved(result));
-                notify(&shared);
+            Command::ReloadConfig(writes) => {
+                let result = config_saves.load().map(Box::new);
+                publish_config(ConfigEvent::Reloaded(result, writes));
             }
-            Command::SavePermission(origin, kind, state) => {
-                let result = config::write_permission(&config_file, &origin, kind, state);
-                config_events
-                    .lock()
-                    .expect("configuration event lock poisoned")
-                    .push(ConfigEvent::Saved(result));
-                notify(&shared);
-            }
-            Command::ReloadConfig => {
-                let result = config::load_or_create(&config_file).map(Box::new);
-                config_events
-                    .lock()
-                    .expect("configuration event lock poisoned")
-                    .push(ConfigEvent::Reloaded(result));
-                notify(&shared);
+            Command::ResetConfig(writes) => {
+                let result = config_saves.reset().map(Box::new);
+                publish_config(ConfigEvent::Reloaded(result, writes));
             }
             Command::StartupApplied => startup_downloads = Arc::default(),
-            Command::ClearData {
-                target,
-                history: clear_history,
-                since,
-                downloads,
-            } => {
+            Command::ClearOnQuit(clear_history, clear_downloads, finished) => {
                 let history_cleared = !clear_history
                     || history.as_ref().is_some_and(|history| {
-                        let result = match since {
-                            Some(since) => history.clear_since(since),
-                            None => history.clear(),
-                        };
-                        if result.is_ok() {
-                            history_titles.clear();
-                            if matches!(&target, ClearTarget::Window(_)) {
-                                refresh_after_deletion(history, &shared);
-                            }
-                        }
-                        result.is_ok()
+                        history.clear().map(|()| history_titles.clear()).is_ok()
                     });
-                let downloads_cleared = downloads.is_none_or(|clear| {
-                    clear_download_history(
+                let downloads_cleared = !clear_downloads
+                    || clear_download_history(
                         &download_history_file,
-                        clear,
+                        DownloadClear::default(),
                         &mut downloads_protected,
                         &startup_downloads,
                         &shared,
@@ -544,32 +529,19 @@ pub(super) fn run_worker(
                     .inspect_err(|error| {
                         elaris_core::log::error!(
                             "storage",
-                            "could not clear download history: {error}"
+                            "could not clear the download history: {error}"
                         );
                     })
-                    .is_ok()
-                });
+                    .is_ok();
                 let result = match (history_cleared, downloads_cleared) {
                     (true, true) => Ok(()),
-                    (false, true) => Err("Could not clear browsing history.".to_owned()),
-                    (true, false) => Err("Could not clear download history.".to_owned()),
+                    (false, true) => Err("could not clear browsing history".to_owned()),
+                    (true, false) => Err("could not clear download history".to_owned()),
                     (false, false) => {
-                        Err("Could not clear browsing or download history.".to_owned())
+                        Err("could not clear browsing or download history".to_owned())
                     }
                 };
-                match target {
-                    ClearTarget::Quit(finished) => {
-                        let _ = finished.send(result);
-                    }
-                    ClearTarget::Window(window) => publish_if_active(
-                        &shared,
-                        HistoryEvent::DataCleared {
-                            window,
-                            history_cleared: clear_history && history_cleared,
-                            error: result.err(),
-                        },
-                    ),
-                }
+                let _ = finished.send(result);
             }
             Command::Flush(finished) => {
                 let _ = finished.send(session_saves.retry());
@@ -579,6 +551,7 @@ pub(super) fn run_worker(
                     elaris_core::log::error!("storage", "{error}");
                 }
             }
+            Command::Release(held) => drop(held),
             Command::Shutdown => break,
         }
     }
@@ -588,6 +561,62 @@ pub(super) fn run_worker(
     if let Err(error) = session_saves.retry() {
         elaris_core::log::error!("storage", "{error}");
     }
+    // The reason can quote the file, whose lines name sites and searches.
+    if config_saves.finish().is_err() {
+        elaris_core::log::error!(
+            "storage",
+            "some configuration changes are unsaved, as the configuration file cannot take them"
+        );
+    }
+}
+
+fn mutate_history(
+    history: &History,
+    shared: &SharedHistory,
+    titles: &mut HistoryTitles,
+    mutation: &HistoryMutation,
+) -> Result<(), String> {
+    let result = match mutation {
+        HistoryMutation::Remove(urls) => history.remove_all(urls),
+        HistoryMutation::RemoveArchived(urls) => history.remove_archived(urls),
+        HistoryMutation::Clear => history.clear(),
+        HistoryMutation::ClearSince(since) => history.clear_since(*since),
+    };
+    result.map_err(|error| error.to_string())?;
+    match mutation {
+        HistoryMutation::Remove(urls) => {
+            for url in urls {
+                titles.forget(url);
+            }
+        }
+        HistoryMutation::Clear | HistoryMutation::ClearSince(_) => titles.clear(),
+        HistoryMutation::RemoveArchived(_) => {}
+    }
+    // Deleted visits must disappear even from searches not requested again.
+    let mut snapshot = shared
+        .snapshot
+        .write()
+        .expect("history snapshot lock poisoned");
+    for entries in snapshot.searches.values_mut() {
+        entries.clear();
+    }
+    drop(snapshot);
+    refresh_history(history, shared);
+    Ok(())
+}
+
+/// Logs how a clear of `what` failed, answers whoever asked for it and wakes their window.
+fn answer_clear(
+    shared: &SharedHistory,
+    finished: &Sender<Result<(), String>>,
+    what: &str,
+    result: Result<(), String>,
+) {
+    if let Err(error) = &result {
+        elaris_core::log::error!("storage", "could not clear the {what}: {error}");
+    }
+    let _ = finished.send(result);
+    notify(shared);
 }
 
 fn write_download_history(path: &std::path::Path, downloads: &[Download]) -> std::io::Result<()> {
@@ -595,12 +624,13 @@ fn write_download_history(path: &std::path::Path, downloads: &[Download]) -> std
     session::write_private_atomic(path, encoded.as_bytes(), "downloads")
 }
 
+/// Drops finished downloads whose clear reached the disk. One the engine resumed since is kept.
 fn forget_cleared(downloads: &mut Vec<Download>, shared: &SharedHistory) {
     let cleared = shared
         .cleared_downloads
         .lock()
         .expect("cleared downloads lock poisoned");
-    downloads.retain(|download| !cleared.contains(&download.id));
+    downloads.retain(|download| download.status.is_active() || !cleared.contains(&download.id));
 }
 
 /// Records what was cleared only once the file is written, so a failed clear loses nothing.
@@ -613,11 +643,16 @@ fn clear_download_history(
 ) -> std::io::Result<()> {
     let DownloadClear { downloads, since } = clear;
     if *protected && since.is_some() {
-        return Err(std::io::Error::other(
-            "download history could not be loaded",
-        ));
+        return Err(std::io::Error::other("the download history is unreadable"));
     }
-    let mut known = [startup, &downloads].concat();
+    // A reloaded profile keeps its identifiers, so a launch record can be a transfer that is
+    // running again.
+    let mut list = DownloadList::default();
+    for download in downloads {
+        list.push(download);
+    }
+    list.prepend_history(startup.to_vec());
+    let mut known = list.all().to_vec();
     forget_cleared(&mut known, shared);
     let (cleared, retained): (Vec<_>, Vec<_>) = known.into_iter().partition(|download| {
         !download.status.is_active() && since.is_none_or(|since| download.started_at >= since)
@@ -631,30 +666,6 @@ fn clear_download_history(
         .extend(cleared.iter().map(|download| download.id));
     notify(shared);
     Ok(())
-}
-
-fn publish_if_active(shared: &SharedHistory, event: HistoryEvent) {
-    if shared
-        .active_windows
-        .lock()
-        .expect("history window registry poisoned")
-        .contains(&event.window())
-    {
-        publish_history(shared, event);
-    }
-}
-
-fn refresh_after_deletion(history: &History, shared: &SharedHistory) {
-    // Deleted visits must disappear even from searches not requested again.
-    let mut snapshot = shared
-        .snapshot
-        .write()
-        .expect("history snapshot lock poisoned");
-    for entries in snapshot.searches.values_mut() {
-        entries.clear();
-    }
-    drop(snapshot);
-    refresh_history(history, shared);
 }
 
 fn record_launch(

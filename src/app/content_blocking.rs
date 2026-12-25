@@ -151,22 +151,32 @@ impl AppState {
 
     fn commit_custom_content_blocker_rules(&mut self, filters: String, tx: &mut Tx) {
         let review = self.element_review().map(|review| review.restoring);
-        if review.is_some() {
+        let save = |state: &mut Self| {
+            if state.browser.private || state.settings.content_blocking.custom_filters == filters {
+                return false;
+            }
+            state.settings.content_blocking.custom_filters = filters.clone();
+            state.save_setting(SettingsChange::ContentBlockingCustomFilters(filters));
+            true
+        };
+        let changed = if review.is_some() {
             self.cancel_shields_picker();
-        }
-        if self.browser.private || self.settings.content_blocking.custom_filters == filters {
-            self.content_blocking_dialog = None;
-            self.content_blocking_error = None;
+            self.as_page_owner(save).unwrap_or(false)
+        } else {
+            save(self)
+        };
+        self.close_content_blocking_dialog();
+        if !changed {
             return;
         }
-
-        self.settings.content_blocking.custom_filters = filters.clone();
-        self.save_setting(SettingsChange::ContentBlockingCustomFilters(
-            filters.clone(),
-        ));
-        self.sync_engine_content_blocking();
-        self.content_blocking_dialog = None;
-        self.content_blocking_error = None;
+        if review.is_some()
+            && let Ok(Some(owner)) = self.page_owner()
+        {
+            super::shields::configure(&owner);
+            self.send_shields_policy_of(owner.id());
+        } else {
+            self.sync_engine_content_blocking();
+        }
         self.toasts.show(
             tx,
             match review {

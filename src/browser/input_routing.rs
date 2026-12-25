@@ -457,10 +457,7 @@ impl Browser {
         self.peek.as_ref().map_or_else(
             || {
                 self.visible_tabs().contains(&Some(id))
-                    || self
-                        .extension_sidebar
-                        .as_ref()
-                        .is_some_and(|p| p.visible && p.page.id() == id)
+                    || self.shown_sidebar().is_some_and(|p| p.page.id() == id)
             },
             |peek| peek.page.id() == id,
         )

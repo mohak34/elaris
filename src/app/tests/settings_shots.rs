@@ -364,7 +364,7 @@ fn site_panel(state: &AppState, cx: &mut elaris_ui::Cx<AppState>) -> elaris_ui::
         theme: &theme,
         reduced: true,
     };
-    let page = content(cx, &panel, |_: &mut AppState, _, _| {});
+    let page = content(cx, &panel, |_: &mut AppState, _, _, _| {});
     elaris_ui::el()
         .w_full()
         .h_full()
@@ -806,7 +806,10 @@ pub(super) fn fixture(key: &'static str) -> AppState {
         }
         "tab-routing" | "tab-routing-editor" => {
             state.show_settings_category("settings-layout");
-            state.browser.create_space("Work", None, None).unwrap();
+            state
+                .browser
+                .create_space("Work", None, None, elaris_core::context::ProfileId::DEFAULT)
+                .unwrap();
             state.settings.archive_hours = 24;
             if key == "tab-routing-editor" {
                 state.edit_link_route(None, &mut Tx::default());
@@ -873,13 +876,26 @@ pub(super) fn fixture(key: &'static str) -> AppState {
         "spaces" | "spaces-new" | "spaces-edit" | "spaces-delete" | "spaces-swipe"
         | "spaces-pull" | "spaces-pull-part" => {
             let home = state.browser.spaces().first();
+            let dir = tempfile::tempdir().unwrap();
+            let registry = elaris_core::profiles::ProfileRegistry::open(
+                elaris_core::paths::Paths::for_profile_root(dir.path()),
+            )
+            .unwrap();
+            let owner = registry.create("Work").unwrap();
+            state.profile_directory = registry.list().unwrap();
+            state.browser.add_profile(owner, None);
             let work = state
                 .browser
-                .create_space("Work", Some("blue".into()), Some("folder".into()))
+                .create_space("Work", Some("blue".into()), Some("folder".into()), owner)
                 .unwrap();
             let reading = state
                 .browser
-                .create_space("Reading", Some("green".into()), None)
+                .create_space(
+                    "Reading",
+                    Some("green".into()),
+                    None,
+                    elaris_core::context::ProfileId::DEFAULT,
+                )
                 .unwrap();
             state.browser.open_tab("elaris://history").unwrap();
             state.browser.focus_space(work);

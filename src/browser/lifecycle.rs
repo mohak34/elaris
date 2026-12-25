@@ -5,47 +5,92 @@
 use super::Browser;
 use super::Error;
 
-use crate::engine::{Command, ViewCommand};
-use crate::tab::{Tab, TabId, TabSection};
+use crate::engine::{Command, Engine, ViewCommand};
+use crate::tab::{ExtensionPageWait, Tab, TabId, TabSection};
 use elaris_core::address::url_for_address;
+use elaris_core::context::ProfileId;
 use elaris_session::internal::{InternalPage, InternalRoute};
 use elaris_session::spaces::SpaceId;
 use elaris_session::{PinnedPage, Restore, Session, SessionTab};
 
+/// The pinned page a saved tab in `section` opens on in place of the page it last showed, when
+/// its profile's settings ask for that.
+fn restored_home(tab: &SessionTab, section: TabSection, restore_home: bool) -> Option<&PinnedPage> {
+    tab.pinned_page
+        .as_ref()
+        .filter(|_| restore_home && section != TabSection::Regular)
+}
+
+/// Whether restoring all of `session` opens a web page of `profile`, whose settings say whether
+/// its pinned tabs open on their pinned page.
+#[cfg(feature = "ladybird-bridge")]
+pub(crate) fn restores_web_page(session: &Session, profile: ProfileId, restore_home: bool) -> bool {
+    let owners = session.tab_owners();
+    let mut found = false;
+    session.restore_tabs(Restore::All, |index, tab, _, section| {
+        let url = restored_home(tab, section, restore_home).map_or(&tab.url, |page| &page.url);
+        found |= owners[index] == profile.raw()
+            && InternalRoute::parse(url).is_none()
+            && url_for_address(url).is_ok();
+        None
+    });
+    found
+}
+
 impl Browser {
-    pub(crate) fn awaiting_extension_bindings(&self) -> bool {
+    /// Whether an extension may still give `profile` its New Tab page. Only the default profile
+    /// has one, whichever space it is used in.
+    pub(crate) fn awaiting_extension_bindings(&self, profile: ProfileId) -> bool {
         !self.private
+            && profile == ProfileId::DEFAULT
             && self.engine_error.is_none()
             && self
-                .engine
-                .as_ref()
+                .engines
+                .get(&profile)
                 .is_none_or(|engine| !engine.extension_bindings_ready())
     }
 
+    /// The extension page a New Tab of the active space opens on.
     pub(crate) fn extension_new_tab(&self) -> Option<String> {
-        self.engine
-            .as_ref()
+        self.extension_new_tab_of(self.active_profile())
+    }
+
+    /// The extension page a New Tab browsing with `profile` opens on.
+    pub(crate) fn extension_new_tab_of(&self, profile: ProfileId) -> Option<String> {
+        self.engines
+            .get(&profile)
             .filter(|_| !self.private && self.engine_error.is_none())?
             .extension_new_tab()
     }
 
-    pub(crate) fn finish_initial_new_tab(&mut self, id: TabId) -> bool {
-        let Some(url) = self.extension_new_tab() else {
+    /// Replaces the waiting New Tab on screen with the extension's page, if its wait led to one.
+    pub(crate) fn finish_initial_new_tab(&mut self) -> bool {
+        let Some(url) = self.extension_new_tab_of(ProfileId::DEFAULT) else {
             return false;
         };
-        let Some(tab) = self.active_tab().filter(|tab| {
-            tab.id() == id
-                && tab.internal.as_ref().is_some_and(InternalRoute::is_new_tab)
-                && tab.section() == TabSection::Regular
-                && !tab.can_go_back
-                && !tab.can_go_forward
-        }) else {
+        let Some(tab) = self
+            .active_tab()
+            .filter(|tab| tab.is_fresh_default_new_tab())
+        else {
             return false;
         };
+        if tab.extension_page_wait == ExtensionPageWait::FirstAnswer
+            && !self
+                .engines
+                .get(&ProfileId::DEFAULT)
+                .is_some_and(Engine::first_bindings_had_new_tab)
+        {
+            return false;
+        }
+        let id = tab.id();
         self.decline_pending_install(tab);
         let mut page = Tab::new(id, url);
         page.set_space(tab.space());
+        page.set_favourite_space(tab.favourite_space());
         page.set_folder(tab.folder());
+        page.set_custom_title(tab.custom_title());
+        page.muted = tab.muted;
+        page.zoom_override = tab.zoom_override;
         *self.tab_mut(id).unwrap() = page;
         self.bump_tabs_revision();
         self.mark_session_changed();
@@ -55,23 +100,34 @@ impl Browser {
 
     /// Opens a tab at the end of the list loading `address`, and makes it active if no tab is.
     pub(crate) fn open_tab(&mut self, address: &str) -> Result<TabId, Error> {
-        if address == InternalPage::NewTab.address()
-            && let Some(url) = self.extension_new_tab()
-        {
-            return Ok(self.insert_tab(url));
-        }
         if let Some(route) = InternalRoute::parse(address)
             && let Some(id) = self.settings_for_route(&route)
         {
             self.navigate_internal(id, route)?;
             return Ok(id);
         }
-        self.restore_tab_in_section(address, "", false, TabSection::Regular)
+        self.open_tab_as(address, self.active_profile())
     }
 
-    pub(crate) fn insert_tab(&mut self, url: String) -> TabId {
-        let tab = self.web_tab(url, String::new(), false, None);
-        self.insert_page(tab, TabSection::Regular)
+    /// Opens `address` in a new tab of the active space, browsing with `profile`.
+    pub(crate) fn open_tab_as(
+        &mut self,
+        address: &str,
+        profile: ProfileId,
+    ) -> Result<TabId, Error> {
+        if address == InternalPage::NewTab.address()
+            && let Some(url) = self.extension_new_tab_of(profile)
+        {
+            return Ok(self.insert_tab(url, profile));
+        }
+        let (space, section) = (self.active_space, TabSection::Regular);
+        self.restore_tab_into(address, "", false, section, space, profile)
+    }
+
+    /// Opens `url` exactly as given in a new tab of the active space, browsing with `profile`.
+    pub(crate) fn insert_tab(&mut self, url: String, profile: ProfileId) -> TabId {
+        let owner = (self.active_space, profile);
+        self.insert_tab_in(url, String::new(), false, TabSection::Regular, owner, None)
     }
 
     /// Restores a tab without starting a background page until it becomes active.
@@ -85,6 +141,8 @@ impl Browser {
         self.restore_tab_in_section(address, title, deferred_load, TabSection::Regular)
     }
 
+    /// Restores a tab into the active space, in its profile.
+    #[cfg(test)]
     pub(crate) fn restore_tab_in_section(
         &mut self,
         address: &str,
@@ -92,30 +150,39 @@ impl Browser {
         deferred_load: bool,
         section: TabSection,
     ) -> Result<TabId, Error> {
-        let tab = self.prepare_page(address, title, deferred_load)?;
-        Ok(self.insert_page(tab, section))
+        let (space, profile) = (self.active_space, self.active_profile());
+        self.restore_tab_into(address, title, deferred_load, section, space, profile)
     }
 
     /// Append in session order so duplicate Settings pages see earlier tabs. Rebuild
-    /// sidebar order and membership once, after every successful page has a space.
+    /// sidebar order and membership once, after every successful page is in. Each tab keeps the
+    /// profile it was saved with, and is left out if this window cannot open that profile. Pins
+    /// of the `restore_home` profiles open on their pinned page.
     pub(crate) fn restore_session_tabs(
         &mut self,
         session: &Session,
         mode: Restore,
-        restore_home: bool,
+        restore_home: &[ProfileId],
     ) -> Vec<Option<TabId>> {
         let start = self.tabs.len();
         if matches!(mode, Restore::All) {
             self.tabs.reserve(session.tabs.len());
         }
-        let restored = session.restore_tabs(mode, |saved, deferred, section| {
-            let tab = self.saved_page(saved, deferred, section, restore_home)?;
+        let spaces = self.restored_spaces(session);
+        let owners = session.tab_owners();
+        let kept_favourites = session.kept_favourites();
+        let restored = session.restore_tabs(mode, |index, saved, deferred, section| {
+            let profile = self.profile_by_raw(owners[index])?;
+            let owner = (spaces[index], profile);
+            let home = restore_home.contains(&profile);
+            let mut tab = self.saved_page(saved, deferred, section, owner, home)?;
+            tab.set_favourite_space(kept_favourites.get(&index).copied());
             let id = tab.id();
             self.tabs.push(tab);
             Some(id)
         });
         if let Some(first) = self.tabs.get(start).map(Tab::id) {
-            self.order_restored_tabs(session, &restored, start);
+            self.resort();
             self.bump_tab_membership_revision();
             self.mark_session_changed();
             if self.selection.active().is_none() {
@@ -132,6 +199,7 @@ impl Browser {
         tab: &SessionTab,
         deferred: bool,
         section: TabSection,
+        owner: (SpaceId, ProfileId),
         restore_home: bool,
     ) -> Option<Tab> {
         let pinned = (section != TabSection::Regular).then(|| {
@@ -142,61 +210,158 @@ impl Browser {
                 landing: None,
             })
         });
-        let (url, title, favicon) = match &pinned {
-            Some(page) if restore_home => (&page.url, &page.title, &page.favicon),
-            _ => (&tab.url, &tab.title, &tab.favicon),
+        let (url, title, favicon) = match restored_home(tab, section, restore_home) {
+            Some(page) => (&page.url, &page.title, &page.favicon),
+            None => (&tab.url, &tab.title, &tab.favicon),
         };
-        let mut page = self.prepare_page(url, title, deferred).ok()?;
+        let mut page = self.prepare_page(url, title, deferred, owner).ok()?;
         page.set_favicon(favicon.clone());
         page.set_pinned_page(pinned);
         page.set_section(section);
-        page.set_space(self.active_space);
         page.set_custom_title(tab.custom_title.as_deref());
         Some(page)
     }
 
-    fn prepare_page(&self, address: &str, title: &str, deferred_load: bool) -> Result<Tab, Error> {
+    /// A page for `owner`'s space and profile, with its view opening unless the load is deferred.
+    fn prepare_page(
+        &self,
+        address: &str,
+        title: &str,
+        deferred_load: bool,
+        owner: (SpaceId, ProfileId),
+    ) -> Result<Tab, Error> {
+        let (space, profile) = owner;
         if let Some(route) = InternalRoute::parse(address) {
-            if self.settings_for_route(&route).is_some() {
+            if route.page() == Some(InternalPage::Settings)
+                && self.tabs.iter().any(|tab| {
+                    tab.internal.as_ref().and_then(InternalRoute::page)
+                        == Some(InternalPage::Settings)
+                        && self.tab_in_space(tab, space, profile)
+                })
+            {
                 return Err(Error::Address("Settings is already open"));
             }
-            return Ok(Tab::new_internal(TabId::next(), route));
+            let mut tab = Tab::new_internal(TabId::next(), route);
+            tab.set_profile(profile);
+            tab.set_space(space);
+            return Ok(tab);
         }
         let url = url_for_address(address).map_err(Error::Address)?;
-        Ok(self.web_tab(url, title.to_owned(), deferred_load, None))
+        Ok(self.web_tab(url, title.to_owned(), deferred_load, owner, None))
     }
 
+    /// Restores a saved tab straight into `space`, browsing with `profile`, which for a favourite
+    /// is its own rather than its space's.
+    pub(crate) fn restore_tab_into(
+        &mut self,
+        address: &str,
+        title: &str,
+        deferred_load: bool,
+        section: TabSection,
+        space: SpaceId,
+        profile: ProfileId,
+    ) -> Result<TabId, Error> {
+        let tab = self.prepare_page(address, title, deferred_load, (space, profile))?;
+        Ok(self.insert_page_in(tab, section, space))
+    }
+
+    /// A popup belongs where its opener does, which may not be the space on screen, and browses
+    /// with the opener's profile.
     pub(crate) fn insert_popup(&mut self, source: TabId, request: u64, activate: bool) {
-        let page = self.web_tab(
+        let space = self.opener_space(source).unwrap_or(self.active_space);
+        let profile = self
+            .page(source)
+            .map_or_else(|| self.space_profile(space), Tab::profile);
+        let tab = self.insert_tab_in(
             "about:blank".into(),
             String::new(),
             false,
+            TabSection::Regular,
+            (space, profile),
             Some((source, request)),
         );
-        let tab = self.insert_page(page, TabSection::Regular);
-        self.join_source_folder(tab, source);
-        // A popup belongs where its opener does, which may not be the space on screen.
-        if let Some(space) = self
-            .tab(source)
-            .filter(|opener| opener.section() != TabSection::Favourite)
-            .map(Tab::space)
-        {
-            self.move_tab_to_space(tab, space);
-        }
+        self.join_source_folder(tab, self.opener_tab(source));
         if activate {
             self.activate_tab(tab);
         }
     }
 
+    /// Opens the link the page in `source` prepared as `request` in a new tab, with that page's
+    /// profile and in its space. Ladybird already parsed and authorized the navigation, so the
+    /// tab takes it over instead of loading `url`, which keeps its referrer and origin. A mini
+    /// window has not got the source, and opens the tab in its own space and profile.
+    pub(crate) fn insert_prepared(
+        &mut self,
+        source: TabId,
+        url: String,
+        request: u64,
+        activate: bool,
+    ) -> TabId {
+        let space = self.opener_space(source).unwrap_or(self.active_space);
+        let profile = self
+            .page(source)
+            .map_or_else(|| self.space_profile(space), Tab::profile);
+        let owner = (space, profile);
+        let tab = self.insert_tab_in(url, String::new(), false, TabSection::Regular, owner, None);
+        let opener = self.opener_tab(source);
+        if let Some(tab) = self.tab_mut(tab) {
+            tab.engine.pending_load = None;
+            tab.link_source = Some(opener);
+        }
+        self.send(tab, ViewCommand::LoadPrepared { source, request });
+        self.join_source_folder(tab, opener);
+        if activate {
+            self.activate_tab(tab);
+        }
+        tab
+    }
+
+    /// The tab a page `source` belongs to: the one a Peek page opened from, else itself.
+    pub(super) fn opener_tab(&self, source: TabId) -> TabId {
+        self.peek
+            .as_ref()
+            .filter(|peek| peek.page.id() == source)
+            .map_or(source, |peek| peek.source)
+    }
+
+    /// The space a page `source` opens goes in: its tab's own, or for a favourite the one it
+    /// shows in.
+    pub(super) fn opener_space(&self, source: TabId) -> Option<SpaceId> {
+        let opener = self.tab(self.opener_tab(source))?;
+        if opener.section() == TabSection::Favourite {
+            self.favourite_home(opener)
+        } else {
+            Some(opener.space())
+        }
+    }
+
+    /// Opens a page tab in `space`, browsing with `profile`.
+    pub(super) fn insert_tab_in(
+        &mut self,
+        url: String,
+        title: String,
+        deferred_load: bool,
+        section: TabSection,
+        owner: (SpaceId, ProfileId),
+        popup: Option<(TabId, u64)>,
+    ) -> TabId {
+        let tab = self.web_tab(url, title, deferred_load, owner, popup);
+        self.insert_page_in(tab, section, owner.0)
+    }
+
+    /// A page of `owner`'s space and profile, whose view opens now unless its load is deferred.
     fn web_tab(
         &self,
         url: String,
         title: String,
         deferred_load: bool,
+        (space, profile): (SpaceId, ProfileId),
         popup: Option<(TabId, u64)>,
     ) -> Tab {
         let id = TabId::next();
         let mut tab = Tab::new(id, url);
+        tab.set_profile(profile);
+        tab.set_space(space);
         if let Some((source, _)) = popup {
             tab.engine.pending_load = None;
             id.set_opener(source);
@@ -204,14 +369,10 @@ impl Browser {
         tab.title = title;
         tab.engine.deferred_load = deferred_load;
         tab.error.clone_from(&self.engine_error);
-        if !deferred_load && let Some(engine) = &self.engine {
+        if !deferred_load && let Some(engine) = self.engines.get(&tab.profile()) {
             self.view_setup().open(&engine.batch(), &mut tab, popup);
         }
         tab
-    }
-
-    fn insert_page(&mut self, tab: Tab, section: TabSection) -> TabId {
-        self.insert_page_in(tab, section, self.active_space)
     }
 
     pub(super) fn insert_page_in(
@@ -223,7 +384,12 @@ impl Browser {
         let id = tab.id();
         tab.set_section(section);
         tab.set_space(space);
-        let index = self.block_end(section, space);
+        let space = if section == TabSection::Favourite {
+            self.keep_favourite_in(&mut tab, space).unwrap_or(space)
+        } else {
+            space
+        };
+        let index = self.block_end(section, space, tab.profile());
         self.tabs.insert(index, tab);
         self.bump_tab_membership_revision();
         self.mark_session_changed();
@@ -233,18 +399,21 @@ impl Browser {
         id
     }
 
-    /// Opens another tab at the same address as `id`.
+    /// Opens another tab at the same address as `id`, in its space and profile. A favourite's
+    /// copy goes where pages it opens do.
     pub(crate) fn duplicate_tab(&mut self, id: TabId) -> Option<TabId> {
-        let url = self.tab(id)?.url.clone();
+        let source = self.tab(id)?;
+        let (url, profile) = (source.url.clone(), source.profile());
+        let space = self.opener_space(id)?;
         let tab = self
-            .restore_tab_in_section(&url, "", false, TabSection::Regular)
+            .restore_tab_into(&url, "", false, TabSection::Regular, space, profile)
             .ok()?;
         self.join_source_folder(tab, id);
         Some(tab)
     }
 
     pub(super) fn decline_pending_install(&self, tab: &Tab) {
-        if !tab.is_internal() || self.private || !self.manages_extensions() {
+        if !tab.is_internal() || self.extension_engine(tab.id()).is_none() {
             return;
         }
         let Some(review) = &tab.extension_review else {
@@ -269,17 +438,22 @@ impl Browser {
         let Some(index) = self.tabs.iter().position(|tab| tab.id() == id) else {
             return;
         };
+        self.decline_pending_install(&self.tabs[index]);
         let tab = self.remove_tab_at(index);
-        self.decline_pending_install(&tab);
         id.release();
+        self.release_view(&tab);
+    }
+
+    /// Closes the view `tab` has in the engine, or drops the history kept for it asleep.
+    fn release_view(&self, tab: &Tab) {
         if !tab.is_internal()
-            && let Some(engine) = &self.engine
+            && let Some(engine) = self.engines.get(&tab.profile())
         {
             if !tab.asleep && tab.engine.opened {
-                engine.send(Command::Close(id));
+                engine.send(Command::Close(tab.id()));
             }
             if tab.asleep || tab.engine.sleep_requested {
-                engine.send(Command::ForgetSleep(id));
+                engine.send(Command::ForgetSleep(tab.id()));
             }
         }
     }
@@ -328,19 +502,30 @@ impl Browser {
         tab.link_source = None;
         let previous_zoom = self.page_zoom(&tab);
         if tab.engine.focused {
-            if let Some(engine) = &self.engine {
+            if let Some(engine) = self.engines.get(&tab.profile()) {
                 engine.send(Command::View(id, ViewCommand::Focus(false)));
             }
             tab.engine.focused = false;
         }
+        // Only one of the windows has noticed that the engine restarted. Either the tab's view went
+        // with the old engine, or the destination is about to open every view it holds again.
+        if let (Some(from), Some(to)) = (&self.engine, &destination.engine)
+            && from.generation() != to.generation()
+        {
+            self.release_view(&tab);
+            tab.lose_view(destination.engines.get(&tab.profile()));
+        }
         if destination.display != self.display
             && !tab.is_internal()
-            && let Some(engine) = &destination.engine
+            && let Some(engine) = destination.engines.get(&tab.profile())
         {
             engine.send(Command::SetDisplay(vec![id], destination.display));
         }
         tab.set_section(section);
         tab.set_space(destination.active_space);
+        if section == TabSection::Favourite {
+            destination.keep_favourite_in(&mut tab, destination.active_space);
+        }
         tab.set_folder(None);
         destination.tabs.insert(insertion, tab);
         destination.mark_session_changed();
@@ -408,16 +593,15 @@ impl Browser {
     /// The tab to show after the one at `index` left the list: the next one the active space
     /// shows, else the one before. None when the space has no other tab.
     fn neighbour_in_space(&self, index: usize) -> Option<TabId> {
-        let active = self.active_space;
         let after = self.tabs.get(index..).unwrap_or_default();
         after
             .iter()
-            .find(|tab| tab.in_space(active))
+            .find(|tab| self.shows(tab))
             .or_else(|| {
                 self.tabs[..index.min(self.tabs.len())]
                     .iter()
                     .rev()
-                    .find(|tab| tab.in_space(active))
+                    .find(|tab| self.shows(tab))
             })
             .map(Tab::id)
     }
@@ -428,14 +612,12 @@ impl Browser {
         self.suspend_window();
         self.close_all_sidebars();
         self.dismiss_peek();
-        for fetch in std::mem::take(&mut self.fetches) {
-            fetch.close(self.engine.as_ref());
-        }
+        self.cancel_fetches();
         for tab in &self.tabs {
             self.decline_pending_install(tab);
             let id = tab.id();
             if !tab.is_internal()
-                && let Some(engine) = &self.engine
+                && let Some(engine) = self.engines.get(&tab.profile())
             {
                 engine.discard_tab_updates(id);
                 if !tab.asleep && tab.engine.opened {
