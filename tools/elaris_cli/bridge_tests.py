@@ -1,12 +1,14 @@
-"""Builds the current C++ bridge tests against a restored runtime, without a configured CMake tree.
+"""Builds the current C++ bridge tests against a tested runtime, without a configured CMake tree.
 
-CI runs this after `.github/actions/bridge-runtime` restores a tested runtime. The files it rebuilds or that the tests
-read from the checkout are exactly the ones `release_engine.TEST_ONLY` leaves out of the runtime's key, so extend both
-together. Any other changed file under `bridge/` misses the cache and takes the full `./elaris engine build`.
+CI runs this after `.github/actions/bridge-runtime` restores a runtime, and after a full build so that a change here is
+tested before the next cache hit. The files it rebuilds, or that the tests read from the checkout, are exactly the ones
+`release_engine.TEST_ONLY` leaves out of the runtime's key, so extend both together. Any other changed file under
+`bridge/` misses the cache and takes the full `./elaris engine build`.
 """
 
 import argparse
 import json
+import re
 import shlex
 import subprocess
 import sys
@@ -39,24 +41,33 @@ def build_command(target: str, database: list[dict]) -> list[str]:
     return command
 
 
+def extension_files() -> list[str]:
+    """The files CMake packs for the engine feature test, so stray files in the folder never reach the fixture."""
+    cmake = (ROOT / "bridge" / "CMakeLists.txt").read_text()
+    return re.search(r"set\(extension_files ([^)]+)\)", cmake)[1].split()
+
+
 def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("--tidy", action="store_true", help="run clang-tidy on the rebuilt tests instead")
     if parser.parse_args().tidy:
         cpp.tidy_sources(list(SOURCES.values()))
         return
+    # Whatever fails below, ctest must not find an executable or fixture from an earlier build.
+    fixture = CPP_BUILD_DIR / "elaris-fixture.xpi"
+    for output in (fixture, *(CPP_BUILD_DIR / "bin" / target for target in SOURCES)):
+        output.unlink(missing_ok=True)
     database = json.loads((CPP_BUILD_DIR / "compile_commands.json").read_text())
     (CPP_BUILD_DIR / "bin").mkdir(exist_ok=True)
     commands = [build_command(target, database) for target in SOURCES]
     if sys.platform == "darwin":
         # Only the macOS workflow runs the engine feature test, which installs this extension.
-        files = sorted(path.name for path in (TESTS / "extension").iterdir())
         commands.append(["cmake", "-E", "chdir", str(TESTS / "extension"),
-                         "cmake", "-E", "tar", "cf", str(CPP_BUILD_DIR / "elaris-fixture.xpi"), "--format=zip", *files])
+                         "cmake", "-E", "tar", "cf", str(fixture), "--format=zip", *extension_files()])
     with ThreadPoolExecutor() as pool:
         results = list(pool.map(lambda command: subprocess.run(command, cwd=CPP_BUILD_DIR, check=False), commands))
     if any(result.returncode for result in results):
-        raise SystemExit("elaris: the bridge tests did not build against the restored runtime")
+        raise SystemExit("elaris: the bridge tests did not build against the tested runtime")
 
 
 if __name__ == "__main__":

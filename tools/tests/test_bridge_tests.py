@@ -1,7 +1,10 @@
+import json
 import re
+import sys
+import tempfile
 import unittest
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from tools.elaris_cli import bridge_tests
 from tools.elaris_cli import release_engine as native
@@ -15,37 +18,57 @@ def includes(path: Path) -> list[str]:
 
 
 class BridgeTestInputs(unittest.TestCase):
-    def test_only_rebuilt_or_freshly_read_files_leave_the_runtime_key(self):
-        for name in ("smoke.cpp", "download_smoke.cpp", "download_smoke/http_fixture.inc", "extension/popup.js",
-                     "smoke.html", "sample.pdf", "session_tls.py"):
-            self.assertTrue(native.TEST_ONLY.fullmatch(f"bridge/tests/{name}"), name)
-        for name in ("tests/private_session.h", "tests/dev_options.h", "tests/engine_features.cpp",
-                     "tests/picture_in_picture.cpp", "tests/passkey_prompter.cpp", "tests/snapshot.cpp",
-                     "tests/resize_macos.mm", "tests/new_test.cpp", "src/bridge.cpp", "CMakeLists.txt"):
-            self.assertIsNone(native.TEST_ONLY.fullmatch(f"bridge/{name}"), name)
+    def test_only_known_test_files_leave_the_runtime_key(self):
+        for name in native.TEST_ONLY:
+            self.assertTrue((ROOT / name).is_file(), name)
+        self.assertLessEqual({path.relative_to(ROOT).as_posix() for path in bridge_tests.SOURCES.values()},
+                             native.TEST_ONLY)
+        for name in ("private_session.h", "dev_options.h", "engine_features.cpp", "new.html", "extension/new.h",
+                     "download_smoke/new.inc"):
+            self.assertNotIn(f"bridge/tests/{name}", native.TEST_ONLY)
 
     def test_native_sources_never_include_a_file_outside_the_key(self):
-        rebuilt = set(bridge_tests.SOURCES.values()) | set((BRIDGE / "tests/download_smoke").iterdir())
         for path in BRIDGE.rglob("*"):
-            if path.suffix not in {".c", ".cpp", ".h", ".inc", ".mm"} or path in rebuilt:
+            if path.suffix not in {".c", ".cpp", ".h", ".inc", ".mm"} or path.relative_to(ROOT).as_posix() in native.TEST_ONLY:
                 continue
             for include in includes(path):
                 target = (path.parent / include).resolve()
-                if target.is_file() and target.is_relative_to(BRIDGE):
-                    name = target.relative_to(ROOT).as_posix()
-                    self.assertIsNone(native.TEST_ONLY.fullmatch(name), f"{path.name} includes {name}")
+                if target.is_relative_to(ROOT):
+                    self.assertNotIn(target.relative_to(ROOT).as_posix(), native.TEST_ONLY, path.name)
 
     def test_rebuilt_tests_need_no_ladybird_headers(self):
         # A restored runtime has no patched or generated Ladybird headers.
-        for path in (*bridge_tests.SOURCES.values(), *(BRIDGE / "tests/download_smoke").iterdir()):
+        for path in (ROOT / name for name in native.TEST_ONLY if name.endswith((".cpp", ".inc"))):
             for include in includes(path):
                 local = (path.parent / include).is_file() or (BRIDGE / "include" / include).is_file()
                 self.assertTrue(local or re.fullmatch(r"[a-z0-9_]+|(?:[a-z]+/)*[a-z0-9_]+\.h", include),
                                 f"{path.name} includes {include}")
 
-    def test_extension_folder_matches_the_files_cmake_packs(self):
-        packed = re.search(r"set\(extension_files ([^)]+)\)", (BRIDGE / "CMakeLists.txt").read_text())[1].split()
-        self.assertEqual(sorted(packed), sorted(path.name for path in (BRIDGE / "tests/extension").iterdir()))
+    def test_every_extension_file_outside_the_key_is_packed_again(self):
+        prefix = "bridge/tests/extension/"
+        self.assertLessEqual({name.removeprefix(prefix) for name in native.TEST_ONLY if name.startswith(prefix)},
+                             set(bridge_tests.extension_files()))
+
+    def test_failed_build_leaves_no_earlier_executable_or_fixture(self):
+        with tempfile.TemporaryDirectory() as folder:
+            build = Path(folder)
+            outputs = [build / "elaris-fixture.xpi", *(build / "bin" / target for target in bridge_tests.SOURCES)]
+            kept = build / "bin/elaris_ladybird_engine_features"
+            kept.parent.mkdir()
+            for path in (*outputs, kept):
+                path.write_text("stale")
+            (build / "compile_commands.json").write_text(json.dumps([
+                {"file": str(source), "command": f"c++ -o test.o -c {source}"} for source in bridge_tests.SOURCES.values()
+            ]))
+            with patch.object(bridge_tests, "CPP_BUILD_DIR", build), patch.object(sys, "argv", ["bridge_tests"]), \
+                 patch.object(sys, "platform", "darwin"), \
+                 patch.object(bridge_tests, "vcpkg_triplet", return_value="triplet"), \
+                 patch.object(bridge_tests.subprocess, "run", return_value=Mock(returncode=1)) as run:
+                self.assertRaises(SystemExit, bridge_tests.main)
+            self.assertEqual([path for path in outputs if path.exists()], [])
+            self.assertTrue(kept.exists())
+            pack = next(call.args[0] for call in run.call_args_list if call.args[0][0] == "cmake")
+            self.assertEqual(pack[pack.index("--format=zip") + 1:], bridge_tests.extension_files())
 
     def test_command_keeps_the_full_builds_flags_and_links_the_restored_probes(self):
         source = bridge_tests.SOURCES["elaris_ladybird_smoke"]
@@ -64,7 +87,7 @@ class BridgeTestInputs(unittest.TestCase):
             self.assertIn(str(bridge_tests.CPP_BUILD_DIR / f"probes/libelaris_session_probes.{suffix}"), command)
             self.assertEqual(any("rpath-link" in part for part in command), platform == "linux")
 
-    def test_workflows_rebuild_tests_on_a_hit_and_never_cache_them(self):
+    def test_workflows_always_relink_the_smoke_tests_and_never_cache_them(self):
         action = (ROOT / ".github/actions/bridge-runtime/action.yml").read_text()
         paths = action.split("RUNTIME_PATHS: |\n")[1].split("      run: |")[0].split()
         self.assertEqual([path for path in paths if "/bin" in path], [
@@ -78,7 +101,9 @@ class BridgeTestInputs(unittest.TestCase):
             workflow = (ROOT / f".github/workflows/ladybird-bridge-{name}.yml").read_text()
             build = workflow.index("tools.elaris_cli.bridge_tests")
             step = workflow[workflow.rindex("- name:", 0, build):build]
-            self.assertIn("if: steps.runtime.outputs.hit == 'true'", step)
+            # A cold run must exercise the relink too, or it would first break on the next cache hit.
+            self.assertNotIn("if:", step)
+            self.assertGreater(build, workflow.index("./elaris engine build"))
             self.assertLess(build, workflow.index("run: ctest" if name == "macos" else "ctest --test-dir"))
 
 

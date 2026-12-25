@@ -148,11 +148,12 @@ node before probing Vulkan and passes that same identity to Ladybird's system pr
 Clippy and tests without building Ladybird. The bridge workflows cache vcpkg, ccache, and the tested
 runtime for exact engine inputs. Only main saves them; pull requests restore them.
 
-A change limited to `smoke.cpp`, `download_smoke.cpp`, `download_smoke/`, `extension/`, or the HTML,
-PDF and Python fixtures in `tests/` reuses that runtime. The workflow compiles the current smoke tests
-against it before running them. The macOS engine feature test is the only cached test executable, and
-its sources are part of the cache key. Any other bridge change, including the remaining files in
-`tests/`, builds everything.
+A change limited to the smoke tests and fixtures listed in `TEST_ONLY` in
+[release_engine.py](../tools/elaris_cli/release_engine.py) reuses that runtime. Any other bridge change,
+including a new file in `tests/`, builds everything. Both paths then run
+[bridge_tests.py](../tools/elaris_cli/bridge_tests.py), which compiles the current smoke tests against
+the runtime before CTest runs them. The macOS engine feature test is the only cached test executable,
+and its sources are part of the cache key.
 
 ## Runtime layout and previous checks
 

@@ -234,8 +234,7 @@ jobs:
           runuser -u elaris-builder -- cmake --build build/cpp-ladybird --parallel 4 --target \
             elaris_ladybird_smoke elaris_ladybird_download_smoke
 
-      - name: Build the current C++ smoke tests against the restored runtime
-        if: steps.runtime.outputs.hit == 'true'
+      - name: Build the current C++ smoke tests against the tested runtime
         timeout-minutes: 10
         run: runuser -u elaris-builder -- python3 -m tools.elaris_cli.bridge_tests
 

@@ -1,7 +1,7 @@
 name: Reuse tested Ladybird bridge outputs
 description: >-
-  Match the audited engine inputs plus the bridge test and lint environment. After a hit, build the current tests with
-  tools.elaris_cli.bridge_tests; their executables are never cached.
+  Match the audited engine inputs plus the bridge test and lint environment. The macOS engine feature test is the only
+  cached test executable. Build the smoke tests and the extension fixture with tools.elaris_cli.bridge_tests.
 outputs:
   hit:
     description: Whether the exact tested runtime was restored
