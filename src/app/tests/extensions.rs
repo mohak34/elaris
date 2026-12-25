@@ -3,7 +3,7 @@
 mod private;
 
 use super::*;
-use crate::engine::{Command, Update};
+use crate::engine::{Command, ExtensionTarget, Update};
 use elaris::ladybird::{
     ExtensionList, ExtensionManagement, ExtensionPromptKind, InstalledExtension, ManagedPrompt,
     ManagedPromptKind,
@@ -102,7 +102,7 @@ impl Page {
             .send(Update::Extensions(
                 self.tab,
                 self.engine.restarts(),
-                self.visit,
+                ExtensionTarget::Visit(self.visit),
                 result,
             ))
             .unwrap();
@@ -372,7 +372,12 @@ fn a_late_old_registry_prompt_cannot_decline_a_reused_request_number() {
     };
     page.fake
         .updates
-        .send(Update::Extensions(page.tab, 0, page.visit, prompt()))
+        .send(Update::Extensions(
+            page.tab,
+            0,
+            ExtensionTarget::Visit(page.visit),
+            prompt(),
+        ))
         .unwrap();
     page.visit = page
         .runtime
@@ -420,7 +425,11 @@ fn terminal_failure_cancels_review_and_stays_visible_until_reconnect() {
             .extension_review
             .is_none()
     );
-    assert!(!state.browser.manage_extensions(page.tab, page.visit, List));
+    assert!(
+        !state
+            .browser
+            .manage_extensions(page.tab, ExtensionTarget::Visit(page.visit), List)
+    );
     assert!(page.sent().is_empty());
 
     let (engine, fake) = crate::engine::Engine::fake();

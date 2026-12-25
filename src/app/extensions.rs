@@ -18,6 +18,7 @@ use elaris_ui::Tx;
 
 use super::AppState;
 use crate::browser::Polled;
+use crate::engine::ExtensionTarget;
 use crate::tab::TabId;
 
 #[derive(Default)]
@@ -42,14 +43,11 @@ pub(crate) struct ExtensionsPage {
 impl AppState {
     pub(crate) fn open_toolbar_extensions(&mut self) {
         self.open_keyed_dropdown("toolbar-extensions");
-        if let Some(tab) = self.browser.active_tab().filter(|tab| !tab.is_internal()) {
-            self.refresh_installed_extensions(tab.id());
-        }
-    }
-
-    pub(crate) fn refresh_installed_extensions(&mut self, tab: TabId) {
-        if self.extensions_manageable() {
-            self.request_extensions(tab, ExtensionManagement::List);
+        if self.extensions_manageable()
+            && let Some(tab) = self.browser.active_tab()
+            && !tab.is_internal()
+        {
+            self.request_extensions(tab.id(), ExtensionManagement::List);
         }
     }
 
@@ -122,12 +120,23 @@ impl AppState {
             .map(|tab| tab.id());
         if other != self.extensions_page.listed_for || (other.is_some() && needs_list) {
             self.extensions_page.listed_for = other;
-            if let Some(tab) = other {
-                self.refresh_installed_extensions(tab);
+            if let Some(tab) = other
+                && self.extensions_manageable()
+            {
+                self.request_extensions(tab, ExtensionManagement::List);
             }
         }
-        for (tab, visit, result) in std::mem::take(&mut polled.extensions) {
+        for (tab, target, result) in std::mem::take(&mut polled.extensions) {
             changed = true;
+            let visit = match target {
+                ExtensionTarget::Visit(visit) => visit,
+                ExtensionTarget::Removal(id) => {
+                    if let Ok(list) = result {
+                        self.confirm_extension_removal(&id, &list.extensions);
+                    }
+                    continue;
+                }
+            };
             let Some(review) = self
                 .browser
                 .tab_mut(tab)
@@ -141,7 +150,7 @@ impl AppState {
                 {
                     self.browser.manage_extensions(
                         tab,
-                        visit,
+                        ExtensionTarget::Visit(visit),
                         ExtensionManagement::Answer(prompt.token, false),
                     );
                 }
@@ -172,6 +181,19 @@ impl AppState {
         self.poll_catalog() || changed || icons_changed
     }
 
+    /// Only reconcile the requested extension: another window may have pinned a new install
+    /// since the engine took this snapshot.
+    fn confirm_extension_removal(&mut self, id: &str, installed: &[InstalledExtension]) {
+        if installed.iter().any(|e| e.id == id && !e.removal_pending) {
+            return;
+        }
+        self.set_toolbar_pin(id, "", false);
+        self.extensions_page.expanded.remove(id);
+        if let Some(cached) = &mut self.extensions_page.list {
+            cached.retain(|e| e.id != id);
+        }
+    }
+
     /// Asks the engine to do `action` for the page, which it answers with the list after.
     fn send_extension_action(&mut self, action: ExtensionManagement) {
         let Some(tab) = self.extensions_page.active else {
@@ -192,7 +214,10 @@ impl AppState {
         let review = page.extension_review.get_or_insert_default();
         let visit = review.visit;
         review.pending += 1;
-        if !self.browser.manage_extensions(tab, visit, action) {
+        if !self
+            .browser
+            .manage_extensions(tab, ExtensionTarget::Visit(visit), action)
+        {
             self.extensions_page.load_error = Some("This build has no web engine.".into());
             if let Some(page) = self.browser.tab_mut(tab) {
                 page.extension_review = None;

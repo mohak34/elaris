@@ -714,6 +714,15 @@ fn extension_menu_pins_and_unpins_the_selected_address_button() {
 
 #[test]
 fn removing_an_extension_from_site_controls_clears_only_its_pin() {
+    check_site_removal(false);
+}
+
+#[test]
+fn closing_the_site_tab_before_the_removal_reply_still_clears_the_pin() {
+    check_site_removal(true);
+}
+
+fn check_site_removal(close_tab: bool) {
     use crate::engine::{Command, Engine, Update, ViewCommand};
     use crate::site_controls::SiteControlEvent;
     use elaris::ladybird::{ExtensionCommand, ExtensionList, ExtensionManagement};
@@ -751,25 +760,38 @@ fn removing_an_extension_from_site_controls_clears_only_its_pin() {
         .send(Update::Tab(tab, TabUpdate::Extension(None)))
         .unwrap();
     for command in commands {
-        if let Command::Extensions(id, generation, visit, ExtensionManagement::List) = command {
+        if let Command::Extensions(id, generation, target, ExtensionManagement::List) = command {
             let list = ExtensionList {
                 extensions: vec![installed("Other", false)],
                 prompt: None,
             };
             fake.updates
-                .send(Update::Extensions(id, generation, visit, Ok(list)))
+                .send(Update::Extensions(id, generation, target, Ok(list)))
                 .unwrap();
         }
+    }
+    // A second window can pin a new install after the engine took this snapshot.
+    let mut second = AppState::new_in(&window.state.shared, Some(ORIGIN));
+    second.set_toolbar_pin("new", "New", true);
+    if close_tab {
+        window
+            .state
+            .browser
+            .open_tab("https://example.org")
+            .unwrap();
+        window.state.browser.close_tab(tab);
     }
     window.frame(0.016);
     assert!(window.find(pin).is_none());
     assert!(window.find("toolbar-pinned-extension-other").is_some());
+    assert!(window.find("toolbar-pinned-extension-new").is_some());
     settle(&mut window);
     assert!(window.presented(pin).is_none());
     store.flush_on_close().unwrap();
     let saved = elaris_core::config::load_or_create(&paths.config_file).unwrap();
     assert!(!saved.settings.pinned_extensions.is_pinned("example-1"));
     assert!(saved.settings.pinned_extensions.is_pinned("other"));
+    assert!(saved.settings.pinned_extensions.is_pinned("new"));
 }
 
 #[test]
