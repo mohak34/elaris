@@ -96,7 +96,10 @@ frame that arrived just after Rune drew waited a whole refresh, and the next one
   most 320 pixels across to Rust.
 - A paint after a wheel or scrolling key also refreshes the toolbar colour and preview. If the
   previous capture is less than 200 ms old, the engine schedules one refresh for that tab at
-  the end of the interval. A static page needs no further paint. The first notification can
+  the end of the interval. On macOS remote layers, further wheel input pushes the capture
+  back until a 120 ms pause, capped at one second since the last capture. This keeps the
+  Compositor from reading back the page five times a second during continuous scrolling.
+  A static page needs no further paint. The first notification can
   predate the input, so a subsequent paint permits one trailing refresh at the same rate.
   Waiting for that paint schedules no wake. A remote layer supplies no bitmap dimensions,
   so the first paint after a resize uses the same trailing check. Hiding a tab takes a final
@@ -255,8 +258,9 @@ processes left, five runs out of five.
 - **Rune pacing.** A `Pixels::set` alone wakes Rune, but in debug builds that drew only every
   other refresh (30 frames/s). Asking for the next frame (`Tx::wake_after(ZERO)`) while the
   engine's frame count rises keeps Rune on the display link, as the old per-frame pump did.
-- **macOS compositor pacing.** Elaris passes the display ID and refresh rate from the
-  startup window to Ladybird. The ID lets Ladybird use that display's hardware display link.
+- **macOS compositor pacing.** Elaris passes each window's display ID and refresh rate to
+  Ladybird at startup and updates them together from Rune's display link, even on moves
+  between screens with the same refresh rate. The ID lets Ladybird use that display's hardware display link.
   A refresh rate alone selects Ladybird's timer scheduler, which produced recurring 33 ms
   gaps while scrolling elarisbrowser.com on a 60 Hz display.
 

@@ -243,8 +243,7 @@ pub(crate) fn view(
             }
         })
         // While it peeks, the floating panel holds the body.
-        .children(surface)
-        .children(super::spaces::creator(state, theme, overlays));
+        .children(surface);
     let sidebar = if state.sidebar.collapsing {
         let revision = state.sidebar.close_revision;
         sidebar.on_motion_settled_tx(revision, move |state: &mut AppState, _, tx| {
@@ -291,7 +290,7 @@ pub(crate) fn peek(
     let top = if show_peek_header {
         0.0
     } else {
-        theme::HEADER_HEIGHT
+        header::height(state)
     };
     // Pinned to the window's edges, so a window resize carries them along without a view run.
     let along_edge = |el: El| {
@@ -637,26 +636,15 @@ fn body(
             tx.live_only();
         });
     body = body.children(spaces::edge(state, theme));
-    // The page that makes a space takes the sidebar over: what is under it fades out rather than
-    // showing through, which on glass it would.
-    let making = state.making_space();
-    let fade = |el: El| {
-        if !making {
-            return el;
-        }
-        el.opacity(0.0)
-            .opacity_motion(spaces::settle(state))
-            .inert()
-    };
     if !state.toolbar_address_bar() {
-        body = body.child(fade(search_launcher(
+        body = body.child(search_launcher(
             state,
             theme,
             reduced_motion,
             native_address_glass,
             (!theme::glass(&state.settings)).then_some(&mut *cx),
             overlays,
-        )));
+        ));
     } else if state.sidebar.collapsing && state.settings.address_bar == AddressBarPosition::Sidebar
     {
         body = body.child(el().h(theme::FIELD_HEIGHT));
@@ -671,13 +659,15 @@ fn body(
                 .truncate(),
         );
     }
-    body.child(fade(tabs::view(state, theme, reduced_motion, overlays)))
-        .children(super::downloads::strip(state, theme, reduced_motion).map(fade))
-        .children(
-            super::updates::indicator(theme, reduced_motion, &state.update_outline_trim).map(fade),
-        )
-        .children(super::feedback::trigger(state, theme).map(fade))
-        .children(player::view(state, cx, theme).map(fade))
+    body.child(tabs::view(state, theme, reduced_motion, overlays))
+        .children(super::downloads::strip(state, theme, reduced_motion))
+        .children(super::updates::indicator(
+            theme,
+            reduced_motion,
+            &state.update_outline_trim,
+        ))
+        .children(super::feedback::trigger(state, theme))
+        .children(player::view(state, cx, theme))
         .child(
             elaris_ui::row()
                 .key("sidebar-bottom-controls")
@@ -686,12 +676,13 @@ fn body(
                 .py(theme::SIDEBAR_FOOT_PADDING)
                 .center_y()
                 .children(
-                    super::toolbar::area(
+                    super::toolbar::area_with_glass(
                         state,
                         theme,
                         ToolbarArea::End,
                         super::toolbar::Bar::Vertical,
                         overlays,
+                        native_address_glass.then_some(cx),
                     )
                     .map(|row| super::toolbar::measure(row, ToolbarArea::End)),
                 ),

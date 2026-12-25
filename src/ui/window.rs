@@ -72,7 +72,7 @@ pub(crate) fn view(state: &AppState, cx: &mut Cx<AppState>) -> El {
         if state.horizontal_tabs() {
             theme::HORIZONTAL_STRIP_HEIGHT
         } else {
-            theme::HEADER_HEIGHT
+            sidebar::header::height(state)
         },
         sidebar::peek_controls_inset(state),
     ));
@@ -293,7 +293,7 @@ fn collect_overlays(
     folder_style::view(state, cx, theme, overlays);
     folder_close::view(state, theme, overlays);
     profiles::editor(state, theme, overlays);
-    spaces::editor(state, theme, overlays);
+    overlays.extend(spaces::editor(state, theme));
     feedback::view(state, theme, overlays);
     quit_dialog::view(state, theme, overlays);
 }

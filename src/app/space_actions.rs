@@ -21,7 +21,6 @@ pub(crate) struct SpaceEditor {
     pub(crate) target: Option<SpaceId>,
     pub(crate) name: TextEdit,
     pub(crate) color: Option<String>,
-    pub(crate) icon: Option<String>,
     /// The provider the space searches with, by key, or `None` to follow the browser's.
     pub(crate) engine: Option<String>,
     /// The profile to use for the space's tabs.
@@ -93,7 +92,10 @@ impl SpaceUi {
 }
 
 impl AppState {
-    /// Whether the page that makes a space is open.
+    pub(crate) fn can_add_space(&self) -> bool {
+        self.browser.spaces().can_create()
+    }
+
     pub(crate) fn making_space(&self) -> bool {
         self.spaces_ui
             .editor
@@ -169,7 +171,8 @@ impl AppState {
             .swipe
             .wheel_at(wheel, at_event, width, before, after);
         // A new gesture can replace a swipe without the previous lift reaching us.
-        if was_swiping && !self.spaces_ui.swiping() {
+        let replaced = was_swiping && !self.spaces_ui.swiping();
+        if replaced {
             self.spaces_ui.reset_tracking();
             if step == Step::Pass {
                 // A declined wheel does not rebuild the view. Let the list scroll and
@@ -193,7 +196,13 @@ impl AppState {
         );
         match step {
             Step::Pass => false,
-            Step::Swallow => true,
+            Step::Swallow => {
+                // Nothing drawn changes, unless this gesture just reset the swipe it replaced.
+                if !replaced {
+                    tx.live_only();
+                }
+                true
+            }
             Step::Track { position } => {
                 let armed = position.abs() > 0.5;
                 if armed != self.spaces_ui.armed {
@@ -257,14 +266,10 @@ impl AppState {
         }
         let existing = target.and_then(|id| self.browser.spaces().get(id).cloned());
         let creating = existing.is_none();
-        if creating && !self.browser.spaces().can_create() {
+        if creating && !self.can_add_space() {
             self.toasts
                 .show(tx, format!("A window holds up to {MAX_SPACES} spaces"));
             return;
-        }
-        // The page that makes a space covers the sidebar, so a hidden one has to show.
-        if creating && self.sidebar.collapsed && !self.horizontal_tabs() {
-            crate::ui::flip_sidebar(self, tx);
         }
         let color = existing.as_ref().and_then(|space| space.color.clone());
         // Replaces any editor open, without retiring the profiles it held.
@@ -286,7 +291,6 @@ impl AppState {
             engine: existing
                 .as_ref()
                 .and_then(|space| space.search_engine.clone()),
-            icon: existing.and_then(|space| space.icon),
             confirm_delete: false,
             error: None,
         });
@@ -368,10 +372,9 @@ impl AppState {
             editor.error = Some("Enter a space name.".into());
             return;
         }
-        let (target, color, icon, engine, profile, picked) = (
+        let (target, color, engine, profile, picked) = (
             editor.target,
             editor.color.clone(),
-            editor.icon.clone(),
             editor.engine.clone(),
             editor.profile,
             editor.profile_picked,
@@ -403,7 +406,6 @@ impl AppState {
                     id,
                     name,
                     color,
-                    icon,
                     search_engine: engine,
                     profile: profile.raw(),
                 };
@@ -419,9 +421,8 @@ impl AppState {
                 }
                 self.close_space_editor();
             }
-            None => match self.browser.create_space(&name, color, None, profile) {
+            None => match self.browser.create_space(&name, color, engine, profile) {
                 Some(id) => {
-                    self.browser.set_space_search_engine(id, engine);
                     self.switch_space(id, tx);
                 }
                 None => {
@@ -435,7 +436,6 @@ impl AppState {
 
     fn apply_space_edit(&mut self, edit: Space) {
         self.browser.rename_space(edit.id, &edit.name);
-        self.browser.set_space_look(edit.id, edit.color, edit.icon);
         self.browser
             .set_space_search_engine(edit.id, edit.search_engine);
     }
@@ -631,5 +631,10 @@ mod tests {
     #[test]
     fn interrupted_swipe_on_new_vertical_gesture_returns_to_rest() {
         interrupted_swipe(|window| window.wheel_event(begin(0.0, 12.0)));
+    }
+
+    #[test]
+    fn interrupted_swipe_on_new_undecided_gesture_returns_to_rest() {
+        interrupted_swipe(|window| window.wheel_event(begin(-1.0, 0.0)));
     }
 }

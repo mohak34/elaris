@@ -29,6 +29,43 @@ fn window() -> Runtime<AppState> {
     window
 }
 
+#[test]
+fn pressing_a_space_moves_the_whole_glass_pill() {
+    let mut window = window();
+    let first = window.state.browser.active_space();
+    let second = window.state.browser.spaces().neighbour(first, 1).unwrap();
+    let [x, y, w, h] = window
+        .presented(&format!("space-tab-{}", second.raw()))
+        .unwrap()
+        .0;
+    let width = |window: &mut Runtime<AppState>| {
+        window
+            .capture_subtree_pixels("space-pill")
+            .unwrap()
+            .size()
+            .0
+    };
+    let rest = width(&mut window);
+    window.pointer_move(x + w / 2.0, y + h / 2.0);
+    window.pointer_down(x + w / 2.0, y + h / 2.0);
+    for _ in 0..12 {
+        window.frame(0.016);
+    }
+    let pressed = width(&mut window);
+    assert!(pressed > rest, "{pressed} vs {rest}");
+    assert!(window.state.press_ripples.is_empty());
+    for _ in 0..30 {
+        window.frame(0.016);
+    }
+    assert!(width(&mut window) > rest);
+    window.pointer_up(x + w / 2.0, y + h / 2.0);
+    for _ in 0..60 {
+        window.frame(0.016);
+    }
+    assert_eq!(width(&mut window), rest);
+    assert_eq!(window.state.browser.active_space(), second);
+}
+
 fn pad(dx: f32, dy: f32, phase: GesturePhase) -> WheelEvent {
     WheelEvent::new(dx, dy)
         .phase(phase)
@@ -138,6 +175,80 @@ fn a_sideways_swipe_over_the_tab_list_follows_the_fingers() {
         window.state.spaces_ui.position > 0.0,
         "position {}",
         window.state.spaces_ui.position
+    );
+}
+
+/// Runs a frame per event, or as many frames without them, and returns how many times the view
+/// ran and how many events said it need not.
+fn view_runs(window: &mut Runtime<AppState>, events: &[WheelEvent], send: bool) -> (u64, u64) {
+    // The debug check of live-only handlers commits now and then, which would count here.
+    window.check_live_only(false);
+    let before = (window.stats.rebuilds, window.live_only_events());
+    for &event in events {
+        if send {
+            window.wheel_event(event);
+        }
+        window.frame(0.016);
+    }
+    let runs = (
+        window.stats.rebuilds - before.0,
+        window.live_only_events() - before.1,
+    );
+    window.check_live_only(true);
+    runs
+}
+
+/// Fingers resting on the trackpad jitter without showing a direction.
+#[test]
+fn an_undecided_gesture_runs_no_view() {
+    let events: Vec<_> = (0..12)
+        .map(|index| match index {
+            0 => pad(-0.5, 0.0, GesturePhase::Began),
+            _ if index % 2 == 0 => pad(-0.5, 0.0, GesturePhase::Moved),
+            _ => pad(0.5, 0.0, GesturePhase::Moved),
+        })
+        .collect();
+    let (idle, idle_skips) = view_runs(&mut window(), &events, false);
+    let mut window = window();
+    let (runs, skips) = view_runs(&mut window, &events, true);
+    assert_eq!(runs, idle, "view runs for {} events", events.len());
+    assert_eq!(skips - idle_skips, events.len() as u64);
+
+    // The sidebar still holds the gesture once it turns sideways.
+    window.wheel_event(pad(-20.0, 0.0, GesturePhase::Moved));
+    window.frame(0.016);
+    assert!(window.state.spaces_ui.position > 0.0);
+}
+
+#[test]
+fn momentum_after_a_swipe_runs_no_view_and_settles_the_same() {
+    let events = [pad(-6.0, 0.0, GesturePhase::Moved).momentum(true); 20];
+    let coast = |send: bool| {
+        let mut window = window();
+        let first = window.state.browser.active_space();
+        let second = window.state.browser.spaces().neighbour(first, 1).unwrap();
+        let travel = window.state.sidebar.width * 1.2;
+        drag(&mut window, &[(-travel, 0.0)]);
+        window.wheel_event(pad(0.0, 0.0, GesturePhase::Ended));
+        window.frame(0.016);
+        assert_eq!(window.state.browser.active_space(), second);
+        let mut path = Vec::new();
+        let (mut runs, mut skips) = (0, 0);
+        for event in &events {
+            let counts = view_runs(&mut window, std::slice::from_ref(event), send);
+            runs += counts.0;
+            skips += counts.1;
+            path.push(page_x(&window, second).unwrap());
+        }
+        (runs, skips, path)
+    };
+    let (idle, idle_skips, settled) = coast(false);
+    let (runs, skips, path) = coast(true);
+    assert_eq!(runs, idle, "view runs for {} events", events.len());
+    assert_eq!(skips - idle_skips, events.len() as u64);
+    assert!(
+        path.iter().zip(&settled).all(|(a, b)| (a - b).abs() < 0.5),
+        "{path:?} vs {settled:?}"
     );
 }
 
@@ -788,13 +899,12 @@ fn the_creator_leaves_the_window_untinted_as_the_card_lands_in_the_dock() {
         window.update(|state, tx| state.open_space_editor(None, tx));
         let draft = window.state.spaces_ui.editor.as_mut().unwrap();
         draft.name = elaris_ui::TextEdit::new("Reading");
-        draft.icon = Some("star".into());
         let id = window.state.browser.spaces().next_id().unwrap();
         let tint = format!("space-tint-{}", id.raw());
         let mark = format!("space-mark-{}", id.raw());
         window.frame(1.0);
         assert!(window.presented(&tint).is_none());
-        let start = window.presented("space-creator-card-1").unwrap().0;
+        let start = window.presented("space-name-row").unwrap().0;
         window.update(|state, tx| state.save_space_editor(tx));
         assert_eq!(window.state.browser.active_space(), id);
         let mut path = Vec::new();
@@ -811,6 +921,26 @@ fn the_creator_leaves_the_window_untinted_as_the_card_lands_in_the_dock() {
             assert!(path.windows(2).all(|p| p[1] >= p[0] - 0.5), "{path:?}");
         }
     }
+}
+
+#[test]
+fn new_space_modal_centres_offers_profiles_and_discards_without_creating() {
+    let mut window = window();
+    window.update(|state, tx| state.open_space_editor(None, tx));
+    window.frame(1.0);
+    let [x, y, width, height] = window.presented("space-creator").unwrap().0;
+    assert_eq!([x + width / 2.0, y + height / 2.0], [540.0, 360.0]);
+    let click = |window: &mut Runtime<AppState>, key: &str| {
+        let [x, y, w, h] = window.presented(key).unwrap().0;
+        window.pointer_move(x + w / 2.0, y + h / 2.0);
+        window.pointer_down(x + w / 2.0, y + h / 2.0);
+        window.pointer_up(x + w / 2.0, y + h / 2.0);
+        window.frame(1.0);
+    };
+    assert!(window.presented("space-profile-field").is_some());
+    click(&mut window, "space-cancel");
+    assert!(!window.state.making_space());
+    assert_eq!(window.state.browser.spaces().len(), 2);
 }
 
 #[test]

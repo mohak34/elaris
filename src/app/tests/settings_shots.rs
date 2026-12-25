@@ -63,6 +63,7 @@ fn settings_screenshots() {
                 "onboarding-import",
                 "onboarding-import-selected",
                 "onboarding-look",
+                "onboarding-look-horizontal",
                 "onboarding-preferences",
                 "onboarding-default",
                 "onboarding-swipe-left",
@@ -70,6 +71,7 @@ fn settings_screenshots() {
                 "gallery-pages",
                 "cheatsheet",
                 "tabs",
+                "tab-switcher",
                 "horizontal-tabs",
                 "horizontal-bookmarks",
                 "horizontal-bookmarks-menu",
@@ -94,6 +96,7 @@ fn settings_screenshots() {
                 "horizontal-overflow",
                 "address-idle",
                 "sidebar-address-idle",
+                "sidebar-collapsed",
                 "address-loading",
                 "sidebar-player",
                 "sidebar-player-live",
@@ -183,13 +186,16 @@ fn settings_screenshots() {
                     let mut state =
                         AppState::new_in(&crate::profiles::ProfileShared::detached(), None);
                     let mut setup = setup_at(match key {
-                        "onboarding-look" => Step::Look,
+                        "onboarding-look" | "onboarding-look-horizontal" => Step::Look,
                         "onboarding-preferences" => Step::Preferences,
                         "onboarding-default"
                         | "onboarding-swipe-left"
                         | "onboarding-swipe-right" => Step::DefaultBrowser,
                         _ => Step::Bookmarks,
                     });
+                    if key == "onboarding-look-horizontal" {
+                        state.set_layout_preset(elaris_core::settings::LayoutPresetId::Horizontal);
+                    }
                     if key.ends_with("-selected") {
                         setup.selected = Some(setup.sources[1]);
                     }
@@ -274,6 +280,22 @@ fn settings_screenshots() {
                         "gallery-focus" => tx.focus(crate::ui::gallery::SECONDARY_BUTTON, true),
                         "gallery-pages" => tx.scroll_into_view("gallery-internal-pages"),
                         _ => tx.focus(crate::ui::gallery::SEARCH, true),
+                    });
+                }
+                if key == "tab-switcher" {
+                    runtime.frame(0.0);
+                    runtime.update(|state, tx| {
+                        crate::ui::tab_switcher::cycle_key(
+                            state,
+                            &elaris_ui::KeyEvent {
+                                key: elaris_ui::Key::Tab,
+                                mods: elaris_ui::Mods {
+                                    ctrl: true,
+                                    ..Default::default()
+                                },
+                            },
+                            tx,
+                        );
                     });
                 }
                 // Long enough for the layout to settle after the first measurement.
@@ -649,6 +671,7 @@ pub(super) fn fixture(key: &'static str) -> AppState {
             }
             state.browser.activate_tab(active);
         }
+        "sidebar-collapsed" => state.sidebar.collapsed = true,
         "sidebar-address-idle" => {
             state.set_address_bar(elaris_core::settings::AddressBarPosition::Sidebar);
         }
@@ -685,6 +708,7 @@ pub(super) fn fixture(key: &'static str) -> AppState {
             }
         }
         "tabs"
+        | "tab-switcher"
         | "horizontal-tabs"
         | "horizontal-bookmarks"
         | "horizontal-bookmarks-menu"
@@ -925,7 +949,7 @@ pub(super) fn fixture(key: &'static str) -> AppState {
             state.browser.add_profile(owner, None);
             let work = state
                 .browser
-                .create_space("Work", Some("blue".into()), Some("folder".into()), owner)
+                .create_space("Work", Some("blue".into()), None, owner)
                 .unwrap();
             let reading = state
                 .browser
@@ -946,9 +970,7 @@ pub(super) fn fixture(key: &'static str) -> AppState {
             state.browser.focus_space(work);
             let tx = &mut elaris_ui::Tx::default();
             match key {
-                "spaces-new" => {
-                    state.open_space_editor(None, tx);
-                }
+                "spaces-new" => state.open_space_editor(None, tx),
                 "spaces-edit" => state.open_space_editor(Some(work), tx),
                 "spaces-delete" => {
                     state.open_space_editor(Some(work), tx);

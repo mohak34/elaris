@@ -3,7 +3,7 @@
 use std::time::Instant;
 
 use super::{Browser, Polled, peek};
-use crate::engine::{Command, Engine, Update, ViewCommand};
+use crate::engine::{Command, Engine, ExtensionTarget, Update, ViewCommand};
 use crate::input;
 use crate::tab::{Tab, TabId};
 use elaris_core::context::ProfileId;
@@ -457,9 +457,9 @@ impl Browser {
                 | Update::Restarted(_) => {
                     unreachable!("shared by the engine")
                 }
-                Update::Extensions(id, generation, visit, list) => {
+                Update::Extensions(id, generation, target, list) => {
                     if self.engine.as_ref().map(Engine::generation) == Some(generation) {
-                        polled.extensions.push((id, visit, list));
+                        polled.extensions.push((id, target, list));
                     }
                 }
                 Update::ViewReset(..) => unreachable!("view reset barriers are handled above"),
@@ -517,12 +517,12 @@ impl Browser {
             .is_some()
     }
 
-    /// Asks the engine to do `action` to the installed extensions for the extensions page in
-    /// `tab`, and to list them after. Returns false without a running engine.
+    /// Asks the engine to do `action` and list the installed extensions after.
+    /// Returns false without a running engine.
     pub(crate) fn manage_extensions(
         &self,
         tab: TabId,
-        visit: u64,
+        target: ExtensionTarget,
         action: elaris::ladybird::ExtensionManagement,
     ) -> bool {
         self.extension_engine(tab)
@@ -530,7 +530,7 @@ impl Browser {
                 engine.application().send(Command::Extensions(
                     tab,
                     engine.generation(),
-                    visit,
+                    target,
                     action,
                 ))
             })

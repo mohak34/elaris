@@ -439,14 +439,14 @@ fn making_a_space_over_a_fullscreen_page_opens_the_creator_in_a_dialog() {
             "Escape closes the dialog, not the fullscreen page"
         );
 
-        // Leaving fullscreen brings the sidebar back, which takes the draft over.
+        // Leaving fullscreen keeps the draft in the dialog and the sidebar as it was.
         new_space(&mut runtime);
         runtime.key(plain(Key::Text("Reading".into())));
         runtime.frame(0.016);
         show_fullscreen(&mut runtime, false);
-        assert!(runtime.presented("space-editor-layer").is_none());
+        assert!(runtime.presented("space-editor-layer").is_some());
         assert_eq!(creators(&runtime), 1, "collapsed={collapsed}");
-        assert!(!runtime.state.sidebar.collapsed);
+        assert_eq!(runtime.state.sidebar.collapsed, collapsed);
         let editor = runtime.state.spaces_ui.editor.as_ref().unwrap();
         assert_eq!(editor.name.text, "Reading");
     }

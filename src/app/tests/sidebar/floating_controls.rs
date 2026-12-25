@@ -49,8 +49,8 @@ fn new_space_from_the_floating_sidebar_shows_a_usable_creator() {
         .unwrap();
     click(&mut runtime, new_space.key.as_deref().unwrap());
     assert!(runtime.state.making_space());
-    let ([_, _, width, _], _) = runtime.presented("sidebar").unwrap();
-    assert!((width - runtime.state.sidebar.width).abs() < 0.5, "{width}");
+    assert!(runtime.presented("space-creator").is_some());
+    assert!(runtime.state.sidebar.collapsed);
     assert!(runtime.state.settings.sidebar_collapsed);
 
     runtime.key(elaris_ui::KeyEvent {

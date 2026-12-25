@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
-//! Spaces: named groups of pinned and regular tabs inside a window, each with its own colour,
-//! icon and profile. Several spaces may share a profile; its cookies, storage and history are
+//! Spaces: named groups of pinned and regular tabs inside a window, each with its own colour
+//! and profile. Several spaces may share a profile; its cookies, storage and history are
 //! what the space's tabs browse with. Favourites belong to a profile, not a space.
 
 use serde::{Deserialize, Serialize};
@@ -31,8 +31,7 @@ impl SpaceId {
     }
 }
 
-/// How a space is named and drawn. `color` and `icon` are the tokens the interface resolves,
-/// and unknown ones read as unset.
+/// How a space is named and drawn.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Space {
@@ -40,8 +39,6 @@ pub struct Space {
     pub name: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub color: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub icon: Option<String>,
     /// The search provider this space searches with, by its settings key. Unset follows the
     /// browser's default.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -80,7 +77,6 @@ impl Spaces {
                 id: SpaceId::FIRST,
                 name: default_name(1),
                 color: None,
-                icon: None,
                 search_engine: None,
                 profile,
             }],
@@ -162,7 +158,7 @@ impl Spaces {
         &mut self,
         name: &str,
         color: Option<String>,
-        icon: Option<String>,
+        search_engine: Option<String>,
         profile: u64,
     ) -> Option<SpaceId> {
         if profile == 0 {
@@ -178,8 +174,7 @@ impl Spaces {
             id,
             name,
             color,
-            icon,
-            search_engine: None,
+            search_engine,
             profile,
         });
         Some(id)
@@ -207,18 +202,6 @@ impl Spaces {
         match self.list.iter_mut().find(|space| space.id == id) {
             Some(space) if !name.is_empty() && space.name != name => {
                 space.name = name;
-                true
-            }
-            _ => false,
-        }
-    }
-
-    /// Whether anything changed.
-    pub fn set_look(&mut self, id: SpaceId, color: Option<String>, icon: Option<String>) -> bool {
-        match self.list.iter_mut().find(|space| space.id == id) {
-            Some(space) if space.color != color || space.icon != icon => {
-                space.color = color;
-                space.icon = icon;
                 true
             }
             _ => false,
@@ -381,7 +364,6 @@ mod tests {
             id: SpaceId(id),
             name: name.into(),
             color: None,
-            icon: None,
             search_engine: None,
             profile: 1,
         };
