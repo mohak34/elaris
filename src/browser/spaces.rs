@@ -85,6 +85,16 @@ impl Browser {
         kept.or_else(|| self.last_space_of(tab.profile()))
     }
 
+    /// The space showing `tab` needs on screen: its own, or a favourite's [`Self::favourite_home`].
+    /// None for a favourite of a profile no space has, which stays hidden until one does.
+    pub(crate) fn home_space(&self, tab: &Tab) -> Option<SpaceId> {
+        if tab.section() == TabSection::Favourite {
+            self.favourite_home(tab)
+        } else {
+            Some(tab.space())
+        }
+    }
+
     /// Whether `space` is one of the window's and browses with `profile`, as keeping one of that
     /// profile's favourites in it needs.
     pub(crate) fn space_has_profile(&self, space: SpaceId, profile: ProfileId) -> bool {
@@ -101,20 +111,23 @@ impl Browser {
         home
     }
 
-    /// Forgets spaces favourites can no longer be kept in and, while favourites are separate,
-    /// gives each without one the last space of its profile.
+    /// While favourites are separate, moves each whose space is gone or has another profile to
+    /// the last space of its own. A favourite no space can show, or a shared one, remembers its
+    /// space for when that takes the favourite's profile again.
     fn settle_favourites(&mut self) {
         for at in 0..self.tabs.len() {
             let tab = &self.tabs[at];
             if tab.section() != TabSection::Favourite {
                 continue;
             }
-            let space = if self.separate_favourites {
-                self.favourite_home(tab)
-            } else {
+            let home = self
+                .separate_favourites
+                .then(|| self.favourite_home(tab))
+                .flatten();
+            let space = home.or_else(|| {
                 tab.favourite_space()
-                    .filter(|space| self.space_has_profile(*space, tab.profile()))
-            };
+                    .filter(|space| self.spaces.contains(*space))
+            });
             self.tabs[at].set_favourite_space(space);
         }
     }
@@ -281,12 +294,7 @@ impl Browser {
         let Some(tab) = self.tab(tab).filter(|tab| !self.shows(tab)) else {
             return;
         };
-        let space = if tab.section() == TabSection::Favourite {
-            self.favourite_home(tab)
-        } else {
-            Some(tab.space())
-        };
-        if let Some(space) = space {
+        if let Some(space) = self.home_space(tab) {
             self.enter_space(space);
         }
     }
@@ -306,20 +314,14 @@ impl Browser {
             })
     }
 
-    /// The favourites no space would show if `space` left its profile, by deletion or by moving
-    /// to `profile`. Favourites show only with spaces of their own profile.
-    pub(crate) fn favourites_stranded_by(
-        &self,
-        space: SpaceId,
-        profile: Option<ProfileId>,
-    ) -> Vec<String> {
+    /// The favourites on screen with `space` that no other space would show once it is deleted.
+    pub(crate) fn favourites_stranded_by(&self, space: SpaceId) -> Vec<String> {
         let current = self.space_profile(space);
-        if profile == Some(current)
-            || self
-                .spaces
-                .all()
-                .iter()
-                .any(|other| other.id != space && self.space_profile(other.id) == current)
+        if self
+            .spaces
+            .all()
+            .iter()
+            .any(|other| other.id != space && self.space_profile(other.id) == current)
         {
             return Vec::new();
         }
@@ -451,8 +453,9 @@ impl Browser {
         tab.section() != TabSection::Favourite && tab.profile() != self.space_profile(tab.space())
     }
 
-    /// The pages a Space's new profile reopens. Favourites and tabs in a named container stay
-    /// with their owner: container numbers only mean something inside one profile.
+    /// The pages a Space's new profile reopens. Favourites stay with their profile, hidden while
+    /// no space has it, and tabs in a named container with their owner: container numbers only
+    /// mean something inside one profile.
     pub(crate) fn space_profile_targets(
         &self,
         space: SpaceId,
@@ -556,7 +559,8 @@ impl Browser {
         self.trim_splits();
     }
 
-    pub(super) fn reconcile_visible_selection(&mut self) {
+    /// Shows another tab when the active one is not on screen with the active space.
+    pub(crate) fn reconcile_visible_selection(&mut self) {
         if self
             .selection
             .active()

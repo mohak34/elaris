@@ -646,6 +646,8 @@ impl super::AppState {
 
     #[cfg_attr(not(target_os = "macos"), allow(unused_variables))]
     fn close_window_cancelled(&mut self, quit: bool) {
+        // A hidden favourite may have come on screen to ask whether it could close.
+        self.browser.reconcile_visible_selection();
         self.cancel_extension_close();
         #[cfg(all(target_os = "linux", feature = "linux-updates"))]
         if quit {

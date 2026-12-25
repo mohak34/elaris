@@ -311,6 +311,65 @@ fn favourites_come_back_in_their_spaces_whether_or_not_they_are_separate() {
     }
 }
 
+/// One space switching between two profiles, each with a favourite of its own.
+#[test]
+fn hidden_favourites_survive_a_restart_and_come_back_with_their_profile() {
+    let root = tempfile::tempdir().unwrap();
+    let paths = elaris_core::paths::Paths::for_profile_root(root.path());
+    let host = crate::profiles::host(paths).unwrap();
+    let work = host.create("Work").unwrap();
+    let default = elaris_core::context::ProfileId::DEFAULT;
+    let shown = |state: &AppState| -> Vec<String> {
+        state
+            .browser
+            .section_tabs(TabSection::Favourite)
+            .map(|tab| tab.url.clone())
+            .collect()
+    };
+    for separate in [true, false] {
+        let mut state = AppState::new(None);
+        let mut tx = Tx::default();
+        let home = state.browser.active_space();
+        state.browser.set_separate_favourites(separate);
+        for (profile, url) in [(default, "ours.example"), (work, "theirs.example")] {
+            state.switch_to_profile(profile, &mut tx);
+            state.follow_space_profile();
+            let tab = state.browser.open_tab(url).unwrap();
+            state
+                .browser
+                .move_tab_to(tab, TabSection::Favourite, 0)
+                .unwrap();
+        }
+        assert_eq!(shown(&state), ["https://theirs.example"]);
+
+        let bytes = elaris_session::encode(&[state.session_snapshot()], true).unwrap();
+        let session = elaris_session::decode(&bytes).unwrap().unwrap().remove(0);
+        let mut restored = AppState::new(None);
+        restored.browser.set_separate_favourites(separate);
+        restored.restore_session(&session);
+        restored.follow_space_profile();
+        assert_eq!(restored.browser.space_profile(home), work);
+        assert_eq!(shown(&restored), ["https://theirs.example"]);
+        assert!(
+            restored
+                .browser
+                .active_tab()
+                .is_none_or(|tab| tab.profile() == work)
+        );
+
+        for (profile, url) in [
+            (default, "https://ours.example"),
+            (work, "https://theirs.example"),
+        ] {
+            restored.switch_to_profile(profile, &mut tx);
+            restored.follow_space_profile();
+            assert_eq!(shown(&restored), [url]);
+        }
+        crate::app::unregister_window(restored.window_id);
+        crate::app::unregister_window(state.window_id);
+    }
+}
+
 #[test]
 fn a_restored_split_waits_parked_while_it_holds_a_hidden_favourite() {
     let mut state = AppState::new(Some("home.example"));

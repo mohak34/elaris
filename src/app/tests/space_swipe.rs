@@ -855,7 +855,7 @@ fn the_space_editor_lists_the_search_providers_of_the_profile_picked() {
 }
 
 #[test]
-fn the_editor_refuses_to_strand_a_favourite_and_leaves_the_space_and_profiles_alone() {
+fn the_last_space_of_a_profile_can_change_it_but_not_be_deleted_with_its_favourites() {
     let root = tempfile::tempdir().unwrap();
     let host = crate::profiles::host(crate::storage::Paths::for_profile_root(root.path())).unwrap();
     let (work, play) = (host.create("Work").unwrap(), host.create("Play").unwrap());
@@ -865,7 +865,7 @@ fn the_editor_refuses_to_strand_a_favourite_and_leaves_the_space_and_profiles_al
         .browser
         .create_space("Office", None, None, work)
         .unwrap();
-    state
+    let favourite = state
         .browser
         .restore_tab_into(
             "https://mail.example/",
@@ -878,30 +878,25 @@ fn the_editor_refuses_to_strand_a_favourite_and_leaves_the_space_and_profiles_al
         .unwrap();
     let tx = &mut Tx::default();
     state.open_space_editor(Some(space), tx);
-    let named = |state: &AppState| {
-        let editor = state.spaces_ui.editor.as_ref().unwrap();
-        editor
-            .error
-            .as_deref()
-            .is_some_and(|error| error.contains("Work mail"))
-    };
-
-    state.spaces_ui.editor.as_mut().unwrap().profile = play;
-    state.save_space_editor(tx);
-    assert!(named(&state));
-    assert_eq!(state.browser.space_profile(space), work);
-    assert!(
-        !state.represented.contains_key(&play),
-        "a refused change opens no profile"
-    );
-
-    state.spaces_ui.editor.as_mut().unwrap().error = None;
     state.ask_delete_space();
     state.delete_space_confirmed(tx);
-    assert!(named(&state));
+    let error = state.spaces_ui.editor.as_ref().unwrap().error.as_deref();
+    assert!(error.is_some_and(|error| error.contains("Work mail")));
     assert!(state.browser.spaces().get(space).is_some());
     assert_eq!(state.browser.space_profile(space), work);
-    assert!(state.represented.contains_key(&work));
+
+    state.pick_space_profile(play);
+    state.save_space_editor(tx);
+    assert!(state.spaces_ui.editor.is_none());
+    assert_eq!(state.browser.space_profile(space), play);
+    let kept = state.browser.tab(favourite).unwrap();
+    assert_eq!(kept.profile(), work);
+    assert_eq!(state.browser.home_space(kept), None);
+    assert!(
+        state.represented.contains_key(&work),
+        "the hidden favourite still uses its profile"
+    );
+    crate::app::unregister_window(state.window_id);
 }
 
 #[test]

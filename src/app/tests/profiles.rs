@@ -10,7 +10,7 @@ use elaris_session::{Session, SessionTab};
 const ORIGIN: &str = "https://example.test";
 
 #[test]
-fn switching_shows_a_space_of_the_profile_and_keeps_tabs_permissions_and_dialogs_apart() {
+fn switching_moves_the_space_on_screen_and_keeps_permissions_and_dialogs_apart() {
     use elaris_core::context::ProfileId;
     let root = tempfile::tempdir().unwrap();
     let paths = elaris_core::paths::Paths::for_profile_root(root.path());
@@ -36,8 +36,17 @@ fn switching_shows_a_space_of_the_profile_and_keeps_tabs_permissions_and_dialogs
         .browser
         .create_space("Office", None, None, work)
         .unwrap();
-    let (engine, _fake) = crate::engine::Engine::fake();
-    state.browser.connect(engine);
+    let office_tab = state
+        .browser
+        .restore_tab_into(
+            "https://office.example/",
+            "",
+            true,
+            crate::tab::TabSection::Regular,
+            office,
+            work,
+        )
+        .unwrap();
     let late = state.profile_dialog(|_, _, _| panic!("old profile dialog was accepted"));
     let mut tx = Tx::default();
 
@@ -46,8 +55,12 @@ fn switching_shows_a_space_of_the_profile_and_keeps_tabs_permissions_and_dialogs
     late(&mut state, Ok(None), &mut tx);
     assert_eq!(state.window_id, id);
     assert_eq!(state.window_profile(), work);
-    assert_eq!(state.browser.active_space(), office);
-    assert_eq!(state.browser.tab(tab).unwrap().profile(), default);
+    assert_eq!(state.browser.active_space(), personal);
+    assert!(state.browser.tab(tab).is_none());
+    assert_eq!(active_url(&state), "https://personal.example/");
+    assert_eq!(state.browser.active_tab().unwrap().profile(), work);
+    assert_eq!(state.browser.space_profile(office), work);
+    assert!(state.browser.tab(office_tab).is_some());
     for private in [false, true] {
         let related = state
             .related_window(Some("https://link.example/"), private)
@@ -77,8 +90,11 @@ fn switching_shows_a_space_of_the_profile_and_keeps_tabs_permissions_and_dialogs
     assert_eq!(state.window_id, id);
     assert_eq!(state.window_profile(), default);
     assert_eq!(state.browser.active_space(), personal);
-    assert_eq!(active_url(&state), "https://personal.example/");
-    assert_eq!(state.browser.tab(work_tab).unwrap().profile(), work);
+    assert!(state.browser.tab(work_tab).is_none());
+    assert_eq!(active_url(&state), "https://work.example/");
+    assert_eq!(state.browser.active_tab().unwrap().profile(), default);
+    assert_eq!(state.browser.space_profile(office), work);
+    assert_eq!(state.browser.tab(office_tab).unwrap().profile(), work);
     assert_eq!(
         state.permission_store.state(ORIGIN, PermissionKind::Camera),
         PermissionState::Allow
@@ -163,7 +179,7 @@ fn clearing_data_stays_with_the_profile_the_dialog_opened_for() {
 }
 
 #[test]
-fn switching_to_a_profile_without_a_space_offers_to_create_one() {
+fn switching_to_a_profile_without_a_space_changes_this_one_unless_it_was_removed() {
     let root = tempfile::tempdir().unwrap();
     let paths = elaris_core::paths::Paths::for_profile_root(root.path());
     let host = crate::profiles::host(paths).unwrap();
@@ -177,17 +193,129 @@ fn switching_to_a_profile_without_a_space_offers_to_create_one() {
 
     state.switch_to_profile(removed, &mut tx);
     assert!(state.profile_error.is_some());
-    assert!(state.spaces_ui.editor.is_none());
+    assert_eq!(state.browser.active_tab().unwrap().id(), tab);
 
     state.switch_to_profile(work, &mut tx);
     assert!(state.profile_error.is_none());
-    assert_eq!(state.spaces_ui.editor.as_ref().unwrap().profile, work);
-    assert_eq!(
-        state.window_profile(),
-        elaris_core::context::ProfileId::DEFAULT
-    );
-    assert_eq!(state.browser.active_tab().unwrap().id(), tab);
+    assert!(state.spaces_ui.editor.is_none());
+    assert_eq!(state.browser.spaces().len(), 1);
+    assert_eq!(state.browser.active_profile(), work);
+    assert_eq!(state.browser.active_tab().unwrap().profile(), work);
     crate::app::unregister_window(state.window_id);
+}
+
+/// A window with a "Work" profile open beside its own and nothing on disk.
+fn window_beside_work() -> (AppState, elaris_core::context::ProfileId) {
+    let mut state = AppState::new(Some("https://first.example/"));
+    let work = crate::profiles::other_profile_id();
+    state.browser.add_profile(work, None);
+    (state, work)
+}
+
+#[test]
+fn switching_changes_only_the_profile_of_the_space_on_screen() {
+    use crate::tab::TabSection;
+    let (mut state, work) = window_beside_work();
+    let mut tx = Tx::default();
+    let home = state
+        .browser
+        .create_space(
+            "Reading",
+            Some("blue".into()),
+            None,
+            elaris_core::context::ProfileId::DEFAULT,
+        )
+        .unwrap();
+    state.switch_space(home, &mut tx);
+    let first = state.browser.open_tab("https://reading.example/").unwrap();
+    let matching = state
+        .browser
+        .restore_tab_into(
+            "https://matching.example/",
+            "",
+            true,
+            TabSection::Regular,
+            home,
+            work,
+        )
+        .unwrap();
+    // Two other spaces already have the profile; neither comes on screen.
+    let others: Vec<_> = ["Office", "Desk"]
+        .into_iter()
+        .map(|name| state.browser.create_space(name, None, None, work).unwrap())
+        .collect();
+    let before = state.browser.spaces().clone();
+
+    state.switch_to_profile(work, &mut tx);
+    assert_eq!(state.browser.active_space(), home);
+    assert!(state.spaces_ui.editor.is_none());
+    let mut expected = before.get(home).unwrap().clone();
+    expected.profile = work.raw();
+    assert_eq!(state.browser.spaces().get(home), Some(&expected));
+    for other in others {
+        assert_eq!(state.browser.spaces().get(other), before.get(other));
+    }
+    assert!(state.browser.tab(first).is_none());
+    assert!(state.browser.tab(matching).is_some());
+    assert!(state.browser.space_tabs().all(|tab| tab.profile() == work));
+}
+
+#[test]
+fn a_switch_waits_for_pages_and_reports_why_it_cannot_start() {
+    use crate::engine::{Command, Engine, Update};
+    use elaris_core::context::ProfileId;
+    let (mut state, work) = window_beside_work();
+    let first = state.browser.active_tab().unwrap().id();
+    let (engine, fake) = Engine::fake();
+    state.browser.connect(engine);
+    let mut tx = Tx::default();
+    for stays in [true, false] {
+        // A cancelled switch lets go of the profile no space uses.
+        state.browser.add_profile(work, None);
+        state.browser.tab_mut(first).unwrap().engine.pending_load = None;
+        state.switch_to_profile(work, &mut tx);
+        assert!(state.profile_error.is_none());
+        assert_eq!(state.browser.active_profile(), ProfileId::DEFAULT);
+        assert!(
+            fake.commands
+                .try_iter()
+                .any(|command| command == Command::PreflightClose(first))
+        );
+
+        let toasts = state.toasts.shown.len();
+        state.switch_to_profile(work, &mut tx);
+        assert_eq!(
+            state.profile_error.as_deref(),
+            Some("Wait for the profile change to finish.")
+        );
+        assert_eq!(state.toasts.shown.len(), toasts + 1);
+
+        fake.updates
+            .send(Update::CloseDecision(first, !stays))
+            .unwrap();
+        let polled = state.browser.poll();
+        state.poll_tab_close(&polled, &mut tx);
+        assert_eq!(state.browser.tab(first).is_some(), stays);
+        let profile = if stays { ProfileId::DEFAULT } else { work };
+        assert_eq!(state.browser.active_profile(), profile);
+    }
+}
+
+#[test]
+fn a_switch_keeps_what_was_typed_in_an_editor_opened_meanwhile() {
+    let (mut state, work) = window_beside_work();
+    let home = state.browser.active_space();
+    let mut tx = Tx::default();
+    state.open_space_editor(Some(home), &mut tx);
+    state.spaces_ui.editor.as_mut().unwrap().name = elaris_ui::TextEdit::new("Draft");
+    state.switch_to_profile(work, &mut tx);
+    let editor = state.spaces_ui.editor.as_ref().unwrap();
+    assert_eq!(editor.name.text, "Draft");
+    assert_eq!(editor.profile, work);
+
+    state.save_space_editor(&mut tx);
+    let space = state.browser.spaces().get(home).unwrap();
+    assert_eq!((space.name.as_str(), space.profile), ("Draft", work.raw()));
 }
 
 #[test]
@@ -217,6 +345,7 @@ fn profile_switch_actions_keep_or_create_native_hosts() {
     state.switch_to_profile(work, &mut tx);
     state.follow_space_profile();
     assert_eq!(state.window_id, id);
+    assert_eq!(state.browser.active_space(), personal);
     assert_eq!(crate::app::open_windows_of(work), 1);
     assert_eq!(crate::app::open_windows_of(default), 0);
     state.switch_to_profile(default, &mut tx);

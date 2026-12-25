@@ -201,11 +201,15 @@ impl Browser {
             self.tabs.push(tab);
             Some(id)
         });
-        if let Some(first) = self.tabs.get(start).map(Tab::id) {
+        if start < self.tabs.len() {
+            let first = self.tabs[start..]
+                .iter()
+                .find(|tab| self.home_space(tab).is_some())
+                .map(Tab::id);
             self.resort();
             self.bump_tab_membership_revision();
             self.mark_session_changed();
-            if self.selection.active().is_none() {
+            if let Some(first) = first.filter(|_| self.selection.active().is_none()) {
                 self.set_active(first);
             }
         }
@@ -361,12 +365,7 @@ impl Browser {
     /// The space a page `source` opens goes in: its tab's own, or for a favourite the one it
     /// shows in.
     pub(super) fn opener_space(&self, source: TabId) -> Option<SpaceId> {
-        let opener = self.tab(self.opener_tab(source))?;
-        if opener.section() == TabSection::Favourite {
-            self.favourite_home(opener)
-        } else {
-            Some(opener.space())
-        }
+        self.home_space(self.tab(self.opener_tab(source))?)
     }
 
     /// Opens a page tab in `space`, browsing with `profile`.

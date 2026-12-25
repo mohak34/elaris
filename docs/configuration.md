@@ -39,11 +39,12 @@ keep_spare_renderer = false
 
 ## Switching profiles
 
-In **Settings → General → Profiles**, **Same window** switches to the last Space used
-by the selected profile or offers to create one. Existing tabs keep their profile and
-container. **Open a new window** creates a fresh window. Turn on **Close previous window**
-to request closing the original once the new one is ready. Pages can still ask about unsaved
-work. These preferences belong to the profile you switch from.
+In **Settings → General → Profiles**, **Same window** gives the current space the selected
+profile and reopens its pinned and regular tabs there, except those in a named container.
+Other spaces do not change. The space's favourites stay with their profile and return when
+a space uses it again. **Open a new window** always creates a fresh window. Turn on
+**Close previous window** to request closing the original once the new one is ready. Pages
+can still ask about unsaved work. These preferences belong to the profile you switch from.
 
 ```toml
 [profiles]

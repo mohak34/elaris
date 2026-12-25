@@ -3,15 +3,16 @@
 ## Current host behavior
 
 An ordinary window can show Spaces from several profiles. The Space chooses the default
-for new tabs. Each tab keeps its own profile and container on restore. Choosing a
-profile in Edit Space reopens its pinned and regular tabs that use another profile in
-fresh views, except those in a named container, which stay with their owner. A named
-container holds a lease on its profile and a second one on its own registry entry. Its
-persistent session uses distinct `data/Identity-N` and `cache/Identity-N` roots under
-that entry. See [Site containers](configuration.md#site-containers). The application stores ordinary
-window snapshots together in Default, separately from each profile's history and
-download records. See [Profiles and Spaces](multi-window.md#profiles-and-spaces) for
-switching, missing owners and relaunch behavior.
+for new tabs. Each tab keeps its own profile and container on restore. Switching profiles,
+or choosing one in Edit Space, reopens the Space's pinned and regular tabs that use another
+profile in fresh views, except those in a named container, which stay with their owner. Its
+favourites keep their profile. A named container holds a lease on its profile and a second
+one on its own registry entry. Its persistent session uses distinct `data/Identity-N` and
+`cache/Identity-N` roots under that entry. See
+[Site containers](configuration.md#site-containers). The application stores ordinary window
+snapshots together in Default, separately from each profile's history and download records.
+See [Profiles and Spaces](multi-window.md#profiles-and-spaces) for switching, missing owners
+and relaunch behavior.
 
 The Extensions manager checks the tab owner even on native pages without a web view.
 Private tabs, named containers and other profiles cannot list or manage Default's extensions. UI-only builds

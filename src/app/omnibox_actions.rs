@@ -100,13 +100,13 @@ impl super::AppState {
     }
 
     /// The open tabs the omnibox may suggest or switch to: those of its own profile, so one
-    /// profile's pages never surface in another.
+    /// profile's pages never surface in another, without favourites no space can show.
     fn profile_tabs(&self) -> Vec<&crate::tab::Tab> {
         let profile = self.omnibox_profile();
         self.browser
             .tabs()
             .iter()
-            .filter(|tab| tab.profile() == profile)
+            .filter(|tab| tab.profile() == profile && self.browser.home_space(tab).is_some())
             .collect()
     }
 

@@ -572,17 +572,12 @@ fn the_last_space_of_a_profile_names_the_favourites_it_alone_shows() {
             other,
         )
         .unwrap();
-    assert_eq!(browser.favourites_stranded_by(work, None), ["Work mail"]);
-    assert_eq!(
-        browser.favourites_stranded_by(work, Some(ProfileId::DEFAULT)),
-        ["Work mail"]
-    );
-    assert!(browser.favourites_stranded_by(work, Some(other)).is_empty());
-    assert!(browser.favourites_stranded_by(home, None).is_empty());
+    assert_eq!(browser.favourites_stranded_by(work), ["Work mail"]);
+    assert!(browser.favourites_stranded_by(home).is_empty());
 
     let second = browser.create_space("Work 2", None, None, other).unwrap();
-    assert!(browser.favourites_stranded_by(work, None).is_empty());
-    assert!(browser.favourites_stranded_by(second, None).is_empty());
+    assert!(browser.favourites_stranded_by(work).is_empty());
+    assert!(browser.favourites_stranded_by(second).is_empty());
 }
 
 /// Opens `url` in the active space and makes it a favourite there.
@@ -656,6 +651,75 @@ fn separate_favourites_never_leave_their_profile() {
     assert!(favourites_shown(&browser).is_empty());
     browser.focus_space(spare);
     assert_eq!(favourites_shown(&browser), [theirs]);
+}
+
+#[test]
+fn favourites_wait_hidden_until_a_space_takes_their_profile_again() {
+    for separate in [true, false] {
+        let mut browser = Browser::default();
+        let other = crate::profiles::other_profile_id();
+        browser.add_profile(other, None);
+        browser.set_separate_favourites(separate);
+        let home = browser.active_space();
+        let own = browser.open_tab("https://own.example/").unwrap();
+        let ours = favourite(&mut browser, "https://ours.example/");
+        browser.activate_tab(ours);
+
+        browser.set_space_profile(home, other);
+        assert!(favourites_shown(&browser).is_empty());
+        assert_eq!(browser.active_tab().map(Tab::id), Some(own));
+        assert_eq!(browser.tab(ours).unwrap().profile(), ProfileId::DEFAULT);
+        browser.activate_tab(ours);
+        assert_eq!(browser.active_tab().map(Tab::id), Some(own));
+        assert!(browser.duplicate_tab(ours).is_none());
+        let theirs = favourite(&mut browser, "https://theirs.example/");
+        assert_eq!(favourites_shown(&browser), [theirs]);
+        assert!(
+            browser
+                .retire_unused_profiles(|profile| profile == other)
+                .is_empty(),
+            "the hidden favourite still uses its profile"
+        );
+
+        browser.set_space_profile(home, ProfileId::DEFAULT);
+        assert_eq!(favourites_shown(&browser), [ours]);
+        browser.set_space_profile(home, other);
+        assert_eq!(favourites_shown(&browser), [theirs]);
+    }
+}
+
+#[test]
+fn a_shared_favourite_remembers_its_space_through_another_profile() {
+    let (mut browser, _) = two_spaces();
+    let other = crate::profiles::other_profile_id();
+    browser.add_profile(other, None);
+    let home = browser.active_space();
+    browser.set_separate_favourites(true);
+    let tab = favourite(&mut browser, "https://home.example/");
+    browser.set_separate_favourites(false);
+    browser.set_space_profile(home, other);
+    browser.set_space_profile(home, ProfileId::DEFAULT);
+    browser.set_separate_favourites(true);
+    assert_eq!(browser.tab(tab).unwrap().favourite_space(), Some(home));
+}
+
+#[test]
+fn a_hidden_favourite_can_ask_on_screen_whether_it_may_close() {
+    let mut browser = Browser::default();
+    let other = crate::profiles::other_profile_id();
+    browser.add_profile(other, None);
+    let home = browser.active_space();
+    let own = browser.open_tab("https://own.example/").unwrap();
+    let hidden = favourite(&mut browser, "https://fav.example/");
+    browser.activate_tab(own);
+    browser.set_space_profile(home, other);
+    browser.tab_mut(hidden).unwrap().awaiting_close = true;
+    browser.activate_tab(hidden);
+    assert_eq!(browser.active_tab().map(Tab::id), Some(hidden));
+
+    browser.tab_mut(hidden).unwrap().awaiting_close = false;
+    browser.reconcile_visible_selection();
+    assert_eq!(browser.active_tab().map(Tab::id), Some(own));
 }
 
 #[test]

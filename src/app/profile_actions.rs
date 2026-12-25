@@ -70,9 +70,10 @@ impl AppState {
         super::open_windows_of(id) > 0
     }
 
-    /// Switches this window to `id`: shows the space of `id` it used last, or opens New
-    /// Space with `id` picked when no space here browses with it. No tab changes profile. When
-    /// Settings ask for it, and from a private or mini window, a separate window opens instead.
+    /// Gives the space on screen the profile `id`, as saving it in Edit Space does: its other
+    /// pinned and regular tabs reopen in `id` once their pages agree, and no other space changes.
+    /// When Settings ask for it, and from a private or mini window, a separate window opens
+    /// instead.
     pub(crate) fn switch_to_profile(&mut self, id: ProfileId, tx: &mut Tx) {
         self.profile_error = None;
         let spaces = self.has_spaces();
@@ -90,16 +91,17 @@ impl AppState {
                 }
                 Err(error) => self.profile_switch_failed(error, tx),
             }
-        } else if let Some(space) = self.browser.last_space_of(id) {
-            self.switch_space(space, tx);
-        } else if self.profile_directory.iter().any(|profile| {
-            profile.id == id && profile.state == elaris_core::profiles::ProfileState::Active
-        }) {
-            // Saving the space opens the profile; cancelling leaves it unheld.
-            self.open_space_editor(None, tx);
-            self.pick_space_profile(id);
-        } else {
-            self.profile_switch_failed("This profile cannot be opened.".into(), tx);
+        } else if let Some(space) = self.browser.spaces().get(self.browser.active_space()) {
+            let mut edit = space.clone();
+            edit.profile = id.raw();
+            edit.search_engine = super::space_actions::offered_engine(
+                edit.search_engine,
+                &self.profile_settings(id),
+            );
+            if let Err(error) = self.reprofile_space(edit) {
+                self.profile_switch_failed(error, tx);
+            }
+            self.retire_unused_profiles();
         }
     }
 

@@ -133,11 +133,17 @@ impl super::AppState {
             self.restored_session_profiles
                 .extend(web_tabs.map(|tab| (tab.profile(), tab.container_id())));
         }
+        let can_show = |id: &TabId| {
+            self.browser
+                .tab(*id)
+                .is_some_and(|tab| self.browser.home_space(tab).is_some())
+        };
         let active = restored
             .get(session.active_tab)
             .copied()
             .flatten()
-            .or_else(|| restored.iter().find_map(|tab| *tab));
+            .filter(can_show)
+            .or_else(|| restored.iter().copied().flatten().find(can_show));
         self.browser.split = session
             .split
             .as_ref()

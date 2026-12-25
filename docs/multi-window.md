@@ -8,10 +8,10 @@ late notifications are discarded.
 
 ## Profiles and Spaces
 
-Choosing a profile in an ordinary window switches to the last Space used for that profile
-in this window. If none exists, New Space opens with the profile selected. Cancelling
-leaves the current Space alone. Settings also offers an explicit new window. A private
-window switches profiles by focusing or opening an ordinary window.
+Switching profiles from the sidebar's menu, the toolbar or Settings gives the current Space
+that profile, exactly as choosing it in **Edit Space** does. The Space keeps its name and
+color, and other Spaces keep their profiles, so several can share one. Settings can open a
+new window instead. A private or mini window always opens a separate ordinary window.
 
 Over the sidebar, the Back and Forward mouse buttons switch to the previous and next
 Space. They stop at either end. Over a web page, they navigate that page's history.
@@ -19,8 +19,9 @@ Space. They stop at either end. Over a web page, they navigate that page's histo
 A Space sets the default profile for new tabs. Right-click its indicator, choose a profile
 in **Edit Space**, and save to reopen its pinned and regular tabs in that profile.
 Tabs already in the selected profile, and tabs in a named container, stay open as they
-are. Other tabs keep their addresses, pins, folders and positions, but start with the selected profile's cookies and storage and a
-fresh Back and Forward history. If a page asks to stay, the entire edit is cancelled.
+are. Other tabs keep their addresses, pins, folders and positions, but start with the
+selected profile's cookies and storage and a fresh Back and Forward history. If a page asks
+to stay, the entire change is cancelled.
 
 A named container follows its opener, including into a new tab, a popup, Peek or a mini
 window. **Open in Container** opens a separate copy of the address in the selected
@@ -34,7 +35,10 @@ another window or in split view follow the originating tab, even after a switch.
 the same profile share its settings, site permissions and download records. The splits of a
 Space keep to the **Maximum panes** of its profile, whichever Space is on screen.
 
-Spaces with the same profile share its favourites. With **Separate favourites by space**
+Favourites belong to a profile, and Spaces with that profile share them. When no Space has
+it, they stay saved but hidden, and return once a Space takes the profile again, even after
+a restart. Until then the profile cannot be deleted. Deleting the last Space that shows a
+favourite is refused. With **Separate favourites by space**
 on, each favourite shows only in its own Space. A favourite without one goes to the last
 Space used for its profile, and so does one whose Space takes another profile. Deleting a
 Space hands its favourites to the Space that takes its tabs if the profiles match. Turning
