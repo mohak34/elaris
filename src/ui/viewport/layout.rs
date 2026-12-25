@@ -47,6 +47,8 @@ fn page_layout(state: &AppState) -> El {
         .on_layout_tx(|state: &mut AppState, rect, tx| {
             let changed = state.split_rect != rect;
             if changed {
+                let shown = state.peek_presentation.shows(state);
+                state.peek_presentation.page_moved(shown);
                 // The poll sends the page its size.
                 tx.wake_after(std::time::Duration::ZERO);
             }

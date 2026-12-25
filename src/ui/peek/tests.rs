@@ -32,7 +32,7 @@ fn open(window: &mut Runtime<AppState>, fake: &FakeEngine, source: TabId, time: 
         .send(Update::Peek(source, TARGET.into(), 1))
         .unwrap();
     window.update_if(|state, tx| crate::app::poll(state, time, tx));
-    window.frame(time);
+    window.frame(0.01);
     let id = window.state.browser.peek.as_ref().unwrap().page.id();
     format!("peek-panel-{}", id.raw())
 }
@@ -492,4 +492,121 @@ fn extension_popup_routes_input_and_resizes_without_becoming_a_tab() {
             .try_iter()
             .any(|cmd| matches!(cmd, Command::Close(tab) if tab==id))
     );
+}
+
+fn element(window: &Runtime<AppState>, key: &str) -> elaris_ui::ElementInfo {
+    window
+        .elements()
+        .into_iter()
+        .find(|el| el.key.as_deref() == Some(key))
+        .unwrap_or_else(|| panic!("missing {key}"))
+}
+
+fn assert_near(a: [f32; 4], b: [f32; 4], when: &str) {
+    let near = a.into_iter().zip(b).all(|(a, b)| (a - b).abs() < 0.05);
+    assert!(near, "{when}: {a:?} is not {b:?}");
+}
+
+/// Where the layer belongs over the page.
+fn layer_bounds(window: &Runtime<AppState>) -> [f32; 4] {
+    let [x, y, w, h] = window.state.split_rect;
+    let inset = theme::VIEWPORT_INSET;
+    [x, y - inset, w + inset, h + 2.0 * inset]
+}
+
+fn resize(window: &mut Runtime<AppState>, size: (f32, f32)) {
+    window.set_viewport(size, 1.0);
+    for _ in 0..4 {
+        window.frame(1.0 / 60.0);
+    }
+}
+
+#[test]
+fn the_layer_follows_the_page_only_while_it_holds_a_card() {
+    use crate::engine::{Command, ViewCommand};
+
+    for reduced in [false, true] {
+        let (mut window, fake, source) = window(reduced);
+        window.check_live_only(false);
+        // The second round opens Peek again after a resize the empty layer sat out.
+        for (time, empty, open_at) in [
+            (1.0, (1200.0, 760.0), (1100.0, 700.0)),
+            (10.0, (1300.0, 800.0), (1000.0, 680.0)),
+        ] {
+            let waiting = element(&window, "peek-layer").rect;
+            let runs = window.stats.rebuilds;
+            resize(&mut window, empty);
+            assert_eq!(window.stats.rebuilds, runs, "an empty layer needs no view");
+            assert_near(element(&window, "peek-layer").rect, waiting, "empty");
+
+            // The page under the waiting layer is whole and takes its presses.
+            let page = window.state.split_rect;
+            assert_near(element(&window, "page-layout").rect, page, "page");
+            let [x, y, w, h] = page;
+            for [x, y] in [[x + w / 2.0, y + h / 2.0], [x + w - 40.0, y + h - 40.0]] {
+                fake.commands.try_iter().for_each(drop);
+                window.pointer_down(x, y);
+                window.pointer_up(x, y);
+                window.frame(1.0 / 60.0);
+                assert!(fake.commands.try_iter().any(|command| matches!(
+                    command,
+                    Command::View(id, ViewCommand::Mouse(_)) if id == source
+                )));
+            }
+
+            // The layer is in place on the first frame, and the card still grows and fades in.
+            let key = open(&mut window, &fake, source, time);
+            let bounds = layer_bounds(&window);
+            assert_near(element(&window, "peek-layer").rect, bounds, "opening");
+            let card = element(&window, &key);
+            assert!(card.opacity < 1.0);
+            assert_eq!(card.rect[2] < 0.5 * card.target[2], !reduced);
+
+            window.update_if(|state, tx| crate::app::poll(state, time + 1.0, tx));
+            window.frame(1.0);
+            resize(&mut window, open_at);
+            window.update_if(|state, tx| crate::app::poll(state, time + 1.1, tx));
+            window.frame(1.0);
+            let bounds = layer_bounds(&window);
+            assert_near(element(&window, "peek-layer").rect, bounds, "resized");
+            let card = element(&window, &key);
+            assert_near(card.rect, card.target, "resized card");
+            let [x, _, w, _] = window.state.split_rect;
+            assert!((card.rect[0] + card.rect[2] / 2.0 - (x + w / 2.0)).abs() < 0.05);
+
+            // The card leaves from where it was.
+            window.key(KeyEvent {
+                key: Key::Escape,
+                mods: Mods::default(),
+            });
+            window.frame(0.016);
+            assert!(window.state.browser.peek.is_none());
+            assert_near(element(&window, "peek-layer").rect, bounds, "closing");
+            assert_near(element(&window, &key).rect, card.rect, "closing card");
+            for step in [1.2, 1.3, 2.0] {
+                window.update_if(|state, tx| crate::app::poll(state, time + step, tx));
+                window.frame(1.0);
+            }
+            assert!(
+                window
+                    .elements()
+                    .iter()
+                    .all(|el| el.key.as_deref() != Some(&key))
+            );
+            assert_near(element(&window, "peek-layer").rect, bounds, "empty again");
+        }
+    }
+}
+
+#[test]
+fn a_peek_opened_from_the_address_bar_starts_over_the_resized_page() {
+    let (mut window, _fake, _) = window(false);
+    resize(&mut window, (1300.0, 800.0));
+    window.update(|state, tx| {
+        assert!(state.browser.peek_address(TARGET));
+        tx.animated();
+    });
+    window.frame(0.016);
+    let bounds = layer_bounds(&window);
+    assert_near(element(&window, "peek-layer").rect, bounds, "opening");
 }
