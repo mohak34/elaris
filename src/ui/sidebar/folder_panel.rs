@@ -350,7 +350,7 @@ pub(in crate::ui) fn view(
     } else {
         "sidebar"
     })?;
-    let window = cx.layout_size("window")?;
+    let window: [f32; 2] = cx.window_size().into();
     // A header scrolled out of the tab list has nothing to point at.
     let (middle, axis) = if horizontal {
         (anchor[0] + anchor[2] / 2.0, 0)

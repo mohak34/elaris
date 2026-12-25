@@ -133,9 +133,7 @@ pub(super) fn view(
         #[cfg(elaris_ui = "linux")]
         let leading_width = theme::HORIZONTAL_VIEWPORT_INSET;
         let trailing_width = trailing_buttons + theme::HORIZONTAL_VIEWPORT_INSET;
-        let window_width = cx
-            .layout_size("window")
-            .map_or(theme::WINDOW_MIN_SIZE.0, |size| size[0]);
+        let window_width = cx.window_size().0;
         let minimum_left = leading_width + navigation_width + theme::NAV_GAP;
         let maximum_right = window_width - trailing_width - theme::NAV_GAP;
         let available = (maximum_right - minimum_left).max(0.0);
@@ -221,10 +219,10 @@ pub(super) fn view(
             overlays,
         ));
     }
-    let strip_width = state.sidebar.horizontal_strip_width.unwrap_or_else(|| {
-        cx.layout_size("window")
-            .map_or(theme::WINDOW_MIN_SIZE.0, |size| size[0])
-    });
+    let strip_width = state
+        .sidebar
+        .horizontal_strip_width
+        .unwrap_or_else(|| cx.window_size().0);
     #[cfg(not(elaris_ui = "linux"))]
     let leading = if inset > 0.0 {
         inset + theme::NAV_GAP

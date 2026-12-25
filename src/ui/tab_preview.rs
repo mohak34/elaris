@@ -110,7 +110,7 @@ pub(super) fn view(
         return None;
     }
     let tab = state.browser.tab(id)?;
-    let window = cx.layout_size("window")?;
+    let window: [f32; 2] = cx.window_size().into();
     let [x, y, width, media_height] = if state.horizontal_tabs() {
         let anchor = cx.window_layout(&super::horizontal_tabs::key(id))?;
         let clip = cx.window_layout(super::horizontal_tabs::SCROLL)?;

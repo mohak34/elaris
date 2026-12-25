@@ -218,15 +218,16 @@ fn assemble(el: El, entrance: Option<f32>, window: (f32, f32), from: [f32; 2]) -
     el.offset(from[0] * rest, from[1] * rest).opacity(1. - rest)
 }
 
-/// The window's laid-out size. Reading it runs the view on every step of a window resize, so read
-/// it only once something that needs it is on screen, and pin to an edge where that will do.
+/// The window's content size, known on the first view run. Reading it runs the view on every step
+/// of a window resize, so read it only once something that needs it is on screen, and pin to an
+/// edge where that will do. Outside a view build it is the smallest size the window can have.
 pub(super) fn size(state: &AppState) -> [f32; 2] {
     let smallest = if state.is_mini() {
         theme::MINI_WINDOW_MIN_SIZE
     } else {
         WINDOW_MIN_SIZE
     };
-    elaris_ui::memo::layout_size("window").unwrap_or(smallest.into())
+    elaris_ui::memo::window_size().unwrap_or(smallest).into()
 }
 
 pub(super) fn toasts(

@@ -405,10 +405,7 @@ fn suggestions_panel(
 ) -> El {
     // Flush with the field, which has no border while the suggestions hang from it.
     let top = y + height;
-    let available = cx
-        .layout_size("window")
-        .map_or(theme::OMNIBOX_MAX_HEIGHT, |size| size[1] - top)
-        .min(theme::OMNIBOX_MAX_HEIGHT);
+    let available = (cx.window_size().1 - top).min(theme::OMNIBOX_MAX_HEIGHT);
     let radius = if state.horizontal_tabs() {
         theme::HORIZONTAL_TAB_RADIUS + theme::TOOLBAR_RESULTS_PADDING
     } else {

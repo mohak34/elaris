@@ -81,7 +81,7 @@ pub(super) fn card(state: &AppState, cx: &mut Cx<AppState>, theme: &Theme) -> Op
     }
     let anchor = crate::ui::sidebar::tabs::tab_key(state, id, tab.section());
     let anchor = cx.window_layout(&anchor)?;
-    let window = cx.layout_size("window")?;
+    let window: [f32; 2] = cx.window_size().into();
     let width = CARD_WIDTH.min((window[0] - 2.0 * EDGE).max(0.0));
     let x =
         (anchor[0] + (anchor[2] - width) / 2.0).clamp(EDGE, (window[0] - EDGE - width).max(EDGE));

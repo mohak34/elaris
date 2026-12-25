@@ -50,7 +50,7 @@ Elapsed rates, frame intervals, and animation FPS sum only adjacent samples from
 
 A window resize lays the retained tree out at each new size without running the view, unless the view read a size that changed. Over an ordinary web page in the sidebar layout, the browser's view reads none. The horizontal tab strip still reads the window's width to size its tabs.
 
-- Chrome along a window edge uses `El::pin` instead of computing a position from the window's size. Menus, toasts and panels that need the size call `ui::window::size` only while they are open.
+- Chrome along a window edge uses `El::pin` instead of computing a position from the window's size. Menus, toasts and panels that need the size read `Cx::window_size` or `ui::window::size` only while they are open. Both know the size on the first view run; `layout_size("window")` spends one of the two extra runs a commit has for layout reads, which an overlay needs to find its anchor.
 - Pages report where they are through `on_screen_layout_tx` and say `Tx::live_only`, because the engine needs the position and the view does not.
 - `page-layout` in `src/ui/viewport/layout.rs` sends the page's size to the browser on every change. It runs the view only while something on screen is placed from that size, such as a split, Peek or an internal page. `view_reads_page_rect` lists those cases; a new view that reads `split_rect` or the browser's viewport size belongs there.
 
