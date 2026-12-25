@@ -113,6 +113,84 @@ fn authentication_suggestions_and_extension_sidebars_name_their_controls() {
 }
 
 #[test]
+fn site_containers_name_their_tabs_editor_settings_and_menus() {
+    let size = (1080.0, 720.0);
+    let assert_names = |label: &str, runtime: &Runtime<AppState>, expected: &[(&str, &str)]| {
+        assert_named(label, runtime);
+        let tree = runtime.accessibility_json();
+        for (role, name) in expected {
+            let named = nodes(&tree, role);
+            assert!(
+                named.iter().any(|node| node["name"] == *name),
+                "{label} has no {role} named {name}: {named:?}"
+            );
+        }
+    };
+    let work_tab = ("tab", "Work container, Inbox (12) – Mail");
+    for (key, expected) in [
+        ("containers-tabs", &[work_tab][..]),
+        ("containers-horizontal", &[work_tab]),
+        (
+            "containers-editor",
+            &[
+                ("dialog", "Create a new container"),
+                ("text-input", "Container name"),
+                ("radio-group", "Container colour"),
+                ("radio-button", "Blue"),
+                ("button", "Create Container"),
+            ],
+        ),
+        (
+            "containers-settings",
+            &[
+                ("button", "New Container"),
+                ("button", "Delete Work container"),
+            ],
+        ),
+    ] {
+        let runtime = scene(super::settings_shots::fixture(key), size);
+        assert_names(key, &runtime, expected);
+    }
+
+    for (on_tab, trigger) in [(true, "Open in Container"), (false, "New Tab in Container")] {
+        let mut state = super::settings_shots::fixture("containers-tabs");
+        let tab = state.browser.active_tab().unwrap().id();
+        let point = elaris_ui::PointerPress { x: 120.0, y: 160.0 };
+        state.open_context_menu(on_tab.then_some(tab), point);
+        let mut runtime = scene(state, size);
+        let key = runtime
+            .elements()
+            .into_iter()
+            .find(|element| element.label.as_deref() == Some(trigger))
+            .and_then(|element| element.key)
+            .unwrap_or_else(|| panic!("{trigger} is not drawn"));
+        runtime.update(|_, tx| tx.focus(key, true));
+        runtime.frame(1.0 / 60.0);
+        press(&mut runtime, elaris_ui::Key::Right, false);
+        settle(&mut runtime);
+        assert_names(
+            trigger,
+            &runtime,
+            &[
+                ("menu-item", trigger),
+                ("menu-item", "New Container\u{2026}"),
+            ],
+        );
+        let tree = runtime.accessibility_json();
+        for name in ["Default", "Personal", "Work"] {
+            let mut found = false;
+            walk(&tree, &mut |node| {
+                found |= node["name"] == name
+                    && node["role"]
+                        .as_str()
+                        .is_some_and(|role| role.starts_with("menu-item"));
+            });
+            assert!(found, "{trigger} does not offer {name}");
+        }
+    }
+}
+
+#[test]
 fn the_browser_window_names_every_control() {
     for size in [(1280.0, 800.0), (700.0, 640.0)] {
         let mut state = AppState::new(Some("example.com"));
