@@ -384,7 +384,7 @@ fn surfaces_are_equal_only_to_themselves() {
 fn reopened_views_capture_preview_revision_before_later_navigation() {
     let (engine, fake) = Engine::fake();
     let surface = Surface::default();
-    let tab = TabId::from_raw(1);
+    let tab = TabId::next();
     for _ in 0..3 {
         surface.request_preview_invalidation();
     }
