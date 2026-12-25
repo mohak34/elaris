@@ -7,6 +7,7 @@ use elaris_ui::{Env, Runtime};
 use super::search::search;
 use super::{CATEGORIES, KEYBOARD_CATEGORY, SCROLL};
 use crate::app::AppState;
+use crate::ui::components::menu::open_submenu;
 
 fn runtime(state: AppState) -> Runtime<AppState> {
     runtime_sized(state, (1280.0, 860.0))
@@ -131,6 +132,16 @@ fn click(runtime: &mut Runtime<AppState>, key: &str) {
     for _ in 0..10 {
         runtime.frame(0.016);
     }
+}
+
+/// The key of the row labelled `label` among the menu rows whose keys start with `rows`.
+fn menu_row(runtime: &Runtime<AppState>, rows: &str, label: &str) -> String {
+    runtime
+        .elements()
+        .into_iter()
+        .filter(|element| !element.exiting && element.label.as_deref() == Some(label))
+        .find_map(|element| element.key.filter(|key| key.starts_with(rows)))
+        .unwrap_or_else(|| panic!("no {label} in {rows}"))
 }
 
 /// The page and the registry that search reads must agree: every entry the page should show is
@@ -822,16 +833,12 @@ fn profile_switching_is_in_the_sidebar_context_menu() {
         state.profile_directory.clone_from(&listed);
         state.settings.profile_switch_mode = mode;
         state.open_context_menu(None, elaris_ui::PointerPress { x: 32.0, y: 120.0 });
-        state.open_menu_submenu = Some(("sidebar-context-menu".into(), 1));
-        let ui = runtime(state);
+        let mut ui = runtime(state);
         assert!(!keys(&ui).contains(&"profile-switcher".to_owned()));
-        for title in [label, "Default", "Work", "New Profile…"] {
-            assert!(
-                ui.elements()
-                    .iter()
-                    .any(|e| e.label.as_deref() == Some(title)),
-                "{title}"
-            );
+        let rows = open_submenu(&mut ui, "sidebar-context-menu", label);
+        ui.frame(0.016);
+        for title in ["Default", "Work", "New Profile…"] {
+            menu_row(&ui, &rows, title);
         }
     }
 }
@@ -852,15 +859,24 @@ fn profile_editor_round_trip() {
         if dark {
             ui.update(|state, _| {
                 state.open_context_menu(None, elaris_ui::PointerPress { x: 32.0, y: 120.0 });
-                state.open_menu_submenu = Some(("sidebar-context-menu".into(), 1));
             });
+            ui.frame(0.016);
+            let rows = open_submenu(&mut ui, "sidebar-context-menu", "Set Profile");
             for _ in 0..30 {
                 ui.frame(0.016);
             }
-            click(&mut ui, "sidebar-context-menu-submenu1-item2");
+            let new_profile = menu_row(&ui, &rows, "New Profile…");
+            click(&mut ui, &new_profile);
         } else {
             click(&mut ui, "profile-create");
         }
+        assert!(
+            ui.elements()
+                .iter()
+                .any(|e| !e.exiting && e.label.as_deref() == Some("Create a new profile")),
+            "dark={dark}"
+        );
+        assert!(ui.state.container_editor.is_none(), "dark={dark}");
         click(&mut ui, "profile-save");
         assert!(
             ui.state.profile_error.is_some(),

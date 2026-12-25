@@ -901,16 +901,9 @@ mod tests {
         let mut runtime =
             Runtime::new(state, crate::ui::view, (1280.0, 800.0), Env::new(true, 1.0));
         runtime.frame(0.0);
-        let trigger = runtime
-            .elements()
-            .into_iter()
-            .find(|element| element.label.as_deref() == Some(title))
-            .and_then(|element| element.key)
-            .unwrap();
-        let index = trigger.rsplit("item").next().unwrap().parse().unwrap();
-        runtime.state.open_menu_submenu = Some(("sidebar-context-menu".to_owned(), index));
+        let panel =
+            crate::ui::components::menu::open_submenu(&mut runtime, "sidebar-context-menu", title);
         runtime.frame(0.1);
-        let panel = format!("sidebar-context-menu-submenu{index}-item");
         let elements = runtime.elements();
         elements
             .iter()

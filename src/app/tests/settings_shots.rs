@@ -273,6 +273,13 @@ fn settings_screenshots() {
                     runtime.frame(0.0);
                     runtime.update(|_, tx| tx.scroll_into_view("profile-2"));
                 }
+                if key == "profiles-menu" {
+                    crate::ui::components::menu::open_submenu(
+                        &mut runtime,
+                        "sidebar-context-menu",
+                        "Set Profile",
+                    );
+                }
                 if key.starts_with("gallery") {
                     runtime.set_system_reduced_motion(true);
                     runtime.frame(0.0);
@@ -529,7 +536,6 @@ pub(super) fn fixture(key: &'static str) -> AppState {
             }
             if key == "profiles-menu" {
                 state.open_context_menu(None, elaris_ui::PointerPress { x: 32.0, y: 120.0 });
-                state.open_menu_submenu = Some(("sidebar-context-menu".into(), 1));
             }
             if key == "profiles-delete" {
                 state.ask_delete_profile(work);
