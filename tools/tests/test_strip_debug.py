@@ -1,0 +1,136 @@
+"""Separating debug symbols from a bundled Linux prefix."""
+
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+import unittest
+import zlib
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[2]
+SCRIPT = ROOT / "packaging/linux/strip-debug.py"
+TOOLS = ("cc", "objcopy", "readelf", "addr2line", "nm")
+
+
+class ReleaseWorkflow(unittest.TestCase):
+    def test_strips_after_bundling_and_before_checks_and_keeps_symbols_out_of_the_release(self):
+        workflow = (ROOT / ".github/workflows/release-linux.yml").read_text()
+        steps = ("./elaris bundle", "packaging/linux/strip-debug.py", "Smoke test the packaged browser",
+                 "Check the Linux glibc baseline", "Package Linux archives and checksums", "build-installers.sh",
+                 "- name: Upload Linux debug symbols")
+        positions = [workflow.index(step) for step in steps]
+        self.assertEqual(positions, sorted(positions))
+        self.assertNotIn("id:", workflow[positions[-1]:].split("uses:")[0])
+
+
+@unittest.skipUnless(
+    sys.platform.startswith("linux") and all(shutil.which(tool) for tool in TOOLS), "requires Linux binary tools",
+)
+class StripDebug(unittest.TestCase):
+    def setUp(self):
+        temporary = tempfile.TemporaryDirectory(prefix="elaris strip fixture ")
+        self.addCleanup(temporary.cleanup)
+        self.root = Path(temporary.name)
+        self.prefix, self.symbols = self.root / "Elaris", self.root / "symbols/Elaris"
+        for directory in ("bin", "lib", "share"):
+            (self.prefix / directory).mkdir(parents=True)
+        (self.root / "answer.c").write_text("int answer(void) {\n    return 42;\n}\n")
+        (self.root / "main.c").write_text("int answer(void);\nint main(void) { return answer() - 42; }\n")
+        self.library, self.binary = self.prefix / "lib/libanswer.so.1", self.prefix / "bin/elaris"
+        self.compile("-shared", "-fPIC", "-Wl,--build-id=sha1", "-Wl,-soname,libanswer.so.1", "answer.c", self.library)
+        # Without a build ID, only the debug link can match the symbols.
+        self.compile("-Wl,--build-id=none", "-Wl,-rpath,$ORIGIN/../lib", "main.c", self.library, self.binary)
+        if shutil.which("patchelf"):
+            # As the bundle does. A longer path makes patchelf move sections, which stripping then has to cope with.
+            subprocess.run(["patchelf", "--set-rpath", "$ORIGIN/../lib:$ORIGIN/" + "x" * 200, self.binary], check=True)
+        (self.prefix / "share/notes.txt").write_text("not a binary\n")
+
+    def compile(self, *arguments):
+        *arguments, output = arguments
+        subprocess.run(["cc", "-g", *map(str, arguments), "-o", output], cwd=self.root, check=True)
+
+    def strip(self, **environment):
+        return subprocess.run([sys.executable, SCRIPT, self.prefix, self.symbols], check=False, capture_output=True,
+                              text=True, env={**os.environ, **environment})
+
+    def output(self, *command):
+        return subprocess.check_output([str(part) for part in command], text=True)
+
+    def snapshot(self):
+        return {path: path.read_bytes() for path in self.prefix.rglob("*") if path.is_file()}
+
+    def test_binaries_still_run_and_their_symbols_match(self):
+        original = self.root / "built-library"
+        os.link(self.library, original)
+        (self.prefix / "lib/libanswer.so").symlink_to("libanswer.so.1")
+        self.binary.chmod(0o750)
+        before = self.snapshot()
+        built = original.read_bytes()
+
+        result = self.strip()
+
+        self.assertEqual(result.returncode, 0, result.stderr)
+        subprocess.run([self.binary], check=True)
+        self.assertEqual(self.binary.stat().st_mode & 0o777, 0o750)
+        self.assertEqual(original.read_bytes(), built)
+        self.assertTrue((self.prefix / "lib/libanswer.so").is_symlink())
+        notes = self.prefix / "share/notes.txt"
+        self.assertEqual(notes.read_bytes(), before[notes])
+        self.assertEqual({path.name for path in self.root.iterdir()},
+                         {"Elaris", "symbols", "answer.c", "main.c", "built-library"})
+        for path in (self.library, self.binary):
+            with self.subTest(path=path.name):
+                self.assertLess(path.stat().st_size, len(before[path]))
+                self.assertNotIn(".debug_", self.output("readelf", "-SW", path))
+                debug = self.symbols / path.relative_to(self.prefix).with_name(f"{path.name}.debug")
+                link = self.root / "link"
+                subprocess.run(["objcopy", "-O", "binary", "--only-section=.gnu_debuglink",
+                                "--set-section-flags", ".gnu_debuglink=alloc", path, link], check=True)
+                data = link.read_bytes()
+                link.unlink()
+                self.assertEqual(data[:data.index(b"\0")].decode(), debug.name)
+                self.assertEqual(int.from_bytes(data[-4:], sys.byteorder), zlib.crc32(debug.read_bytes()))
+        # The function name survives in the shipped library, and its address finds the source line by build ID.
+        address = next(line.split()[0] for line in self.output("nm", self.library).splitlines()
+                       if line.endswith(" T answer"))
+        build_id = self.output("readelf", "-n", self.library).split("Build ID: ")[1].split()[0]
+        indexed = self.symbols / f".build-id/{build_id[:2]}/{build_id[2:]}.debug"
+        self.assertIn("answer.c:1", self.output("addr2line", "-e", indexed, address))
+
+    def test_a_second_run_keeps_the_binaries_and_the_only_copy_of_the_symbols(self):
+        self.assertEqual(self.strip().returncode, 0)
+        before = self.snapshot()
+        self.assertIn("symbols already exist", self.strip().stderr)
+        self.symbols = self.root / "other"
+        result = self.strip()
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("already stripped", result.stderr)
+        self.assertFalse(self.symbols.exists())
+        self.assertEqual(self.snapshot(), before)
+
+    def test_failure_or_a_changed_binary_leaves_the_prefix_as_it_was(self):
+        tools = self.root / "tools"
+        tools.mkdir()
+        fake = tools / "objcopy"
+        real = shutil.which("objcopy")
+        before = self.snapshot()
+        strip_library = 'case "$*" in *--strip-debug*libanswer*)'
+        for body, message in (
+            (f'{strip_library} exit 1;; esac\nexec "{real}" "$@"', "returned non-zero"),
+            (f'{strip_library} set -- --remove-section=.eh_frame "$@";; esac\nexec "{real}" "$@"', "changed more than debug information"),
+        ):
+            with self.subTest(message=message):
+                fake.write_text(f"#!/bin/sh\n{body}\n")
+                fake.chmod(0o755)
+                result = self.strip(PATH=f"{tools}:{os.environ['PATH']}")
+                self.assertEqual(result.returncode, 1)
+                self.assertIn(message, result.stderr)
+                self.assertEqual(self.snapshot(), before)
+                self.assertFalse(self.symbols.exists())
+                self.assertFalse(list(self.root.glob(".elaris-strip-*")))
+
+
+if __name__ == "__main__":
+    unittest.main()

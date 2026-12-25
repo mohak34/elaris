@@ -146,6 +146,15 @@ jobs:
             echo "app-cache-ready=true" >> "$GITHUB_OUTPUT"
           fi
 
+      # Everything after this step tests, checksums and packages the stripped files. The executable and engine caches
+      # hold their own unstripped copies.
+      - name: Separate Linux debug symbols
+        run: |
+          python3 packaging/linux/strip-debug.py build/linux/Elaris build/linux/symbols/Elaris
+          mkdir -p dist
+          tar -C build/linux/symbols --sort=name --owner=0 --group=0 --numeric-owner \
+            -czf "dist/Elaris-${ELARIS_VERSION}-linux-${ELARIS_LINUX_ARCH}.debug-symbols.tar.gz" Elaris
+
       - name: Smoke test the packaged browser
         run: |
           prefix=build/linux/Elaris
@@ -322,3 +331,15 @@ jobs:
           overwrite: true
           if-no-files-found: error
           retention-days: 14
+
+      # Kept out of artifact-ids, so the publish jobs never attach it to a release.
+      - name: Upload Linux debug symbols
+        if: github.event_name != 'pull_request'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: Elaris-${{ env.ELARIS_VERSION }}-linux-${{ env.ELARIS_LINUX_ARCH }}.debug-symbols.tar.gz
+          path: dist/Elaris-${{ env.ELARIS_VERSION }}-linux-${{ env.ELARIS_LINUX_ARCH }}.debug-symbols.tar.gz
+          archive: false
+          overwrite: true
+          if-no-files-found: error
+          retention-days: 90

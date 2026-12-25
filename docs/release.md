@@ -165,6 +165,23 @@ The ARM64 build is checked under Xvfb; this does not validate Wayland GPU presen
 Each package comes with a `.sha256` checksum and a `BUILD-INFO.txt` that records the Elaris commit, the pinned Ladybird
 commit, and the toolchain used. Elaris UI is built from the Elaris commit itself.
 
+## Linux debug symbols
+
+Linux downloads carry no DWARF debug information. After bundling, the release job runs
+[strip-debug.py](../packaging/linux/strip-debug.py), which moves it out of `build/linux/Elaris` before anything is
+tested, checksummed or packaged. Function names stay in the shipped binaries, so a backtrace still names functions but
+needs the symbols for source lines. `./elaris bundle` on its own, development runtimes and the release caches are not
+stripped.
+
+The symbols are the `Elaris-<version>-linux-<arch>.debug-symbols.tar.gz` artifact of the workflow run. They are not
+attached to the release, and Actions deletes them after at most 90 days, so download them earlier if a release will need
+diagnosing for longer. They match only the binaries of the same run, including its `.deb`, `.rpm` and AppImage. To use
+them, extract the archive and point the debugger at it:
+
+```sh
+gdb -iex "set debug-file-directory $PWD/Elaris:/usr/lib/debug" /usr/lib/elaris/bin/elaris <core>
+```
+
 ## Linux installers
 
 For each versioned release and manual test, the native Ubuntu 24.04 jobs run
@@ -177,7 +194,9 @@ both architectures and all checksums. Rolling canaries keep the AppImage and tar
 To reproduce, use a disposable native Ubuntu runner with the release dependencies, Docker,
 `dpkg-dev`, `libpulse0`, `x11-utils` and a completed `build/linux/Elaris`. Run
 `packaging/linux/build-installers.sh 0.1.0-beta.1 "$(uname -m)"` from the checkout.
-This installs the Debian package on that runner. Collect the files from `dist/installers/`.
+To match the release sizes, first run
+`python3 packaging/linux/strip-debug.py build/linux/Elaris build/linux/symbols/Elaris` once on a fresh bundle.
+The installer script installs the Debian package on that runner. Collect the files from `dist/installers/`.
 Before publishing, check HTTPS, desktop launch, upgrade and profile preservation on clean
 desktops. See [install and upgrade instructions](install.md#linux-packages) and
 [signed package repositories](update-publication.md#linux-package-repositories).
