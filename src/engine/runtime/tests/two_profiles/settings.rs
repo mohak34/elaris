@@ -229,7 +229,7 @@ pub(super) fn session_settings(
     }
     assert!(deliver(runtime, fake).is_empty());
     runtime.handle_events();
-    drop((p, q));
+    drop((p, q, private));
     for profile in [chosen, unchosen] {
         registry.delete(profile).unwrap();
     }
