@@ -227,6 +227,20 @@ pub fn anchor_placement(key: &str) -> Option<(crate::Side, crate::Align)> {
     })
 }
 
+/// [`Cx::window_size`](crate::Cx::window_size) for a component that builds inside a view without
+/// taking [`Cx`](crate::Cx); `None` outside a view build.
+pub fn window_size() -> Option<(f32, f32)> {
+    SCOPES.with_borrow_mut(|scopes| {
+        let s = scopes.last_mut()?;
+        let size = s.seen.window_size;
+        s.replayed.window_size = true;
+        if !s.reads.is_empty() {
+            note_reads(&mut s.reads, &[Read::WindowSize(size)], &[]);
+        }
+        Some(size)
+    })
+}
+
 /// A layout read of `key` made without a `Cx`, counted toward the view and the memo building,
 /// if any: `read` turns the rect the view sees into its record. The rect, or `None` outside a
 /// view build.

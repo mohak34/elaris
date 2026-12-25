@@ -91,6 +91,7 @@ pub use reads::window_layout;
 pub use reads::window_layout_in;
 pub use reads::window_layout_in_with;
 pub use reads::window_layout_with;
+pub use reads::window_size;
 pub use region::region;
 pub use region::region_warnings;
 pub use region::region_with;
