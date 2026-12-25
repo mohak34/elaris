@@ -342,4 +342,5 @@ jobs:
           archive: false
           overwrite: true
           if-no-files-found: error
-          retention-days: 90
+          # Only a tag publishes a versioned release. Canaries and manual builds match their packages' 14 days.
+          retention-days: ${{ github.event_name == 'push' && inputs.channel != 'canary' && 90 || 14 }}

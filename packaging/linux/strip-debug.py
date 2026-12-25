@@ -15,6 +15,7 @@ import shutil
 import struct
 import subprocess
 import tempfile
+import zlib
 from pathlib import Path
 from typing import NamedTuple
 
@@ -29,10 +30,12 @@ class Image(NamedTuple):
     patchelf, objcopy may move segments in the file, reorder the section table and trim padding from a segment's end.
     """
 
+    header: tuple
     segments: list
     sections: list
     debug: bool
     build_id: str
+    debug_link: bytes
 
 
 def read_image(path: Path) -> Image | None:
@@ -41,7 +44,7 @@ def read_image(path: Path) -> Image | None:
         header = file.read(64)
         if len(header) < 64 or header[:6] != b"\x7fELF\x02\x01":
             return None
-        kind, _, _, _, phoff, shoff, _, _, phentsize, phnum, shentsize, shnum, shstrndx = struct.unpack(
+        kind, machine, _, entry, phoff, shoff, _, _, phentsize, phnum, shentsize, shnum, shstrndx = struct.unpack(
             "<HHIQQQIHHHHHH", header[16:])
         if kind not in (ET_EXEC, ET_DYN):
             return None
@@ -55,13 +58,16 @@ def read_image(path: Path) -> Image | None:
 
         headers = [struct.unpack("<IIQQQQIIQQ", read(shoff + index * shentsize, 64)) for index in range(shnum)]
         if not headers:
-            return Image([], [], False, "")
+            return Image((kind, machine, entry), [], [], False, "", b"")
         names = read(headers[shstrndx][4], headers[shstrndx][5])
-        sections, placed, debug, build_id = [], [], False, ""
+        elf_header = kind, machine, entry
+        sections, placed, debug, build_id, debug_link = [], [], False, "", b""
         for name_offset, section_type, flags, address, offset, size, *_ in headers:
             name = names[name_offset:names.index(b"\0", name_offset)].decode()
             if not flags & SHF_ALLOC:
                 debug |= name.startswith((".debug_", ".zdebug_"))
+                if name == ".gnu_debuglink":
+                    debug_link = read(offset, size)
                 continue
             data = b"" if section_type == SHT_NOBITS else read(offset, size)
             sections.append((name, section_type, flags, address, size, hashlib.sha256(data).digest()))
@@ -81,7 +87,7 @@ def read_image(path: Path) -> Image | None:
                     else address + size <= start + file_size and address - start == offset - file_start)
             )
             segments.append((kind, flags, start, align, mapped))
-        return Image(segments, sorted(sections), debug, build_id)
+        return Image(elf_header, segments, sorted(sections), debug, build_id, debug_link)
 
 
 def strip_prefix(prefix: Path, symbols: Path) -> int:
@@ -90,6 +96,8 @@ def strip_prefix(prefix: Path, symbols: Path) -> int:
     Everything is prepared and checked in a scratch directory first, so a failure leaves the prefix as it was. Binaries
     are then replaced rather than rewritten, so a file hard-linked into the prefix is never changed through it.
     """
+    if symbols.is_relative_to(prefix):
+        raise ValueError(f"symbols must be outside the prefix, which is shipped: {symbols}")
     if symbols.exists():
         raise ValueError(f"symbols already exist: {symbols}")
     symbols.parent.mkdir(parents=True, exist_ok=True)
@@ -106,12 +114,16 @@ def strip_prefix(prefix: Path, symbols: Path) -> int:
             binary, debug = stripped / name, staged / f"{name}.debug"
             binary.parent.mkdir(parents=True, exist_ok=True)
             debug.parent.mkdir(parents=True, exist_ok=True)
-            subprocess.run(["objcopy", "--only-keep-debug", source, debug], check=True)
+            # objcopy keeps a debug link the binary already has, instead of replacing it.
+            objcopy = ["objcopy", "--remove-section=.gnu_debuglink"]
+            subprocess.run([*objcopy, "--only-keep-debug", source, debug], check=True)
             debug.chmod(0o644)
-            subprocess.run(["objcopy", "--strip-debug", f"--add-gnu-debuglink={debug}", source, binary], check=True)
+            subprocess.run([*objcopy, "--strip-debug", f"--add-gnu-debuglink={debug}", source, binary], check=True)
             shutil.copystat(source, binary)
             after, separate = read_image(binary), read_image(debug)
-            if after is None or after != before._replace(debug=False):
+            link_name = os.fsencode(debug.name) + b"\0"
+            debug_link = link_name + bytes(-len(link_name) % 4) + struct.pack("<I", zlib.crc32(debug.read_bytes()))
+            if after is None or after != before._replace(debug=False, debug_link=debug_link):
                 raise ValueError(f"stripping changed more than debug information: {name}")
             if separate is None or not separate.debug or separate.build_id != before.build_id:
                 raise ValueError(f"separate symbols do not match: {name}")

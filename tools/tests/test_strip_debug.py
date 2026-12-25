@@ -45,6 +45,11 @@ class StripDebug(unittest.TestCase):
         if shutil.which("patchelf"):
             # As the bundle does. A longer path makes patchelf move sections, which stripping then has to cope with.
             subprocess.run(["patchelf", "--set-rpath", "$ORIGIN/../lib:$ORIGIN/" + "x" * 200, self.binary], check=True)
+        # objcopy leaves an existing debug link alone and still succeeds, so a stale one must not survive.
+        stale = self.root / "stale.debug"
+        stale.write_text("other symbols\n")
+        subprocess.run(["objcopy", f"--add-gnu-debuglink={stale}", self.binary], check=True)
+        stale.unlink()
         (self.prefix / "share/notes.txt").write_text("not a binary\n")
 
     def compile(self, *arguments):
@@ -110,6 +115,14 @@ class StripDebug(unittest.TestCase):
         self.assertFalse(self.symbols.exists())
         self.assertEqual(self.snapshot(), before)
 
+    def test_refuses_to_put_symbols_in_the_shipped_prefix(self):
+        before = self.snapshot()
+        self.symbols = self.prefix / "share/symbols"
+        result = self.strip()
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("must be outside the prefix", result.stderr)
+        self.assertEqual(self.snapshot(), before)
+
     def test_failure_or_a_changed_binary_leaves_the_prefix_as_it_was(self):
         tools = self.root / "tools"
         tools.mkdir()
@@ -120,6 +133,7 @@ class StripDebug(unittest.TestCase):
         for body, message in (
             (f'{strip_library} exit 1;; esac\nexec "{real}" "$@"', "returned non-zero"),
             (f'{strip_library} set -- --remove-section=.eh_frame "$@";; esac\nexec "{real}" "$@"', "changed more than debug information"),
+            (f'{strip_library} set -- --change-start=1 "$@";; esac\nexec "{real}" "$@"', "changed more than debug information"),
         ):
             with self.subTest(message=message):
                 fake.write_text(f"#!/bin/sh\n{body}\n")
