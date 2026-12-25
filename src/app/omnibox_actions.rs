@@ -117,7 +117,7 @@ impl super::AppState {
         self.space_search_engine(&self.settings)
     }
 
-    fn space_search_engine(&self, settings: &Settings) -> SearchEngine {
+    pub(super) fn space_search_engine(&self, settings: &Settings) -> SearchEngine {
         self.browser
             .spaces()
             .get(self.browser.active_space())

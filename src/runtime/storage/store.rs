@@ -528,7 +528,8 @@ impl Storage {
             .expect("browsing data size lock poisoned")
     }
 
-    /// Queues a snapshot. The worker retries a failed write until it or a newer one is saved.
+    /// Queues a snapshot. The worker retries a failed write until it or a newer one is saved, and
+    /// lets one with only new titles or icons wait a few seconds.
     pub(crate) fn save_sessions_for_launch(&self, sessions: &WindowSessions) -> Result<(), String> {
         self.ensure_session_writable()?;
         self.metrics
@@ -591,7 +592,7 @@ impl Storage {
     }
 
     /// Waits for pending saves before the native host exits. An unsaved session is tried once
-    /// more, and its error returned if that fails too.
+    /// without waiting, and its error returned if that fails.
     pub(crate) fn flush_on_close(&self) -> Result<(), String> {
         let (finished, pending) = mpsc::channel();
         self.metrics

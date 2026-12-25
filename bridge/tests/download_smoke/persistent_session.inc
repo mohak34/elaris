@@ -152,9 +152,25 @@ static bool persistent_probe(ElarisLadybird* bridge, Events& events, std::string
             if (!check(elaris_ladybird_clear_session_data(bridge, a, since_ms, ELARIS_LADYBIRD_CLEAR_CACHE, request),
                        "clear cache"))
                 return false;
-            return pump_until(
-                       bridge, [&] { return events.cleared.contains(request); }, 8s) &&
-                   events.cleared[request] == expected;
+            auto answered = [&] { return events.cleared.contains(request); };
+            auto server = elaris_ladybird_test_session_child(view.get(), true, false);
+            auto asked = std::chrono::steady_clock::now();
+            bool in_time = pump_until(bridge, answered, 8s);
+            if (in_time && events.cleared[request] == expected)
+                return true;
+            // A late answer still fails. Waiting for it tells a slow clear from one that never settles.
+            bool settled = in_time || pump_until(bridge, answered, 20s);
+            auto elapsed =
+                std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - asked);
+            std::cerr << phase << " clear " << request << ": expected=" << expected
+                      << " answer=" << (settled ? std::to_string(events.cleared[request]) : "none")
+                      << " in_time=" << in_time << " after=" << elapsed.count() << "ms request server " << server
+                      << " -> " << elaris_ladybird_test_session_child(view.get(), true, false) << " sites left:";
+            std::error_code error;
+            for (auto const& entry : fs::directory_iterator(cache / "Sites", error))
+                std::cerr << ' ' << entry.path().filename();
+            std::cerr << '\n';
+            return false;
         };
         auto dormant = [&](char const* site, timespec used) {
             auto directory = cache / "Sites" / site;
@@ -191,9 +207,9 @@ static bool persistent_probe(ElarisLadybird* bridge, Events& events, std::string
         bool retired = close_session(a) && close_session(b);
         fs::remove_all(cache);
         fs::rename(moved, cache);
-        if (!ready || !reported || (control ? decoy : !kept))
-            std::cerr << phase << " of a replaced cache root: reported=" << reported << " kept=" << kept
-                      << " decoy=" << decoy << '\n';
+        if (!ready || !reported || (control ? decoy : !kept) || !retired)
+            std::cerr << phase << " of a replaced cache root: ready=" << ready << " reported=" << reported
+                      << " kept=" << kept << " decoy=" << decoy << " retired=" << retired << '\n';
         return ready && reported && (control ? !decoy : kept) && retired;
     }
     if (phase == "replace" || phase == "replace-control") {
