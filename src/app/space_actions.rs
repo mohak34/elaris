@@ -20,7 +20,6 @@ pub(crate) struct SpaceEditor {
     /// The space being edited, or `None` while creating one.
     pub(crate) target: Option<SpaceId>,
     pub(crate) name: TextEdit,
-    pub(crate) color: Option<String>,
     /// The provider the space searches with, by key, or `None` to follow the browser's.
     pub(crate) engine: Option<String>,
     /// The profile to use for the space's tabs.
@@ -271,7 +270,6 @@ impl AppState {
                 .show(tx, format!("A window holds up to {MAX_SPACES} spaces"));
             return;
         }
-        let color = existing.as_ref().and_then(|space| space.color.clone());
         // Replaces any editor open, without retiring the profiles it held.
         self.open_dropdown.take_if(|key| {
             [Self::SPACE_SEARCH_ENGINE_PICKER, Self::SPACE_PROFILE_PICKER].contains(key)
@@ -287,7 +285,6 @@ impl AppState {
             profile_picked: false,
             target: existing.as_ref().map(|space| space.id),
             name: TextEdit::new(existing.as_ref().map_or("", |space| space.name.as_str())),
-            color,
             engine: existing
                 .as_ref()
                 .and_then(|space| space.search_engine.clone()),
@@ -372,9 +369,8 @@ impl AppState {
             editor.error = Some("Enter a space name.".into());
             return;
         }
-        let (target, color, engine, profile, picked) = (
+        let (target, engine, profile, picked) = (
             editor.target,
-            editor.color.clone(),
             editor.engine.clone(),
             editor.profile,
             editor.profile_picked,
@@ -402,12 +398,15 @@ impl AppState {
         }
         match target {
             Some(id) => {
+                let Some(space) = self.browser.spaces().get(id).cloned() else {
+                    self.close_space_editor();
+                    return;
+                };
                 let edit = Space {
-                    id,
                     name,
-                    color,
                     search_engine: engine,
                     profile: profile.raw(),
+                    ..space
                 };
                 if reprofile {
                     let targets = self
@@ -421,7 +420,7 @@ impl AppState {
                 }
                 self.close_space_editor();
             }
-            None => match self.browser.create_space(&name, color, engine, profile) {
+            None => match self.browser.create_space(&name, None, engine, profile) {
                 Some(id) => {
                     self.switch_space(id, tx);
                 }

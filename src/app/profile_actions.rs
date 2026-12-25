@@ -70,7 +70,7 @@ impl AppState {
         super::open_windows_of(id) > 0
     }
 
-    /// Switches this window to `id`: shows the space of `id` it used last, or opens Create a
+    /// Switches this window to `id`: shows the space of `id` it used last, or opens New
     /// Space with `id` picked when no space here browses with it. No tab changes profile. When
     /// Settings ask for it, and from a private or mini window, a separate window opens instead.
     pub(crate) fn switch_to_profile(&mut self, id: ProfileId, tx: &mut Tx) {
