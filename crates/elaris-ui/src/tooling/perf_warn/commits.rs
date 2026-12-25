@@ -196,8 +196,8 @@ fn handler_fix(name: &str) -> &'static str {
     match name {
         "on_hover" | "on_hover_change" => "paint hover with `El::hover`, `hover_group` and `group_*` styles (`hover_alone` for a \
             target inside a lit row) instead of state, or say `Tx::live_only` when the handler only sets live values",
-        "on_layout_tx" | "on_drawn_layout_tx" | "on_pointer_move_local" | "on_wheel" => "when the handler only moves live values \
-            or bookkeeping, say `Tx::live_only` (`on_layout` and `on_drawn_layout` take one in their `_tx` forms)",
+        "on_layout_tx" | "on_screen_layout_tx" | "on_drawn_layout_tx" | "on_pointer_move_local" | "on_wheel" => "when the handler only moves live values \
+            or bookkeeping, say `Tx::live_only` (`on_layout`, `on_screen_layout` and `on_drawn_layout` take one in their `_tx` forms)",
         "on_visible_rows" => "return true only when the visible range changed what the view shows",
         _ => "say `Tx::live_only` when the handler changes nothing the view reads",
     }

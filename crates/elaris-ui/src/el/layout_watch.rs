@@ -140,7 +140,25 @@ impl El {
     /// share a scale; on Wayland, which hides window positions, the origin reads `(0, 0)`.
     /// Headless runs place windows on the script's virtual desktop.
     pub fn on_screen_layout<S: 'static>(mut self, f: impl Fn(&mut S, [f32; 4]) + 'static) -> Self {
-        self.handlers.on_screen_layout = Some(Rc::new(move |s, r| f(downcast::<S>(s), r)));
+        self.handlers.on_screen_layout = Some(Rc::new(move |s, r, _| f(downcast::<S>(s), r)));
+        self
+    }
+    /// [`El::on_screen_layout`] with a [`Tx`]. A handler that only hands the position to
+    /// something outside the view (an engine or a native surface that places its own popups)
+    /// says [`Tx::live_only`], and moving or resizing the window runs no view for it.
+    ///
+    /// ```
+    /// # use elaris_ui::el;
+    /// # struct Page { origin: [f32; 2] }
+    /// # let _ = el()
+    /// .on_screen_layout_tx(|s: &mut Page, [x, y, _, _], tx| {
+    ///     s.origin = [x, y];
+    ///     tx.live_only();
+    /// })
+    /// # ;
+    /// ```
+    pub fn on_screen_layout_tx<S: 'static>(mut self, f: impl Fn(&mut S, [f32; 4], &mut Tx) + 'static) -> Self {
+        self.handlers.on_screen_layout = Some(Rc::new(move |s, r, tx| f(downcast::<S>(s), r, tx)));
         self
     }
     /// [`El::on_layout`] as drawn: `[x, y, w, h]` in window points where this frame put the

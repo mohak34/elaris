@@ -210,6 +210,7 @@ pub(in crate::runtime) fn live_only_handler(action: &Action) -> Option<&'static 
         Action::DrawnLayout(..) => "on_drawn_layout_tx",
         Action::Visible(..) => "on_visible",
         Action::Layout(..) => "on_layout_tx",
+        Action::ScreenLayout(..) => "on_screen_layout_tx",
         Action::PointerMove(..) => "on_pointer_move_local",
         Action::PointerLockMotion(..) => "pointer_lock",
         Action::Hover(_) => "on_hover",
@@ -246,7 +247,7 @@ pub(in crate::runtime) fn live_only_handler(action: &Action) -> Option<&'static 
 #[cfg(debug_assertions)]
 pub(in crate::runtime) fn action_path(action: &Action) -> Option<&str> {
     match action {
-        Action::PointerMove(path, _) | Action::PointerLockMotion(path, _) | Action::DrawnLayout(path, ..) | Action::Layout(path, _) | Action::Hover(path) | Action::HoverChange(path, _) | Action::SelectionChange(path, _) | Action::Press(path, ..) | Action::DoublePress(path, ..) | Action::MiddlePress(path, ..) | Action::AnyPress(path, ..)
+        Action::PointerMove(path, _) | Action::PointerLockMotion(path, _) | Action::DrawnLayout(path, ..) | Action::Layout(path, _) | Action::ScreenLayout(path, _) | Action::Hover(path) | Action::HoverChange(path, _) | Action::SelectionChange(path, _) | Action::Press(path, ..) | Action::DoublePress(path, ..) | Action::MiddlePress(path, ..) | Action::AnyPress(path, ..)
         | Action::Link(path, ..) | Action::LinkSecondary(path, ..) | Action::LinkHover(path, ..) | Action::SecondaryPress(path, _) | Action::Drag(path, ..) | Action::DragRepeat(path, ..) | Action::DragStart(path)
         | Action::DragEnd(path, _) | Action::EdgeDrag(path, _) | Action::Visible(path, _) => Some(path),
         Action::NativePress(_, path) | Action::NativeValue(_, path, _) => Some(path),
@@ -268,7 +269,6 @@ fn handler_name(action: &Action) -> &'static str {
         Action::AtBottom(..) => "on_at_bottom",
         Action::FarFromBottom(..) => "on_far_from_bottom",
         Action::VisibleRows(..) => "on_visible_rows",
-        Action::ScreenLayout(..) => "on_screen_layout",
         Action::Files(_) => "on_drop_files",
         Action::AppDrag(_) => "on_payload_drop",
         Action::Ime(_) | Action::FinishIme { .. } => "a text input's edit",
@@ -528,7 +528,7 @@ impl RuntimeCore {
             }
             Action::ScreenLayout(path, rect) => {
                 let Some(f) = self.node(&path).and_then(|n| n.handlers.on_screen_layout.clone()) else { return false };
-                f(app.states(), rect);
+                f(app.states(), rect, one);
                 true
             }
             Action::DrawnLayout(path, rect, _) => {

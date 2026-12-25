@@ -843,6 +843,25 @@ mod tests {
     }
 
     #[test]
+    fn a_live_only_screen_report_arrives_without_a_commit() {
+        let mut rt = Runtime::new(S::default(), |_: &S, _: &mut crate::Cx<S>| {
+            el().key("card").w(100.0).h(40.0).on_screen_layout_tx(|s: &mut S, r, tx| {
+                s.screen.push(r);
+                tx.live_only();
+            })
+        }, (300.0, 200.0), Env::new(true, 2.0));
+        rt.check_live_only(false);
+        rt.frame(0.0);
+        frames(&mut rt, 4);
+        let (reports, commits) = (rt.state.screen.len(), rt.stats.commits);
+        assert!(rt.set_window_origin((1700.0, -80.0)), "queued, so the host draws");
+        frames(&mut rt, 4);
+        assert_eq!(rt.state.screen.len(), reports + 1);
+        assert_eq!(rt.state.screen.last().map(|r| [r[0], r[1]]), Some([1700.0, -80.0]));
+        assert_eq!(rt.stats.commits, commits);
+    }
+
+    #[test]
     fn a_window_move_with_no_screen_handler_asks_for_no_frame() {
         let mut rt = Runtime::new(S::default(), |_: &S, _: &mut crate::Cx<S>| {
             el().key("card").w(100.0).h(40.0).on_layout(|s: &mut S, r| s.local.push(r))

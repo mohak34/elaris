@@ -66,8 +66,8 @@ pub struct Args {
     /// `--whole-window`: `--snap` with `--playground` takes the whole window, not just the stage.
     pub(crate) whole_window: bool,
     /// `--settle`: run up to 3 zero-dt passes at the `--snap`/`--tree` capture frame so layout
-    /// callbacks (`on_layout`, `on_layout_tx`, `on_screen_layout`, `on_drawn_layout`,
-    /// `drawn_rect_into`, `on_visible`) deliver and re-commit before capture.
+    /// callbacks (`on_layout`, `on_layout_tx`, `on_screen_layout`, `on_screen_layout_tx`,
+    /// `on_drawn_layout`, `drawn_rect_into`, `on_visible`) deliver and re-commit before capture.
     pub(crate) settle: bool,
     /// `--html OUT.html`: write the scene as a static page (`tooling::html`).
     pub(crate) html: Option<PathBuf>,
