@@ -42,11 +42,14 @@ pub(crate) struct ExtensionsPage {
 impl AppState {
     pub(crate) fn open_toolbar_extensions(&mut self) {
         self.open_keyed_dropdown("toolbar-extensions");
-        if self.extensions_manageable()
-            && let Some(tab) = self.browser.active_tab()
-            && !tab.is_internal()
-        {
-            self.request_extensions(tab.id(), ExtensionManagement::List);
+        if let Some(tab) = self.browser.active_tab().filter(|tab| !tab.is_internal()) {
+            self.refresh_installed_extensions(tab.id());
+        }
+    }
+
+    pub(crate) fn refresh_installed_extensions(&mut self, tab: TabId) {
+        if self.extensions_manageable() {
+            self.request_extensions(tab, ExtensionManagement::List);
         }
     }
 
@@ -119,10 +122,8 @@ impl AppState {
             .map(|tab| tab.id());
         if other != self.extensions_page.listed_for || (other.is_some() && needs_list) {
             self.extensions_page.listed_for = other;
-            if let Some(tab) = other
-                && self.extensions_manageable()
-            {
-                self.request_extensions(tab, ExtensionManagement::List);
+            if let Some(tab) = other {
+                self.refresh_installed_extensions(tab);
             }
         }
         for (tab, visit, result) in std::mem::take(&mut polled.extensions) {
@@ -157,6 +158,7 @@ impl AppState {
                     if let Some(prompt) = list.prompt {
                         review.prompts.push_back(prompt.into_prompt());
                     }
+                    self.sync_pinned_extensions();
                 }
                 Err(error)
                     if self.extensions_page.list.is_some() || !review.packages.is_empty() =>
@@ -165,7 +167,6 @@ impl AppState {
                 }
                 Err(error) => self.extensions_page.load_error = Some(error),
             }
-            self.sync_pinned_extensions();
             self.advance_extension_review(tab);
         }
         self.poll_catalog() || changed || icons_changed

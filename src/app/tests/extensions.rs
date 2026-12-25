@@ -722,7 +722,10 @@ fn a_failed_action_is_a_notice_and_a_failed_listing_is_the_page() {
     );
     page.answer(list(vec![extension("a@x", true)]));
     assert!(page.runtime.state.extensions_page.load_error.is_none());
+    // A website can pin a new extension before the page refreshes its list.
+    page.runtime.state.set_address_pin("b@x", "B", true);
     page.answer(Err("busy".into()));
+    assert!(page.runtime.state.is_extension_pinned("b@x"));
     let tab = page.runtime.state.browser.tab(page.tab).unwrap();
     assert!(tab.extension_prompt.as_ref().is_some_and(|prompt| {
         prompt.kind == ExtensionPromptKind::Notice && prompt.message.ends_with("busy")

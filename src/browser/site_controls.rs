@@ -355,7 +355,8 @@ impl AppState {
                 else {
                     return;
                 };
-                let command = if matches!(event, SiteControlEvent::RemoveExtension(_)) {
+                let remove = matches!(event, SiteControlEvent::RemoveExtension(_));
+                let command = if remove {
                     ExtensionCommand::Remove(serial)
                 } else if button.enabled {
                     ExtensionCommand::Click(serial)
@@ -367,6 +368,10 @@ impl AppState {
                 self.site_permissions_open = false;
                 self.browser
                     .send(id, crate::engine::ViewCommand::Extension(command));
+                if remove {
+                    // The view reports only running extensions. Pins also belong to disabled ones.
+                    self.refresh_installed_extensions(id);
+                }
             }
             SiteControlEvent::Close => self.site_permissions_open = false,
             SiteControlEvent::Permission(kind, permission) if current => {
