@@ -286,6 +286,7 @@ impl AppState {
             confirm_delete: false,
             error: None,
         });
+        tx.focus_when_shown("space-name", true);
     }
 
     /// Picks the provider the space being made or edited searches with.

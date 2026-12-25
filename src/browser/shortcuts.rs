@@ -341,9 +341,6 @@ pub(crate) fn dispatch_with_repeat(
             let target = (shortcut == Shortcut::EditSpace).then(|| state.browser.active_space());
             state.omnibox.close();
             state.open_space_editor(target, tx);
-            if state.spaces_ui.editor.is_some() {
-                tx.focus_when_shown("space-name", true);
-            }
         }
         Shortcut::SelectSpace(index) => {
             if state.has_spaces()
