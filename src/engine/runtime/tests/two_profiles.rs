@@ -8,6 +8,7 @@ mod policies;
 mod processes;
 mod restoration;
 mod settings;
+mod site_containers;
 use cache_reload::{session_cache_reload, session_dormant_cache_clear};
 use downloads::{page_downloads, session_downloads};
 use host_downloads::session_host_downloads;
