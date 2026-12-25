@@ -216,12 +216,26 @@ fn resizing_the_window_over_a_web_page_runs_no_view() {
     }
 }
 
-/// Debug builds run the view anyway for a live-only handler after an idle quarter second, and
-/// warn when it builds something the skipped run would have left stale.
+/// A live-only key after an idle quarter second makes a debug build run the view and compare
+/// every element with what was on screen. Layout handlers commit there too, but uncompared.
 #[test]
 #[cfg(debug_assertions)]
 fn a_resize_that_skips_the_view_leaves_nothing_stale() {
     use elaris_core::settings::SidebarSide;
+    use elaris_ui::{Key, KeyEvent, Mods};
+
+    fn compare(window: &mut Runtime<AppState>) -> usize {
+        window.check_live_only(true);
+        window.frame(0.5);
+        let before = window.stats.rebuilds;
+        window.key(KeyEvent {
+            key: Key::Function(20),
+            mods: Mods::default(),
+        });
+        window.frame(1.0 / 60.0);
+        assert!(window.stats.rebuilds > before, "no comparison ran");
+        window.live_only_warnings().len()
+    }
 
     for side in [SidebarSide::Left, SidebarSide::Right] {
         for collapsed in [false, true] {
@@ -230,27 +244,28 @@ fn a_resize_that_skips_the_view_leaves_nothing_stale() {
             state.sidebar.collapsed = collapsed;
             let mut window = runtime(state, 1000.0);
             settle(&mut window);
-            let mut runs = |size, check| {
-                window.check_live_only(check);
-                window.frame(0.5);
-                let before = window.stats.rebuilds;
-                window.set_viewport(size, 1.0);
-                for _ in 0..4 {
-                    window.frame(1.0 / 60.0);
-                }
-                window.stats.rebuilds - before
-            };
-            let skipped = runs((1100.0, 700.0), false);
-            let checked = runs((1200.0, 760.0), true);
-            assert!(
-                checked > skipped,
-                "{side:?}, collapsed: {collapsed}: no check ran"
+            assert_eq!(resize(&mut window, &RESIZE_STEPS), 0);
+
+            window.on_key = Some(|_, _, tx| {
+                tx.live_only();
+                true
+            });
+            let stale = compare(&mut window);
+            assert_eq!(
+                stale,
+                0,
+                "{side:?}, collapsed: {collapsed}: {:#?}",
+                window.live_only_warnings()
             );
-            let warnings = window.live_only_warnings();
-            assert!(
-                warnings.is_empty(),
-                "{side:?}, collapsed: {collapsed}: {warnings:#?}"
-            );
+
+            // The same comparison does catch a change the view missed.
+            window.on_key = Some(|state, _, tx| {
+                state.sidebar.collapsed = !state.sidebar.collapsed;
+                tx.live_only();
+                true
+            });
+            let stale = compare(&mut window);
+            assert_eq!(stale, 1, "{side:?}, collapsed: {collapsed}");
         }
     }
 }

@@ -533,10 +533,14 @@ fn the_layer_follows_the_page_only_while_it_holds_a_card() {
             (1.0, (1200.0, 760.0), (1100.0, 700.0)),
             (10.0, (1300.0, 800.0), (1000.0, 680.0)),
         ] {
+            window.frame(1.0);
             let waiting = element(&window, "peek-layer").rect;
             let runs = window.stats.rebuilds;
             resize(&mut window, empty);
-            assert_eq!(window.stats.rebuilds, runs, "an empty layer needs no view");
+            assert_eq!(
+                window.stats.rebuilds, runs,
+                "an empty layer needs no view at {empty:?}, reduced: {reduced}"
+            );
             assert_near(element(&window, "peek-layer").rect, waiting, "empty");
 
             // The page under the waiting layer is whole and takes its presses.
@@ -553,6 +557,9 @@ fn the_layer_follows_the_page_only_while_it_holds_a_card() {
                     Command::View(id, ViewCommand::Mouse(_)) if id == source
                 )));
             }
+            // A page that grows under a resting pointer hears it enter, which runs the view.
+            window.pointer_leave();
+            window.frame(1.0 / 60.0);
 
             // The layer is in place on the first frame, and the card still grows and fades in.
             let key = open(&mut window, &fake, source, time);
