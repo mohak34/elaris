@@ -15,7 +15,8 @@ const SESSION_VERSION: u8 = 5;
 /// Sessions that name the default profile of every space, the profile of every favourite and
 /// of every other tab outside its space's. Each window and space can mix profiles.
 const PROFILES_VERSION: u8 = 7;
-const MAX_VERSION: u8 = PROFILES_VERSION;
+const CONTAINERS_VERSION: u8 = 8;
+const MAX_VERSION: u8 = CONTAINERS_VERSION;
 /// A collection that holds the windows of every profile. Each profile's own session file is
 /// read once, while the collection is still in the format before this one, and never again.
 const COLLECTION_FORMAT: u8 = 2;
@@ -73,6 +74,10 @@ pub struct Session {
     /// Version 7 and later.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     tab_profiles: BTreeMap<usize, u64>,
+    /// Version 8 records the complete owner for every tab, including ordinary tabs. A
+    /// missing entry or changed Space owner must never silently select a different login.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    contexts: Vec<SessionIdentity>,
     /// The link an outside launch opened this window with, while the window still shows only
     /// that tab. A later launch of the same link replaces the window.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -415,6 +420,7 @@ impl Session {
             favourite_profiles: Vec::new(),
             favourite_spaces: Vec::new(),
             tab_profiles: BTreeMap::new(),
+            contexts: Vec::new(),
             launched: None,
         }
     }
@@ -458,13 +464,45 @@ impl Session {
         self.active_space = (active != spaces.first()).then_some(active);
         self.favourite_profiles = self.favourites.iter().map(|&i| tab_profile(i)).collect();
         self.identity = None;
-        self.version = PROFILES_VERSION;
+        self.version = if self.contexts.is_empty() {
+            PROFILES_VERSION
+        } else {
+            CONTAINERS_VERSION
+        };
         let membership = self.membership();
         self.tab_profiles = (0..self.tabs.len())
             .filter(|&index| membership.favourite[index].is_none())
             .map(|index| (index, tab_profile(index)))
             .filter(|&(index, profile)| self.space_profile(membership.space[index]) != profile)
             .collect();
+    }
+
+    pub fn set_containers(&mut self, containers: impl Iterator<Item = u64>) {
+        self.contexts = self
+            .tab_owners()
+            .into_iter()
+            .zip(containers)
+            .map(|(profile, container)| SessionIdentity { profile, container })
+            .collect();
+        assert_eq!(self.contexts.len(), self.tabs.len());
+        if self
+            .contexts
+            .iter()
+            .all(|owner| owner.container == SessionIdentity::DEFAULT.container)
+        {
+            self.contexts.clear();
+            self.version = PROFILES_VERSION;
+        } else {
+            self.version = CONTAINERS_VERSION;
+        }
+    }
+
+    pub fn tab_container(&self, index: usize) -> Option<u64> {
+        if self.version >= CONTAINERS_VERSION {
+            self.contexts.get(index).map(|owner| owner.container)
+        } else {
+            Some(self.identity().container)
+        }
     }
 
     /// Reads every tab's space and favourite in one pass.
@@ -700,6 +738,11 @@ impl Session {
             folder.tabs = folder.tabs.iter().filter_map(map).collect();
         }
         self.active_tab = map(&self.active_tab).unwrap_or(0);
+        let mut index = 0;
+        self.contexts.retain(|_| {
+            index += 1;
+            keep[index - 1]
+        });
         self.tabs = Arc::new(tabs);
     }
 
@@ -806,6 +849,10 @@ impl Session {
     /// parked, and this window's selection stays. Changes nothing and returns false when the
     /// spaces would pass [`MAX_SPACES`].
     pub fn absorb(&mut self, other: &Session, profile: u64, name: &str) -> bool {
+        if !other.contexts.is_empty() {
+            // Legacy profile import rewrites ownership; never reassign a named container.
+            return false;
+        }
         if self.spaces.len().max(1) + other.spaces.len().max(1) > MAX_SPACES {
             return false;
         }
@@ -846,6 +893,15 @@ impl Session {
                 .filter_map(|(index, space)| Some((shift(index), mapped(*space)?))),
         );
         let mut tabs = (*self.tabs).clone();
+        if self.version == CONTAINERS_VERSION {
+            self.contexts.extend(std::iter::repeat_n(
+                SessionIdentity {
+                    profile,
+                    container: SessionIdentity::DEFAULT.container,
+                },
+                other.tabs.len(),
+            ));
+        }
         tabs.extend(other.tabs.iter().cloned());
         self.tabs = Arc::new(tabs);
         self.favourites.extend(other.favourites.iter().map(shift));
@@ -917,6 +973,18 @@ impl Session {
                     && self.favourite_spaces.is_empty()
                     && self.tab_profiles.is_empty()
                     && self.spaces.iter().all(|space| space.profile.is_none())
+            }
+            && if self.version == CONTAINERS_VERSION {
+                self.contexts.len() == self.tabs.len()
+                    && self
+                        .contexts
+                        .iter()
+                        .zip(self.tab_owners())
+                        .all(|(context, profile)| {
+                            context.profile == profile && context.container != 0
+                        })
+            } else {
+                self.contexts.is_empty()
             }
             && self
                 .spaces
@@ -1463,6 +1531,26 @@ mod tests {
         assert_eq!(main.folders[0].parent, None);
         assert_eq!(main.folders[1].parent, Some(0));
         assert_eq!(main.tab_owners(), [1, 2]);
+    }
+
+    #[test]
+    fn container_restore_checks_every_owner_and_remaps_after_a_clear() {
+        let mut session = v6(&[page("one"), page("two")].join(","), "");
+        session.upgrade("");
+        session.set_containers([1, 3].into_iter());
+        assert!(session.is_supported());
+        let mut damaged = session.clone();
+        damaged.contexts.pop();
+        assert!(!damaged.is_supported());
+        damaged = session.clone();
+        damaged.contexts[1].profile = 2;
+        assert!(!damaged.is_supported());
+        damaged = session.clone();
+        damaged.contexts[1].container = 0;
+        assert!(!damaged.is_supported());
+        session.retain_tabs(|index, _| index == 1);
+        assert!(session.is_supported());
+        assert_eq!(session.tab_container(0), Some(3));
     }
 
     #[test]

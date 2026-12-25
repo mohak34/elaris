@@ -120,6 +120,7 @@ pub enum Status {
 /// A download's current, UI-independent state.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Download {
+    pub container: crate::context::ContainerId,
     /// The stable browser identifier.
     pub id: DownloadId,
     /// The suggested filename, after Ladybird has sanitized it when available.
@@ -186,6 +187,7 @@ impl Download {
             .unwrap_or_else(|| "download".to_owned());
         Self {
             id,
+            container: crate::context::ContainerId::DEFAULT,
             filename,
             source_url: url,
             destination: None,
@@ -228,6 +230,7 @@ impl Download {
         };
         Self {
             id,
+            container: crate::context::ContainerId::DEFAULT,
             filename,
             source_url,
             destination,
@@ -321,6 +324,7 @@ impl Update {
     pub fn into_download(self, id: DownloadId) -> Download {
         Download {
             id,
+            container: crate::context::ContainerId::DEFAULT,
             filename: self.filename,
             source_url: self.source_url,
             destination: self.destination,
@@ -482,8 +486,19 @@ impl DownloadList {
 
     /// Return the name only when a newly started transfer belongs to the observing window.
     pub fn apply(&mut self, id: DownloadId, update: Update, private: bool) -> Option<String> {
+        self.apply_in(id, update, private, crate::context::ContainerId::DEFAULT)
+    }
+
+    pub fn apply_in(
+        &mut self,
+        id: DownloadId,
+        update: Update,
+        private: bool,
+        container: crate::context::ContainerId,
+    ) -> Option<String> {
         if let Some(item) = self.items.iter_mut().rev().find(|item| item.id == id) {
             let mut next = update.into_download(id);
+            next.container = container;
             next.started_at = item.started_at;
             next.from_previous_session = item.from_previous_session && !next.status.is_running();
             if *item != next {
@@ -511,6 +526,7 @@ impl DownloadList {
             return None;
         }
         let mut item = update.into_download(id);
+        item.container = container;
         item.from_previous_session = item.status == Status::Paused;
         let started =
             (item.private == private && item.status.is_running()).then(|| item.filename.clone());
