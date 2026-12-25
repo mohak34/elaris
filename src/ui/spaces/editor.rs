@@ -76,7 +76,7 @@ pub(in crate::ui) fn view(state: &AppState, theme: &Theme) -> Option<El> {
             &mut menus,
         ));
     } else {
-        body = body.child(profile_picker(state, theme, &mut menus));
+        body = body.child(pickers(state, theme, &mut menus));
     }
     body = body.children(editor.error.as_ref().map(|error| {
         text(error.clone())
@@ -170,14 +170,26 @@ pub(in crate::ui) fn view(state: &AppState, theme: &Theme) -> Option<El> {
     )
 }
 
-fn profile_picker(state: &AppState, theme: &Theme, menus: &mut Vec<El>) -> El {
-    fields::profile_picker(
-        state,
-        theme,
-        FIELD_WIDTH,
-        crate::ui::components::menu::native_menus(),
-        menus,
-    )
+/// The profile and search engine fields, the same whether the space is being made or edited.
+fn pickers(state: &AppState, theme: &Theme, menus: &mut Vec<El>) -> El {
+    let native = crate::ui::components::menu::native_menus();
+    col()
+        .w_full()
+        .gap(space::S2)
+        .child(fields::profile_picker(
+            state,
+            theme,
+            FIELD_WIDTH,
+            native,
+            menus,
+        ))
+        .child(fields::engine_picker(
+            state,
+            theme,
+            FIELD_WIDTH,
+            native,
+            menus,
+        ))
 }
 
 fn edit_options(
@@ -218,17 +230,7 @@ fn edit_options(
             .w_full(),
         );
     }
-    let mut options = col()
-        .w_full()
-        .gap(space::S2)
-        .child(profile_picker(state, theme, menus))
-        .child(fields::engine_picker(
-            state,
-            theme,
-            FIELD_WIDTH,
-            crate::ui::components::menu::native_menus(),
-            menus,
-        ));
+    let mut options = pickers(state, theme, menus);
     let mut manage = row().w_full().gap(space::S2);
     if state.can_add_space() {
         manage = manage.child(

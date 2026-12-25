@@ -924,7 +924,7 @@ fn the_creator_leaves_the_window_untinted_as_the_card_lands_in_the_dock() {
 }
 
 #[test]
-fn new_space_modal_centres_offers_profiles_and_discards_without_creating() {
+fn new_space_modal_offers_a_name_profile_and_engine_and_discards_without_creating() {
     let mut window = window();
     window.update(|state, tx| state.open_space_editor(None, tx));
     window.frame(1.0);
@@ -937,10 +937,48 @@ fn new_space_modal_centres_offers_profiles_and_discards_without_creating() {
         window.pointer_up(x + w / 2.0, y + h / 2.0);
         window.frame(1.0);
     };
-    assert!(window.presented("space-profile-field").is_some());
+    let ([.., foot, _, _], _) = window.presented("space-cancel").unwrap();
+    for key in [
+        "space-name",
+        "space-profile-field",
+        "space-search-engine-field",
+    ] {
+        let ([left, top, w, h], _) = window.presented(key).unwrap();
+        assert!(left >= x && left + w <= x + width, "{key} outside panel");
+        assert!(top >= y && top + h <= foot, "{key} under the actions");
+    }
     click(&mut window, "space-cancel");
     assert!(!window.state.making_space());
     assert_eq!(window.state.browser.spaces().len(), 2);
+}
+
+#[test]
+fn a_new_space_keeps_the_engine_picked_after_its_profile() {
+    let mut window = window();
+    let other = crate::profiles::other_profile_id();
+    window.state.browser.add_profile(other, None);
+    window.update(|state, tx| state.open_space_editor(None, tx));
+    window.update(|state, _| state.pick_space_profile(other));
+    window.frame(1.0);
+    for key in ["space-search-engine-field", "space-search-engine-item1"] {
+        let (x, y) = window.find(key).unwrap();
+        window.pointer_move(x, y);
+        window.pointer_down(x, y);
+        window.pointer_up(x, y);
+        for _ in 0..40 {
+            window.frame(0.016);
+        }
+    }
+    let editor = window.state.spaces_ui.editor.as_mut().unwrap();
+    editor.name = elaris_ui::TextEdit::new("Reading");
+    let engine = editor.engine.clone();
+    assert!(engine.is_some());
+    window.update(|state, tx| state.save_space_editor(tx));
+    let browser = &window.state.browser;
+    let made = browser.spaces().get(browser.active_space()).unwrap();
+    assert_eq!(made.name, "Reading");
+    assert_eq!(made.search_engine, engine);
+    assert_eq!(browser.space_profile(made.id), other);
 }
 
 #[test]
