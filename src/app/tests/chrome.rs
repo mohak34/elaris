@@ -175,12 +175,12 @@ fn resize(window: &mut Runtime<AppState>, sizes: &[(f32, f32)]) -> usize {
         for _ in 0..4 {
             window.frame(1.0 / 60.0);
         }
+        // The browser still learns every size.
+        let page = rect(window, "page-layout");
+        assert_eq!(window.state.split_rect, page, "at {size:?}");
+        assert_eq!(window.state.browser.content_width(), page[2], "at {size:?}");
     }
     let runs = window.stats.rebuilds - before;
-    // The browser still learns each size, the last one included.
-    let page = rect(window, "page-layout");
-    assert_eq!(window.state.split_rect, page);
-    assert_eq!(window.state.browser.content_width(), page[2]);
     window.check_live_only(true);
     runs as usize
 }
@@ -212,7 +212,45 @@ fn resizing_the_window_over_a_web_page_runs_no_view() {
             settle(&mut window);
             let fresh: Vec<_> = keys.iter().map(|key| rect(&window, key)).collect();
             assert_eq!(resized, fresh, "{side:?}, collapsed: {collapsed}");
-            assert!(window.live_only_warnings().is_empty());
+        }
+    }
+}
+
+/// Debug builds run the view anyway for a live-only handler after an idle quarter second, and
+/// warn when it builds something the skipped run would have left stale.
+#[test]
+#[cfg(debug_assertions)]
+fn a_resize_that_skips_the_view_leaves_nothing_stale() {
+    use elaris_core::settings::SidebarSide;
+
+    for side in [SidebarSide::Left, SidebarSide::Right] {
+        for collapsed in [false, true] {
+            let mut state = AppState::new(Some("one.example"));
+            state.set_sidebar_side(side);
+            state.sidebar.collapsed = collapsed;
+            let mut window = runtime(state, 1000.0);
+            settle(&mut window);
+            let mut runs = |size, check| {
+                window.check_live_only(check);
+                window.frame(0.5);
+                let before = window.stats.rebuilds;
+                window.set_viewport(size, 1.0);
+                for _ in 0..4 {
+                    window.frame(1.0 / 60.0);
+                }
+                window.stats.rebuilds - before
+            };
+            let skipped = runs((1100.0, 700.0), false);
+            let checked = runs((1200.0, 760.0), true);
+            assert!(
+                checked > skipped,
+                "{side:?}, collapsed: {collapsed}: no check ran"
+            );
+            let warnings = window.live_only_warnings();
+            assert!(
+                warnings.is_empty(),
+                "{side:?}, collapsed: {collapsed}: {warnings:#?}"
+            );
         }
     }
 }
@@ -225,14 +263,27 @@ fn the_right_sidebars_edge_and_header_follow_the_window() {
     state.set_sidebar_side(SidebarSide::Right);
     let mut window = runtime(state, 1000.0);
     settle(&mut window);
-    resize(&mut window, &[(1200.0, 700.0)]);
 
     let near = |a: f32, b: f32| (a - b).abs() < 0.5;
-    let sidebar = rect(&window, "sidebar");
-    assert!(near(sidebar[0] + sidebar[2], 1200.0));
-    let handle = rect(&window, "sidebar-resize");
-    assert!(near(handle[0] + theme::RESIZE_HANDLE / 2.0, sidebar[0]));
-    assert!(near(handle[3], 700.0));
+    for (width, height) in RESIZE_STEPS {
+        resize(&mut window, &[(width, height)]);
+        let sidebar = rect(&window, "sidebar");
+        assert!(near(sidebar[0] + sidebar[2], width));
+        let handle = rect(&window, "sidebar-resize");
+        assert!(near(handle[0] + theme::RESIZE_HANDLE / 2.0, sidebar[0]));
+        assert!(near(handle[3], height));
+        // On Linux the header can leave the sidebar's top to its content and lie over the page.
+        let header = rect(&window, "header");
+        let [left, right] = if cfg!(elaris_ui = "linux") && near(header[0], 0.0) {
+            [0.0, sidebar[0]]
+        } else {
+            [sidebar[0], width]
+        };
+        assert!(
+            near(header[0], left) && near(header[0] + header[2], right),
+            "header {header:?}, sidebar {sidebar:?}"
+        );
+    }
 }
 
 #[test]
@@ -246,13 +297,15 @@ fn resizing_the_window_still_lays_out_split_panes() {
     settle(&mut window);
     assert!(window.state.browser.displayed_split().is_some());
 
-    assert!(resize(&mut window, &RESIZE_STEPS) > 0);
-    let split = window.state.browser.displayed_split().unwrap();
-    let page = window.state.split_rect;
-    let divider = rect(&window, "split-divider");
-    let [left, _, width, _] = split.pane_rect(page, 0);
-    assert!(divider[0] <= left + width + 0.5);
-    assert!(divider[0] + divider[2] >= left + width - 0.5);
+    for size in RESIZE_STEPS {
+        assert!(resize(&mut window, &[size]) > 0, "at {size:?}");
+        let split = window.state.browser.displayed_split().unwrap();
+        let page = window.state.split_rect;
+        let divider = rect(&window, "split-divider");
+        let [left, _, width, _] = split.pane_rect(page, 0);
+        assert!(divider[0] <= left + width + 0.5, "at {size:?}");
+        assert!(divider[0] + divider[2] >= left + width - 0.5, "at {size:?}");
+    }
 }
 
 #[test]
