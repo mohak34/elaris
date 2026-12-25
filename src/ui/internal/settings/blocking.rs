@@ -128,31 +128,33 @@ pub(super) fn content_blocking(cx: &mut PageContext) -> El {
 }
 
 pub(super) fn filter_lists(cx: &mut PageContext) -> Vec<El> {
-    if !blocking_on(cx.state) {
-        return Vec::new();
-    }
     let mut lists = Vec::new();
     let mut regional = Vec::new();
-    for list in ContentBlockList::ALL {
-        let entry = filter(list);
-        let control = cx.switch(
-            entry.id,
-            entry.title,
-            move |s| s.settings.content_blocking.lists.contains(&list),
-            move |state, next, _| state.set_content_blocking_list(list, next),
-        );
-        let group = match list {
-            ContentBlockList::German | ContentBlockList::French | ContentBlockList::Spanish => {
-                &mut regional
-            }
-            _ => &mut lists,
-        };
-        group.push(toggle(cx, &entry, control));
+    if blocking_on(cx.state) {
+        for list in ContentBlockList::ALL {
+            let entry = filter(list);
+            let control = cx.switch(
+                entry.id,
+                entry.title,
+                move |s| s.settings.content_blocking.lists.contains(&list),
+                move |state, next, _| state.set_content_blocking_list(list, next),
+            );
+            let group = match list {
+                ContentBlockList::German | ContentBlockList::French | ContentBlockList::Spanish => {
+                    &mut regional
+                }
+                _ => &mut lists,
+            };
+            group.push(toggle(cx, &entry, control));
+        }
     }
-    let mut sections = vec![
-        section("What to block", cx.theme, lists),
-        section("Regional filters", cx.theme, regional),
-    ];
+    let mut sections = Vec::new();
+    if blocking_on(cx.state) {
+        sections.extend([
+            section("What to block", cx.theme, lists),
+            section("Regional filters", cx.theme, regional),
+        ]);
+    }
     let exceptions = &cx.state.settings.content_blocking.disabled_sites;
     if !exceptions.is_empty() {
         sections.push(section(
