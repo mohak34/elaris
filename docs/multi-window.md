@@ -9,7 +9,7 @@ late notifications are discarded.
 ## Profiles and Spaces
 
 Choosing a profile in an ordinary window switches to the last Space used for that profile
-in this window. If none exists, Create a Space opens with the profile selected. Cancelling
+in this window. If none exists, New Space opens with the profile selected. Cancelling
 leaves the current Space alone. Settings also offers an explicit new window. A private
 window switches profiles by focusing or opening an ordinary window.
 
@@ -18,8 +18,8 @@ Space. They stop at either end. Over a web page, they navigate that page's histo
 
 A Space sets the default profile for new tabs. Right-click its indicator, choose a profile
 in **Edit Space**, and save to reopen its pinned and regular tabs in that profile.
-Tabs already in the selected profile stay open. Other tabs keep their addresses, pins,
-folders and positions, but start with the selected profile's cookies and storage and a
+Tabs already in the selected profile, and tabs in a named container, stay open as they
+are. Other tabs keep their addresses, pins, folders and positions, but start with the selected profile's cookies and storage and a
 fresh Back and Forward history. If a page asks to stay, the entire edit is cancelled.
 
 A named container follows its opener, including into a new tab, a popup, Peek or a mini
