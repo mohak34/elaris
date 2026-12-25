@@ -11,14 +11,14 @@ use crate::ui::{icons, peek, viewport};
 
 pub(super) const PAGE: &str = "extension-sidebar-page";
 
-pub(super) fn view(state: &AppState, theme: &Theme, window_width: f32) -> Option<El> {
+pub(super) fn view(state: &AppState, theme: &Theme) -> Option<El> {
     let panel = state
         .browser
         .extension_sidebar
         .as_ref()
         .filter(|p| p.visible)?;
     let id = panel.page.id();
-    let available = window_width
+    let available = super::window::size(state)[0]
         - if state.horizontal_tabs() || state.sidebar.collapsed {
             0.0
         } else {
@@ -28,8 +28,12 @@ pub(super) fn view(state: &AppState, theme: &Theme, window_width: f32) -> Option
     let width = panel.width.clamp(180.0, limit);
     let content = peek::page_input(id, PAGE)
         .label(panel.name.clone())
-        .on_screen_layout(move |state: &mut AppState, rect| {
+        .on_screen_layout_tx(move |state: &mut AppState, rect, tx| {
             state.browser.layout_extension_sidebar(id, rect);
+            // An open form picker is placed over the page that asked for it.
+            if state.form_picker.is_none() {
+                tx.live_only();
+            }
         });
     let content = if panel.page.page_covered {
         content.inert().a11y_hidden()

@@ -192,7 +192,6 @@ pub(crate) fn view(
     state: &AppState,
     cx: &mut Cx<AppState>,
     theme: &Theme,
-    height: f32,
     _reduced: bool,
 ) -> Option<El> {
     let switcher = state.tab_switcher.as_ref()?;
@@ -207,6 +206,7 @@ pub(crate) fn view(
         option_key: entry_key,
     }
     .build(state, theme, entry);
+    let height = super::window::size(state)[1];
     let list_height = (switcher.candidates.len().min(VISIBLE_ROWS) as f32 * ROW)
         .min((height - 3.0 * space::S6).max(0.0));
 

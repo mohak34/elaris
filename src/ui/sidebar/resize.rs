@@ -69,17 +69,21 @@ impl ResizeMotion {
     }
 }
 
-/// The handle over the sidebar's inner edge, the one facing the page. Its parent is
-/// `parent_width` wide and holds the sidebar `inset` from its side. It is the parent's last
-/// child, so it sits over both the sidebar and the page.
-pub(crate) fn handle(state: &AppState, parent_width: f32, inset: f32) -> El {
+/// The handle over the sidebar's inner edge, the one facing the page. Its parent
+/// holds the sidebar `inset` from its side. It is the parent's last child, so it sits over both
+/// the sidebar and the page.
+pub(crate) fn handle(state: &AppState, inset: f32) -> El {
     let right = state.sidebar_on_right();
-    let edge = inset + state.sidebar.width;
-    let edge = if right { parent_width - edge } else { edge };
+    let edge = inset + state.sidebar.width - theme::RESIZE_HANDLE / 2.0;
     // Dragging towards the page widens the sidebar on either side.
     let grow = if right { -1.0 } else { 1.0 };
     el().key("sidebar-resize")
-        .absolute(edge - theme::RESIZE_HANDLE / 2.0, 0.0)
+        .pin(
+            (!right).then_some(edge),
+            Some(0.0),
+            right.then_some(edge),
+            None,
+        )
         .w(theme::RESIZE_HANDLE)
         .h_full()
         .cursor(Cursor::ResizeColumn)

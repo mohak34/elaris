@@ -39,7 +39,6 @@ pub(in crate::ui) fn zoom_hud(
     state: &AppState,
     theme: &Theme,
     [left, top]: [f32; 2],
-    window_width: f32,
     overlays: &mut Vec<El>,
 ) {
     let index = overlays.len();
@@ -48,26 +47,26 @@ pub(in crate::ui) fn zoom_hud(
     };
     let inset = theme::FIND_INSET;
     let right_gap = viewport::pane_right_gap(state);
-    let (hud_top, hud_right) =
-        if let Some(inline) = inline_compact_position(state, left, right_gap, window_width) {
-            inline
+    let (hud_top, hud_right) = if let Some(inline) = inline_compact_position(state, left, right_gap)
+    {
+        inline
+    } else {
+        let offset = if state.find_open {
+            theme::FIND_HEIGHT + inset
         } else {
-            let offset = if state.find_open {
-                theme::FIND_HEIGHT + inset
-            } else {
-                0.0
-            };
-            let (top, right) =
-                if viewport::floating_toolbar(state) && super::shown(state) && !state.is_mini() {
-                    (
-                        top.max(state.page_inset() + theme::COMPACT_TOOLBAR_HEIGHT),
-                        right_gap + super::compact_controls_width(state),
-                    )
-                } else {
-                    (top, right_gap)
-                };
-            (top + inset + offset, inset + right)
+            0.0
         };
+        let (top, right) =
+            if viewport::floating_toolbar(state) && super::shown(state) && !state.is_mini() {
+                (
+                    top.max(state.page_inset() + theme::COMPACT_TOOLBAR_HEIGHT),
+                    right_gap + super::compact_controls_width(state),
+                )
+            } else {
+                (top, right_gap)
+            };
+        (top + inset + offset, inset + right)
+    };
     // Keep the trigger below the popover's dismissal layer.
     overlays.insert(
         index,
@@ -81,12 +80,7 @@ pub(in crate::ui) fn zoom_hud(
     );
 }
 
-fn inline_compact_position(
-    state: &AppState,
-    left: f32,
-    right_gap: f32,
-    window_width: f32,
-) -> Option<(f32, f32)> {
+fn inline_compact_position(state: &AppState, left: f32, right_gap: f32) -> Option<(f32, f32)> {
     if !state.compact_toolbar()
         || state.is_mini()
         || !super::shown(state)
@@ -100,7 +94,7 @@ fn inline_compact_position(
     let lead = elaris_ui::memo::layout_size("header-lead")
         .map_or(left, |size| size[0])
         .max(left);
-    let bar_width = window_width - lead - right_gap - controls;
+    let bar_width = crate::ui::window::size(state)[0] - lead - right_gap - controls;
     let side_gap = (bar_width - viewport::field_width(state)) / 2.0;
     let pill_width = elaris_ui::memo::layout_size("zoom-hud")
         .map_or(theme::ZOOM_VALUE_MIN_WIDTH + 2.0 * space::S2, |size| {

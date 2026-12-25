@@ -22,9 +22,6 @@ pub(super) fn view(
 
     let fullscreen = state.browser.fullscreen_tab().is_some();
     let page = viewport::view(state, cx, theme, &mut overlays, reduced_motion);
-    let window_size = cx
-        .layout_size("window")
-        .unwrap_or([theme::MINI_WINDOW_MIN_SIZE.0, theme::MINI_WINDOW_MIN_SIZE.1]);
     // The viewport reserves the header band on both platforms.
     let mut window = super::window::surface(state, theme, cx.env().scale).child(page);
     if !fullscreen {
@@ -32,22 +29,17 @@ pub(super) fn view(
     }
     window = peek::with_layer(window, state, theme, reduced_motion);
     if state.browser.peek.is_none() {
-        super::window::page_overlays(state, theme, reduced_motion, window_size[0], &mut overlays);
+        super::window::page_overlays(state, theme, reduced_motion, &mut overlays);
     }
-    viewport::menu::view(state, theme, &mut overlays, window_size[1]);
-    header::reload_menu(state, theme, &mut overlays, window_size[1]);
-    overlays.extend(super::toast::view(
-        state,
-        theme,
-        window_size[0],
-        reduced_motion,
-    ));
+    viewport::menu::view(state, theme, &mut overlays);
+    header::reload_menu(state, theme, &mut overlays);
+    super::window::toasts(state, theme, reduced_motion, &mut overlays);
     overlays.extend(permission_prompt::view(
         state,
         theme,
         viewport::page_origin(state),
     ));
-    super::form_picker::view(state, theme, &mut overlays, reduced_motion, window_size[1]);
+    super::form_picker::view(state, theme, &mut overlays, reduced_motion);
     page_dialog::view(state, theme, &mut overlays);
     super::window::root(window, overlays, reduced_motion)
 }

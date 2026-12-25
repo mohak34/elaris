@@ -215,8 +215,9 @@ pub(super) fn page(
             return page
                 .w_full()
                 .h_full()
-                .on_screen_layout(move |state: &mut AppState, rect| {
+                .on_screen_layout_tx(move |state: &mut AppState, rect, tx| {
                     state.browser.layout_page_origin(Some(side), rect);
+                    tx.live_only();
                 })
                 .focusable(true)
                 .no_focus_ring()
@@ -312,8 +313,9 @@ pub(super) fn page(
         page = page.accessibility_graft(tree);
     }
     page = page
-        .on_screen_layout(move |state: &mut AppState, rect| {
+        .on_screen_layout_tx(move |state: &mut AppState, rect, tx| {
             state.browser.layout_page_origin(Some(side), rect);
+            tx.live_only();
         })
         .focusable(true)
         .no_focus_ring()

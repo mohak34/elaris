@@ -168,13 +168,7 @@ fn page_point(state: &AppState, x: i32, y: i32, reduced_motion: bool) -> [f32; 2
     })
 }
 
-pub(super) fn view(
-    state: &AppState,
-    theme: &Theme,
-    overlays: &mut Vec<El>,
-    reduced_motion: bool,
-    window_height: f32,
-) {
+pub(super) fn view(state: &AppState, theme: &Theme, overlays: &mut Vec<El>, reduced_motion: bool) {
     let Some(active) = &state.form_picker else {
         return;
     };
@@ -203,6 +197,7 @@ pub(super) fn view(
         );
         return;
     }
+    let window_height = super::window::size(state)[1];
     let tab = active.tab;
     let request_id = active.request_id;
     let cancel = move |state: &mut AppState| {

@@ -39,9 +39,6 @@ pub(crate) fn view(state: &AppState, cx: &mut Cx<AppState>) -> El {
     cx.press_on_return();
     let reduced_motion = cx.is_reduced_motion();
     // Keep the same overlay mounted while the browser replaces the empty base.
-    let window_size = cx
-        .layout_size("window")
-        .unwrap_or([WINDOW_MIN_SIZE.0, WINDOW_MIN_SIZE.1]);
     let onboarding = state.setup.as_ref().map(|setup| {
         super::onboarding::view(state, setup, cx)
             .absolute(0., 0.)
@@ -80,20 +77,12 @@ pub(crate) fn view(state: &AppState, cx: &mut Cx<AppState>) -> El {
         sidebar::peek_controls_inset(state),
     ));
     let mut overlays = Vec::new();
-    let mut window = layout(
-        state,
-        cx,
-        &theme,
-        window_size,
-        reduced_motion,
-        &mut overlays,
-    );
+    let mut window = layout(state, cx, &theme, reduced_motion, &mut overlays);
     let show_panels = state.browser.peek.is_none() && state.tab_switcher.is_none();
     collect_overlays(
         state,
         cx,
         &theme,
-        window_size,
         reduced_motion,
         show_panels,
         &mut overlays,
@@ -132,7 +121,6 @@ fn layout(
     state: &AppState,
     cx: &mut Cx<AppState>,
     theme: &theme::Theme,
-    window_size: [f32; 2],
     reduced_motion: bool,
     overlays: &mut Vec<El>,
 ) -> El {
@@ -143,7 +131,7 @@ fn layout(
     let titlebar_inset = 0.0;
     let mut window = toolbar::track_drags(state, surface(state, theme, cx.env().scale));
     if !state.horizontal_tabs() {
-        window = sidebar::observe_edges(window, state, window_size);
+        window = sidebar::observe_edges(window, state);
     }
     if fullscreen {
         window = window.child(viewport::view(state, cx, theme, overlays, reduced_motion));
@@ -156,7 +144,7 @@ fn layout(
             .grow(1.0)
             .min_h(0.0)
             .child(viewport::view(state, cx, theme, overlays, reduced_motion))
-            .children(extension_sidebar::view(state, theme, window_size[0]));
+            .children(extension_sidebar::view(state, theme));
         let bar = state
             .settings
             .bookmarks_bar
@@ -194,7 +182,7 @@ fn layout(
         // First in the tree, so Tab and screen readers meet the browser controls before the tabs
         // and the page; `paint_order` keeps them drawn over both.
         window = window.children(header.map(|header| header.paint_order(HEADER_PAINT_ORDER)));
-        let panel = extension_sidebar::view(state, theme, window_size[0]);
+        let panel = extension_sidebar::view(state, theme);
         window = if state.sidebar_on_right() {
             window.child(page).children(panel).child(sidebar)
         } else {
@@ -205,14 +193,12 @@ fn layout(
                 state,
                 cx,
                 theme,
-                window_size,
                 titlebar_inset,
                 overlays,
                 reduced_motion,
             ));
         } else {
-            let window_width = cx.layout_size("window").map_or(0.0, |size| size[0]);
-            window = window.child(sidebar::resize::handle(state, window_width, 0.0));
+            window = window.child(sidebar::resize::handle(state, 0.0));
         }
     }
     if !fullscreen {
@@ -232,29 +218,49 @@ fn assemble(el: El, entrance: Option<f32>, window: (f32, f32), from: [f32; 2]) -
     el.offset(from[0] * rest, from[1] * rest).opacity(1. - rest)
 }
 
+/// The window's laid-out size. Reading it runs the view on every step of a window resize, so read
+/// it only once something that needs it is on screen, and pin to an edge where that will do.
+pub(super) fn size(state: &AppState) -> [f32; 2] {
+    let smallest = if state.is_mini() {
+        theme::MINI_WINDOW_MIN_SIZE
+    } else {
+        WINDOW_MIN_SIZE
+    };
+    elaris_ui::memo::layout_size("window").unwrap_or(smallest.into())
+}
+
+pub(super) fn toasts(
+    state: &AppState,
+    theme: &theme::Theme,
+    reduced_motion: bool,
+    overlays: &mut Vec<El>,
+) {
+    if !state.toasts.shown.is_empty() {
+        overlays.extend(toast::view(state, theme, size(state)[0], reduced_motion));
+    }
+}
+
 pub(super) fn page_overlays(
     state: &AppState,
     theme: &theme::Theme,
     reduced_motion: bool,
-    window_width: f32,
     overlays: &mut Vec<El>,
 ) {
     let origin = viewport::page_origin(state);
     overlays.extend(find::view(state, reduced_motion, origin));
-    sidebar::header::zoom_hud(state, theme, origin, window_width, overlays);
+    sidebar::header::zoom_hud(state, theme, origin, overlays);
 }
 
 fn collect_overlays(
     state: &AppState,
     cx: &mut Cx<AppState>,
     theme: &theme::Theme,
-    window_size: [f32; 2],
     reduced_motion: bool,
     show_panels: bool,
     overlays: &mut Vec<El>,
 ) {
     if show_panels {
-        page_overlays(state, theme, reduced_motion, window_size[0], overlays);
+        page_overlays(state, theme, reduced_motion, overlays);
     }
     overlays.extend(tab_preview::view(state, cx, theme, reduced_motion));
     overlays.extend(sidebar::folder_panel::view(
@@ -263,23 +269,17 @@ fn collect_overlays(
         theme,
         reduced_motion,
     ));
-    viewport::menu::view(state, theme, overlays, window_size[1]);
-    sidebar::tabs::context_menu(state, theme, overlays, window_size[1]);
+    viewport::menu::view(state, theme, overlays);
+    sidebar::tabs::context_menu(state, theme, overlays);
     overlays.extend(tab_name::card(state, cx, theme));
     #[cfg(elaris_ui = "macos")]
-    customize::screen_anchor(state, overlays, window_size);
+    customize::screen_anchor(state, overlays);
     #[cfg(not(elaris_ui = "macos"))]
-    customize::view(state, theme, overlays, window_size, reduced_motion);
-    sidebar::header::history_menu(state, theme, overlays, window_size[1]);
-    sidebar::header::reload_menu(state, theme, overlays, window_size[1]);
-    overlays.extend(tab_switcher::view(
-        state,
-        cx,
-        theme,
-        window_size[1],
-        reduced_motion,
-    ));
-    overlays.extend(toast::view(state, theme, window_size[0], reduced_motion));
+    customize::view(state, theme, overlays, reduced_motion);
+    sidebar::header::history_menu(state, theme, overlays);
+    sidebar::header::reload_menu(state, theme, overlays);
+    overlays.extend(tab_switcher::view(state, cx, theme, reduced_motion));
+    toasts(state, theme, reduced_motion, overlays);
     #[cfg(not(elaris_ui = "macos"))]
     site_permissions::view(state, theme, overlays, reduced_motion);
     overlays.extend(permission_prompt::view(
@@ -287,7 +287,7 @@ fn collect_overlays(
         theme,
         viewport::page_origin(state),
     ));
-    form_picker::view(state, theme, overlays, reduced_motion, window_size[1]);
+    form_picker::view(state, theme, overlays, reduced_motion);
     page_dialog::view(state, theme, overlays);
     folder_style::view(state, cx, theme, overlays);
     folder_close::view(state, theme, overlays);

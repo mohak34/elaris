@@ -62,7 +62,7 @@ pub(super) fn button(state: &AppState, theme: &Theme) -> El {
     )
 }
 
-pub(super) fn menu(state: &AppState, theme: &Theme, layer: &mut Vec<El>, window_height: f32) {
+pub(super) fn menu(state: &AppState, theme: &Theme, layer: &mut Vec<El>) {
     let Some((id, point)) = state.reload_menu else {
         return;
     };
@@ -74,6 +74,7 @@ pub(super) fn menu(state: &AppState, theme: &Theme, layer: &mut Vec<El>, window_
         return;
     }
 
+    let window_height = crate::ui::window::size(state)[1];
     let menu = context_menu("reload-menu", el(), Some(point), window_height)
         .native()
         .on_close(|state: &mut AppState| state.reload_menu = None)

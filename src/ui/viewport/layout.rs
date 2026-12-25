@@ -9,11 +9,23 @@ use super::panel::Panel;
 use super::panes::DropPreview;
 use crate::app::AppState;
 use crate::browser::split;
+use crate::tab::Tab;
 use crate::ui::theme::{self, Theme};
 use elaris_ui::El;
 
 fn slot(panel: El, weight: f32) -> El {
     panel.w(0.0).grow(weight).min_w(0.0).h_full().min_h(0.0)
+}
+
+/// Whether the view places anything from `split_rect` or the browser's viewport size right now.
+/// An ordinary page fills its element, so its new size needs no view run. A view that starts
+/// reading either belongs in this list.
+fn view_reads_page_rect(state: &AppState) -> bool {
+    state.browser.displayed_split().is_some()
+        || state.split_preview.is_some()
+        || state.peek_presentation.shows(state)
+        || state.browser.active_tab().is_some_and(Tab::is_internal)
+        || state.open_dropdown == Some("toolbar-extensions")
 }
 
 fn page_layout(state: &AppState) -> El {
@@ -33,11 +45,13 @@ fn page_layout(state: &AppState) -> El {
         .h_full()
         .min_w(0.0)
         .on_layout_tx(|state: &mut AppState, rect, tx| {
-            if state.split_rect == rect {
-                tx.live_only();
-            } else {
-                // Refresh chrome that depends on the measured pane geometry.
+            let changed = state.split_rect != rect;
+            if changed {
+                // The poll sends the page its size.
                 tx.wake_after(std::time::Duration::ZERO);
+            }
+            if !changed || !view_reads_page_rect(state) {
+                tx.live_only();
             }
             state.split_rect = rect;
             state.browser.set_viewport([rect[2], rect[3]]);

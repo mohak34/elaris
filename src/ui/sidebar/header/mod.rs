@@ -403,10 +403,12 @@ fn header_content(
     #[cfg(elaris_ui = "linux")]
     if yields {
         // Only the window controls are left, over the page and clear of the sidebar's content.
-        let window_width = cx.layout_size("window").map_or(0.0, |size| size[0]);
-        header = header
-            .absolute(if right { 0.0 } else { state.sidebar.width }, 0.0)
-            .w((window_width - state.sidebar.width).max(0.0));
+        let (left, end) = if right {
+            (0.0, state.sidebar.width)
+        } else {
+            (state.sidebar.width, 0.0)
+        };
+        header = header.pin(Some(left), Some(0.0), Some(end), None);
         if !revealed {
             return header;
         }
@@ -434,9 +436,9 @@ fn header_content(
             }
             return header.child(spacer()).child(lead);
         }
-        let window_width = cx.layout_size("window").map_or(0.0, |size| size[0]);
         return header
-            .absolute(window_width - state.sidebar.width, 0.0)
+            .pin(None, Some(0.0), Some(0.0), None)
+            .w(state.sidebar.width)
             .child(lead);
     }
     header = header.child(lead);
@@ -533,18 +535,14 @@ fn history_button(state: &AppState, theme: &Theme, direction: i32) -> El {
         })
 }
 
-pub(in crate::ui) fn history_menu(
-    state: &AppState,
-    theme: &Theme,
-    layer: &mut Vec<El>,
-    window_height: f32,
-) {
+pub(in crate::ui) fn history_menu(state: &AppState, theme: &Theme, layer: &mut Vec<El>) {
     let Some((id, point)) = state.navigation_menu else {
         return;
     };
     let Some(tab) = state.browser.active_tab().filter(|tab| tab.id() == id) else {
         return;
     };
+    let window_height = crate::ui::window::size(state)[1];
     let mut menu = context_menu("navigation-history-menu", el(), Some(point), window_height)
         .on_close(|state: &mut AppState| state.dismiss_navigation_menu());
     if tab.navigation_items.is_empty() {
@@ -564,13 +562,8 @@ pub(in crate::ui) fn history_menu(
     menu.build(state, theme, layer);
 }
 
-pub(in crate::ui) fn reload_menu(
-    state: &AppState,
-    theme: &Theme,
-    layer: &mut Vec<El>,
-    window_height: f32,
-) {
-    reload::menu(state, theme, layer, window_height);
+pub(in crate::ui) fn reload_menu(state: &AppState, theme: &Theme, layer: &mut Vec<El>) {
+    reload::menu(state, theme, layer);
 }
 
 pub(super) fn compact_controls_width(state: &AppState) -> f32 {

@@ -46,6 +46,16 @@ The 600-frame per-window history reports request rate, per-cause request rates a
 
 Elapsed rates, frame intervals, and animation FPS sum only adjacent samples from the same recording generation. Paused, disabled, or cleared capture gaps do not lower rates or appear as frame intervals; the first sample after a gap has no interval to its predecessor.
 
+## View runs during a window resize
+
+A window resize lays the retained tree out at each new size without running the view, unless the view read a size that changed. Over an ordinary web page in the sidebar layout, the browser's view reads none. The horizontal tab strip still reads the window's width to size its tabs.
+
+- Chrome along a window edge uses `El::pin` instead of computing a position from the window's size. Menus, toasts and panels that need the size call `ui::window::size` only while they are open.
+- Pages report where they are through `on_screen_layout_tx` and say `Tx::live_only`, because the engine needs the position and the view does not.
+- `page-layout` in `src/ui/viewport/layout.rs` sends the page's size to the browser on every change. It runs the view only while something on screen is placed from that size, such as a split, Peek or an internal page. `view_reads_page_rect` lists those cases; a new view that reads `split_rect` or the browser's viewport size belongs there.
+
+Dragging the sidebar's edge changes its width in the app's state, so each step still runs the view once.
+
 ## Animation measurements
 
 Instrumentation attaches to `AnimationStore`'s existing schedule, retarget, settle, direct-set, and track-removal boundaries. `active_tracks` is the store's active track count after the runtime motion update; it counts tracks, not user-visible interactions, and can include delayed tracks waiting to begin. Started/retargeted/completed/cancelled counts are track events during that recorded frame. One interaction can affect several tracks. On hosts without explicit requests, a scheduled frame is attributed to animation when the runtime or compositor reports active motion.

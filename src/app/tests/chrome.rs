@@ -164,6 +164,97 @@ fn sidebar_moves_to_the_right_edge_and_back() {
     assert!(near(rect(&window, "sidebar")[0], 0.0));
 }
 
+/// Resizes the window over a few steps and returns how many times the view ran for it.
+fn resize(window: &mut Runtime<AppState>, sizes: &[(f32, f32)]) -> usize {
+    window.poll = None;
+    // The debug check of live-only handlers commits now and then, which would count here.
+    window.check_live_only(false);
+    let before = window.stats.rebuilds;
+    for &size in sizes {
+        window.set_viewport(size, 1.0);
+        for _ in 0..4 {
+            window.frame(1.0 / 60.0);
+        }
+    }
+    let runs = window.stats.rebuilds - before;
+    // The browser still learns each size, the last one included.
+    let page = rect(window, "page-layout");
+    assert_eq!(window.state.split_rect, page);
+    assert_eq!(window.state.browser.content_width(), page[2]);
+    window.check_live_only(true);
+    runs as usize
+}
+
+const RESIZE_STEPS: [(f32, f32); 3] = [(1100.0, 700.0), (1040.0, 660.0), (1180.0, 720.0)];
+
+#[test]
+fn resizing_the_window_over_a_web_page_runs_no_view() {
+    use elaris_core::settings::SidebarSide;
+
+    for side in [SidebarSide::Left, SidebarSide::Right] {
+        for collapsed in [false, true] {
+            let mut state = AppState::new(Some("one.example"));
+            state.set_sidebar_side(side);
+            state.sidebar.collapsed = collapsed;
+            let mut window = runtime(state, 1000.0);
+            settle(&mut window);
+            let runs = resize(&mut window, &RESIZE_STEPS);
+            assert_eq!(runs, 0, "{side:?}, collapsed: {collapsed}");
+
+            // What is on screen is what a fresh view at this size would place.
+            let keys: &[&str] = if collapsed {
+                &["page-layout", "sidebar-peek-zone"]
+            } else {
+                &["page-layout", "header", "sidebar", "sidebar-resize"]
+            };
+            let resized: Vec<_> = keys.iter().map(|key| rect(&window, key)).collect();
+            window.update(|_, _| ());
+            settle(&mut window);
+            let fresh: Vec<_> = keys.iter().map(|key| rect(&window, key)).collect();
+            assert_eq!(resized, fresh, "{side:?}, collapsed: {collapsed}");
+            assert!(window.live_only_warnings().is_empty());
+        }
+    }
+}
+
+#[test]
+fn the_right_sidebars_edge_and_header_follow_the_window() {
+    use elaris_core::settings::SidebarSide;
+
+    let mut state = AppState::new(Some("one.example"));
+    state.set_sidebar_side(SidebarSide::Right);
+    let mut window = runtime(state, 1000.0);
+    settle(&mut window);
+    resize(&mut window, &[(1200.0, 700.0)]);
+
+    let near = |a: f32, b: f32| (a - b).abs() < 0.5;
+    let sidebar = rect(&window, "sidebar");
+    assert!(near(sidebar[0] + sidebar[2], 1200.0));
+    let handle = rect(&window, "sidebar-resize");
+    assert!(near(handle[0] + theme::RESIZE_HANDLE / 2.0, sidebar[0]));
+    assert!(near(handle[3], 700.0));
+}
+
+#[test]
+fn resizing_the_window_still_lays_out_split_panes() {
+    let mut state = AppState::new(Some("one.example"));
+    let first = state.browser.active_tab().unwrap().id();
+    let second = state.browser.open_tab("two.example").unwrap();
+    state.browser.place_split(first, 0);
+    state.browser.place_split(second, 1);
+    let mut window = runtime(state, 1000.0);
+    settle(&mut window);
+    assert!(window.state.browser.displayed_split().is_some());
+
+    assert!(resize(&mut window, &RESIZE_STEPS) > 0);
+    let split = window.state.browser.displayed_split().unwrap();
+    let page = window.state.split_rect;
+    let divider = rect(&window, "split-divider");
+    let [left, _, width, _] = split.pane_rect(page, 0);
+    assert!(divider[0] <= left + width + 0.5);
+    assert!(divider[0] + divider[2] >= left + width - 0.5);
+}
+
 #[test]
 fn the_sidebar_layout_can_hold_its_address_bar_in_a_toolbar() {
     let mut state = AppState::new(Some("https://example.com/"));

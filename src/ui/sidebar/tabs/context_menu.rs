@@ -27,15 +27,11 @@ pub(in crate::ui) fn open_tab_menu(
     }
 }
 
-pub(crate) fn context_menu(
-    state: &AppState,
-    theme: &Theme,
-    layer: &mut Vec<El>,
-    window_height: f32,
-) {
+pub(crate) fn context_menu(state: &AppState, theme: &Theme, layer: &mut Vec<El>) {
     let Some((tab, point)) = state.context_menu() else {
         return;
     };
+    let window_height = crate::ui::window::size(state)[1];
     let mut menu = menu_at("sidebar-context-menu", el(), Some(point), window_height)
         .native()
         .on_close(|state: &mut AppState| state.dismiss_context_menu());

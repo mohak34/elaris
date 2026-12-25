@@ -2,6 +2,7 @@
 
 //! Opening, dismissing, and promoting Peek on Rune's frame clock.
 
+use std::cell::Cell;
 use std::time::Duration;
 
 use elaris_ui::{Spring, Tx};
@@ -27,6 +28,8 @@ const PROMOTE_TIME: f64 = 0.24;
 pub(crate) struct Presentation {
     opening: Option<Opening>,
     pub(super) animation: Option<PeekAnimation>,
+    /// The page's rect while the layer last held a card.
+    layer_rect: Cell<[f32; 4]>,
 }
 
 struct Opening {
@@ -47,6 +50,20 @@ impl Presentation {
         self.opening
             .as_ref()
             .map_or(OPEN_SETTLE, |opening| opening.elapsed)
+    }
+
+    /// Whether the layer holds a card, live or on its way out.
+    pub(crate) fn shows(&self, state: &AppState) -> bool {
+        self.animation.is_some() || state.browser.peek.is_some()
+    }
+
+    /// Where the Peek layer sits: over the page while it holds a card, and where it last did once
+    /// empty. A card still fading out keeps its place, and an empty layer follows no resize.
+    pub(super) fn layer_rect(&self, state: &AppState) -> [f32; 4] {
+        if self.shows(state) {
+            self.layer_rect.set(state.split_rect);
+        }
+        self.layer_rect.get()
     }
 }
 

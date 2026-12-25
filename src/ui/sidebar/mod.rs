@@ -271,7 +271,6 @@ pub(crate) fn peek(
     state: &AppState,
     cx: &mut Cx<AppState>,
     theme: &Theme,
-    window_size: [f32; 2],
     titlebar_inset: f32,
     overlays: &mut Vec<El>,
     reduced_motion: bool,
@@ -288,14 +287,21 @@ pub(crate) fn peek(
         1.0
     };
     let right = state.sidebar_on_right();
-    let [window_width, window_height] = window_size;
     let show_peek_header = state.toolbar_hidden();
     let top = if show_peek_header {
         0.0
     } else {
         theme::HEADER_HEIGHT
     };
-    let height = (window_height - top).max(0.0);
+    // Pinned to the window's edges, so a window resize carries them along without a view run.
+    let along_edge = |el: El| {
+        el.pin(
+            (!right).then_some(0.0),
+            Some(top),
+            right.then_some(0.0),
+            Some(0.0),
+        )
+    };
     let radius = state.chrome_radius();
     if !state.sidebar.peeking && !closing {
         let width = theme::SIDEBAR_HOT_ZONE;
@@ -309,12 +315,8 @@ pub(crate) fn peek(
         } else {
             width
         };
-        let x = if right { window_width - width } else { 0.0 };
-        return elaris_ui::el()
-            .key("sidebar-peek-zone")
-            .absolute(x, top)
+        return along_edge(el().key("sidebar-peek-zone"))
             .w(width)
-            .h(height)
             .on_hover_change(|state: &mut AppState, inside, tx| {
                 if inside && !state.sidebar.peeking {
                     state.sidebar.peeking = true;
@@ -329,11 +331,6 @@ pub(crate) fn peek(
     let inset = state.page_inset();
     let width = state.sidebar.width;
     let area_width = width + 2.0 * inset;
-    let x = if right {
-        window_width - area_width
-    } else {
-        0.0
-    };
     let slide = if right { area_width } else { -area_width };
     let mut panel = col()
         .key("sidebar-peek")
@@ -389,11 +386,8 @@ pub(crate) fn peek(
     }
     // The padded area around the panel, from the window's edge, holds it while the pointer is on
     // any of it, so the gap that brought it in doesn't count as leaving.
-    let mut area = col()
-        .key("sidebar-peek-area")
-        .absolute(x, top)
+    let mut area = along_edge(col().key("sidebar-peek-area"))
         .w(area_width)
-        .h(height)
         .padding(inset)
         .pt(if show_peek_header { inset } else { 0.0 })
         .offset(if closing { slide } else { 0.0 }, 0.0)
@@ -447,14 +441,14 @@ pub(crate) fn peek(
         false,
         Some(cx),
     )))
-    .child(resize::handle(state, area_width, inset))
+    .child(resize::handle(state, inset))
 }
 
 /// Watches pointer moves across the whole window, without putting a hit target above page
 /// controls, for the strip that opens the collapsed sidebar and, on Linux, the one that reveals
 /// the header. Moves over the page count too, so a quick exit away from the sidebar's edge never
 /// holds it open.
-pub(crate) fn observe_edges(window: El, state: &AppState, window_size: [f32; 2]) -> El {
+pub(crate) fn observe_edges(window: El, state: &AppState) -> El {
     let side = state.sidebar.collapsed.then(|| state.sidebar_on_right());
     #[cfg(elaris_ui = "linux")]
     let top = state.titlebar.reveals_on_hover();
@@ -468,7 +462,7 @@ pub(crate) fn observe_edges(window: El, state: &AppState, window_size: [f32; 2])
     let window = window.on_pointer_move_local(move |state: &mut AppState, point, tx| {
         if let Some(right) = side {
             state.sidebar.peek_at_edge =
-                at_side_edge([point.window_x, point.window_y], right, window_size);
+                at_side_edge([point.window_x, point.window_y], right, [point.w, point.h]);
         }
         #[cfg(elaris_ui = "linux")]
         if top {

@@ -46,7 +46,6 @@ pub(crate) fn context_menu(
     point: PointerPress,
     theme: &Theme,
     layer: &mut Vec<El>,
-    window_height: f32,
 ) {
     let Some(tab) = state.browser.active_tab().filter(|tab| tab.id() == id) else {
         return;
@@ -55,6 +54,7 @@ pub(crate) fn context_menu(
         return;
     };
     let current = route.page();
+    let window_height = crate::ui::window::size(state)[1];
     let mut menu = with_header(
         menu(KEY, el(), Some(point), window_height)
             .native()

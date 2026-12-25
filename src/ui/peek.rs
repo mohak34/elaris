@@ -35,8 +35,9 @@ fn card(state: &AppState, theme: &theme::Theme, reduced: bool, peek: &peek::Peek
     let mut content = if page.page_covered {
         el().key(PAGE).w_full().h_full().inert()
     } else {
-        input::webpage(id).on_screen_layout(|state: &mut AppState, rect| {
+        input::webpage(id).on_screen_layout_tx(|state: &mut AppState, rect, tx| {
             state.browser.layout_page_origin(None, rect);
+            tx.live_only();
         })
     };
     let status = page_status(page);
@@ -339,7 +340,7 @@ fn extension_panel(
 
 /// Keep the card and its detached controls inside the content region.
 pub(super) fn layer(state: &AppState, theme: &theme::Theme, reduced: bool) -> El {
-    let [x, y, width, height] = state.split_rect;
+    let [x, y, width, height] = state.peek_presentation.layer_rect(state);
     let mut layer = el()
         .key("peek-layer")
         .absolute(x, y - theme::VIEWPORT_INSET)
@@ -347,6 +348,7 @@ pub(super) fn layer(state: &AppState, theme: &theme::Theme, reduced: bool) -> El
             width + theme::VIEWPORT_INSET,
             height + 2.0 * theme::VIEWPORT_INSET,
         )
+        .frame_motion(Anim::INSTANT)
         .clip_rounded(0.0);
     if let Some(animation) = &state.peek_presentation.animation {
         layer = layer.children(transition_card(state, theme, animation));

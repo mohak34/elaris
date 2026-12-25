@@ -78,11 +78,11 @@ pub(crate) fn side(state: &AppState) -> Side {
 
 /// Lays out an empty element over the anchor, so the native popover learns where it is on screen.
 #[cfg(elaris_ui = "macos")]
-pub(crate) fn screen_anchor(state: &AppState, layer: &mut Vec<El>, window: [f32; 2]) {
+pub(crate) fn screen_anchor(state: &AppState, layer: &mut Vec<El>) {
     if state.customize.is_none() {
         return;
     }
-    let ([x, y, w, h], _) = anchor(state, window);
+    let ([x, y, w, h], _) = anchor(state, crate::ui::window::size(state));
     layer.push(
         el().key("customize-anchor")
             .absolute(x, y)
@@ -101,18 +101,12 @@ pub(crate) fn screen_anchor(state: &AppState, layer: &mut Vec<El>, window: [f32;
 
 /// The popover as a Rune panel beside its anchor, for platforms without a native one.
 #[cfg(not(elaris_ui = "macos"))]
-pub(crate) fn view(
-    state: &AppState,
-    theme: &Theme,
-    layer: &mut Vec<El>,
-    window: [f32; 2],
-    reduced: bool,
-) {
+pub(crate) fn view(state: &AppState, theme: &Theme, layer: &mut Vec<El>, reduced: bool) {
     use crate::ui::components::menu::{dismissal, origin, reveal, surface};
     if state.customize.is_none() {
         return;
     }
-    let ([ax, ay, aw, ah], side) = anchor(state, window);
+    let ([ax, ay, aw, ah], side) = anchor(state, crate::ui::window::size(state));
     let gap = theme::CUSTOMIZE_ANCHOR_GAP;
     // Use the actual laid-out popover size: without blur support it contains only the
     // "Glass unavailable" label, not the taller slider and caption.
