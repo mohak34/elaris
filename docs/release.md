@@ -111,15 +111,27 @@ preload bytes, validates the manifest, and refuses a mismatched handoff instead 
 Only `main` writes the shared engine cache. The warmer saves after the relocated link probe passes; a release
 build saves only after smoke-testing the packaged browser and, on Linux, checking the glibc baseline. These
 are separate checks: a successful warm build does not prove that Elaris will launch. If a warmed engine fails
-packaging, or if the handoff expired or the toolchain changed, rerun **all jobs**. A release retry bypasses
-the finished engine cache and recompiles from source using the normal compiler and dependency caches.
+packaging, see [Replacing a bad engine](#replacing-a-bad-engine). If the handoff expired or the toolchain changed,
+rerun **all jobs**. A retry validates and reuses the same exact cache as the first attempt.
 Release always assembles a fresh bundle, smoke-tests it and applies the usual signing, notarization and
 publication gates.
 
 After a Ladybird pin change, audit upstream mutable inputs and update `AUDITED_PIN` in
 `tools/elaris_cli/release_engine.py`. An unaudited pin or failed input probe forces a cold, run-only handoff:
-neither exact cache is used. To replace an invalid immutable cache, delete its key in **Actions → Caches** and
-warm again. `BUILD-INFO.txt` records the producer commit and run for each native runtime.
+neither exact cache is used. `BUILD-INFO.txt` records the producer commit and run for each native runtime.
+
+### Replacing a bad engine
+
+A cached engine can pass validation and still fail a packaged-browser check. Rerunning alone restores it again.
+
+1. To test whether the cache is at fault, run **Actions → Release → Run workflow** with **rebuild_engine** on. It
+   compiles Ladybird for every target without restoring the engine, ccache or vcpkg caches, and takes hours.
+2. If that build passes, delete the bad `release-engine-v1-…` key, shown in the engine job's restore step, in
+   **Actions → Caches**. Caches are immutable, so a rebuild cannot overwrite it.
+3. Run **Warm release Ladybird** on `main`, then rerun **all jobs** of the failed release. This also works for tag
+   and nightly runs, which take no rebuild input. If the key is still missing, the rerun compiles the engine itself.
+
+Step 2 leaves ccache and vcpkg entries in place. If they are the cause, delete those caches for the target as well.
 
 ## Before tagging: third-party notices
 

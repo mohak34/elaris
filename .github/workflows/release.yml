@@ -22,6 +22,10 @@ on:
         description: "I understand signed Actions artifacts are downloadable from this public repository"
         type: boolean
         default: false
+      rebuild_engine:
+        description: "Compile Ladybird from source instead of reusing its caches (hours)"
+        type: boolean
+        default: false
   workflow_call:
     inputs:
       channel:
@@ -155,6 +159,7 @@ jobs:
     uses: ./.github/workflows/release-engine.yml
     with:
       target: macos-arm64
+      rebuild: ${{ inputs.rebuild_engine || false }}
 
   macos:
     name: macOS bundle (Apple Silicon)
@@ -483,6 +488,7 @@ jobs:
     with:
       arch: x86_64
       channel: ${{ inputs.channel || 'stable' }}
+      rebuild_engine: ${{ inputs.rebuild_engine || false }}
       version: ${{ needs.verify.outputs.version }}
 
   linux-arm64:
@@ -491,6 +497,7 @@ jobs:
     with:
       arch: aarch64
       channel: ${{ inputs.channel || 'stable' }}
+      rebuild_engine: ${{ inputs.rebuild_engine || false }}
       version: ${{ needs.verify.outputs.version }}
 
   publish:

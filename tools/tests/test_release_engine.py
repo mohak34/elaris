@@ -2,6 +2,7 @@ import argparse
 import contextlib
 import os
 import plistlib
+import re
 import shutil
 import subprocess
 import tempfile
@@ -223,10 +224,25 @@ class ExactReleaseEngine(unittest.TestCase):
                 self.assertNotEqual(native.run_key(), cold)
             native.restore(native.run_key())
 
-    def test_shared_engine_cache_is_gated_by_runtime_checks_and_bypassed_on_release_retry(self):
+    def test_shared_engine_cache_is_gated_by_runtime_checks_and_skipped_only_for_an_explicit_rebuild(self):
         workflows = Path(__file__).resolve().parents[2] / ".github/workflows"
         producer = (workflows / "release-engine.yml").read_text()
-        self.assertIn("inputs.warm || github.run_attempt == '1'", producer)
+        # A retry reuses the validated runtime. Only `rebuild` skips the finished engine and the compiler caches.
+        self.assertNotIn("github.run_attempt ==", producer)
+        conditions = {
+            step.split("\n", 1)[0]: re.search(r"^        if: (?:>-\n)?(.*(?:\n {10}\S.*)*)", step, re.MULTILINE)[1]
+            for step in producer.split("\n      - name: ")[1:] if "\n        if: " in step
+        }
+        for name in ("Restore exact Ladybird release outputs", "Restore Ladybird compiler and vcpkg archives",
+                     "Save Ladybird compiler and vcpkg archives"):
+            self.assertIn("!inputs.rebuild", conditions[name])
+        self.assertEqual(conditions["Compile the pinned engine, Elaris bridge and helpers"],
+                         "steps.validated.outputs.hit != 'true'")
+        release, linux = ((workflows / name).read_text() for name in ("release.yml", "release-linux.yml"))
+        self.assertIn("rebuild: ${{ inputs.rebuild_engine || false }}", release)
+        self.assertEqual(release.count("      rebuild_engine: ${{ inputs.rebuild_engine || false }}"),
+                         release.count("uses: ./.github/workflows/release-linux.yml"))
+        self.assertIn("rebuild: ${{ inputs.rebuild_engine }}", linux)
         self.assertIn("steps.engine-key.outputs.cacheable == 'true' && steps.build.outcome == 'success'", producer)
         cache = "uses: actions/cache/save@v4\n        with:\n          path: build/release-engine-cache"
         self.assertLess(producer.index("id: development"), producer.index(cache))

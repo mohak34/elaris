@@ -11,6 +11,10 @@ on:
         description: Prime the shared main cache without packaging an app
         type: boolean
         default: false
+      rebuild:
+        description: Compile from source without restoring any engine, compiler or vcpkg cache
+        type: boolean
+        default: false
     outputs:
       key:
         value: ${{ jobs.engine.outputs.key }}
@@ -84,9 +88,9 @@ jobs:
 
       - name: Restore exact Ladybird release outputs
         id: engine-cache
-        # A full release retry must be able to recover from a warm runtime that
-        # passed its link probe but failed a downstream packaged-browser check.
-        if: steps.engine-key.outputs.cacheable == 'true' && (inputs.warm || github.run_attempt == '1')
+        # Retries reuse the runtime too. One that fails a packaged-browser check needs `rebuild`
+        # or its cache entry deleted; see "Building Ladybird separately" in docs/release.md.
+        if: steps.engine-key.outputs.cacheable == 'true' && !inputs.rebuild
         continue-on-error: true
         uses: actions/cache/restore@v4
         with:
@@ -107,7 +111,7 @@ jobs:
 
       - name: Restore Ladybird compiler and vcpkg archives
         id: native-cache
-        if: steps.validated.outputs.hit != 'true'
+        if: steps.validated.outputs.hit != 'true' && !inputs.rebuild
         uses: actions/cache/restore@v4
         with:
           path: |
@@ -216,7 +220,7 @@ jobs:
 
       - name: Save Ladybird compiler and vcpkg archives
         if: >-
-          always() && github.ref == 'refs/heads/main' && steps.native-cache.outputs.cache-hit != 'true' &&
+          always() && github.ref == 'refs/heads/main' && !inputs.rebuild && steps.native-cache.outputs.cache-hit != 'true' &&
           (steps.build.outcome == 'success' || steps.build.outcome == 'failure')
         uses: actions/cache/save@v4
         with:

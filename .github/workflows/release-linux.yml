@@ -13,6 +13,9 @@ on:
       channel:
         type: string
         default: stable
+      rebuild_engine:
+        type: boolean
+        default: false
     outputs:
       artifact-ids:
         value: ${{ jobs.linux.outputs.artifact-ids }}
@@ -26,6 +29,7 @@ jobs:
     uses: ./.github/workflows/release-engine.yml
     with:
       target: linux-${{ inputs.arch }}
+      rebuild: ${{ inputs.rebuild_engine }}
 
   linux:
     needs: engine
