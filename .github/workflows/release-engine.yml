@@ -45,7 +45,13 @@ jobs:
       CCACHE_COMPILERCHECK: content
       CCACHE_NODIRECT: "true"
       CCACHE_MAXSIZE: 2G
+      # The repository variable gives one tag or canary run, which take no inputs, a clean retry.
+      REBUILD_ENGINE: ${{ inputs.rebuild || vars.ELARIS_REBUILD_ENGINE_RUN_ID == github.run_id }}
     steps:
+      - name: Announce a clean build
+        if: env.REBUILD_ENGINE == 'true'
+        run: echo "::notice::Compiling Ladybird from source without restoring the engine, ccache or vcpkg caches."
+
       - name: Verify native target
         env:
           ELARIS_ENGINE_TARGET: ${{ inputs.target }}
@@ -88,9 +94,9 @@ jobs:
 
       - name: Restore exact Ladybird release outputs
         id: engine-cache
-        # Retries reuse the runtime too. One that fails a packaged-browser check needs `rebuild`
-        # or its cache entry deleted; see "Building Ladybird separately" in docs/release.md.
-        if: steps.engine-key.outputs.cacheable == 'true' && !inputs.rebuild
+        # Retries reuse the runtime too. If it fails a packaged-browser check, see "Replacing a bad engine" in
+        # docs/release.md.
+        if: steps.engine-key.outputs.cacheable == 'true' && env.REBUILD_ENGINE != 'true'
         continue-on-error: true
         uses: actions/cache/restore@v4
         with:
@@ -111,7 +117,7 @@ jobs:
 
       - name: Restore Ladybird compiler and vcpkg archives
         id: native-cache
-        if: steps.validated.outputs.hit != 'true' && !inputs.rebuild
+        if: steps.validated.outputs.hit != 'true' && env.REBUILD_ENGINE != 'true'
         uses: actions/cache/restore@v4
         with:
           path: |
@@ -220,7 +226,7 @@ jobs:
 
       - name: Save Ladybird compiler and vcpkg archives
         if: >-
-          always() && github.ref == 'refs/heads/main' && !inputs.rebuild && steps.native-cache.outputs.cache-hit != 'true' &&
+          always() && github.ref == 'refs/heads/main' && env.REBUILD_ENGINE != 'true' && steps.native-cache.outputs.cache-hit != 'true' &&
           (steps.build.outcome == 'success' || steps.build.outcome == 'failure')
         uses: actions/cache/save@v4
         with:

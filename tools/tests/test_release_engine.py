@@ -224,20 +224,9 @@ class ExactReleaseEngine(unittest.TestCase):
                 self.assertNotEqual(native.run_key(), cold)
             native.restore(native.run_key())
 
-    def test_shared_engine_cache_is_gated_by_runtime_checks_and_skipped_only_for_an_explicit_rebuild(self):
+    def test_shared_engine_cache_is_gated_by_runtime_checks(self):
         workflows = Path(__file__).resolve().parents[2] / ".github/workflows"
         producer = (workflows / "release-engine.yml").read_text()
-        # A retry reuses the validated runtime. Only `rebuild` skips the finished engine and the compiler caches.
-        self.assertNotIn("github.run_attempt ==", producer)
-        conditions = {
-            step.split("\n", 1)[0]: re.search(r"^        if: (?:>-\n)?(.*(?:\n {10}\S.*)*)", step, re.MULTILINE)[1]
-            for step in producer.split("\n      - name: ")[1:] if "\n        if: " in step
-        }
-        for name in ("Restore exact Ladybird release outputs", "Restore Ladybird compiler and vcpkg archives",
-                     "Save Ladybird compiler and vcpkg archives"):
-            self.assertIn("!inputs.rebuild", conditions[name])
-        self.assertEqual(conditions["Compile the pinned engine, Elaris bridge and helpers"],
-                         "steps.validated.outputs.hit != 'true'")
         release, linux = ((workflows / name).read_text() for name in ("release.yml", "release-linux.yml"))
         self.assertIn("rebuild: ${{ inputs.rebuild_engine || false }}", release)
         self.assertEqual(release.count("      rebuild_engine: ${{ inputs.rebuild_engine || false }}"),
@@ -254,6 +243,41 @@ class ExactReleaseEngine(unittest.TestCase):
             if file == "release-linux.yml":
                 self.assertLess(workflow.index("Check the Linux glibc baseline"), workflow.index(cache))
             self.assertIn("github.ref == 'refs/heads/main' && needs.engine.outputs.save-key != ''", workflow.split(cache)[0])
+
+    def test_retries_validate_the_cache_unless_this_run_asked_for_a_rebuild(self):
+        producer = (Path(__file__).resolve().parents[2] / ".github/workflows/release-engine.yml").read_text()
+        steps = {step.split("\n", 1)[0]: step for step in producer.split("\n      - name: ")[1:]}
+
+        def evaluate(expression: str, context: dict[str, str | bool]) -> str | bool:
+            names = re.sub(r"[a-z][\w-]*(?:\.[\w-]+)+", lambda name: repr(context.get(name[0], "")), expression)
+            return eval(names.replace("&&", " and ").replace("||", " or "), {"__builtins__": {}})
+
+        def runs(name: str, context: dict[str, str | bool]) -> bool:
+            condition = re.search(r"^        if: (.+)$", steps[name], re.MULTILINE)[1]
+            return bool(evaluate(condition, context))
+
+        rebuild = re.search(r"REBUILD_ENGINE: \$\{\{ (.+) \}\}", producer)[1]
+        engine, native_caches = "Restore exact Ladybird release outputs", "Restore Ladybird compiler and vcpkg archives"
+        compiles = "Compile the pinned engine, Elaris bridge and helpers"
+        for manual, variable, clean in ((False, "", False), (False, "41", False), (False, "42", True), (True, "", True)):
+            with self.subTest(manual=manual, variable=variable):
+                context = {"inputs.rebuild": manual, "vars.ELARIS_REBUILD_ENGINE_RUN_ID": variable, "github.run_id": "42",
+                           "github.run_attempt": "2", "steps.engine-key.outputs.cacheable": "true"}
+                context["env.REBUILD_ENGINE"] = str(evaluate(rebuild, context)).lower()
+                self.assertEqual(runs("Announce a clean build", context), clean)
+                self.assertEqual(runs(engine, context), not clean)
+                # With no engine restored, the compiler caches are the only other restore.
+                self.assertEqual(runs(native_caches, context), not clean)
+                self.assertTrue(runs(compiles, context))
+                if not clean:
+                    context["steps.engine-cache.outputs.cache-hit"] = "true"
+                    self.assertTrue(runs("Reuse only a complete runtime for this exact key", context))
+                    context["steps.validated.outputs.hit"] = "true"
+                    self.assertFalse(runs(compiles, context))
+        # Any restore added later must be considered above.
+        self.assertEqual(sorted(name for name, step in steps.items() if "uses: actions/cache/restore@" in step),
+                         sorted((engine, native_caches)))
+        self.assertIn("env.REBUILD_ENGINE != 'true'", steps["Save Ladybird compiler and vcpkg archives"])
 
     def test_release_handoff_preserves_native_files_and_rejects_bad_id_or_digest(self):
         # Exercise the same shell scripts as Actions without downloading anything.

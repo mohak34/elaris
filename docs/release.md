@@ -125,15 +125,32 @@ neither exact cache is used. `BUILD-INFO.txt` records the producer commit and ru
 ### Replacing a bad engine
 
 A cached engine can pass validation and still fail a packaged-browser check. Rerunning alone restores it again.
+To retry that exact run, including a tag or canary run, with an engine compiled from source:
 
-1. To test whether the cache is at fault, run **Actions → Release → Run workflow** with **rebuild_engine** on. It
-   compiles Ladybird for every target without restoring the engine, ccache or vcpkg caches, and takes hours.
-2. If that build passes, delete the bad `release-engine-v1-…` key, shown in the engine job's restore step, in
-   **Actions → Caches**. Caches are immutable, so a rebuild cannot overwrite it.
-3. Run **Warm release Ladybird** on `main`, then rerun **all jobs** of the failed release. This also works for tag
-   and nightly runs, which take no rebuild input. If the key is still missing, the rerun compiles the engine itself.
+1. Set the repository variable to the run's ID, the number in its URL, then rerun **all jobs**. Rerunning only the
+   failed jobs keeps the old engine.
 
-Step 2 leaves ccache and vcpkg entries in place. If they are the cause, delete those caches for the target as well.
+   ```sh
+   gh variable set ELARIS_REBUILD_ENGINE_RUN_ID --body <run-id>
+   gh run rerun <run-id>
+   ```
+
+2. Check that each engine job shows the notice "Compiling Ladybird from source". Every target compiles without the
+   engine, ccache or vcpkg caches, which takes hours. Other runs ignore the variable. GitHub does not document
+   whether a rerun reads a changed variable. If the notice is missing, cancel the rerun, delete the cache entry as
+   below and rerun all jobs.
+3. After the run finishes, unset the variable. Until then, every retry of that run compiles again.
+
+   ```sh
+   gh variable delete ELARIS_REBUILD_ENGINE_RUN_ID
+   ```
+
+For a new manual run, turn on **rebuild_engine** in **Actions → Release → Run workflow** instead.
+
+A clean retry does not replace the shared entry, because caches are immutable. If it passes, delete the bad
+`release-engine-v1-…` key, shown in the failed attempt's restore step, in **Actions → Caches**, then run
+**Warm release Ladybird** on `main`. Otherwise later runs restore it again. If ccache or vcpkg entries are the cause,
+delete those caches for the target as well.
 
 ## Before tagging: third-party notices
 
