@@ -283,7 +283,8 @@ pub(crate) struct AppState {
     /// Where the card of a dragged pane sits in the window, moved without rebuilding the view.
     pub(crate) pane_drag_card: elaris_ui::Live<[f32; 2]>,
     pub(crate) split_selection: Option<TabId>,
-    /// Tabs picked with Ctrl-click (Cmd-click on macOS), cleared by the next plain activation.
+    /// Tabs picked with Ctrl-click (Cmd-click on macOS) or Shift-click, cleared by the next plain
+    /// activation. A Shift-click selects from the last one.
     pub(crate) tab_selection: Vec<TabId>,
     pub(crate) tab_drag: crate::ui::TabDragState,
     /// The query typed into Settings' search field.

@@ -6,7 +6,7 @@ use std::time::{Duration, Instant};
 use elaris_ui::{PointerPress, Tx};
 
 use super::{RECENTLY_CLOSED_LIMIT, RecentlyClosedTab};
-use crate::browser::{Browser, split::Split};
+use crate::browser::{Browser, folders::LineKind, split::Split};
 use crate::omnibox;
 use crate::shortcuts::Shortcut;
 use crate::tab::{FolderId, Tab, TabId, TabSection};
@@ -133,9 +133,14 @@ impl super::AppState {
     }
 
     /// A click on a tab: Ctrl (Cmd on macOS) adds it to or drops it from the selection, which
-    /// starts with the active tab; a plain click shows it.
+    /// starts with the active tab; Shift selects up to it; a plain click shows it.
     pub(crate) fn press_tab(&mut self, tab: TabId, tx: &mut Tx) {
-        if tx.mods().cmd {
+        let mods = tx.mods();
+        if mods.shift {
+            self.select_tabs_to(tab, mods.cmd);
+            return;
+        }
+        if mods.cmd {
             if self.tab_selection.is_empty() {
                 self.tab_selection
                     .extend(self.browser.active_tab().map(Tab::id));
@@ -152,6 +157,50 @@ impl super::AppState {
         if self.renaming_tab != Some(tab) {
             tx.focus(focus_key(&self.browser), false);
         }
+    }
+
+    /// Selects the tabs in view from the last one picked, or else the active tab, to `tab`, in
+    /// place of the selection or, with `extend`, on top of it.
+    fn select_tabs_to(&mut self, tab: TabId, extend: bool) {
+        let hidden: HashSet<_> = [TabSection::Pinned, TabSection::Regular]
+            .into_iter()
+            .flat_map(|section| self.folder_outline(section))
+            .filter(|line| line.hidden)
+            .filter_map(|line| match line.kind {
+                LineKind::Tab(id) => Some(id),
+                LineKind::Header(_) => None,
+            })
+            .collect();
+        let tabs: Vec<_> = self
+            .browser
+            .space_tabs()
+            .map(Tab::id)
+            .filter(|id| !hidden.contains(id))
+            .collect();
+        let place = |id: TabId| tabs.iter().position(|other| *other == id);
+        let active = self.browser.active_tab().map(Tab::id);
+        let end = place(tab);
+        let start = self
+            .tab_selection
+            .iter()
+            .rev()
+            .copied()
+            .chain(active)
+            .find_map(place)
+            .or(end);
+        let (Some(start), Some(end)) = (start, end) else {
+            return;
+        };
+        let range = &tabs[start.min(end)..=start.max(end)];
+        if extend {
+            self.tab_selection.retain(|id| !range.contains(id));
+        } else {
+            self.tab_selection.clear();
+        }
+        // The start stays last, so the next Shift-click measures from it again.
+        self.tab_selection
+            .extend(range.iter().copied().filter(|id| *id != tabs[start]));
+        self.tab_selection.push(tabs[start]);
     }
 
     pub(crate) fn tab_selected(&self, tab: TabId) -> bool {

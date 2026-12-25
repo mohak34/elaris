@@ -32,7 +32,7 @@ const OWNER_BADGE: f32 = 18.0;
 /// The same badge on the corner of a tab's icon, when only the icon shows.
 const OWNER_MARK: f32 = 13.0;
 
-/// Shows the pressed tab, or toggles it in the selection under Ctrl (Cmd on macOS). Web pages
+/// Shows the pressed tab, or changes the selection under Ctrl (Cmd on macOS) or Shift. Web pages
 /// switch instantly because their surface may not be ready; internal pages render in this frame.
 pub(in crate::ui) fn activate_pressed(state: &mut AppState, id: TabId, tx: &mut elaris_ui::Tx) {
     if !state.browser.tab(id).is_some_and(Tab::is_internal) {
