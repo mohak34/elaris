@@ -21,7 +21,7 @@ pub(super) mod tabs;
 
 use elaris_ui::SystemMaterial;
 use elaris_ui::tok::type_;
-use elaris_ui::{Cx, El, MotionSource, Transition, Tx, col, el, icon, row, text};
+use elaris_ui::{Cx, El, MotionSource, PointerButton, Transition, Tx, col, el, icon, row, text};
 
 use super::icons;
 use super::permission_prompt;
@@ -615,6 +615,18 @@ fn body(
         .pr(trailing_padding(state))
         .pb(theme::VIEWPORT_INSET)
         .gap(theme::SIDEBAR_GAP)
+        .on_button(|state: &mut AppState, button, tx| {
+            if !state.has_spaces() {
+                return false;
+            }
+            let offset = match button {
+                PointerButton::Back => -1,
+                PointerButton::Forward => 1,
+                _ => return false,
+            };
+            state.switch_space_beside(offset, tx);
+            true
+        })
         .on_wheel({
             let width = state.sidebar.width;
             move |state: &mut AppState, wheel, tx| state.space_swipe(&wheel, width, tx)

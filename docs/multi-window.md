@@ -13,6 +13,9 @@ in this window. If none exists, Create a Space opens with the profile selected. 
 leaves the current Space alone. Settings also offers an explicit new window. A private
 window switches profiles by focusing or opening an ordinary window.
 
+Over the sidebar, the Back and Forward mouse buttons switch to the previous and next
+Space. They stop at either end. Over a web page, they navigate that page's history.
+
 A Space sets the default profile for new tabs. Changing that default leaves existing tabs
 with their original owners. The New Tab menu can also select a different profile for one
 tab; one for the default profile opens on an extension's New Tab page, when it has one, in
