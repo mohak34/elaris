@@ -144,6 +144,59 @@ fn treats_an_ordinary_start_argument_as_a_search() {
     assert_eq!(state.address_error, None);
 }
 #[test]
+fn a_start_argument_searches_with_the_engine_the_address_bar_uses() {
+    let brave = "https://search.brave.com/search?q=cats%20and%20dogs";
+    let mut state = AppState::new(None);
+    state.settings.set_search_engine(SearchEngine::Brave);
+    state.open_start_page(Some("cats and dogs"), None);
+    assert_eq!(active_url(&state), brave);
+    assert_eq!(state.address_error, None);
+
+    // The space on screen at the last exit has its own engine.
+    let mut saved = AppState::new(Some("home.example"));
+    let space = saved
+        .browser
+        .create_space("Reading", None, None, saved.browser.active_profile())
+        .unwrap();
+    saved
+        .browser
+        .set_space_search_engine(space, Some("brave".into()));
+    saved.browser.focus_space(space);
+    let mut state = AppState::new(None);
+    state.open_start_page(Some("cats and dogs"), Some(&saved.session_snapshot()));
+    assert_eq!(state.settings.search_engine, SearchEngine::Google);
+    assert_eq!(active_url(&state), brave);
+}
+#[test]
+fn a_start_argument_searches_with_the_profile_that_will_open_the_tab() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut state, _, work) = super::bookmarks::with_a_work_tab(&dir);
+    let mut settings = elaris_core::settings::Settings::default();
+    settings.set_search_engine(SearchEngine::Brave);
+    work.shared().publish_settings(&settings);
+
+    state.open_start_page(Some("home search"), None);
+    assert_eq!(
+        active_url(&state),
+        "https://www.google.com/search?q=home%20search"
+    );
+
+    let space = state.browser.active_space();
+    state.browser.set_space_profile(space, work.id());
+    state.open_start_page(Some("work search"), None);
+    assert_eq!(state.browser.active_tab().unwrap().profile(), work.id());
+    assert_eq!(
+        active_url(&state),
+        "https://search.brave.com/search?q=work%20search"
+    );
+}
+#[test]
+fn a_start_argument_opens_a_device_name_as_the_address_bar_does() {
+    let state = AppState::new(Some("nas:8080"));
+    assert_eq!(active_url(&state), "http://nas:8080");
+    assert_eq!(state.address_error, None);
+}
+#[test]
 fn submitting_navigates_the_current_tab_for_urls_and_searches() {
     let mut state = AppState::new(Some("example.org"));
     state.omnibox.input.replace_text("example.com/a".to_owned());
