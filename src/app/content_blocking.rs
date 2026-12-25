@@ -171,6 +171,7 @@ impl AppState {
 
     fn commit_custom_content_blocker_rules(&mut self, filters: String, tx: &mut Tx) {
         let review = self.element_review().map(|review| review.restoring);
+        let previous_filters = self.settings.content_blocking.custom_filters.clone();
         if review.is_some() {
             self.cancel_shields_picker();
         }
@@ -187,14 +188,27 @@ impl AppState {
         self.sync_engine_content_blocking();
         self.content_blocking_dialog = None;
         self.content_blocking_error = None;
-        self.toasts.show(
-            tx,
-            match review {
-                Some(true) => "Element filter removed",
-                Some(false) => "Element blocked. Restore it in Elaris Shields.",
-                None => "Custom filters saved",
-            },
-        );
+        let message = match review {
+            Some(true) => "Element filter removed",
+            Some(false) => "Element blocked. Restore it in Elaris Shields.",
+            None => "Custom filters saved",
+        };
+        if review.is_some() {
+            self.toasts.show(
+                tx,
+                crate::toast::Toast::new(message).action("Undo", move |state, _| {
+                    if state.settings.content_blocking.custom_filters == filters {
+                        state.settings.content_blocking.custom_filters = previous_filters.clone();
+                        state.save_setting(SettingsChange::ContentBlockingCustomFilters(
+                            previous_filters.clone(),
+                        ));
+                        state.sync_engine_content_blocking();
+                    }
+                }),
+            );
+        } else {
+            self.toasts.show(tx, message);
+        }
     }
 }
 
