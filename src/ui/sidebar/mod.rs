@@ -521,6 +521,11 @@ fn peek_held(state: &AppState) -> bool {
         || state.renaming_folder.is_some()
         || state.context_menu().is_some()
         || state.folder_style_picker().is_some()
+        || state.folder_close_prompt().is_some()
+        || state.spaces_ui.menu_open
+        || state.spaces_ui.editor.is_some()
+        || state.profile_editor
+        || state.feedback.open
         || state.customize.is_some()
         || state.sidebar.overflow_menu_open
         || state.downloads_open
