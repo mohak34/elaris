@@ -40,16 +40,22 @@ pub(super) fn divider(section: TabSection, theme: &Theme) -> El {
     .a11y_hidden()
 }
 
-/// One section of the strip. The regular tabs lay out from `strip`, with their folders.
+/// The section at `index` of those the strip shows, with their items. The regular tabs lay out from
+/// `strip`, with their folders.
 pub(super) fn section_view(
     state: &AppState,
-    section: TabSection,
-    items: &[PreviewItem],
+    sections: &[(TabSection, Vec<PreviewItem>)],
+    index: usize,
     strip: &Strip,
     widths: &HashMap<TabId, f32>,
     columns: Option<&Rc<Columns>>,
     theme: &Theme,
 ) -> El {
+    let (section, items) = &sections[index];
+    let section = *section;
+    let pinned_shows = sections
+        .iter()
+        .any(|(section, _)| *section == TabSection::Pinned);
     let roomless = section == TabSection::Pinned && strip.only_holds_press();
     let mut group = row()
         .key(match section {
@@ -75,15 +81,9 @@ pub(super) fn section_view(
                 rect[2] = theme::HORIZONTAL_EMPTY_SECTION;
             }
             state.tab_drag.set_section_rect(section, rect);
-            // The Pinned section leaves the strip with its last tab; Regular then lays out again.
-            if section == TabSection::Regular
-                && state.browser.section_root(TabSection::Pinned).is_empty()
-                && !state
-                    .browser
-                    .shown_tabs()
-                    .iter()
-                    .any(|tab| tab.section() == TabSection::Pinned)
-            {
+            // The Pinned section leaves the strip with its last tab, or while a drag holds them
+            // all elsewhere; Regular then lays out again.
+            if section == TabSection::Regular && !pinned_shows {
                 state.tab_drag.forget_section_rect(TabSection::Pinned);
             }
             tx.live_only();

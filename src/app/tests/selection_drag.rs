@@ -550,6 +550,42 @@ fn the_strip_keeps_no_room_for_pins_that_all_leave() {
     }
 }
 
+/// Pinned leaves the strip with its tabs, so Regular takes the drop where Pinned was. Pinned takes
+/// drops again once the tabs are back in it.
+#[test]
+fn pins_that_left_the_strip_take_no_drop_where_they_were() {
+    for full in [false, true] {
+        let mut tabs = Tabs::new("PQR", "ABCD", |state, _| {
+            state.set_tab_layout(TabLayout::Horizontal);
+            state.settings.horizontal_full_pinned_tabs = full;
+        });
+        let [x, y, w, h] = tabs.rect(&tabs.key('P'));
+        let first_pin = [x + w / 4.0, y + h / 2.0];
+        tabs.select("PQRB");
+
+        tabs.press('B');
+        tabs.hold_past('C');
+        assert_eq!(tabs.find("horizontal-pinned"), None);
+        tabs.hold(first_pin);
+        assert_eq!(tabs.find("horizontal-pinned"), None);
+        tabs.release(first_pin);
+        assert_eq!(tabs.order(), ["", "PQRBACD"], "full {full}");
+
+        for (index, name) in ['P', 'Q', 'R'].into_iter().enumerate() {
+            let id = tabs.id(name);
+            let browser = &mut tabs.runtime.state.browser;
+            browser.move_tab_to(id, TabSection::Pinned, index).unwrap();
+        }
+        settle(&mut tabs.runtime);
+        tabs.press('B');
+        tabs.hold_past('C');
+        tabs.hold(PAGE);
+        tabs.hold(first_pin);
+        tabs.release(first_pin);
+        assert_eq!(tabs.section(TabSection::Regular), "ACD", "full {full}");
+    }
+}
+
 #[test]
 fn a_selected_split_moves_whole_whichever_row_is_held() {
     for pressed in ['A', 'D'] {

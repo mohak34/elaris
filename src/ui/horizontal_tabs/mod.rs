@@ -405,14 +405,14 @@ pub(super) fn view(
         .label("Tabs")
         .h(theme::HORIZONTAL_TAB_HEIGHT)
         .center_y();
-    for (index, (section, items)) in sections.iter().enumerate() {
+    for (index, (section, _)) in sections.iter().enumerate() {
         if index > 0 && populated(&sections[index]) && populated(&sections[index - 1]) {
             content = content.child(divider(*section, theme));
         }
         content = content.child(section_view(
             state,
-            *section,
-            items,
+            &sections,
+            index,
             strip_for(*section),
             &widths,
             columns.as_ref(),
