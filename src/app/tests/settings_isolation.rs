@@ -10,8 +10,10 @@ use elaris_core::address::{CustomSearchEngine, SearchEngine};
 use elaris_core::appearance::AccentColor;
 use elaris_core::context::ProfileId;
 use elaris_core::keybindings::Chord;
+use elaris_core::permissions::{PermissionKind, PermissionState};
 use elaris_core::settings::{Settings, SettingsChange};
 use elaris_core::shared_settings::SettingsGroup;
+use elaris_memory_saver::{AwakeReason, MemorySaver};
 use elaris_ui::Mods;
 use std::sync::Arc;
 
@@ -723,4 +725,145 @@ fn a_lone_window_of_another_profile_decides_on_the_spare_renderer_while_performa
     assert!(sent().is_empty());
     state.stop_sharing();
     assert_eq!(sent(), [false]);
+}
+
+/// A loaded tab of `profile` in the default profile's space, behind the others and unseen for
+/// twenty minutes: past the idle limit of Maximum, but not of Balanced.
+fn idle_tab(desk: &mut Desk, url: &str, profile: ProfileId, section: TabSection) -> TabId {
+    let browser = &mut desk.state.browser;
+    let tab = browser
+        .restore_tab_into(url, "", true, section, desk.personal, profile)
+        .unwrap();
+    let page = browser.tab_mut(tab).unwrap();
+    page.engine.pending_load = None;
+    page.loading = false;
+    page.last_seen = std::time::Instant::now() - std::time::Duration::from_secs(20 * 60);
+    tab
+}
+
+fn sleeps(state: &AppState, tab: TabId) -> bool {
+    let tab = state.browser.tab(tab).unwrap();
+    tab.asleep || tab.engine.sleep_requested
+}
+
+#[test]
+fn memory_saver_sleeps_each_tab_by_the_mode_of_its_own_profile() {
+    for shown_office in [false, true] {
+        for work_sleeps in [false, true] {
+            let mut desk = Desk::new();
+            let (engine, _fake) = crate::engine::Engine::fake();
+            desk.state.browser.connect(engine);
+            let work = desk.work;
+            let home_tab = idle_tab(
+                &mut desk,
+                "https://home.example/",
+                ProfileId::DEFAULT,
+                TabSection::Regular,
+            );
+            let work_tab = idle_tab(
+                &mut desk,
+                "https://work.example/",
+                work,
+                TabSection::Regular,
+            );
+            let (maximum, off) = if work_sleeps {
+                (work, ProfileId::DEFAULT)
+            } else {
+                (ProfileId::DEFAULT, work)
+            };
+            desk.change_settings(maximum, |own| own.memory_saver = MemorySaver::Maximum);
+            desk.change_settings(off, |own| own.memory_saver = MemorySaver::Off);
+            if shown_office {
+                desk.show(desk.office);
+            }
+            desk.state.sync_shared_settings();
+
+            desk.state.poll_memory_saver(&mut Tx::default());
+            assert_eq!(sleeps(&desk.state, work_tab), work_sleeps);
+            assert_eq!(sleeps(&desk.state, home_tab), !work_sleeps);
+        }
+    }
+}
+
+#[test]
+fn a_shared_memory_saver_mode_decides_for_the_tabs_of_every_profile() {
+    let mut desk = Desk::new();
+    let (engine, _fake) = crate::engine::Engine::fake();
+    desk.state.browser.connect(engine);
+    let work = desk.work;
+    let tab = idle_tab(
+        &mut desk,
+        "https://work.example/",
+        work,
+        TabSection::Regular,
+    );
+    desk.change_settings(work, |own| own.memory_saver = MemorySaver::Maximum);
+    desk.state.set_memory_saver(MemorySaver::Off);
+    share(&mut desk.state, [SettingsGroup::Performance]);
+    assert_eq!(desk.state.memory_saver_of(work), MemorySaver::Off);
+    desk.state.poll_memory_saver(&mut Tx::default());
+    assert!(!sleeps(&desk.state, tab));
+
+    // Its own mode is back at the next check.
+    desk.state.stop_sharing();
+    assert_eq!(desk.state.memory_saver_of(work), MemorySaver::Maximum);
+    desk.state.poll_memory_saver(&mut Tx::default());
+    assert!(sleeps(&desk.state, tab));
+}
+
+#[test]
+fn a_tab_is_kept_awake_by_the_choices_of_its_own_profile() {
+    const KEPT: &str = "https://kept.example/";
+    const CHAT: &str = "https://chat.example/";
+    let mut desk = Desk::new();
+    let (engine, _fake) = crate::engine::Engine::fake();
+    desk.state.browser.connect(engine);
+    let work = desk.work;
+    let mut open = |url, section| {
+        [ProfileId::DEFAULT, work].map(|profile| idle_tab(&mut desk, url, profile, section))
+    };
+    let kept = open(KEPT, TabSection::Regular);
+    let chat = open(CHAT, TabSection::Regular);
+    let favourite = open("https://mail.example/", TabSection::Favourite);
+    for profile in [ProfileId::DEFAULT, work] {
+        desk.change_settings(profile, |own| own.memory_saver = MemorySaver::Maximum);
+    }
+    desk.change_settings(work, |own| {
+        own.keep_awake_sites = vec!["kept.example".into()];
+        own.memory_saver = MemorySaver::Balanced;
+    });
+    let services = desk.host.services(work).unwrap();
+    services.shared().decide_permissions(
+        "https://chat.example",
+        &[PermissionKind::Notifications],
+        |store| {
+            store.set(
+                "https://chat.example",
+                PermissionKind::Notifications,
+                PermissionState::Allow,
+            );
+        },
+    );
+    desk.state.sync_shared_settings();
+    desk.state.sync_shared_permissions();
+
+    for space in [desk.personal, desk.office] {
+        desk.show(space);
+        for (tabs, reason) in [
+            (kept, AwakeReason::KeepAwakeSite),
+            (chat, AwakeReason::Notifications),
+            (favourite, AwakeReason::Favourite),
+        ] {
+            let awake = tabs.map(|tab| {
+                let tab = desk.state.browser.tab(tab).unwrap();
+                desk.state.awake_reasons(tab).contains(&reason)
+            });
+            assert_eq!(awake, [false, true], "{reason:?}");
+        }
+    }
+    desk.state.poll_memory_saver(&mut Tx::default());
+    for [home, work] in [kept, chat] {
+        assert!(sleeps(&desk.state, home));
+        assert!(!sleeps(&desk.state, work));
+    }
 }

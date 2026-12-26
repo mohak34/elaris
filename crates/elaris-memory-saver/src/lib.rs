@@ -107,42 +107,45 @@ impl MemorySaver {
         self == Self::Maximum || pressure == Pressure::Critical
     }
 
-    /// How long to wait before the next check, or `None` while Memory Saver is off.
+    /// How long to wait before the next check, the same for every mode, or `None` while Memory
+    /// Saver is off.
     pub fn check_interval(self, pressure: Pressure) -> Option<Duration> {
         self.limits().map(|_| match pressure {
             Pressure::Normal => CHECK_NORMAL,
             _ => CHECK_UNDER_PRESSURE,
         })
     }
+}
 
-    /// The tabs to put to sleep now. Every tab past its normal idle limit sleeps; under pressure,
-    /// so does the one past the lowered limit that frees the most, by [`Candidate::score`].
-    pub fn choose<Id: Copy>(self, pressure: Pressure, candidates: &[Candidate<Id>]) -> Vec<Id> {
-        let Some(limits) = self.limits() else {
-            return Vec::new();
-        };
-        let eligible = |candidate: &&Candidate<Id>| {
-            !candidate.busy && (!candidate.favourite || self.sleeps_favourites(pressure))
-        };
-        let mut chosen: Vec<Id> = candidates
-            .iter()
-            .filter(eligible)
-            .filter(|candidate| candidate.idle >= limits.normal)
-            .map(|candidate| candidate.id)
-            .collect();
-        if pressure != Pressure::Normal {
-            let limit = self.idle_limit(pressure).unwrap_or(limits.normal);
-            if let Some(oldest) = candidates
-                .iter()
-                .filter(eligible)
-                .filter(|candidate| candidate.idle >= limit && candidate.idle < limits.normal)
-                .max_by_key(|candidate| candidate.score())
-            {
-                chosen.push(oldest.id);
-            }
-        }
-        chosen
+/// The tabs to put to sleep now, each by the mode it comes with. Every tab past its mode's normal
+/// idle limit sleeps. Under pressure so does one more, whatever its mode: of those past their
+/// lowered limit, the one that frees the most, by [`Candidate::score`].
+pub fn choose<Id: Copy>(
+    pressure: Pressure,
+    candidates: &[(MemorySaver, Candidate<Id>)],
+) -> Vec<Id> {
+    let eligible = || {
+        candidates.iter().filter_map(|(mode, candidate)| {
+            let normal = mode.idle_limit(Pressure::Normal)?;
+            let lowered = mode.idle_limit(pressure)?;
+            let sleeps =
+                !candidate.busy && (!candidate.favourite || mode.sleeps_favourites(pressure));
+            sleeps.then_some((candidate, normal, lowered))
+        })
+    };
+    let mut chosen: Vec<Id> = eligible()
+        .filter(|(candidate, normal, _)| candidate.idle >= *normal)
+        .map(|(candidate, ..)| candidate.id)
+        .collect();
+    if pressure != Pressure::Normal {
+        let heaviest = eligible()
+            .filter(|(candidate, normal, lowered)| {
+                candidate.idle >= *lowered && candidate.idle < *normal
+            })
+            .max_by_key(|(candidate, ..)| candidate.score());
+        chosen.extend(heaviest.map(|(candidate, ..)| candidate.id));
     }
+    chosen
 }
 
 /// A background tab that could sleep.
@@ -177,6 +180,14 @@ mod tests {
     use super::*;
 
     const MINUTE: Duration = Duration::from_secs(60);
+
+    impl MemorySaver {
+        /// Chooses among `tabs` that all follow this mode.
+        fn choose(self, pressure: Pressure, tabs: &[Candidate<u32>]) -> Vec<u32> {
+            let tabs: Vec<_> = tabs.iter().map(|tab| (self, *tab)).collect();
+            choose(pressure, &tabs)
+        }
+    }
 
     fn tab(id: u32, minutes: u64) -> Candidate<u32> {
         Candidate {
@@ -232,6 +243,26 @@ mod tests {
             MemorySaver::Balanced.choose(Pressure::Elevated, &[heavy, light]),
             [2]
         );
+    }
+
+    #[test]
+    fn each_tab_follows_its_own_mode_and_pressure_sleeps_one_in_all() {
+        use MemorySaver::{Balanced, Maximum, Off};
+        let mut heavy = tab(3, 6);
+        heavy.memory = Some(2048 * MEGABYTE);
+        let tabs = [
+            (Off, tab(1, 600)),
+            (Balanced, tab(2, 20)),
+            (Balanced, heavy),
+            (Maximum, tab(4, 20)),
+            (Maximum, tab(5, 6)),
+        ];
+        assert_eq!(choose(Pressure::Normal, &tabs), [4]);
+        assert_eq!(choose(Pressure::Elevated, &tabs), [4, 3]);
+        // A tab past only the other mode's lowered limit waits.
+        let tabs = [(Balanced, tab(1, 2)), (Maximum, tab(2, 2))];
+        assert_eq!(choose(Pressure::Elevated, &tabs), [2]);
+        assert_eq!(choose(Pressure::Elevated, &tabs[..1]), [0; 0]);
     }
 
     #[test]

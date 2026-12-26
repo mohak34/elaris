@@ -6,6 +6,7 @@
 use std::collections::BTreeSet;
 
 use crate::settings::{Settings, SettingsChange};
+use elaris_memory_saver::MemorySaver;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum SettingsGroup {
@@ -221,6 +222,12 @@ impl SharedSettings {
 
     pub fn shares(&self, group: SettingsGroup) -> bool {
         self.groups.contains(&group)
+    }
+
+    /// The Memory Saver mode every profile shares, or None while each has its own.
+    pub fn memory_saver(&self) -> Option<MemorySaver> {
+        self.shares(SettingsGroup::Performance)
+            .then_some(self.values.memory_saver)
     }
 
     /// Shares exactly `groups`. One already shared keeps its values, and a new one starts from

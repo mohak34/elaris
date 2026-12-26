@@ -82,7 +82,7 @@ its profile has. Spaces set to **Default** use the shared engine.
 
 History, bookmarks, downloads, sign-ins, site data, containers, permissions and a space's own search
 engine are never shared. Neither are per-site exceptions, link rules, page zoom, content blocking,
-Clear on quit or how long before inactive tabs are archived.
+Clear on quit, the sites Memory Saver keeps awake or how long before inactive tabs are archived.
 
 Shared values are kept in `shared-settings.toml` beside the default profile's `config.toml`, and
 each profile's own values stay in its own `config.toml`. While a group is shared, editing it in a

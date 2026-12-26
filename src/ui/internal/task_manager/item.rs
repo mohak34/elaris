@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 use elaris_core::processes::{self, Process, Site};
+use elaris_memory_saver::MemorySaver;
 use elaris_ui::tok::space;
 use elaris_ui::{Color, El, Key, KeyEvent, Mods, el, icon, row};
 use elaris_ui_kit::{Button, ButtonVariant, Kit};
@@ -61,7 +62,7 @@ impl RowView<'_> {
             if !reasons.is_empty() {
                 let reasons: Vec<_> = reasons.iter().map(|reason| reason.label()).collect();
                 format!("Kept awake: {}", reasons.join(", "))
-            } else if state.settings.memory_saver == elaris_memory_saver::MemorySaver::Off {
+            } else if state.memory_saver_of(tab.profile()) == MemorySaver::Off {
                 String::new()
             } else {
                 "Can hibernate".to_owned()
