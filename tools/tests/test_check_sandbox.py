@@ -15,13 +15,13 @@ UNFILTERED = b"Threads:\t1\nNoNewPrivs:\t0\nSeccomp:\t0\nSeccomp_filters:\t0\n"
 
 
 class SandboxReport(unittest.TestCase):
-    def snapshot(self, platform: str, paths: dict[int, Path], expected: int) -> str:
+    def snapshot(self, platform: str, paths: dict[int, Path], expected: int, ss: bytes = b"") -> str:
         # Another browser, its helper and a forked broker must not be sampled.
         rows = b"1 0\n90 0\n91 90\n92 2\n" + b"".join(f"{pid} 1\n".encode() for pid in paths if pid != 1)
         output = io.StringIO()
         with (
             patch.object(sandbox.sys, "platform", platform),
-            patch.object(sandbox.subprocess, "check_output", return_value=rows),
+            patch.object(sandbox.subprocess, "check_output", side_effect=[rows, ss]),
             patch.object(sandbox, "executable", side_effect=paths.__getitem__),
             redirect_stdout(output),
         ):
@@ -31,7 +31,7 @@ class SandboxReport(unittest.TestCase):
         self.assertNotIn("private", text)
         return text
 
-    def linux(self, statuses: dict[int, bytes], expected: int, extra: str | None = None) -> str:
+    def linux(self, statuses: dict[int, bytes], expected: int, extra: str | None = None, *, ss: bytes = b"") -> str:
         directory = Path("/private/libexec")
         paths = {pid: directory / name for pid, name in HELPERS.items()}
         paths[1] = Path("/private/bin/elaris")
@@ -43,7 +43,7 @@ class SandboxReport(unittest.TestCase):
             return statuses.get(pid, BASELINE if pid == 1 else FILTERED)
 
         with patch.object(Path, "read_bytes", read):
-            return self.snapshot("linux", paths, expected)
+            return self.snapshot("linux", paths, expected, ss)
 
     def test_linux_requires_additional_filter(self) -> None:
         text = self.linux({}, 0)
@@ -61,17 +61,27 @@ class SandboxReport(unittest.TestCase):
     def test_zygote_requires_a_dedicated_seqpacket_pair_with_hub(self) -> None:
         with (
             patch.object(sandbox, "socket_inodes", side_effect=[{b"21"}, {b"22"}]),
-            patch.object(sandbox.subprocess, "check_output", return_value=b"* 21 * 22\n") as ss,
+            patch.object(sandbox.subprocess, "check_output", return_value=b"u_seq * 21 * 22\n") as ss,
         ):
             self.assertTrue(sandbox.is_zygote(2, 1))
-            self.assertIn("unix_seqpacket", ss.call_args.args[0])
+            self.assertIn("unix", ss.call_args.args[0])
         with (
             patch.object(sandbox, "socket_inodes", side_effect=[{b"21"}, {b"23"}]),
-            patch.object(sandbox.subprocess, "check_output", return_value=b"* 21 * 22\n"),
+            patch.object(sandbox.subprocess, "check_output", return_value=b"u_seq * 21 * 22\n"),
         ):
             self.assertFalse(sandbox.is_zygote(2, 1))
         with patch.object(sandbox, "socket_inodes", return_value={b"21", b"22"}):
             self.assertFalse(sandbox.is_zygote(2, 1))
+
+    def test_missing_launcher_peer_is_inconclusive_but_stream_renderer_fails(self) -> None:
+        with patch.object(sandbox, "socket_inodes", side_effect=lambda pid: {b"21"} if pid == 2 else {b"22"}):
+            for row in (b"", b"u_seq * 21 * 0", b"u_seq * 21 *", b"u_seq * 21 * private"):
+                with self.subTest(row=row):
+                    text = self.linux({2: UNFILTERED}, 2, ss=row)
+                    self.assertIn("UNKNOWN WebContent", text)
+                    self.assertIn("NOT SEEN WebContent (required)", text)
+            for row in (b"u_str * 21 * 22", b"u_seq * 21 * 23"):
+                self.assertIn("FAIL WebContent", self.linux({2: UNFILTERED}, 1, ss=row))
 
     def test_launcher_never_counts_as_a_renderer_or_excuses_another_process(self) -> None:
         with patch.object(sandbox, "is_zygote", side_effect=lambda pid, parent: pid == 2):
