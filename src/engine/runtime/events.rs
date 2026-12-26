@@ -20,36 +20,39 @@ impl Runtime {
                 continue;
             };
             #[cfg(target_os = "linux")]
-            if gpu.take_host_failure() {
-                view.gpu_waiting = true;
-            }
+            let feedback = gpu.feedback();
+            #[cfg(target_os = "linux")]
+            let completed = feedback.completed;
+            #[cfg(target_os = "macos")]
             let completed = gpu.completed();
             if completed > view.released_serial {
                 view.released_serial = completed;
                 let _ = view.view.release_frames(completed);
             }
-            // Rune accepted a buffer it then could not import: the page stays blank until it
-            // shows bitmaps, which the Compositor paints next. A subsurface already showing the
-            // page covers for it.
-            #[cfg(target_os = "linux")]
-            if gpu.take_rune_failure()
-                && !view.bitmap_requested
-                && !(view.hosted && gpu.subsurface_shown())
-            {
-                if let Err(error) = view.view.set_gpu_frames(false) {
-                    updates.push(Update::Tab(tab, TabUpdate::Error(error)));
-                    continue;
-                }
-                view.bitmap_requested = true;
-                view.gpu_waiting = false;
-            }
-            // A frame waits for a surface to come free, or for its subsurface buffer to be made.
             #[cfg(target_os = "linux")]
             {
-                if view.gpu_waiting && gpu.waiting_for_buffer() {
-                    continue;
+                view.gpu_waiting |= feedback.host_failed;
+                // Rune accepted a buffer it then could not import: the page stays blank until it
+                // shows bitmaps, which the Compositor paints next. A subsurface already showing the
+                // page covers for it.
+                if feedback.rune_failed
+                    && !view.bitmap_requested
+                    && !(view.hosted && gpu.subsurface_shown())
+                {
+                    if let Err(error) = view.view.set_gpu_frames(false) {
+                        updates.push(Update::Tab(tab, TabUpdate::Error(error)));
+                        continue;
+                    }
+                    view.bitmap_requested = true;
+                    view.gpu_waiting = false;
                 }
-                view.gpu_waiting |= gpu.buffer_ready();
+                // A frame waits for a surface to come free, or for its subsurface buffer to be made.
+                if let Some(ready) = feedback.buffer_ready {
+                    if !ready {
+                        continue;
+                    }
+                    view.gpu_waiting = true;
+                }
             }
             if std::mem::take(&mut view.gpu_waiting) {
                 #[cfg(target_os = "linux")]

@@ -293,8 +293,7 @@ struct Page {
 
 impl Page {
     fn released(&self, buffer: &Arc<Buffer>) {
-        let completed = self.completion.completed();
-        let (freed, inactive) = {
+        let (freed, inactive, advanced) = {
             let mut held = self.held.lock().unwrap_or_else(PoisonError::into_inner);
             let freed = held
                 .buffers
@@ -316,8 +315,8 @@ impl Page {
                 Some(oldest) => oldest.saturating_sub(1),
                 None => held.newest,
             };
-            self.completion.wayland_finished(done);
-            (freed, !held.mapped || held.current.is_none())
+            let advanced = self.completion.wayland_finished(done);
+            (freed, !held.mapped || held.current.is_none(), advanced)
         };
         if freed
             && inactive
@@ -327,7 +326,7 @@ impl Page {
         }
         // A freed buffer can be attached again even when the shown frame holds every serial, and a
         // frame waiting for it must hear so.
-        if freed || self.completion.completed() > completed {
+        if freed && !advanced {
             (self.wake)();
         }
     }
@@ -343,6 +342,7 @@ pub(super) struct PageSurface {
 }
 
 impl PageSurface {
+    #[cfg(any(test, feature = "ladybird-bridge"))]
     pub(super) fn buffer_pending(&self, key: BufferKey) -> bool {
         self.buffers
             .lock()

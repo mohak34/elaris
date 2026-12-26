@@ -16,7 +16,7 @@
 
 #[cfg(any(target_os = "macos", target_os = "linux"))]
 use std::sync::Arc;
-#[cfg(any(target_os = "macos", test))]
+#[cfg(any(target_os = "macos", target_os = "linux", test))]
 use std::sync::atomic::AtomicU64;
 use std::sync::atomic::Ordering;
 #[cfg(target_os = "linux")]
@@ -30,6 +30,9 @@ use elaris_ui::NativeSurface;
 use elaris_ui::native_surface::macos::PixelBuffer;
 #[cfg(target_os = "macos")]
 use elaris_ui::native_surface::{ColorInfo, FrameTiming};
+
+#[cfg(target_os = "linux")]
+mod linux;
 
 #[cfg(target_os = "macos")]
 const CPU_FRAMES_VARIABLE: &str = "ELARIS_CPU_FRAMES";
@@ -259,13 +262,13 @@ impl ViewFrames {
 #[derive(Default)]
 pub(super) struct Completion {
     state: Mutex<CompletionState>,
+    completed: AtomicU64,
     wake: Mutex<Option<Wake>>,
 }
 
 #[cfg(target_os = "linux")]
 #[derive(Default)]
 struct CompletionState {
-    completed: u64,
     /// The displayed store can be replayed on a renderer handoff or a subsurface resize.
     displayed: Option<u64>,
     /// Frames up to this one can no longer show. It covers frames taken from Ladybird that were
@@ -301,7 +304,12 @@ impl Held {
 
     /// Finishes every frame up to `serial`, for a renderer that reports how far it is done.
     fn finish_through(&mut self, serial: u64) {
-        self.pending = self.pending.split_off(&serial.saturating_add(1));
+        while let Some(oldest) = self.pending.first_entry() {
+            if *oldest.key() > serial {
+                break;
+            }
+            oldest.remove();
+        }
     }
 
     /// The newest frame below every frame this renderer still holds, if it holds any, and the
@@ -328,14 +336,15 @@ impl Completion {
         }
     }
 
-    fn advance(&self, mut state: std::sync::MutexGuard<'_, CompletionState>) {
-        let before = state.completed;
-        state.advance();
-        let advanced = state.completed > before;
-        drop(state);
-        if advanced {
-            self.wake();
+    fn advance(&self, state: std::sync::MutexGuard<'_, CompletionState>) -> bool {
+        let done = state.finished_through();
+        if done <= self.completed.load(Ordering::Relaxed) {
+            return false;
         }
+        self.completed.store(done, Ordering::Release);
+        drop(state);
+        self.wake();
+        true
     }
 
     fn state(&self) -> std::sync::MutexGuard<'_, CompletionState> {
@@ -345,13 +354,13 @@ impl Completion {
     }
 
     pub(super) fn completed(&self) -> u64 {
-        self.state().completed
+        self.completed.load(Ordering::Acquire)
     }
 
     /// Pins the store that either renderer may show again. A released serial cannot be reused.
     pub(super) fn display(&self, serial: u64) -> bool {
         let mut state = self.state();
-        if serial <= state.completed || state.displayed.is_some_and(|shown| serial < shown) {
+        if serial <= self.completed() || state.displayed.is_some_and(|shown| serial < shown) {
             return false;
         }
         state.displayed = Some(serial);
@@ -359,7 +368,7 @@ impl Completion {
         true
     }
 
-    #[cfg(any(test, feature = "ladybird-bridge"))]
+    #[cfg(test)]
     fn clear_displayed(&self) {
         let mut state = self.state();
         state.displayed = None;
@@ -394,23 +403,23 @@ impl Completion {
         self.advance(state);
     }
 
-    pub(super) fn rune_finished(&self, serial: u64) {
+    fn rune_finished(&self, serial: u64) -> bool {
         let mut state = self.state();
         state.rune.finish(serial);
-        self.advance(state);
+        self.advance(state)
     }
 
     /// The compositor is done with every frame up to `serial`.
-    pub(super) fn wayland_finished(&self, serial: u64) {
+    pub(super) fn wayland_finished(&self, serial: u64) -> bool {
         let mut state = self.state();
         state.wayland.finish_through(serial);
-        self.advance(state);
+        self.advance(state)
     }
 }
 
 #[cfg(target_os = "linux")]
 impl CompletionState {
-    fn advance(&mut self) {
+    fn finished_through(&self) -> u64 {
         let (rune_held, rune_newest) = self.rune.state();
         let (wayland_held, wayland_newest) = self.wayland.state();
         let done = match (rune_held, wayland_held) {
@@ -418,10 +427,8 @@ impl CompletionState {
             (Some(held), None) | (None, Some(held)) => held,
             (None, None) => rune_newest.max(wayland_newest).max(self.superseded),
         };
-        let done = self
-            .displayed
-            .map_or(done, |serial| done.min(serial.saturating_sub(1)));
-        self.completed = self.completed.max(done);
+        self.displayed
+            .map_or(done, |serial| done.min(serial.saturating_sub(1)))
     }
 }
 
@@ -436,8 +443,9 @@ struct RuneFrame {
 #[cfg(target_os = "linux")]
 impl Drop for RuneFrame {
     fn drop(&mut self) {
-        self.linux.completion.rune_finished(self.serial);
-        self.linux.completion.wake();
+        if !self.linux.completion.rune_finished(self.serial) {
+            self.linux.completion.wake();
+        }
     }
 }
 
@@ -527,9 +535,11 @@ impl GpuSurface {
     #[cfg(all(target_os = "linux", any(test, feature = "ladybird-bridge")))]
     pub(super) fn complete_bitmap(&self, serial: u64) {
         // The bitmap copy is finished, but older GPU frames can still have readers.
-        self.linux().completion.rune_submitted(serial);
-        self.linux().completion.rune_finished(serial);
-        self.linux().completion.clear_displayed();
+        let linux = self.linux();
+        let mut state = linux.completion.state();
+        state.rune.submitted = state.rune.submitted.max(serial);
+        state.displayed = None;
+        linux.completion.advance(state);
     }
 
     pub(crate) fn native(&self) -> &NativeSurface {
@@ -537,7 +547,7 @@ impl GpuSurface {
     }
 
     /// The newest frame serial the host renderer has finished with.
-    #[cfg(any(target_os = "macos", target_os = "linux"))]
+    #[cfg(any(target_os = "macos", all(test, target_os = "linux")))]
     #[cfg_attr(not(feature = "ladybird-bridge"), allow(dead_code))]
     pub(super) fn completed(&self) -> u64 {
         #[cfg(target_os = "macos")]
@@ -618,111 +628,6 @@ impl GpuSurface {
         if let (Some(rgba), Some(layer)) = (background, self.native.layer()) {
             remote_layer::set_background(std::ptr::from_ref(&*layer).cast(), rgba);
         }
-    }
-
-    /// Whether Rune failed to import a frame since the last call, so the view needs bitmaps.
-    #[cfg(target_os = "linux")]
-    #[cfg_attr(not(feature = "ladybird-bridge"), allow(dead_code))]
-    pub(super) fn take_rune_failure(&self) -> bool {
-        self.linux().rune_failed.swap(false, Ordering::AcqRel)
-    }
-
-    #[cfg(target_os = "linux")]
-    #[cfg_attr(not(feature = "ladybird-bridge"), allow(dead_code))]
-    pub(super) fn waiting_for_buffer(&self) -> bool {
-        let linux = self.linux();
-        let pending = *linux
-            .pending_buffer
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        pending.is_some_and(|key| {
-            linux
-                .page
-                .get()
-                .and_then(Option::as_ref)
-                .is_some_and(|page| page.buffer_pending(key))
-        })
-    }
-
-    #[cfg(target_os = "linux")]
-    #[cfg_attr(not(feature = "ladybird-bridge"), allow(dead_code))]
-    pub(super) fn buffer_ready(&self) -> bool {
-        let pending = self
-            .linux()
-            .pending_buffer
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .is_some();
-        pending && !self.waiting_for_buffer()
-    }
-
-    /// Whether a subsurface shows the frames now, so a frame Rune could not import hides nothing.
-    /// Until the compositor makes its first buffer, Rune shows the page.
-    #[cfg(target_os = "linux")]
-    #[cfg_attr(not(feature = "ladybird-bridge"), allow(dead_code))]
-    pub(super) fn subsurface_shown(&self) -> bool {
-        self.can_host() && self.linux().attached.load(Ordering::Acquire)
-    }
-
-    /// Whether the frames can show in a subsurface of their own (Wayland).
-    #[cfg(target_os = "linux")]
-    pub(crate) fn can_host(&self) -> bool {
-        let linux = self.linux();
-        super::wayland::available()
-            && !linux.refused.load(Ordering::Acquire)
-            && !linux
-                .page
-                .get()
-                .and_then(Option::as_ref)
-                .is_some_and(|page| page.failed())
-    }
-
-    #[cfg(target_os = "linux")]
-    #[cfg_attr(not(feature = "ladybird-bridge"), allow(dead_code))]
-    pub(super) fn take_host_failure(&self) -> bool {
-        let linux = self.linux();
-        if linux
-            .page
-            .get()
-            .and_then(Option::as_ref)
-            .is_some_and(|page| page.failed())
-            && !linux.refused.swap(true, Ordering::AcqRel)
-        {
-            self.set_hosted(false);
-            return true;
-        }
-        false
-    }
-
-    /// Shows the frames in the tab's own subsurface, or goes back to handing them to Rune. Rune
-    /// shows whichever the window draws next. Always wakes all windows, even if already
-    /// unhosted, so they see changes to bitmap or refusal state. Engine thread only.
-    #[cfg(target_os = "linux")]
-    #[cfg_attr(not(feature = "ladybird-bridge"), allow(dead_code))]
-    pub(super) fn set_hosted(&self, hosted: bool) {
-        if !hosted {
-            *self
-                .linux()
-                .pending_buffer
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner) = None;
-        }
-        let page = (hosted && self.can_host())
-            .then(|| Self::page(&self.linux()))
-            .flatten();
-        let handle = page.as_ref().and_then(super::wayland::PageSurface::handle);
-        if handle.is_none()
-            && let Some(Some(page)) = self.linux().page.get()
-        {
-            page.release();
-        }
-        self.linux()
-            .hosted
-            .store(handle.is_some(), Ordering::Release);
-        if handle.is_none() && self.linux().attached.swap(false, Ordering::AcqRel) {
-            self.native.set_wayland_surface(None);
-        }
-        super::wake_all_windows();
     }
 
     /// Drops what a hidden view keeps to show its frames, given Ladybird's newest frame `latest`.
