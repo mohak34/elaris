@@ -905,6 +905,8 @@ fn memory_saver_sleeps_each_tab_by_the_mode_of_its_own_profile() {
             let mut desk = Desk::new();
             let (engine, _fake) = crate::engine::Engine::fake();
             desk.state.browser.connect(engine);
+            let front = desk.state.browser.open_tab("https://front.example/");
+            let front = front.unwrap();
             let work = desk.work;
             let home_tab = idle_tab(
                 &mut desk,
@@ -918,6 +920,7 @@ fn memory_saver_sleeps_each_tab_by_the_mode_of_its_own_profile() {
                 work,
                 TabSection::Regular,
             );
+            assert_eq!(desk.state.browser.active_tab().unwrap().id(), front);
             let (maximum, off) = if work_sleeps {
                 (work, ProfileId::DEFAULT)
             } else {
@@ -942,6 +945,8 @@ fn a_shared_memory_saver_mode_decides_for_the_tabs_of_every_profile() {
     let mut desk = Desk::new();
     let (engine, _fake) = crate::engine::Engine::fake();
     desk.state.browser.connect(engine);
+    let front = desk.state.browser.open_tab("https://front.example/");
+    let front = front.unwrap();
     let work = desk.work;
     let tab = idle_tab(
         &mut desk,
@@ -949,6 +954,7 @@ fn a_shared_memory_saver_mode_decides_for_the_tabs_of_every_profile() {
         work,
         TabSection::Regular,
     );
+    assert_eq!(desk.state.browser.active_tab().unwrap().id(), front);
     desk.change_settings(work, |own| own.memory_saver = MemorySaver::Maximum);
     desk.state.set_memory_saver(MemorySaver::Off);
     share(&mut desk.state, [SettingsGroup::Performance]);
