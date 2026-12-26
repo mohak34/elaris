@@ -1163,3 +1163,45 @@ fn a_pinned_button_is_found_by_extension_id_on_the_active_website_tab_only() {
     state.browser.activate_tab(settings_tab);
     assert!(state.pinned_extension_target("a").is_none());
 }
+
+#[test]
+fn managing_extensions_never_lands_on_a_containers_page_that_can_manage_nothing() {
+    use elaris_core::context::ProfileId;
+    use elaris_session::internal::InternalPage;
+    let root = tempfile::tempdir().unwrap();
+    let (mut state, host, _work) = default_page_in_a_work_space(root.path());
+    let page = state.browser.active_tab().unwrap().id();
+    let space = state.browser.active_space();
+    let mail = host
+        .services(ProfileId::DEFAULT)
+        .unwrap()
+        .lease()
+        .create_container("Mail", "blue")
+        .unwrap();
+    let site = state.browser.site(ProfileId::DEFAULT, mail).unwrap();
+    let restricted = state
+        .browser
+        .restore_tab_into(
+            InternalPage::Extensions.address(),
+            "",
+            false,
+            TabSection::Regular,
+            space,
+            site,
+        )
+        .unwrap();
+    let mut tx = Tx::default();
+    let mut opened = Vec::new();
+    for _ in 0..2 {
+        state.browser.activate_tab(page);
+        assert!(state.extension_controls_allowed());
+        crate::app::open_extensions(&mut state, &mut tx);
+        let tab = state.browser.active_tab().unwrap();
+        assert_ne!(tab.id(), restricted);
+        assert!(tab.default_context());
+        opened.push(tab.id());
+    }
+    // The eligible page is found behind the other one, not opened again.
+    assert_eq!(opened[0], opened[1]);
+    crate::app::unregister_window(state.window_id);
+}

@@ -167,11 +167,11 @@ impl Browser {
             .map(Tab::id)
     }
 
-    /// [`Self::internal_tab`], of the tabs that browse with `profile`.
+    /// [`Self::internal_tab`], of the tabs that browse with `profile` outside its containers.
     pub(crate) fn internal_tab_of(&self, page: InternalPage, profile: ProfileId) -> Option<TabId> {
         self.shown_tabs()
             .iter()
-            .filter(|tab| tab.profile() == profile)
+            .filter(|tab| tab.profile() == profile && tab.container().is_none())
             .find(|tab| tab.internal.as_ref().and_then(InternalRoute::page) == Some(page))
             .map(Tab::id)
     }
