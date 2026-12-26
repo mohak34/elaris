@@ -693,6 +693,13 @@ impl AppState {
             .shields
             .poll(&mut self.shields, &mut self.custom_content_blocker_lists);
         self.clear_data = None;
+        // So do the filters and unsaved edits of its settings.
+        self.site_filter = Default::default();
+        self.route_editor = Default::default();
+        self.search_engine_form = Default::default();
+        self.keyword_form = Default::default();
+        self.shortcut_recorder = Default::default();
+        self.settings_reset_confirm = false;
         self.history_page.bind(self.window_profile());
         self.bind_history_page();
         self.history_revision = 0;

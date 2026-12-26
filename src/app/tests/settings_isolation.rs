@@ -96,3 +96,28 @@ fn undoing_a_removed_link_rule_restores_it_to_the_profile_it_came_from() {
     desk.show(desk.personal);
     assert_eq!(desk.state.settings.link_routes, rules);
 }
+
+#[test]
+fn drafts_and_filters_of_one_profiles_settings_stay_out_of_the_next() {
+    let mut desk = Desk::new();
+    let state = &mut desk.state;
+    state.site_filter.replace_text("example.com");
+    state.route_editor.open = true;
+    state.route_editor.input.replace_text("reports.invalid");
+    state.search_engine_form.name.replace_text("Intranet");
+    state.keyword_form.input.replace_text("in");
+    state.toggle_recording(crate::shortcuts::Shortcut::DuplicateTab);
+    state.settings_reset_confirm = true;
+
+    desk.show(desk.office);
+
+    let state = &desk.state;
+    assert_eq!(state.window_profile(), desk.work);
+    assert_eq!(state.site_filter.text, "");
+    assert!(!state.route_editor.open);
+    assert_eq!(state.route_editor.input.text, "");
+    assert_eq!(state.search_engine_form.name.text, "");
+    assert_eq!(state.keyword_form.input.text, "");
+    assert_eq!(state.shortcut_recorder.recording, None);
+    assert!(!state.settings_reset_confirm);
+}
