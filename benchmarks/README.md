@@ -68,8 +68,13 @@ LD_LIBRARY_PATH="$libs" python3 tools/site_tasks.py target/debug/elaris \
 ```
 
 The runner launches one browser at a time with a fresh temporary profile, clears the library
-path override for Ladybird and removes each profile on exit. The default run uses only
-loopback fixtures. It follows a link and submits a search containing spaces and `&` into
+path override for Ladybird and removes each profile on exit. The default run serves its
+fixtures on loopback. It disables content blocking, Elaris automatic update checks and
+downloads, and Ladybird background networking in the temporary profiles. These settings
+do not enforce network isolation. Use an external network restriction if you need that
+guarantee. Live runs keep the browsers' defaults.
+
+The local page follows a link and submits a search containing spaces and `&` into
 separate frames, checks each destination's heading, and requires a muted H.264 clip to advance
 and end. The fixture doesn't check keyboard input, visible pixels or audio output.
 CI tests the runner and HTTP exchange with stand-in clients; running the actual comparison
