@@ -40,6 +40,31 @@ class RustPathCacheTests(unittest.TestCase):
         self.assertEqual(self.source.stat().st_mtime_ns, later)
         self.assertEqual(self.source.read_text(), "two")
 
+    def test_mac_restores_the_watched_swiftui_directory_only_with_its_exact_sources(self):
+        directory = self.source.parent / "swiftui"
+        directory.mkdir()
+        source = directory / "Host.swift"
+        source.write_text("original")
+        with patch.object(cache, "SWIFTUI", directory), patch.object(cache, "tracked", side_effect=lambda _: [source]), \
+             patch.object(sys, "platform", "darwin"):
+            files = cache.dependency_inputs()
+            self.assertEqual(files, [source, directory])
+            key = cache.identity(files)
+            original = [path.stat().st_mtime_ns for path in files]
+            cache.STAMP.write_text(json.dumps([key, original]))
+            later = max(original) + 1_000_000_000
+            for path in files:
+                os.utime(path, ns=(later, later))
+            cache.restore(cache.identity(files), files)
+            self.assertEqual([path.stat().st_mtime_ns for path in files], original)
+            extra = directory / "Added.swift"
+            extra.write_text("additional")
+            with self.assertRaises(ValueError):
+                cache.identity(files)
+            self.assertNotEqual(cache.identity([source, extra, directory]), key)
+            with patch.object(sys, "platform", "linux"):
+                self.assertEqual(cache.dependency_inputs(), [source])
+
     def test_names_permissions_toolchain_job_and_profile_are_inputs(self):
         key = cache.identity(self.files)
         for field in ("GITHUB_JOB", "RUNNER_ARCH", "ImageVersion", "RUSTFLAGS", "CARGO_PROFILE_DEV_DEBUG"):

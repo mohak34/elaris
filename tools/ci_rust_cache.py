@@ -10,6 +10,7 @@ from collections.abc import Iterator
 from pathlib import Path
 
 DEPENDENCIES = ("crates/elaris-ui*", "crates/procwatch", "vendor", ":!vendor/ladybird", "src/platform/macos/Gallery.swift")
+SWIFTUI = Path("crates/elaris-ui/src/platform/macos/swiftui")
 PATCH_CONSUMERS = (
     "parley", "wgpu", "wgpu-core", "wgpu-core-deps-apple", "wgpu-core-deps-wasm",
     "wgpu-core-deps-windows-linux-android", "wgpu-naga-bridge",
@@ -31,16 +32,30 @@ def tracked(paths: tuple[str, ...]) -> list[Path]:
     return [Path(name) for name in names.split("\0") if name]
 
 
+def dependency_inputs() -> list[Path]:
+    """The macOS build script watches the SwiftUI directory itself for added or removed sources."""
+    files = tracked(DEPENDENCIES)
+    if sys.platform == "darwin":
+        files.append(SWIFTUI)
+    return files
+
+
 def identity(files: list[Path]) -> str:
     inputs = [str(Path.cwd()), [os.environ.get(name) for name in ENVIRONMENT]]
     digest = hashlib.sha256(json.dumps(inputs).encode())
     for tool in ("rustc", "cargo"):
         digest.update(subprocess.check_output([tool, "-vV"]))
     for path in files:
-        if not path.is_file() or path.resolve() != path.absolute():
-            raise ValueError(f"not a regular checkout file: {path}")
+        if path.resolve() != path.absolute():
+            raise ValueError(f"unexpected checkout path: {path}")
         digest.update(f"{path}\0{path.stat().st_mode}\0".encode())
-        digest.update(hashlib.sha256(path.read_bytes()).digest())
+        if path == SWIFTUI and path.is_dir():
+            if not set(path.iterdir()).issubset(files):
+                raise ValueError("untracked SwiftUI inputs")
+        elif path.is_file():
+            digest.update(hashlib.sha256(path.read_bytes()).digest())
+        else:
+            raise ValueError(f"not a regular checkout file: {path}")
     return "rust-path-v1-" + digest.hexdigest()
 
 
@@ -77,7 +92,7 @@ def main() -> None:
         return
     if subprocess.check_output(["git", "status", "--porcelain", "--", *DEPENDENCIES, *CONFIG]):
         return
-    files = tracked(DEPENDENCIES)
+    files = dependency_inputs()
     key = identity(files + tracked(CONFIG))
     if sys.argv[1:] == ["prepare"]:
         paths = list(outputs(files))
