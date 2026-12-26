@@ -170,7 +170,7 @@ impl AppState {
         self.profile_name.clear();
     }
 
-    pub(crate) fn save_profile(&mut self) {
+    pub(crate) fn save_profile(&mut self, tx: &mut Tx) {
         if let Some(profile) = self.container_editor {
             self.save_container(profile);
             return;
@@ -189,12 +189,21 @@ impl AppState {
                     self.profile_color.as_deref(),
                     self.profile_icon.as_deref(),
                 )
-                .map_err(|error| error.to_string())
+                .map_err(|error| error.to_string())?;
+                Ok(host.take_sharing_issue())
             });
-        if result.is_ok() {
-            self.close_profile_editor();
+        match result {
+            Ok(sharing_issue) => {
+                self.close_profile_editor();
+                // The profile is saved, so this is not an error of the editor's.
+                if let Some(issue) = sharing_issue {
+                    let toast = Toast::new("Profiles don't share settings yet");
+                    self.toasts.show(tx, toast.detail(issue.clone()));
+                    self.configuration_issue = Some(issue);
+                }
+            }
+            Err(error) => self.profile_error = Some(error),
         }
-        self.profile_error = result.err();
         self.sync_profile_directory();
     }
 

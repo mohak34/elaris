@@ -307,7 +307,9 @@ impl Profiles {
     #[allow(dead_code)]
     pub(crate) fn create(&self, name: &str) -> io::Result<ProfileId> {
         let created = self.registry.create(name);
-        self.share_by_default();
+        if created.is_ok() {
+            self.share_by_default();
+        }
         directory_changed();
         created
     }
@@ -320,6 +322,8 @@ impl Profiles {
         renamed
     }
 
+    /// Makes a profile, or changes `id`. When that works but the settings it shares can't be saved,
+    /// [`Self::take_sharing_issue`] says why.
     pub(crate) fn save_details(
         &self,
         id: Option<ProfileId>,
@@ -331,9 +335,16 @@ impl Profiles {
             Some(id) => self.registry.update_details(id, Some(name), color, icon),
             None => self.registry.create_styled(name, color, icon).map(|_| ()),
         };
-        self.share_by_default();
+        if changed.is_ok() {
+            self.share_by_default();
+        }
         directory_changed();
         changed
+    }
+
+    /// See [`Sharing::take_issue`].
+    pub(crate) fn take_sharing_issue(&self) -> Option<String> {
+        self.sharing.take_issue()
     }
 
     /// Deletes a profile once no window, session or job holds it. The registry refuses the default

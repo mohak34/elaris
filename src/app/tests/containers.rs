@@ -19,11 +19,11 @@ fn container_tabs_keep_their_owner_through_navigation_popups_and_transfer() {
     state.browser.connect(engine.clone());
     state.edit_container(profile);
     state.profile_name = elaris_ui::TextEdit::new("Office");
-    state.save_profile();
+    let mut tx = Tx::default();
+    state.save_profile(&mut tx);
     assert!(!state.profile_editor, "{:?}", state.profile_error);
     let id = state.containers_of(profile).unwrap()[0].id;
     let key = ContextKey::Persistent(profile, id);
-    let mut tx = Tx::default();
     state.open_in_container(profile, id, MAIL, &mut tx);
     let tab = state.browser.active_tab().unwrap().id();
     assert_ne!(tab, ordinary);

@@ -599,6 +599,52 @@ fn a_reset_leaves_the_choice_of_what_profiles_share_as_it_was() {
     }
 }
 
+#[test]
+fn a_new_profile_is_made_even_when_the_settings_it_shares_cannot_be_saved() {
+    let root = tempfile::tempdir().unwrap();
+    let paths = Paths::for_profile_root(root.path());
+    let file = paths.config_file.with_file_name("shared-settings.toml");
+    let host = crate::profiles::host(paths).unwrap();
+    let mut state = AppState::new(None);
+    std::fs::create_dir_all(&file).unwrap();
+
+    state.edit_profile(None);
+    state.profile_name.text = "Work".into();
+    state.save_profile(&mut Tx::default());
+    assert!(!state.profile_editor, "nothing is left to submit again");
+    assert_eq!(state.profile_error, None);
+    assert!(state.configuration_issue.is_some());
+    let toast = &state.toasts.shown.last().unwrap().toast;
+    assert_eq!(toast.detail, state.configuration_issue);
+    let profiles = host.list().unwrap();
+    assert_eq!(profiles.len(), 2);
+    let work = profiles[1].clone();
+
+    // The controls still change the profile they belong to.
+    let dark = |id| {
+        let services = host.services(id).unwrap();
+        let (settings, _) = services.shared().settings(Settings::default());
+        settings.force_dark
+    };
+    assert!(state.shared_groups().is_empty());
+    state.set_force_dark(true);
+    assert!(dark(ProfileId::DEFAULT));
+    assert!(!dark(work.id));
+
+    // Saving a profile tries again.
+    std::fs::remove_dir(&file).unwrap();
+    state.configuration_issue = None;
+    state.edit_profile(Some(work.clone()));
+    state.save_profile(&mut Tx::default());
+    assert!(!state.profile_editor, "{:?}", state.profile_error);
+    assert_eq!(state.configuration_issue, None);
+    assert_eq!(state.shared_groups(), SettingsGroup::BY_DEFAULT.into());
+    assert!(dark(work.id));
+    assert!(file.is_file());
+    assert_eq!(host.list().unwrap().len(), 2);
+    crate::app::unregister_window(state.window_id);
+}
+
 /// The accent and focus colours a window on the space on screen is drawn with.
 fn drawn(state: &AppState) -> [elaris_ui::Color; 2] {
     let theme = crate::ui::theme::for_window(state, false);

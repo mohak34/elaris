@@ -44,7 +44,7 @@ pub(in crate::ui) fn view(state: &AppState, theme: &Theme, overlays: &mut Vec<El
         |state| &mut state.profile_name,
     )
     .on_input_change(|state: &mut AppState, _| state.profile_error = None)
-    .on_submit(|state: &mut AppState, _| state.save_profile())
+    .on_submit(AppState::save_profile)
     .autofocus();
     let field = crate::ui::components::widgets::field_frame(theme, field);
     let title = if container {
@@ -209,7 +209,7 @@ pub(in crate::ui) fn view(state: &AppState, theme: &Theme, overlays: &mut Vec<El
         } else {
             "Save"
         })
-        .on_press(AppState::save_profile)
+        .on_press_tx(AppState::save_profile)
         .build(&kit)
         .key("profile-save"),
     ])

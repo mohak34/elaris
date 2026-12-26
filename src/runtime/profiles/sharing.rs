@@ -45,12 +45,29 @@ impl Sharing {
         self.chosen.load(Ordering::Acquire)
     }
 
-    /// Shares [`SettingsGroup::BY_DEFAULT`] as `settings` have them, and saves that as the choice.
+    /// Saves sharing [`SettingsGroup::BY_DEFAULT`] as `settings` have them as the choice, then
+    /// shares them. When that can't be saved nothing changes, so it can be tried again, and
+    /// [`Self::take_issue`] says why.
     pub(super) fn share_by_default(&self, settings: &Settings) {
-        self.choose(SettingsGroup::BY_DEFAULT.into(), settings);
-        if let Err(error) = self.save() {
-            *self.issue.lock().unwrap_or_else(PoisonError::into_inner) = Some(error);
+        let result = self.save_and_share_by_default(settings);
+        *self.issue.lock().unwrap_or_else(PoisonError::into_inner) = result.err();
+    }
+
+    fn save_and_share_by_default(&self, settings: &Settings) -> Result<(), String> {
+        let _writing = self.writing.lock().unwrap_or_else(PoisonError::into_inner);
+        if self.chosen() {
+            return Ok(());
         }
+        let mut by_default = self.read().clone();
+        by_default.choose(SettingsGroup::BY_DEFAULT.into(), settings);
+        self.write_file(&by_default)?;
+        // What the user chose during the write stands, and its own save comes after this one.
+        self.edit(|shared| {
+            if !self.chosen.swap(true, Ordering::AcqRel) {
+                *shared = by_default;
+            }
+        });
+        Ok(())
     }
 
     pub(crate) fn take_issue(&self) -> Option<String> {
@@ -83,8 +100,10 @@ impl Sharing {
 
     /// See [`SharedSettings::choose`].
     pub(crate) fn choose(&self, groups: BTreeSet<SettingsGroup>, settings: &Settings) {
-        self.chosen.store(true, Ordering::Release);
-        self.edit(|shared| shared.choose(groups, settings));
+        self.edit(|shared| {
+            self.chosen.store(true, Ordering::Release);
+            shared.choose(groups, settings);
+        });
     }
 
     /// Takes the values of `group` from `settings`. False when the group is not shared.
@@ -116,11 +135,15 @@ impl Sharing {
 
     /// Writes the shared settings as they are now.
     pub(crate) fn save(&self) -> Result<(), String> {
-        let Some(file) = &self.file else {
-            return Ok(());
-        };
         let _writing = self.writing.lock().unwrap_or_else(PoisonError::into_inner);
         let shared = self.read().clone();
-        config::save_shared(file, &shared).map_err(config::WriteError::into_message)
+        self.write_file(&shared)
+    }
+
+    /// Call with `writing` held.
+    fn write_file(&self, shared: &SharedSettings) -> Result<(), String> {
+        self.file.as_ref().map_or(Ok(()), |file| {
+            config::save_shared(file, shared).map_err(config::WriteError::into_message)
+        })
     }
 }

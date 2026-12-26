@@ -590,3 +590,32 @@ fn a_choice_of_what_to_share_is_never_replaced_by_the_default_one() {
     profiles.create("Work").unwrap();
     assert!(profiles.sharing.groups().is_empty());
 }
+
+#[test]
+fn profiles_share_by_default_only_once_that_is_saved() {
+    let dir = tempfile::tempdir().unwrap();
+    let profiles = host_in(dir.path());
+    let file = shared_file(dir.path());
+    std::fs::create_dir_all(&file).unwrap();
+    let revision = profiles.sharing.revision();
+
+    let work = profiles.create("Work").unwrap();
+    assert!(profiles.sharing.take_issue().is_some());
+    profiles
+        .save_details(Some(work), "Studio", None, None)
+        .unwrap();
+    assert!(profiles.sharing.take_issue().is_some());
+    assert!(profiles.save_details(Some(work), " ", None, None).is_err());
+    assert_eq!(profiles.sharing.take_issue(), None, "not tried");
+    assert!(!profiles.sharing.chosen());
+    assert!(profiles.sharing.groups().is_empty());
+    assert_eq!(profiles.sharing.revision(), revision);
+
+    std::fs::remove_dir(&file).unwrap();
+    profiles.create("Play").unwrap();
+    assert_eq!(profiles.sharing.take_issue(), None);
+    assert!(profiles.sharing.chosen());
+    drop(profiles);
+    let groups = host_in(dir.path()).sharing.groups();
+    assert_eq!(groups, SettingsGroup::BY_DEFAULT.into());
+}
