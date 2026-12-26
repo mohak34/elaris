@@ -3,9 +3,8 @@
 use elaris_ui::Tx;
 
 use super::super::{APP_NAME, AppState};
-use crate::storage;
 use crate::tab::{Tab, TabId, TabSection};
-use elaris_session::internal::{InternalPage, InternalRoute};
+use elaris_session::internal::InternalPage;
 
 /// Rune's per-frame hook: forwards UI changes to the browser and shows what it reported.
 pub(crate) fn poll(state: &mut AppState, clock: f64, tx: &mut Tx) -> bool {
@@ -276,13 +275,26 @@ pub(crate) fn poll(state: &mut AppState, clock: f64, tx: &mut Tx) -> bool {
     }
     let tab_drag_changed = update_tab_drag(state, clock, tx);
     let configuration_changed = update_configuration(state, &polled, tx);
-    let showing_privacy_settings = state.browser.active_tab().is_some_and(|tab| {
-        tab.internal.as_ref().and_then(InternalRoute::page) == Some(InternalPage::Settings)
-    }) && state.settings_category() == "settings-privacy";
+    let shows_privacy = |tab: &Tab| {
+        tab.internal.as_ref().is_some_and(|route| {
+            route.page() == Some(InternalPage::Settings)
+                && crate::ui::internal::settings_category(route.section()) == "settings-privacy"
+        })
+    };
+    let showing_privacy_settings = state.browser.displayed_split().map_or_else(
+        || state.browser.active_tab().is_some_and(shows_privacy),
+        |split| {
+            split
+                .panes()
+                .iter()
+                .flatten()
+                .any(|&id| state.browser.tab(id).is_some_and(shows_privacy))
+        },
+    );
     let browsing_data_changed =
         update_browsing_data_size(state, clock, tx, showing_privacy_settings);
     let shared_settings_changed = state.sync_shared_settings();
-    let gpc = showing_privacy_settings.then(|| state.global_privacy_control());
+    let gpc = showing_privacy_settings.then(|| state.gpc_switch_value());
     let gpc_changed = std::mem::replace(&mut state.displayed_gpc, gpc) != gpc && gpc.is_some();
 
     #[cfg(target_os = "linux")]
@@ -644,26 +656,20 @@ fn update_configuration(
     if let Some(error) = &polled.download_directory_error {
         state.configuration_issue = Some(error.clone());
     }
-    let events = state
-        .storage
-        .as_ref()
-        .map_or_else(Vec::new, |storage| storage.take_config_events());
     let mut changed = polled.download_directory_error.is_some();
-    for event in events {
-        match event {
-            storage::ConfigEvent::Saved(Ok(())) => {}
-            storage::ConfigEvent::Saved(Err(error)) => {
-                state.configuration_issue = Some(error);
-                changed = true;
-            }
-            storage::ConfigEvent::Reloaded(Ok(load)) => {
-                state.apply_config_load(*load, tx);
-                changed = true;
-            }
-            storage::ConfigEvent::Reloaded(Err(error)) => {
-                state.configuration_issue = Some(error);
-                changed = true;
-            }
+    let Some(storage) = &state.storage else {
+        return changed;
+    };
+    let updates = storage.take_config_updates();
+    if state.configuration_save_issue != updates.save_issue {
+        state.configuration_save_issue = updates.save_issue;
+        changed = true;
+    }
+    for reload in updates.reloads {
+        changed = true;
+        match reload {
+            Ok(load) => state.apply_config_load(load, tx),
+            Err(error) => state.configuration_issue = Some(error),
         }
     }
     changed

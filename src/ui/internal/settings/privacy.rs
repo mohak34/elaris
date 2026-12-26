@@ -94,7 +94,7 @@ fn website_privacy(cx: &mut PageContext) -> El {
         preference(
             cx,
             &GPC,
-            AppState::global_privacy_control,
+            AppState::gpc_switch_value,
             AppState::set_global_privacy_control,
         )
     } else {

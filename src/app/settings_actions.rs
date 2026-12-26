@@ -31,10 +31,24 @@ impl super::AppState {
             })
     }
 
+    /// Editable switches follow the latest click. Read-only views and the engine use the saved choice.
+    pub(crate) fn gpc_switch_value(&self) -> bool {
+        if self.engine_owner().default_session()
+            && let Some(requested) = self
+                .storage
+                .as_ref()
+                .and_then(|storage| storage.pending_gpc())
+        {
+            return requested;
+        }
+        self.global_privacy_control()
+    }
+
     pub(crate) fn set_global_privacy_control(&mut self, enabled: bool) {
         if !self.engine_owner().default_session() {
             return;
         }
+        self.displayed_gpc = None;
         self.queue_config_change(|storage| {
             storage.save_setting(SettingsChange::GlobalPrivacyControl(enabled))
         });

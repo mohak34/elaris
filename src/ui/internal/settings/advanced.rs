@@ -202,7 +202,11 @@ fn configuration(cx: &mut PageContext) -> El {
         setting(cx, &CONFIG_FILE, actions([open, reload])),
         setting(cx, &CONFIG_FOLDER, reveal),
     ];
-    if let Some(issue) = &cx.state.configuration_issue {
+    let issues = [
+        cx.state.configuration_issue.as_deref(),
+        cx.state.configuration_save_issue.as_deref(),
+    ];
+    if issues.iter().any(Option::is_some) {
         rows.push(
             col()
                 .key("configuration-issue")
@@ -211,7 +215,7 @@ fn configuration(cx: &mut PageContext) -> El {
                 .role("alert")
                 .child(row_title("Configuration needs attention", cx.theme))
                 .child(
-                    text(issue.clone())
+                    text(issues.into_iter().flatten().collect::<Vec<_>>().join("\n"))
                         .font(type_::BODY)
                         .color(cx.theme.text_muted)
                         .wrap_anywhere(),

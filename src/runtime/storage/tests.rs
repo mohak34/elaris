@@ -725,13 +725,8 @@ fn configuration_reload_runs_on_storage_worker_and_returns_typed_values() {
         notifications
             .recv_timeout(deadline.saturating_duration_since(std::time::Instant::now()))
             .expect("storage worker wakes the UI");
-        if let Some(event) = storage.take_config_events().into_iter().next() {
-            match event {
-                ConfigEvent::Reloaded(result) => {
-                    break result.expect("configuration reload succeeds");
-                }
-                ConfigEvent::Saved(_) => continue,
-            }
+        if let Some(result) = storage.take_config_updates().reloads.into_iter().next() {
+            break result.expect("configuration reload succeeds");
         }
         assert!(
             std::time::Instant::now() < deadline,
@@ -1310,13 +1305,11 @@ fn layout_adoption_retries_without_rewriting_legacy_files() {
     assert_eq!(fs::read_to_string(marker).unwrap(), "version = 99");
 }
 
-fn wait_for_reload(storage: &Storage) -> Box<elaris_core::config::ConfigLoad> {
+fn wait_for_reload(storage: &Storage) -> elaris_core::config::ConfigLoad {
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
     loop {
-        for event in storage.take_config_events() {
-            if let ConfigEvent::Reloaded(result) = event {
-                return result.expect("configuration reload succeeds");
-            }
+        if let Some(result) = storage.take_config_updates().reloads.into_iter().next() {
+            return result.expect("configuration reload succeeds");
         }
         assert!(
             std::time::Instant::now() < deadline,
@@ -1349,7 +1342,7 @@ fn a_configuration_reload_belongs_to_one_profile_and_survives_another_closing() 
         elaris_core::address::SearchEngine::Brave
     );
     assert!(
-        second.take_config_events().is_empty(),
+        second.take_config_updates().reloads.is_empty(),
         "another profile's reload never reaches this one"
     );
 
