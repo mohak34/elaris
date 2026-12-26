@@ -434,7 +434,7 @@ template <typename Done> static bool pump_until(ElarisLadybird* bridge, Done don
 static bool page_input(ElarisLadybird* bridge, ElarisLadybirdView* view, uint64_t view_id, EventsByView& all_events) {
     auto& events = all_events.at(view_id);
     constexpr uint64_t menu_press = 41;
-    auto click = [&](int button, int mods, int y) {
+    auto click = [&](int button, int mods, int y, uint64_t press = menu_press) {
         ElarisLadybirdMouseEvent event{};
         event.x = 30;
         event.y = y;
@@ -443,7 +443,7 @@ static bool page_input(ElarisLadybird* bridge, ElarisLadybirdView* view, uint64_
         event.click_count = 1;
         event.modifiers = mods;
         event.type = ELARIS_LADYBIRD_MOUSE_DOWN;
-        event.press = button == ELARIS_LADYBIRD_BUTTON_SECONDARY ? menu_press : 0;
+        event.press = button == ELARIS_LADYBIRD_BUTTON_SECONDARY ? press : 0;
         if (!check(elaris_ladybird_mouse_event(view, &event), "mouse down"))
             return false;
         event.buttons = 0;
@@ -494,8 +494,27 @@ static bool page_input(ElarisLadybird* bridge, ElarisLadybirdView* view, uint64_
 #endif
     if (!check(elaris_ladybird_set_focus(view, 1), "focus") || !click(ELARIS_LADYBIRD_BUTTON_SECONDARY, 0, 20) ||
         !expect([&] { return events.link_menu.ends_with("smoke.html#target") && events.menu_press == menu_press; },
-                "link menu") ||
-        !click(ELARIS_LADYBIRD_BUTTON_PRIMARY, new_tab_mod, 20) ||
+                "link menu"))
+        return false;
+
+    // The bridge hears from the page only while it pumps, so both presses of a pair are in flight together. The button
+    // cancels its menu, so the one menu that arrives is the link's.
+    auto link_menu = [&] { return events.link_menu.ends_with("smoke.html#target"); };
+    constexpr uint64_t cancelled_press = 42, link_press = 43;
+    events.link_menu.clear();
+    if (!click(ELARIS_LADYBIRD_BUTTON_SECONDARY, 0, 175, cancelled_press) ||
+        !click(ELARIS_LADYBIRD_BUTTON_SECONDARY, 0, 20, link_press) ||
+        !expect(link_menu, "link menu after a cancelled press") ||
+        !expect([&] { return events.menu_press == link_press; }, "press of the later link menu"))
+        return false;
+    events.link_menu.clear();
+    if (!click(ELARIS_LADYBIRD_BUTTON_SECONDARY, 0, 20, link_press) ||
+        !click(ELARIS_LADYBIRD_BUTTON_SECONDARY, 0, 175, cancelled_press) ||
+        !expect(link_menu, "link menu before a cancelled press") ||
+        !expect([&] { return events.menu_press != cancelled_press; }, "press of the earlier link menu"))
+        return false;
+
+    if (!click(ELARIS_LADYBIRD_BUTTON_PRIMARY, new_tab_mod, 20) ||
         !expect([&] { return events.new_tabs == 1 && !events.foreground; }, "modified link") ||
         !click(ELARIS_LADYBIRD_BUTTON_MIDDLE, 0, 20) ||
         !expect([&] { return events.new_tabs == 2 && !events.foreground; }, "middle link") ||

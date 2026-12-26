@@ -105,8 +105,11 @@ extern "C" int32_t elaris_ladybird_mouse_event(ElarisLadybirdView* handle, Elari
     if (event->locked)
         mouse.locked_pointer_movement =
             Gfx::FloatPoint{static_cast<float>(event->locked_movement_x), static_cast<float>(event->locked_movement_y)};
-    if (event->press && type == Web::MouseEvent::Type::MouseDown)
-        handle->view->enqueue_menu_press(AK::move(mouse), event->press);
+    // Ctrl-click opens a page menu on macOS.
+    auto can_open_menu = event->press || event->button == ELARIS_LADYBIRD_BUTTON_SECONDARY ||
+                         (event->modifiers & ELARIS_LADYBIRD_MOD_CTRL);
+    if (type == Web::MouseEvent::Type::MouseDown && can_open_menu)
+        handle->view->enqueue_menu_input(AK::move(mouse), event->press);
     else
         handle->view->enqueue_input_event(AK::move(mouse));
     return succeed();
@@ -307,8 +310,11 @@ extern "C" int32_t elaris_ladybird_key_event(ElarisLadybirdView* handle, ElarisL
     // Shortcut chords (Ctrl or Command held) do not type their character.
     auto is_shortcut = (event->modifiers & (ELARIS_LADYBIRD_MOD_CTRL | ELARIS_LADYBIRD_MOD_SUPER)) != 0;
     auto should_insert_text = type == Web::KeyEvent::Type::KeyDown && code_point != 0 && !is_shortcut;
-    handle->view->enqueue_input_event(
-        Web::KeyEvent{type, key, modifiers, code_point, event->repeat != 0, should_insert_text, nullptr});
+    auto input = Web::KeyEvent{type, key, modifiers, code_point, event->repeat != 0, should_insert_text, nullptr};
+    if (type == Web::KeyEvent::Type::KeyDown && key == Web::UIEvents::KeyCode::Key_Menu)
+        handle->view->enqueue_menu_input(AK::move(input), 0);
+    else
+        handle->view->enqueue_input_event(AK::move(input));
     return succeed();
 }
 

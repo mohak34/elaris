@@ -294,64 +294,59 @@ class ElarisWebView final : public WebView::HeadlessWebView {
     // Elaris decides which tabs sleep; Ladybird saves and restores what they hold.
     Function<void()> on_discard_requested;
 
-    // Sends a press that can open a page menu, so that `menu_press` can name it when its menu arrives. A page asks for
-    // the menu of a press before it finishes handling that press, and asks for none if it cancels the press.
-    void enqueue_menu_press(Web::MouseEvent event, u64 press) {
-        forget_lost_menu_presses();
-        if (m_menu_presses.empty())
-            settle_menu_request(0);
+    // Sends a press or key that can open a page menu, so that `menu_press` can name the press when its menu arrives.
+    // `press` is 0 for a key or an unnamed press. A page asks for the menu of an input before it finishes handling
+    // that input, and asks for none if it cancels the input.
+    void enqueue_menu_input(Web::InputEvent event, u64 press) {
+        settle_menu_request();
         auto event_id = m_next_input_event_id;
-        m_menu_presses.push_back({press, event_id});
+        m_menu_inputs.push_back({press, event_id, event.has<Web::KeyEvent>()});
         enqueue_input_event(AK::move(event));
         // The view took the event for itself.
         if (m_next_input_event_id == event_id)
-            m_menu_presses.pop_back();
+            m_menu_inputs.pop_back();
     }
 
+    // Takes every mouse event. A press can leave the queue unfinished when its page closes or the compositor dies, and
+    // may still open a menu if it had reached the page. It stops counting once the page finishes a later event.
     void did_finish_mouse_event(u64 event_id) {
-        auto finished = std::find_if(m_menu_presses.begin(), m_menu_presses.end(),
-                                     [&](auto const& sent) { return sent.event_id == event_id; });
-        if (finished == m_menu_presses.end())
-            return;
-        auto press = finished->press;
-        m_menu_presses.erase(finished);
-        forget_lost_menu_presses();
-        settle_menu_request(m_menu_presses.empty() ? press : 0);
+        settle_menu_request();
+        std::erase_if(m_menu_inputs, [&](auto const& sent) {
+            return sent.event_id == event_id || (sent.event_id < event_id && !is_pending(sent));
+        });
     }
 
     // The press that opened the menu `on_menu` is reporting, or 0 when it is not known. Pages in different processes
-    // finish presses in any order, so a menu asked for while several were in flight is not credited to one of them.
-    u64 menu_press() {
+    // finish inputs in any order, so a menu asked for while several were in flight is not credited to one of them.
+    u64 menu_press() const {
         if (m_context_menu_request_id == m_settled_menu_request)
             return m_settled_menu_press;
-        forget_lost_menu_presses();
-        return m_menu_presses.size() == 1 ? m_menu_presses.front().press : 0;
+        return m_menu_inputs.size() == 1 ? m_menu_inputs.front().press : 0;
     }
 
   private:
-    struct MenuPress {
+    struct MenuInput {
         u64 press;
         u64 event_id;
+        bool is_key;
     };
-    // The presses the page has yet to finish handling.
-    std::vector<MenuPress> m_menu_presses;
+    // The inputs that may still ask for a menu.
+    std::vector<MenuInput> m_menu_inputs;
     // The newest menu request whose press is decided. Its menu can still be on its way.
     u64 m_settled_menu_request{};
     u64 m_settled_menu_press{};
 
-    // A page that closed or crashed never finishes the presses it was sent.
-    void forget_lost_menu_presses() {
-        std::erase_if(m_menu_presses, [&](auto const& sent) {
-            return !m_pending_input_events.contains(
-                [&](auto const& pending) { return Web::input_event_id(pending.event) == sent.event_id; });
-        });
+    bool is_pending(MenuInput const& sent) const {
+        return m_pending_input_events.contains(
+            [&](auto const& pending) { return Web::input_event_id(pending.event) == sent.event_id; });
     }
 
-    void settle_menu_request(u64 press) {
-        if (m_context_menu_request_id == m_settled_menu_request)
-            return;
+    // Decides the press of the newest menu request from the inputs in flight, before that set changes.
+    void settle_menu_request() {
+        m_settled_menu_press = menu_press();
         m_settled_menu_request = m_context_menu_request_id;
-        m_settled_menu_press = press;
+        // Ladybird does not report a finished Menu key, which only leaves the queue.
+        std::erase_if(m_menu_inputs, [&](auto const& sent) { return sent.is_key && !is_pending(sent); });
     }
 
 #if defined(AK_OS_MACOS)
