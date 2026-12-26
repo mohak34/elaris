@@ -36,7 +36,8 @@ session of the source profile. **Open in Profile**, in the menu of a tab or a li
 separate copy in the chosen profile's default container, in this Space or, when Settings sends
 new tabs of a profile to its own Space, there. Only the address goes along, never the sign-in,
 history or form data, and the original stays as it is. It is offered once there is more than
-one profile, for web addresses without sign-in details, and not in private or mini windows.
+one profile. Both commands take web addresses without sign-in details, and neither is in
+private or mini windows.
 
 The New Tab menu can also select a different profile for one tab; one for the default profile
 opens on an extension's New Tab page, when it has one, in any Space. A New Tab opened before

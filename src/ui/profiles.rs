@@ -62,7 +62,11 @@ pub(super) fn container_menu(
 ) -> Menu {
     use elaris_core::context::ContainerId;
     let profile = page.map_or_else(|| state.browser.active_profile(), crate::tab::Tab::profile);
-    if state.browser.private || state.is_mini() || state.browser.profile_lease(profile).is_none() {
+    if state.browser.private
+        || state.is_mini()
+        || state.browser.profile_lease(profile).is_none()
+        || !crate::app::opens_in_containers(url)
+    {
         return menu;
     }
     let mut choices = Submenu::new(if page.is_some() {

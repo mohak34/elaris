@@ -101,8 +101,9 @@ profile.
 In **Settings → General → Profiles → Site containers**, choose **New Container**, enter
 a name and pick a colour. In an ordinary window, right-click a tab or a link and choose
 **Open in Container**. The address opens in a new tab. Your original tab and its form
-stay in place. Choose **Default** to open a copy outside a named container. On a
-focused tab, Shift+F10 opens the same menu; use the arrow keys and Enter to choose.
+stay in place. Files and addresses with sign-in details only open in the container they are
+in. Choose **Default** to open a copy outside a named container. On a focused tab,
+Shift+F10 opens the same menu; use the arrow keys and Enter to choose.
 The New Tab menu also lists containers.
 
 The name and colour appear at the end of the address field while the tab is active;

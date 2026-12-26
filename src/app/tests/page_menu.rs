@@ -217,6 +217,52 @@ fn a_link_opens_in_another_profile_without_the_page_it_was_on() {
     }
 }
 
+/// Neither a local file nor the sign-in details in an address leave the container they are in.
+#[test]
+fn only_web_links_without_sign_in_details_open_in_a_container() {
+    use elaris_core::context::{ContainerId, ProfileId};
+    for (url, offered) in [
+        ("https://target.example/a", true),
+        ("https://user:secret@target.example/a", false),
+        ("https://user@target.example/a", false),
+        ("file:///tmp/a.html", false),
+    ] {
+        let root = tempfile::tempdir().unwrap();
+        let paths = crate::storage::Paths::for_profile_root(root.path());
+        let host = crate::profiles::host(paths).unwrap();
+        let home = ProfileId::DEFAULT;
+        let lease = host.services(home).unwrap().lease();
+        let container = lease.create_container("Mail", "blue").unwrap();
+        let (mut runtime, fake, tab) = window(false);
+        open_menu(&mut runtime, &fake, tab, link(url));
+        let rows = labels(&runtime);
+        let offers = |label: &str| rows.iter().any(|row| row == label);
+        assert_eq!(offers("Open in Container"), offered, "{url}");
+        assert!(offers("Open Link in New Tab"), "{url}");
+        assert!(offers("Save Link As…"), "{url}");
+
+        for id in [ContainerId::DEFAULT, container] {
+            let before = runtime.state.browser.tabs().len();
+            runtime.update(|state, tx| state.open_in_container(home, id, url, tx));
+            let state = &runtime.state;
+            let opened = state.browser.tabs().len() - before;
+            assert_eq!(opened, usize::from(offered), "{url}");
+            if !offered {
+                assert_eq!(state.browser.active_tab().unwrap().id(), tab);
+                assert_eq!(
+                    state.toasts.shown.last().unwrap().toast.message,
+                    "Could not open this page in the selected container"
+                );
+            }
+        }
+        let new_tab = elaris_session::internal::InternalPage::NewTab.address();
+        runtime.update(|state, tx| state.open_in_container(home, container, new_tab, tx));
+        let opened = runtime.state.browser.active_tab().unwrap();
+        assert_eq!((opened.url.as_str(), opened.container_id()), (new_tab, container));
+        crate::app::unregister_window(runtime.state.window_id);
+    }
+}
+
 #[test]
 fn visible_background_links_do_not_need_a_switch_toast() {
     let (mut runtime, fake, source) = window(false);
