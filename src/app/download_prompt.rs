@@ -2,7 +2,6 @@
 
 use super::AppState;
 use crate::browser::Polled;
-use crate::engine::{Command, ViewCommand};
 use elaris_core::context::ProfileId;
 use elaris_ui::{FileDialogOptions, LiveRegion, Tx};
 use std::path::{Path, PathBuf};
@@ -18,23 +17,12 @@ impl AppState {
         if self.download_dialog_open {
             return;
         }
-        let Some((engine, tab, request_id, filename)) = self.browser.take_download_prompt() else {
+        let Some((owner, filename, reply)) = self.browser.take_download_prompt() else {
             return;
         };
-        let owner = engine.context().profile();
-        let generation = engine.generation();
         polled.changed = true;
         self.choose_download_path(owner, filename, tx, move |_, destination, _| {
-            // A restarted bridge can reuse request numbers while this dialog is open.
-            if engine.generation() == generation {
-                engine.send(Command::View(
-                    tab,
-                    ViewCommand::ReplyToDownload {
-                        request_id,
-                        destination,
-                    },
-                ));
-            }
+            reply.send(destination);
         });
     }
 

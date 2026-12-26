@@ -14,6 +14,10 @@ use crate::tab::{Applied, Tab, TabId, TabSection};
 use elaris_memory_saver::{AwakeReason, Candidate};
 
 impl Tab {
+    fn choosing_download_path(&self) -> bool {
+        !self.engine.download_prompts.is_empty() || self.engine.download_dialog.strong_count() != 0
+    }
+
     /// What the tab is doing that closing its view would break or lose.
     pub(crate) fn awake_reasons(&self) -> Vec<AwakeReason> {
         use elaris_core::permissions::PermissionKind;
@@ -30,7 +34,7 @@ impl Tab {
             (
                 self.awaiting_close
                     || self.page_dialog.is_some()
-                    || !self.engine.download_prompts.is_empty()
+                    || self.choosing_download_path()
                     || self.authentication.is_some()
                     || self.page_covered
                     || self.permission_prompt.is_some()
@@ -94,6 +98,9 @@ impl Browser {
         else {
             return false;
         };
+        if tab.choosing_download_path() {
+            return false;
+        }
         if !tab.engine.opened {
             // With no view there is nothing to free and nothing to answer the request.
             tab.close_view(false);
@@ -117,7 +124,7 @@ impl Browser {
         let Some(tab) = self.tab_mut(id).filter(|tab| tab.engine.sleep_requested) else {
             return false;
         };
-        let visible = visible || tab.awaiting_close;
+        let visible = visible || tab.awaiting_close || tab.choosing_download_path();
         if std::mem::take(&mut tab.engine.force_sleep) && !kept && !visible {
             // The user asked while Memory Saver's request was out, so ask again, forced.
             request_sleep(&engine, tab, true, true);

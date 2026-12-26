@@ -118,6 +118,35 @@ fn a_forced_sleep_leaves_nothing_the_page_was_doing() {
 }
 
 #[test]
+fn a_save_request_keeps_the_view_through_the_dialog_even_if_sleep_was_pending() {
+    let (mut browser, fake) = ready();
+    browser.open_tab("active.example").unwrap();
+    let tab = browser.open_tab("background.example").unwrap();
+    browser.poll();
+    assert!(browser.sleep_tab(tab, true, false));
+    sent(&fake);
+    fake.updates
+        .send(crate::engine::Update::Tab(
+            tab,
+            crate::engine::TabUpdate::Slept {
+                kept: true,
+                blockers: 0,
+            },
+        ))
+        .unwrap();
+    fake.updates
+        .send(crate::engine::Update::DownloadPrompt(tab, 1, "x.pdf".into()))
+        .unwrap();
+    browser.poll();
+    assert_eq!(sent(&fake), [Command::ForgetSleep(tab)]);
+    assert!(!browser.sleep_tab(tab, true, false));
+    let (_, _, reply) = browser.take_download_prompt().unwrap();
+    assert!(!browser.sleep_tab(tab, true, false));
+    reply.send(None);
+    assert!(browser.sleep_tab(tab, true, false));
+}
+
+#[test]
 fn a_tab_ladybird_keeps_loaded_stays_awake_and_counts_as_just_seen() {
     let (mut browser, fake) = ready();
     browser.open_tab("example.com").unwrap();

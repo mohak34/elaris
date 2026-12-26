@@ -312,6 +312,8 @@ pub(crate) struct Applied {
     /// Save requests waiting for a dialog. The bridge holds their responses until this view
     /// answers or closes, including while the tab is between windows.
     pub(crate) download_prompts: std::collections::VecDeque<(u64, String)>,
+    /// The dialog callback may be in a different window after a tab transfer.
+    pub(crate) download_dialog: std::sync::Weak<()>,
 }
 
 pub(crate) struct PageDialog {

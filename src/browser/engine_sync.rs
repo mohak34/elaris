@@ -79,6 +79,7 @@ impl Browser {
             .collect();
         let mut resize_popup = false;
         let mut popup_layout = None;
+        let mut sleep_replies = Vec::new();
         for (profile, update) in updates {
             if let Update::ViewReset(id, epoch) = &update {
                 if let Some(tab) = self.tab_mut(*id)
@@ -110,9 +111,8 @@ impl Browser {
                     polled.changed |= self.wheel_result(id, cancelled || scrolled_horizontally);
                 }
                 Update::Tab(id, crate::engine::TabUpdate::Slept { kept, blockers }) => {
-                    if self.finish_sleep(id, kept, blockers) {
-                        polled.slept.push(id);
-                    }
+                    // A Save request later in this batch also needs the view to stay alive.
+                    sleep_replies.push((id, kept, blockers));
                     polled.changed = true;
                 }
                 Update::Tab(id, update) => {
@@ -473,6 +473,11 @@ impl Browser {
                     }
                 }
                 Update::ViewReset(..) => unreachable!("view reset barriers are handled above"),
+            }
+        }
+        for (id, kept, blockers) in sleep_replies {
+            if self.finish_sleep(id, kept, blockers) {
+                polled.slept.push(id);
             }
         }
         if resize_popup {

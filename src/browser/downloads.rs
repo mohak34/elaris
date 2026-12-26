@@ -3,7 +3,7 @@
 use std::collections::HashSet;
 
 use super::{Browser, Error};
-use crate::engine::{ClearReply, Command, DownloadAction, Engine, SessionCommand};
+use crate::engine::{ClearReply, Command, DownloadAction, Engine, SessionCommand, ViewCommand};
 use crate::tab::TabId;
 use elaris_core::context::ProfileId;
 use elaris_core::downloads::DownloadList;
@@ -11,6 +11,32 @@ use elaris_core::downloads::{
     self, Download, DownloadId, Request as DownloadRequest, Status as DownloadStatus,
 };
 use elaris_core::permissions::{PermissionKind, PermissionState};
+
+pub(crate) struct DownloadReply {
+    engine: Engine,
+    generation: u64,
+    tab: TabId,
+    request_id: u64,
+    keep_awake: std::sync::Arc<()>,
+}
+
+impl DownloadReply {
+    pub(crate) fn send(self, destination: Option<std::path::PathBuf>) {
+        // A restarted bridge can reuse request numbers while the dialog is open.
+        if self.engine.generation() == self.generation {
+            self.engine.send(Command::View(
+                self.tab,
+                ViewCommand::ReplyToDownload {
+                    request_id: self.request_id,
+                    destination,
+                },
+            ));
+        }
+        drop(self.keep_awake);
+        // The tab's new window may be waiting to present its next request.
+        crate::engine::wake_all_windows();
+    }
+}
 
 impl Browser {
     pub(super) fn download_list(&self) -> std::sync::MutexGuard<'_, DownloadList> {
@@ -147,7 +173,7 @@ impl Browser {
 
     /// Request IDs increase across views. Present the oldest eligible request even when its
     /// tab arrived from another window, keeping background profiles' filenames out of sight.
-    pub(crate) fn take_download_prompt(&mut self) -> Option<(Engine, TabId, u64, String)> {
+    pub(crate) fn take_download_prompt(&mut self) -> Option<(ProfileId, String, DownloadReply)> {
         if !self.download_prompts_pending || self.engine_error.is_some() {
             return None;
         }
@@ -163,14 +189,28 @@ impl Browser {
                 pending = true;
                 let owner = page.profile();
                 let visible = owner == self.downloads_owner || Some(owner) == active;
-                (visible && self.page(page.id()).is_some()).then_some((request, page.id()))
+                (visible
+                    && page.engine.download_dialog.strong_count() == 0
+                    && self.page(page.id()).is_some())
+                    .then_some((request, page.id()))
             })
             .min_by_key(|&(request, _)| request);
         self.download_prompts_pending = pending;
         let (_, id) = next?;
         let engine = self.tab_engine(id)?;
-        let (request, filename) = self.page_mut(id)?.engine.download_prompts.pop_front()?;
-        Some((engine, id, request, filename))
+        let view = &mut self.page_mut(id)?.engine;
+        let (request_id, filename) = view.download_prompts.pop_front()?;
+        let keep_awake = std::sync::Arc::new(());
+        view.download_dialog = std::sync::Arc::downgrade(&keep_awake);
+        let owner = engine.context().profile();
+        let reply = DownloadReply {
+            generation: engine.generation(),
+            engine,
+            tab: id,
+            request_id,
+            keep_awake,
+        };
+        Some((owner, filename, reply))
     }
 
     /// The handle that reaches `profile`'s transfers: its own once connected, else the only one.
