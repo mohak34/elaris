@@ -26,6 +26,15 @@ impl SettingsGroup {
         Self::Keyboard,
     ];
 
+    /// What profiles share until the user chooses. Search stays with each profile, since its
+    /// engines can belong to a workplace.
+    pub const BY_DEFAULT: [Self; 4] = [
+        Self::Appearance,
+        Self::Tabs,
+        Self::Performance,
+        Self::Keyboard,
+    ];
+
     /// Its name in the file.
     pub fn key(self) -> &'static str {
         match self {
@@ -194,7 +203,7 @@ impl SettingsChange {
     }
 }
 
-/// Which groups every profile shares, and their values. Sharing nothing is the default.
+/// Which groups every profile shares, and their values. The `Default` one shares nothing.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct SharedSettings {
     groups: BTreeSet<SettingsGroup>,

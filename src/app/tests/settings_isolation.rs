@@ -28,7 +28,15 @@ struct Desk {
 }
 
 impl Desk {
+    /// The profiles share nothing, as after turning sharing off.
     fn new() -> Self {
+        let mut desk = Self::sharing_by_default();
+        desk.state.stop_sharing();
+        desk
+    }
+
+    /// The profiles share what they do until the user chooses.
+    fn sharing_by_default() -> Self {
         let root = tempfile::tempdir().unwrap();
         let host = crate::profiles::host(Paths::for_profile_root(root.path())).unwrap();
         let work = host.create("Work").unwrap();
@@ -340,6 +348,55 @@ fn every_window_of_a_launch_agrees_on_the_default_profiles_session_cookies() {
         }
     }
     drop(root);
+}
+
+#[test]
+fn the_sidebar_stays_on_its_side_across_spaces_of_other_profiles() {
+    use elaris_core::settings::{LayoutPresetId, SidebarSide};
+    let mut desk = Desk::sharing_by_default();
+    desk.state.set_sidebar_side(SidebarSide::Right);
+    for space in [desk.office, desk.personal, desk.office] {
+        desk.show(space);
+        assert_eq!(desk.state.settings.sidebar_side, SidebarSide::Right);
+    }
+    // A layout or side chosen in a space of either profile is the one the others show.
+    desk.state.set_layout_preset(LayoutPresetId::Horizontal);
+    let layout = desk.state.settings.tab_layout;
+    assert_eq!(desk.state.settings.sidebar_side, SidebarSide::Right);
+    desk.state.set_sidebar_side(SidebarSide::Left);
+    desk.show(desk.personal);
+    assert_eq!(desk.state.settings.sidebar_side, SidebarSide::Left);
+    assert_eq!(desk.state.settings.tab_layout, layout);
+
+    // With sharing turned off, each profile has its own side.
+    desk.state.stop_sharing();
+    desk.state.set_sidebar_side(SidebarSide::Right);
+    desk.show(desk.office);
+    assert_eq!(desk.state.settings.sidebar_side, SidebarSide::Left);
+    desk.show(desk.personal);
+    assert_eq!(desk.state.settings.sidebar_side, SidebarSide::Right);
+}
+
+#[test]
+fn profiles_share_the_browsers_controls_but_not_their_search_or_data_by_default() {
+    let mut desk = Desk::sharing_by_default();
+    assert_eq!(desk.state.shared_groups(), SettingsGroup::BY_DEFAULT.into());
+    desk.state.set_force_dark(true);
+    desk.state.set_compact_tabs(true);
+    desk.state.set_memory_saver(MemorySaver::Maximum);
+    desk.change_settings(ProfileId::DEFAULT, |own| {
+        own.search_engine = SearchEngine::Brave;
+        own.keep_awake_sites = vec!["kept.example".into()];
+        own.page_zoom = 150;
+    });
+
+    let theirs = desk.settings(desk.work);
+    assert!(theirs.force_dark && theirs.compact_tabs);
+    assert_eq!(theirs.memory_saver, MemorySaver::Maximum);
+    let defaults = Settings::default();
+    assert_eq!(theirs.search_engine, defaults.search_engine);
+    assert_eq!(theirs.keep_awake_sites, defaults.keep_awake_sites);
+    assert_eq!(theirs.page_zoom, defaults.page_zoom);
 }
 
 /// Shares `groups` from the window's profile, as the dialog does.

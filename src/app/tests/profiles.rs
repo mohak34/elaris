@@ -1407,6 +1407,11 @@ fn restored_pins_follow_the_setting_of_their_own_profile() {
             let paths = elaris_core::paths::Paths::for_profile_root(root.path());
             let host = crate::profiles::host(paths).unwrap();
             let work = host.create("Work").unwrap();
+            // Each profile picks for itself only while they don't share it.
+            let home = host.services(ProfileId::DEFAULT).unwrap();
+            home.shared()
+                .sharing()
+                .choose(Default::default(), &Default::default());
             let services = [(ProfileId::DEFAULT, window_home), (work, !window_home)].map(
                 |(profile, pinned_restore_home)| {
                     let services = host.services(profile).unwrap();

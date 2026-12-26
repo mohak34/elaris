@@ -198,8 +198,9 @@ Elaris stores:
   settings and site decisions its windows last had.
 - `shared-settings.toml` ([guide](configuration.md#sharing-settings-across-profiles)): the setting
   groups shared by every profile and their values, beside the default profile's `config.toml`. It is
-  absent until sharing is first turned on and read once at startup. Windows see these values over
-  their profile's own, which are never overwritten by them.
+  absent until there is a second profile or the user chooses what to share, and read once at startup.
+  Once it exists its choice stands, an empty one included. Windows see these values over their
+  profile's own, which are never overwritten by them.
 
 The storage worker owns the database connection. It serves recent and frequent snapshots and
 search results to the UI from memory; searches are sent to SQLite off the UI thread. The local

@@ -4,7 +4,7 @@
 
 use std::collections::BTreeSet;
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Mutex, PoisonError, RwLock, RwLockReadGuard, RwLockWriteGuard};
 
 use elaris_core::config;
@@ -17,6 +17,8 @@ pub(crate) struct Sharing {
     file: Option<PathBuf>,
     shared: RwLock<SharedSettings>,
     revision: AtomicU64,
+    /// Whether anything decided what is shared, sharing nothing included.
+    chosen: AtomicBool,
     /// Held while the file is written, so the newest values are what it ends up with whichever
     /// profile's storage worker writes them.
     writing: Mutex<()>,
@@ -26,13 +28,28 @@ pub(crate) struct Sharing {
 
 impl Sharing {
     pub(super) fn load(file: PathBuf) -> Self {
+        // A file that can't be read holds a choice too.
+        let chosen = !matches!(file.try_exists(), Ok(false));
         let (shared, issues) = config::load_shared(&file)
             .unwrap_or_else(|error| (SharedSettings::default(), vec![error]));
         Self {
             file: Some(file),
             shared: RwLock::new(shared),
+            chosen: AtomicBool::new(chosen),
             issue: Mutex::new((!issues.is_empty()).then(|| issues.join("\n"))),
             ..Self::default()
+        }
+    }
+
+    pub(super) fn chosen(&self) -> bool {
+        self.chosen.load(Ordering::Acquire)
+    }
+
+    /// Shares [`SettingsGroup::BY_DEFAULT`] as `settings` have them, and saves that as the choice.
+    pub(super) fn share_by_default(&self, settings: &Settings) {
+        self.choose(SettingsGroup::BY_DEFAULT.into(), settings);
+        if let Err(error) = self.save() {
+            *self.issue.lock().unwrap_or_else(PoisonError::into_inner) = Some(error);
         }
     }
 
@@ -66,6 +83,7 @@ impl Sharing {
 
     /// See [`SharedSettings::choose`].
     pub(crate) fn choose(&self, groups: BTreeSet<SettingsGroup>, settings: &Settings) {
+        self.chosen.store(true, Ordering::Release);
         self.edit(|shared| shared.choose(groups, settings));
     }
 

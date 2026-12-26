@@ -841,6 +841,7 @@ fn a_bookmark_never_shows_the_icon_of_a_page_of_another_profile() {
 fn the_bookmarks_bar_follows_the_profile_of_the_space() {
     let dir = tempfile::tempdir().unwrap();
     let (mut state, _tab, work) = with_a_work_tab(&dir);
+    state.stop_sharing();
     let home_space = state.browser.active_space();
     let work_space = state
         .browser
@@ -866,6 +867,7 @@ fn the_bookmarks_bar_follows_the_profile_of_the_space() {
 fn toggling_the_bookmarks_bar_right_after_a_switch_changes_the_new_profile() {
     let dir = tempfile::tempdir().unwrap();
     let (mut state, _tab, work) = with_a_work_tab(&dir);
+    state.stop_sharing();
     let home_space = state.browser.active_space();
     state.set_tab_layout(TabLayout::Horizontal);
     let work_space = state

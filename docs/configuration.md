@@ -70,17 +70,17 @@ close_previous_window = false
 
 ## Sharing settings across profiles
 
-Each profile has its own settings. To use the same ones in every profile, turn on **Settings →
-General → Profiles → Share settings across profiles** and choose what to share: Appearance, Tabs &
-sidebar, Search, Performance or Keyboard shortcuts. What you choose starts from the profile on
-screen, reaches every open window at once and applies to profiles you create later. Changing a
-shared setting in any profile then changes it in all of them. The sidebar's width, and whether it is
-hidden, are what new windows start with. Windows already open keep their own.
+Profiles share the browser's controls: Appearance, Tabs & sidebar, Performance and Keyboard
+shortcuts. Changing one of these in any profile changes it in all of them and in every open window,
+so the sidebar stays on its side as you move between spaces. Sharing starts when you create a second
+profile, from what the default profile uses then. The sidebar's width, and whether it is hidden, are
+what new windows start with. Windows already open keep their own.
 
-**Edit…** changes the choice. Groups that stay shared keep their values, and a newly chosen one
-starts from the profile on screen. Leaving a group out, or turning the switch off, gives each
-profile back the settings it had. Private windows follow shared settings but can't choose what is
-shared.
+Under **Settings → General → Profiles → Share settings across profiles**, **Edit…** changes what is
+shared, and can add Search. Groups that stay shared keep their values, and a newly chosen one starts
+from the profile on screen. Leaving a group out, or turning the switch off, gives each profile back
+the settings it had. Elaris keeps your choice, including sharing nothing. Private windows follow
+shared settings but can't choose what is shared.
 
 While Search is shared, a space that chose its own search engine keeps using it, including one only
 its profile has. Spaces set to **Default** use the shared engine.
@@ -576,7 +576,7 @@ in Peek. Escape closes the preview without replacing the original tab.
 | `move_pane_left` | `mod+alt+shift+[` |
 
 Menus and the shortcut hints in Elaris's own menus follow the keymap after Reload config.toml. Each
-profile has its own `[keybindings]` unless you [share them](#sharing-settings-across-profiles), and
+profile has its own `[keybindings]` unless they are [shared](#sharing-settings-across-profiles), and
 the profile shown in the focused window decides which apply.
 
 ## Editing bookmarks

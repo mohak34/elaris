@@ -160,13 +160,35 @@ impl Profiles {
                 .config_file
                 .with_file_name("shared-settings.toml"),
         );
-        Ok(Self {
+        let profiles = Self {
             registry,
             default_paths,
             sharing: Arc::new(sharing),
             slots: Mutex::default(),
             global_privacy_control: Arc::default(),
-        })
+        };
+        profiles.share_by_default();
+        Ok(profiles)
+    }
+
+    /// Has profiles share the browser's controls, starting from the default profile's, once there
+    /// is more than one of them and nobody chose what they share.
+    fn share_by_default(&self) {
+        if self.sharing.chosen() || !self.registry.list().is_ok_and(|all| all.len() > 1) {
+            return;
+        }
+        // Values standing in for a file that can't be read must not become everyone's.
+        let Ok(saved) = elaris_core::config::load_or_create(&self.default_paths.config_file) else {
+            return;
+        };
+        let resident = match self.slots().get(&ProfileId::DEFAULT) {
+            Some(Slot::Resident(services)) => Some(Arc::clone(services)),
+            _ => None,
+        };
+        // Changes its windows made count before they reach the file.
+        let current = resident.and_then(|services| services.shared().preferences().settings);
+        self.sharing
+            .share_by_default(&current.unwrap_or(saved.settings));
     }
 
     /// The services of `id`, opened now if no one holds them. A deleted, fenced or unknown profile
@@ -285,6 +307,7 @@ impl Profiles {
     #[allow(dead_code)]
     pub(crate) fn create(&self, name: &str) -> io::Result<ProfileId> {
         let created = self.registry.create(name);
+        self.share_by_default();
         directory_changed();
         created
     }
@@ -308,6 +331,7 @@ impl Profiles {
             Some(id) => self.registry.update_details(id, Some(name), color, icon),
             None => self.registry.create_styled(name, color, icon).map(|_| ()),
         };
+        self.share_by_default();
         directory_changed();
         changed
     }
