@@ -313,7 +313,7 @@ struct ElarisLadybirdView {
     bool discard_for_memory_pressure{};
     // The user asked for this sleep, so only a visible tab stays loaded.
     bool discard_forced{};
-    bool restoring_history{};
+    size_t pending_restore_steps{};
     Optional<URL::URL> load_after_restore{};
     bool source_after_restore{};
     // Snapshot replies outlive navigation and may outlive this handle's reusable host id.
@@ -606,7 +606,7 @@ extern "C" void elaris_ladybird_destroy_view(ElarisLadybirdView* handle) {
         fail("view destruction must run on the initialization thread");
         return;
     }
-    handle->restoring_history = false;
+    handle->pending_restore_steps = 0;
     handle->load_after_restore.clear();
     handle->source_after_restore = false;
     end_element_preview(handle);

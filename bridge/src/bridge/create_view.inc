@@ -1,6 +1,6 @@
 // History activation and the end of parsing can arrive in either order. Wait for both before reading source.
 static void show_restored_source(ElarisLadybirdView* handle) {
-    if (!handle->source_after_restore || handle->restoring_history || handle->view->is_loading())
+    if (!handle->source_after_restore || handle->pending_restore_steps || handle->view->is_loading())
         return;
     handle->source_after_restore = false;
     auto& traversable = handle->view->traversable();
@@ -301,7 +301,7 @@ static int32_t create_view(ElarisLadybird* bridge, uint64_t view_id, WebView::Br
             emit(handle, ELARIS_LADYBIRD_LOAD_ERROR, "This page could not be loaded.");
     };
     handle->view->on_web_content_crashed = [handle](auto) {
-        handle->restoring_history = false;
+        handle->pending_restore_steps = 0;
         handle->load_after_restore.clear();
         handle->source_after_restore = false;
         forget_media_session(*handle);

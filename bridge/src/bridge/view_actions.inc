@@ -35,7 +35,7 @@ extern "C" int32_t elaris_ladybird_load(ElarisLadybirdView* handle, char const* 
     auto parsed = URL::Parser::basic_parse(AK::StringView(url, std::char_traits<char>::length(url)));
     if (!parsed.has_value())
         return fail("invalid URL");
-    if (handle->restoring_history) {
+    if (handle->pending_restore_steps) {
         handle->source_after_restore = false;
         handle->load_after_restore = parsed.release_value();
     } else {

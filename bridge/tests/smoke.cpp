@@ -48,6 +48,7 @@ struct Events {
     unsigned title{};
     unsigned loading_started{};
     unsigned loading_finished{};
+    bool loading{};
     unsigned frames{};
     unsigned favicons{};
     int32_t history{};
@@ -141,6 +142,7 @@ static void on_event(void* context, ElarisLadybirdEvent const* event) {
         events.last_title = event->text;
         break;
     case ELARIS_LADYBIRD_LOADING:
+        events.loading = event->value;
         event->value ? ++events.loading_started : ++events.loading_finished;
         break;
     case ELARIS_LADYBIRD_FRAME:
@@ -731,22 +733,25 @@ static bool sleep_and_wake(ElarisLadybird* bridge, EventsByView& events) {
     passed = passed && elaris_ladybird_restore_discarded(view) == 0;
     elaris_ladybird_forget_discarded(id);
 
-    // Reactivation can queue a new address in the very same batch as the restore.
-    tab.discarded = -1;
-    passed = passed && pump_until(bridge, [&] { return tab.loading_finished > 0; }) &&
-             check(elaris_ladybird_set_visible(view, 0), "hide restored view") &&
-             check(elaris_ladybird_discard(view, 1, 0), "sleep restored view") &&
-             pump_until(bridge, [&] { return tab.discarded == 1; });
-    elaris_ladybird_destroy_view(view);
-    if (!passed)
-        return false;
-    view = nullptr;
-    tab = {};
+    auto restore_again = [&] {
+        tab.discarded = -1;
+        if (!pump_until(bridge, [&] { return tab.loading_finished && !tab.loading; }) ||
+            !check(elaris_ladybird_set_visible(view, 0), "hide restored view") ||
+            !check(elaris_ladybird_discard(view, 1, 0), "sleep restored view") ||
+            !pump_until(bridge, [&] { return tab.discarded == 1; }))
+            return false;
+        elaris_ladybird_destroy_view(view);
+        view = nullptr;
+        tab = {};
+        return check(elaris_ladybird_create_view(bridge, id, &view), "wake and navigate") &&
+               check(elaris_ladybird_resize(view, 400, 300, 1), "resize before navigation") &&
+               elaris_ladybird_restore_discarded(view) == 1;
+    };
+
+    // Submit the new address before Ladybird gets a chance to pump the restore.
     constexpr auto third = "data:text/html,third";
     constexpr auto both = ELARIS_LADYBIRD_HISTORY_BACK | ELARIS_LADYBIRD_HISTORY_FORWARD;
-    passed = check(elaris_ladybird_create_view(bridge, id, &view), "wake and navigate") &&
-             check(elaris_ladybird_resize(view, 400, 300, 1), "resize before navigation") &&
-             elaris_ladybird_restore_discarded(view) == 1 &&
+    passed = passed && restore_again() &&
              check(elaris_ladybird_load(view, third), "navigate during restore") &&
              pump_until(bridge, [&] { return tab.committed_url == third; }) &&
              check(elaris_ladybird_traverse_history(view, -1), "back to restored page") &&
@@ -756,6 +761,20 @@ static bool sleep_and_wake(ElarisLadybird* bridge, EventsByView& events) {
              });
     if (!passed)
         std::cerr << "a navigation during wake should commit and preserve both earlier entries\n";
+
+    // From Second, Back must reach First before the new address starts. It then replaces the forward trail.
+    constexpr auto latest = "data:text/html,latest";
+    passed = passed && restore_again() &&
+             check(elaris_ladybird_traverse_history(view, -1), "back during restore") &&
+             check(elaris_ladybird_load(view, "data:text/html,obsolete"), "superseded address") &&
+             check(elaris_ladybird_load(view, latest), "navigate after back during restore") &&
+             pump_until(bridge, [&] {
+                 return tab.committed_url == latest && tab.history == ELARIS_LADYBIRD_HISTORY_BACK;
+             }) &&
+             check(elaris_ladybird_traverse_history(view, -1), "back from latest address") &&
+             pump_until(bridge, [&] {
+                 return tab.last_title == "First" && tab.history == ELARIS_LADYBIRD_HISTORY_FORWARD;
+             });
     elaris_ladybird_destroy_view(view);
     return passed;
 }

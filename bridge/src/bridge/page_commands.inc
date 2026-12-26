@@ -8,7 +8,7 @@ extern "C" int32_t elaris_ladybird_discard(ElarisLadybirdView* handle, int32_t m
     handle->discard_for_memory_pressure = memory_pressure != 0;
     handle->discard_forced = force != 0;
     auto blockers = handle->view->discard_blockers(reason, MonotonicTime::now());
-    if (handle->restoring_history ||
+    if (handle->pending_restore_steps ||
         (force ? has_flag(blockers, WebView::DiscardBlockers::Visible) : blockers != WebView::DiscardBlockers::None)) {
         emit_discard(*handle, false);
         return succeed();
@@ -17,6 +17,24 @@ extern "C" int32_t elaris_ladybird_discard(ElarisLadybirdView* handle, int32_t m
     handle->discard_requested_by_host = true;
     handle->view->request_discard(reason);
     return succeed();
+}
+
+// Each traversal queued during wake can cancel an uncommitted load. Only the last queue position
+// may start the latest address or read the restored document's source.
+static void wait_for_restore_step(ElarisLadybirdView* handle) {
+    ++handle->pending_restore_steps;
+    handle->view->traversable().append_history_queue_steps(
+        [weak = handle->view->make_weak_ptr(), handle](NonnullRefPtr<Core::Promise<Empty>> done) {
+            if (weak && handle->pending_restore_steps && --handle->pending_restore_steps == 0) {
+                if (handle->load_after_restore.has_value()) {
+                    bool source = handle->source_after_restore;
+                    handle->view->load_from_browser_ui(handle->load_after_restore.release_value());
+                    handle->source_after_restore = source;
+                }
+                show_restored_source(handle);
+            }
+            done->resolve({});
+        });
 }
 
 extern "C" int32_t elaris_ladybird_restore_discarded(ElarisLadybirdView* handle) {
@@ -34,21 +52,8 @@ extern "C" int32_t elaris_ladybird_restore_discarded(ElarisLadybirdView* handle)
     handle->view->restore_state_of_discarded_tab(tab.state_id);
     if (handle->view->restore_session_history_from_snapshot(AK::move(tab.history)).is_error())
         return 0;
-    // Reconstruction is a traversal. It would cancel a URL submitted before it activates the saved entry.
-    handle->restoring_history = true;
     handle->load_after_restore = AK::move(tab.pending_load);
-    handle->view->traversable().append_history_queue_steps(
-        [weak = handle->view->make_weak_ptr(), handle](NonnullRefPtr<Core::Promise<Empty>> done) {
-            if (weak && std::exchange(handle->restoring_history, false)) {
-                if (handle->load_after_restore.has_value()) {
-                    bool source = handle->source_after_restore;
-                    handle->view->load_from_browser_ui(handle->load_after_restore.release_value());
-                    handle->source_after_restore = source;
-                }
-                show_restored_source(handle);
-            }
-            done->resolve({});
-        });
+    wait_for_restore_step(handle);
     return 1;
 }
 
@@ -205,6 +210,8 @@ extern "C" int32_t elaris_ladybird_traverse_to_step(ElarisLadybirdView* handle, 
     if (!handle || !on_owner_thread(handle->bridge))
         return fail("session history requires a live view on the initialization thread");
     handle->view->traverse_the_history_to_step(step);
+    if (handle->pending_restore_steps)
+        wait_for_restore_step(handle);
     return succeed();
 }
 
@@ -214,6 +221,8 @@ extern "C" int32_t elaris_ladybird_reload(ElarisLadybirdView* handle) {
     if (!on_owner_thread(handle->bridge))
         return fail("navigation must run on the initialization thread");
     handle->view->reload();
+    if (handle->pending_restore_steps)
+        wait_for_restore_step(handle);
     return succeed();
 }
 
@@ -222,7 +231,7 @@ extern "C" int32_t elaris_ladybird_view_source(ElarisLadybirdView* handle) {
         return fail("view is required");
     if (!on_owner_thread(handle->bridge))
         return fail("view source must run on the initialization thread");
-    if (handle->restoring_history) {
+    if (handle->pending_restore_steps) {
         handle->source_after_restore = true;
         return succeed();
     }
@@ -239,6 +248,8 @@ extern "C" int32_t elaris_ladybird_reload_bypassing_cache(ElarisLadybirdView* ha
     if (!on_owner_thread(handle->bridge))
         return fail("navigation must run on the initialization thread");
     handle->view->reload(WebView::BypassCache::Yes);
+    if (handle->pending_restore_steps)
+        wait_for_restore_step(handle);
     return succeed();
 }
 
@@ -272,5 +283,7 @@ extern "C" int32_t elaris_ladybird_traverse_history(ElarisLadybirdView* handle, 
     if (!on_owner_thread(handle->bridge))
         return fail("navigation must run on the initialization thread");
     handle->view->traverse_the_history_by_delta(delta);
+    if (handle->pending_restore_steps)
+        wait_for_restore_step(handle);
     return succeed();
 }
