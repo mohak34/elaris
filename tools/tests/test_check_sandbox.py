@@ -99,6 +99,10 @@ class SandboxReport(unittest.TestCase):
 
     def test_exceptions_are_platform_specific(self) -> None:
         self.assertIn("FAIL CameraServer", self.linux({6: b"Seccomp: 0"}, 1, "ladybird-camera"))
+        self.assertNotIn("ProcessReaper", self.linux({}, 0))
+        text = self.linux({6: UNFILTERED}, 2, "ladybird-reaper")
+        self.assertIn("UNKNOWN ProcessReaper", text)
+        self.assertNotIn("EXCEPTION ProcessReaper", text)
         directory = Path("/private/Elaris.app/Contents/MacOS")
         paths = {1: directory / "elaris", **{pid: directory / name for pid, name in HELPERS.items()}}
         paths.update({6: directory / "ladybird-camera", 7: directory / "ladybird-reaper"})
