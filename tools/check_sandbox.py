@@ -55,11 +55,20 @@ def is_zygote(pid: int, parent: int) -> bool:
     if len(sockets) != 1:
         return False
     inode = sockets.pop()
+    # Query all Unix socket types so a stream is distinguishable from missing
+    # diagnostics. ss can exit successfully without reporting a peer inode.
     pair = subprocess.check_output(
-        ["ss", "-HnQ", "-A", "unix_seqpacket", "state", "established", "sport", "=", inode.decode()],
+        ["ss", "-HnQ", "-A", "unix", "state", "established", "sport", "=", inode.decode()],
         stderr=subprocess.DEVNULL,
     ).split()
-    return len(pair) == 4 and pair[:3] == [b"*", inode, b"*"] and pair[3] in socket_inodes(parent)
+    if len(pair) != 5 or pair[2] != inode:
+        raise OSError
+    kind, local, _, remote, peer = pair
+    if kind in (b"u_str", b"u_dgr"):
+        return False
+    if kind != b"u_seq" or not peer.isdigit() or peer == b"0":
+        raise OSError
+    return local == remote == b"*" and peer in socket_inodes(parent)
 
 
 def indicators(pid: int) -> dict[str, int]:
