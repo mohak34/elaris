@@ -160,6 +160,10 @@ fn settings_screenshots() {
                 "profiles-new",
                 "profiles-menu",
                 "profiles-delete",
+                "containers-tabs",
+                "containers-horizontal",
+                "containers-editor",
+                "containers-settings",
                 "spaces",
                 "spaces-new",
                 "spaces-edit",
@@ -238,6 +242,9 @@ fn settings_screenshots() {
                 ) {
                     runtime.update(|_, tx| tx.focus("omnibox-input", false));
                 }
+                if key.starts_with("containers-") && size_name == "min" {
+                    runtime.set_system_reduced_motion(true);
+                }
                 if key.starts_with("horizontal-") {
                     runtime.frame(0.0);
                     runtime.update(|state, tx| {
@@ -245,6 +252,7 @@ fn settings_screenshots() {
                     });
                 }
                 let preview = match key {
+                    "containers-settings" => Some("container-create"),
                     "settings-preview-pinned" => Some("setting-empty-window-address-bar"),
                     "settings-preview-sidebar" => Some("setting-hidden-sidebar"),
                     "settings-preview-split" => Some("setting-split-all-titles"),
@@ -268,6 +276,13 @@ fn settings_screenshots() {
                 if key.starts_with("profiles") {
                     runtime.frame(0.0);
                     runtime.update(|_, tx| tx.scroll_into_view("profile-2"));
+                }
+                if key == "profiles-menu" {
+                    crate::ui::components::menu::open_submenu(
+                        &mut runtime,
+                        "sidebar-context-menu",
+                        "Set Profile",
+                    );
                 }
                 if key.starts_with("gallery") {
                     runtime.set_system_reduced_motion(true);
@@ -390,7 +405,7 @@ fn site_panel(state: &AppState, cx: &mut elaris_ui::Cx<AppState>) -> elaris_ui::
         theme: &theme,
         reduced: true,
     };
-    let page = content(cx, &panel, |_: &mut AppState, _, _| {});
+    let page = content(cx, &panel, |_: &mut AppState, _, _, _| {});
     elaris_ui::el()
         .w_full()
         .h_full()
@@ -400,6 +415,37 @@ fn site_panel(state: &AppState, cx: &mut elaris_ui::Cx<AppState>) -> elaris_ui::
 }
 
 pub(super) fn fixture(key: &'static str) -> AppState {
+    if key.starts_with("containers-") {
+        let root = tempfile::tempdir().unwrap();
+        let host = crate::profiles::host(elaris_core::paths::Paths::for_profile_root(root.path()))
+            .unwrap();
+        let profile = elaris_core::context::ProfileId::DEFAULT;
+        let lease = host.services(profile).unwrap().lease();
+        let mut state = AppState::new(Some("https://news.example/"));
+        state.settings.glass_enabled = false;
+        let mut tx = elaris_ui::Tx::default();
+        for (name, color) in [("Personal", "green"), ("Work", "blue")] {
+            let id = lease.create_container(name, color).unwrap();
+            state.open_in_container(profile, id, "https://mail.example/", &mut tx);
+            let tab = state.browser.active_tab().unwrap().id();
+            state.browser.tab_mut(tab).unwrap().title = "Inbox (12) – Mail".into();
+        }
+        state.sync_profile_directory();
+        match key {
+            "containers-editor" => state.edit_container(profile),
+            "containers-horizontal" => {
+                state.set_tab_layout(elaris_core::settings::TabLayout::Horizontal)
+            }
+            "containers-settings" => {
+                state
+                    .open_tab_in_front_as("elaris://settings", profile)
+                    .unwrap();
+                state.show_settings_category("settings-general");
+            }
+            _ => {}
+        }
+        return state;
+    }
     if key == "mini-private" {
         let opener = AppState::new_private_window();
         let mut state = opener
@@ -496,7 +542,6 @@ pub(super) fn fixture(key: &'static str) -> AppState {
             }
             if key == "profiles-menu" {
                 state.open_context_menu(None, elaris_ui::PointerPress { x: 32.0, y: 120.0 });
-                state.open_menu_submenu = Some(("sidebar-context-menu".into(), 1));
             }
             if key == "profiles-delete" {
                 state.ask_delete_profile(work);
@@ -844,7 +889,10 @@ pub(super) fn fixture(key: &'static str) -> AppState {
         }
         "tab-routing" | "tab-routing-editor" => {
             state.show_settings_category("settings-layout");
-            state.browser.create_space("Work", None, None).unwrap();
+            state
+                .browser
+                .create_space("Work", None, None, elaris_core::context::ProfileId::DEFAULT)
+                .unwrap();
             state.settings.archive_hours = 24;
             if key == "tab-routing-editor" {
                 state.edit_link_route(None, &mut Tx::default());
@@ -911,13 +959,26 @@ pub(super) fn fixture(key: &'static str) -> AppState {
         "spaces" | "spaces-new" | "spaces-edit" | "spaces-delete" | "spaces-swipe"
         | "spaces-pull" | "spaces-pull-part" => {
             let home = state.browser.spaces().first();
+            let dir = tempfile::tempdir().unwrap();
+            let registry = elaris_core::profiles::ProfileRegistry::open(
+                elaris_core::paths::Paths::for_profile_root(dir.path()),
+            )
+            .unwrap();
+            let owner = registry.create("Work").unwrap();
+            state.profile_directory = registry.list().unwrap();
+            state.browser.add_profile(owner, None);
             let work = state
                 .browser
-                .create_space("Work", Some("blue".into()), None)
+                .create_space("Work", Some("blue".into()), None, owner)
                 .unwrap();
             let reading = state
                 .browser
-                .create_space("Reading", Some("green".into()), None)
+                .create_space(
+                    "Reading",
+                    Some("green".into()),
+                    None,
+                    elaris_core::context::ProfileId::DEFAULT,
+                )
                 .unwrap();
             state.browser.open_tab("elaris://history").unwrap();
             state.browser.focus_space(work);
@@ -929,10 +990,7 @@ pub(super) fn fixture(key: &'static str) -> AppState {
             state.browser.focus_space(work);
             let tx = &mut elaris_ui::Tx::default();
             match key {
-                "spaces-new" => {
-                    state.open_space_editor(None, tx);
-                    state.spaces_ui.editor.as_mut().unwrap().separate_profile = true;
-                }
+                "spaces-new" => state.open_space_editor(None, tx),
                 "spaces-edit" => state.open_space_editor(Some(work), tx),
                 "spaces-delete" => {
                     state.open_space_editor(Some(work), tx);

@@ -216,7 +216,7 @@ mod tests {
         let deletions: [Delete; 3] = [
             |history| history.mutate(1, HistoryMutation::Remove(vec![TIMER.into()])),
             |history| history.mutate(1, HistoryMutation::Clear),
-            |history| history.clear_data(1, true, Some(0), None),
+            |history| history.clear(Some(0)).recv().unwrap(),
         ];
         for delete in deletions {
             let temp = TempDir::new();
@@ -305,7 +305,7 @@ mod tests {
         let deletions: [Delete; 3] = [
             |history| history.mutate(1, HistoryMutation::Remove(vec![TIMER.into()])),
             |history| history.mutate(1, HistoryMutation::Clear),
-            |history| history.clear_data(1, true, Some(0), None),
+            |history| history.clear(Some(0)).recv().unwrap(),
         ];
         for delete in deletions {
             block();

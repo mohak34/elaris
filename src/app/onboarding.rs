@@ -554,6 +554,9 @@ pub(crate) mod tests {
             crate::ui::theme::SETUP_SIZE,
             elaris_ui::Env::new(false, 2.),
         );
+        // The real setup registers this font before showing the title. Register it here
+        // too, before capturing bounds, so another test cannot change the font mid-animation.
+        ui.add_font(include_bytes!("../../assets/fonts/allo/AlloVariable.ttf").as_slice());
         ui.frame(0.);
         let title = ui.presented("welcome-title").unwrap().0;
         assert!(ui.presented("setup-Get started").is_none());

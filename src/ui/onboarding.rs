@@ -968,9 +968,12 @@ fn launch_view(scale: f32, frame: f32) -> El {
     ))
 }
 
-fn glass(cx: &Cx<AppState>, finishing: bool) -> El {
+fn glass(state: &AppState, cx: &Cx<AppState>, finishing: bool) -> El {
     let base = col().w_full().h_full().center().fill(color("#5e6163"));
-    if cx.system_reduced_transparency() || !theme::glass_supported() {
+    if cx.system_reduced_transparency()
+        || !theme::glass_supported()
+        || (cfg!(target_os = "linux") && !state.settings.glass_enabled)
+    {
         return base;
     }
     let base = if finishing {
@@ -981,7 +984,14 @@ fn glass(cx: &Cx<AppState>, finishing: bool) -> El {
         base.fill(Color::TRANSPARENT)
             .system_material(elaris_ui::SystemMaterial::Sidebar)
     };
-    base.child(layer().fill(color("#171a20").alpha(if cx.system_dark() { 0.28 } else { 0.62 })))
+    let tint = if cfg!(target_os = "linux") {
+        theme::panel_alpha(&state.settings, true)
+    } else if cx.system_dark() {
+        0.28
+    } else {
+        0.62
+    };
+    base.child(layer().fill(color("#171a20").alpha(tint)))
 }
 
 pub(super) fn view(state: &AppState, setup: &Setup, cx: &mut Cx<AppState>) -> El {
@@ -999,7 +1009,7 @@ pub(super) fn view(state: &AppState, setup: &Setup, cx: &mut Cx<AppState>) -> El
     let mut root = if setup.step == Step::Welcome {
         welcome_sky(scale, intro)
     } else {
-        glass(cx, setup.finishing)
+        glass(state, cx, setup.finishing)
     };
     if !setup.finishing && !setup.intro() && p < 0.68 {
         let fade = 1. - smooth(p, 0., 0.68);
@@ -1011,7 +1021,7 @@ pub(super) fn view(state: &AppState, setup: &Setup, cx: &mut Cx<AppState>) -> El
                     .layer_opacity(fade),
             );
         } else if setup.step == Step::Welcome && setup.previous.is_some() {
-            root = root.child(glass(cx, false).absolute(0., 0.).opacity(fade));
+            root = root.child(glass(state, cx, false).absolute(0., 0.).opacity(fade));
         }
     }
     root = root.child(el().absolute(0., 0.).w_full().h(42.).window_drag());

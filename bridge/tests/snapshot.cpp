@@ -47,4 +47,14 @@ int main() {
         return std::array<uint8_t, 3>{10, 20, 30};
     });
     require(color == std::array<uint8_t, 3>{10, 20, 30});
+    using Rgb = std::array<uint8_t, 3>;
+    auto const low = Rgb{0, 255, 254};
+    auto const high = Rgb{1, 0, 0};
+    auto tied = snapshot_edge_color(128, 128, [&](int x, int) { return x == 127 ? high : low; });
+    require(tied == low);
+    auto majority = snapshot_edge_color(128, 128, [&](int x, int) { return x == 127 || x == 0 ? high : low; });
+    require(majority == high);
+    auto distinct = snapshot_edge_color(
+        128, 128, [](int x, int y) { return Rgb{255, static_cast<uint8_t>(x), static_cast<uint8_t>(y)}; });
+    require(distinct == Rgb{255, 0, 127});
 }

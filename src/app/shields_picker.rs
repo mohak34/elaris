@@ -55,7 +55,9 @@ impl AppState {
     }
 
     pub(crate) fn can_start_shields_picker(&self) -> bool {
-        self.shields_picker.is_none() && self.picker_target().and_then(host).is_some()
+        self.shields_picker.is_none()
+            && self.picker_target().and_then(host).is_some()
+            && self.page_owner().is_ok()
     }
 
     pub(crate) fn start_shields_picker(&mut self, tx: &mut Tx) {
@@ -127,38 +129,44 @@ impl AppState {
     }
 
     pub(super) fn hidden_elements<'a>(
-        &'a self,
+        filters: &'a str,
         host: &'a str,
     ) -> impl DoubleEndedIterator<Item = &'a str> {
-        self.settings
-            .content_blocking
-            .custom_filters
-            .lines()
-            .map(str::trim)
-            .filter(move |line| {
-                line.strip_prefix(host)
-                    .and_then(|s| s.strip_prefix("##"))
-                    .is_some_and(|selector| {
-                        !selector.is_empty()
-                            && !selector.starts_with("+js(")
-                            && !selector.contains(":style(")
-                    })
-            })
+        filters.lines().map(str::trim).filter(move |line| {
+            line.strip_prefix(host)
+                .and_then(|s| s.strip_prefix("##"))
+                .is_some_and(|selector| {
+                    !selector.is_empty()
+                        && !selector.starts_with("+js(")
+                        && !selector.contains(":style(")
+                })
+        })
     }
 
     pub(super) fn restore_shields_elements(&mut self, host: &str, tx: &mut Tx) {
-        let choices: Vec<_> = self
-            .hidden_elements(host)
-            .rev()
-            .map(str::to_owned)
-            .collect();
-        if !choices.is_empty() && self.can_start_shields_picker() {
+        if !self.can_start_shields_picker() {
+            return;
+        }
+        let choices: Vec<_> = Self::hidden_elements(
+            &self.site_preferences().0.content_blocking.custom_filters,
+            host,
+        )
+        .rev()
+        .map(str::to_owned)
+        .collect();
+        if !choices.is_empty() {
             self.start_shields_picker(tx);
             self.review_elements(choices, true);
         }
     }
 
     fn review_elements(&mut self, choices: Vec<String>, restoring: bool) {
+        let original = self
+            .site_preferences()
+            .0
+            .content_blocking
+            .custom_filters
+            .clone();
         let Some(picker) = &mut self.shields_picker else {
             return;
         };
@@ -166,7 +174,7 @@ impl AppState {
             choices,
             index: 0,
             restoring,
-            original: self.settings.content_blocking.custom_filters.clone(),
+            original,
         });
         self.select_element(0);
     }
@@ -241,7 +249,7 @@ impl AppState {
             return true;
         }
         if let Some(review) = &picker.review {
-            if review.original != self.settings.content_blocking.custom_filters {
+            if review.original != self.site_preferences().0.content_blocking.custom_filters {
                 self.cancel_shields_picker();
                 self.toasts
                     .show(tx, "Filters changed. Select the element again.");

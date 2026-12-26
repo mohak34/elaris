@@ -488,6 +488,73 @@ fn extension_entrance_uses_the_ready_frame_and_never_resizes_the_page_for_motion
 }
 
 #[test]
+fn extension_confirms_the_last_measured_layout_without_revealing_it() {
+    use crate::engine::{Command, ViewCommand};
+
+    for (reduced, scale) in [(false, 1), (true, 2)] {
+        let (mut window, fake, source) = window(reduced);
+        window.poll = Some(crate::app::poll);
+        window.set_viewport((1080.0, 720.0), scale as f32);
+        window.frame(0.016);
+        fake.updates
+            .send(Update::ExtensionPopup(source, 74, "Reading List".into()))
+            .unwrap();
+        window.frame(0.016);
+        let id = window.state.browser.input_page().unwrap();
+        let opened = fake.commands.try_iter().collect::<Vec<_>>();
+        assert!(opened.iter().any(|command| matches!(command,
+            Command::AdoptPopup { tab, surface, .. } if *tab == id && surface.extension_popup
+        )));
+        for size in [[302, 25], [302, 308]] {
+            fake.updates
+                .send(Update::ExtensionMeasure(id, size))
+                .unwrap();
+        }
+        window.frame(0.016);
+        let commands = fake
+            .commands
+            .try_iter()
+            .filter_map(|command| match command {
+                Command::View(
+                    tab,
+                    cmd @ (ViewCommand::Resize { .. } | ViewCommand::PopupLayout(_)),
+                ) if tab == id => Some(cmd),
+                _ => None,
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(
+            commands,
+            [
+                ViewCommand::Resize {
+                    width: 302 * scale,
+                    height: 308 * scale,
+                    scale: f64::from(scale)
+                },
+                ViewCommand::PopupLayout([302, 308]),
+            ]
+        );
+        assert!(window.presented("extension-popover").is_none());
+        assert!(window.presented(PAGE).is_none());
+        for _ in 0..20 {
+            window.frame(0.016);
+        }
+        assert!(window.presented("extension-opening").is_some());
+        assert!(window.presented(PAGE).is_none());
+        fake.updates
+            .send(Update::ExtensionSize(id, [302, 308]))
+            .unwrap();
+        window.frame(0.016);
+        assert!(window.presented("extension-opening").is_none());
+        assert_eq!(
+            element(&window, "extension-popover").opacity < 1.0,
+            !reduced
+        );
+        assert_eq!(element(&window, PAGE).rect[2..], [302.0, 308.0]);
+        assert!(element(&window, PAGE).focused);
+    }
+}
+
+#[test]
 fn fast_extension_opens_from_its_address_pin_without_showing_progress() {
     let (mut window, fake, source) = window(false);
     window.poll = Some(crate::app::poll);

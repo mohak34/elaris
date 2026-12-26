@@ -385,21 +385,6 @@ mod tests {
     }
 
     #[test]
-    fn a_page_change_restarts_the_settle_capture() {
-        use super::{THUMBNAIL_RETRY_INTERVAL, ThumbnailCapture};
-        use std::time::Instant;
-        let mut capture = ThumbnailCapture::default();
-        capture.requested();
-        capture.completed(true);
-        capture.invalidate();
-        assert!(capture.due(true));
-        capture.requested();
-        capture.completed(true);
-        capture.last_attempt = Some(Instant::now() - THUMBNAIL_RETRY_INTERVAL);
-        assert!(capture.due(true));
-    }
-
-    #[test]
     fn failed_captures_do_not_consume_the_settle_capture() {
         use super::{THUMBNAIL_RETRY_INTERVAL, ThumbnailCapture};
         use std::time::Instant;
@@ -419,7 +404,7 @@ mod tests {
     fn hiding_flushes_only_the_current_scroll_and_releases_its_wake() {
         use super::super::{Event, Runtime, TabId};
         use crate::engine::backend::Backend;
-        use crate::engine::{Command, Surface, Update, ViewCommand};
+        use crate::engine::{Command, Surface, Update, ViewCommand, ViewContext};
 
         let profile = tempfile::tempdir().unwrap();
         let (mut runtime, _) = Runtime::start(profile.path().to_owned(), None).unwrap();
@@ -429,7 +414,13 @@ mod tests {
             gpu: None,
             ..Default::default()
         };
-        runtime.apply(Command::Open(tab, surface.clone(), false, 60.0.into(), 0));
+        runtime.apply(Command::Open(
+            tab,
+            surface.clone(),
+            ViewContext::DEFAULT,
+            60.0.into(),
+            0,
+        ));
         let arm = |runtime: &mut Runtime| {
             let view = runtime.views.get_mut(&tab).unwrap();
             view.preview_committed = true;

@@ -13,6 +13,10 @@ use elaris_core::settings::ToolbarItem;
 use elaris_ui::tok::type_;
 use elaris_ui::{Cx, El, Spring, Transition, col, el, row, text};
 
+const CONTAINER_CHIP: &str = "address-container";
+/// The container chip's height in the shrunk compact pill.
+const PILL_CHIP_HEIGHT: f32 = 16.0;
+
 /// Whether the toolbar field is currently the omnibox editor.
 pub(crate) fn editing(state: &AppState) -> bool {
     state.inline_omnibox()
@@ -66,6 +70,13 @@ pub(in crate::ui) fn address_bar(
         .fill(field)
         // The field swaps between its states at once: no springing size, corners or fill.
         .token_motion(Spring::NONE);
+    let contained = state
+        .browser
+        .active_tab()
+        .is_some_and(|tab| tab.container().is_some());
+    if contained {
+        bar = bar.pr(theme::NAV_GAP);
+    }
     if horizontal {
         bar = bar
             .frame_motion(Spring::NONE)
@@ -229,12 +240,19 @@ pub(in crate::ui) fn address_bar(
             [radius; 4]
         })
         .children(prefix)
-        .child(editor(state, suggestions, theme));
+        .child(editor(state, suggestions, theme))
+        .children(container_chip(state, theme));
     overlays.push(dismiss_layer());
     if let Some(bounds) = bounds.filter(|_| hangs) {
         overlays.push(suggestions_panel(state, cx, theme, suggestions, bounds));
     }
     bar
+}
+
+/// The active tab's container, at the field's trailing end.
+pub(in crate::ui) fn container_chip(state: &AppState, theme: &Theme) -> Option<El> {
+    let info = state.browser.active_tab()?.container()?;
+    Some(crate::ui::profiles::container_chip(info, theme).key(CONTAINER_CHIP))
 }
 
 /// The idle bar: the page's address and the controls that sit in it.
@@ -245,6 +263,7 @@ fn launcher(bar: El, state: &AppState, theme: &Theme, reduced: bool, overlays: &
         .map(crate::omnibox::compact_address)
         .unwrap_or("Search or type a URL".into());
     let zoom = sidebar::header::zoom_indicator(state, theme, overlays);
+    let container = container_chip(state, theme);
     let activity = tab
         .map(|tab| permission_prompt::address_indicators(tab, theme))
         .unwrap_or_default();
@@ -290,6 +309,7 @@ fn launcher(bar: El, state: &AppState, theme: &Theme, reduced: bool, overlays: &
     };
     let bar = if compact && viewport::toolbar_shrunk(state) {
         bar.child(compact_launcher(launcher, title))
+            .children(container.map(|chip| chip.h(PILL_CHIP_HEIGHT).ml(theme::NAV_GAP)))
     } else if compact {
         let controls = |key: &'static str| {
             row()
@@ -308,7 +328,10 @@ fn launcher(bar: El, state: &AppState, theme: &Theme, reduced: bool, overlays: &
         );
         // Balance the actual control widths, including the variable-width zoom label.
         let width = |key| elaris_ui::memo::layout_size(key).map_or(0.0, |size| size[0]);
-        let balance = width("toolbar-actions") - width("toolbar-navigation");
+        let chip = container
+            .as_ref()
+            .map_or(0.0, |_| width(CONTAINER_CHIP) + theme::NAV_GAP);
+        let balance = width("toolbar-actions") + chip - width("toolbar-navigation");
         bar.child(
             controls("toolbar-navigation")
                 .child(nav(ToolbarItem::Back))
@@ -334,6 +357,7 @@ fn launcher(bar: El, state: &AppState, theme: &Theme, reduced: bool, overlays: &
                 )
                 .child(nav(ToolbarItem::Reload)),
         )
+        .children(container.map(|chip| chip.ml(theme::NAV_GAP)))
     } else {
         let translate = translate::button(state, theme, overlays);
         let star = bookmarks::star(state, theme, overlays);
@@ -361,6 +385,7 @@ fn launcher(bar: El, state: &AppState, theme: &Theme, reduced: bool, overlays: &
                 .children(copy_link)
                 .children(zoom.map(|chip| chip.ml(theme::NAV_GAP))),
         )
+        .children(container)
     };
     let radius = if compact && viewport::toolbar_shrunk(state) {
         theme::COMPACT_PILL_HEIGHT / 2.0

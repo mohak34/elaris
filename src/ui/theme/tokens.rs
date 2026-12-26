@@ -281,6 +281,9 @@ pub(crate) const HEADER_GROUP_GAP: f32 = space::S3;
 pub(crate) const PRESS_SCALE: f32 = 0.97;
 /// How long the copy-link button shows its tick, in seconds.
 pub(crate) const COPY_LINK_CONFIRM: f64 = 1.5;
+pub(crate) const COPY_LINK_RETURN_DELAY: f32 = 0.08;
+pub(crate) const CONFIRM_TICK_DRAW: SpringPair =
+    SpringPair::new(Spring::new(0.38, 0.0), Spring::new(0.18, 0.0));
 pub(crate) const TICK_STROKE: f32 = 1.5;
 
 /// The round back/forward indicator a history swipe slides in from the page's edge.
@@ -594,8 +597,6 @@ pub(crate) const PASSKEY_RING_TRACK_ALPHA: f32 = 0.16;
 pub(crate) const PASSKEY_RING_CLOSE: SpringPair =
     SpringPair::new(Spring::new(0.55, 0.0), Spring::new(0.18, 0.0));
 pub(crate) const PASSKEY_CHECK_DELAY: f32 = 0.36;
-pub(crate) const PASSKEY_CHECK_DRAW: SpringPair =
-    SpringPair::new(Spring::new(0.38, 0.0), Spring::new(0.18, 0.0));
 pub(crate) const PASSKEY_SUCCESS_SECONDS: f64 = 1.5;
 /// How tall the list of passkeys grows before it scrolls.
 pub(crate) const PASSKEY_LIST_MAX_HEIGHT: f32 = 208.0;
@@ -689,10 +690,6 @@ pub(crate) const MENU_NAV_HEIGHT: f32 = 30.0;
 pub(crate) const MENU_NAV_GAP: f32 = space::S1;
 /// Concentric with the body card, which is concentric with the panel.
 pub(crate) const MENU_NAV_RADIUS: f32 = MENU_ITEM_RADIUS - MENU_INSET;
-/// The leading accent mark that makes the active sidebar tab legible without relying on its fill.
-pub(crate) const ACTIVE_TAB_MARKER_WIDTH: f32 = 3.0;
-pub(crate) const ACTIVE_TAB_MARKER_HEIGHT: f32 = 14.0;
-pub(crate) const ACTIVE_TAB_MARKER_INSET: f32 = space::S1;
 
 /// Emphasise the current item without changing text size or row height.
 pub(crate) fn row_type(current: bool) -> elaris_ui::TextStyle {
