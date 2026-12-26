@@ -3,7 +3,7 @@
 //! Floating drag visuals for tabs: the overlay layer that follows the pointer and settles into place.
 
 use elaris_ui::tok::type_;
-use elaris_ui::{El, Spring, Transition, el, icon, row, text};
+use elaris_ui::{Color, El, Spring, Transition, el, icon, row, text};
 
 use super::icon::tab_icon;
 use crate::app::AppState;
@@ -145,8 +145,18 @@ fn tab_drag_visual(
             visual,
             theme,
             reduced_motion,
-            visual.settling && state.tab_drag.has_settle(),
-            badge_room,
+            SplitPresentation {
+                observe: visual.settling && state.tab_drag.has_settle(),
+                flat: state.tab_drag.is_selection_settle().then(|| {
+                    let split = state.browser.displayed_split();
+                    if split.is_some_and(|split| split.contains(tab.id())) {
+                        theme.tab_active
+                    } else {
+                        theme.address_field
+                    }
+                }),
+                badge_room,
+            },
         );
     }
     let active = active_tab == Some(tab.id());
@@ -241,8 +251,7 @@ pub(crate) fn floating_drag_preview(
             visual,
             theme,
             reduced_motion,
-            false,
-            0.0,
+            SplitPresentation::default(),
         );
     }
     let face = appearance.faces.first();
@@ -257,6 +266,16 @@ pub(crate) fn floating_drag_preview(
     )
 }
 
+#[derive(Default)]
+struct SplitPresentation {
+    /// Report when the card has landed.
+    observe: bool,
+    /// The fill of the row a dragged selection's card lands on. The card takes it and drops its
+    /// shadow.
+    flat: Option<Color>,
+    badge_room: f32,
+}
+
 /// The joined card a split is dragged as: each face is a tab's icon, title and whether it is the
 /// active tab, in pane order. A favourite split shows its icons alone, as its tile does.
 fn split_drag_visual(
@@ -264,9 +283,13 @@ fn split_drag_visual(
     visual: DragVisual,
     theme: &Theme,
     reduced_motion: bool,
-    observe: bool,
-    badge_room: f32,
+    presentation: SplitPresentation,
 ) -> El {
+    let SplitPresentation {
+        observe,
+        flat,
+        badge_room,
+    } = presentation;
     let tile = visual.tile;
     let mut group = row()
         .key("tab-drag-visual")
@@ -284,12 +307,14 @@ fn split_drag_visual(
         })
         .continuous_corners()
         .clip_soft(0.0)
-        .fill(theme.tab_active)
-        .shadow(
+        .fill(flat.unwrap_or(theme.tab_active));
+    if flat.is_none() {
+        group = group.shadow(
             theme::TAB_DRAG_SHADOW_Y,
             theme::TAB_DRAG_SHADOW_BLUR,
             theme.tab_active_shadow,
         );
+    }
     for (index, (icon, label, active)) in faces.into_iter().enumerate() {
         let pane = row()
             .key(format!("tab-drag-pane-{index}"))
