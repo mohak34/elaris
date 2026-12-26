@@ -11,14 +11,34 @@ import site_tasks
 
 # Exercise the real process and HTTP boundaries without a display or a browser build.
 CLIENT = """
-import os, signal, sys
+import json, os, signal, sys
 from contextlib import closing
 from http.client import HTTPConnection
 from pathlib import Path
 from urllib.parse import urlsplit
 
 url = urlsplit(sys.argv[-1])
+if sys.argv[1] == "--profile-path":
+    root = profile = Path(sys.argv[2])
+    status = "fail"
+else:
+    root = Path(os.environ["ELARIS_DATA_DIR"])
+    profile = Path(os.environ["ELARIS_LADYBIRD_PROFILE_DIR"])
+    assert profile == root / "profile"
+    status = "pass"
+assert root.is_absolute() and root.is_dir()
+assert "--test-mode" not in sys.argv
+if url.scheme == "https":
+    assert not list(root.iterdir())
+    sys.exit(0)
 assert url.hostname == "127.0.0.1"
+settings = json.loads((profile / "config/Settings.json").read_text())
+assert settings["backgroundNetworking"]["enabled"] is False
+assert settings["contentBlockers"]["enabled"] is False
+if root != profile:
+    config = (root / "config.toml").read_text()
+    assert "[content_blocking]\\nenabled = false" in config
+    assert "[updates]\\nautomatic_checks = false\\nautomatic_downloads = false" in config
 origin = "http://" + url.netloc
 
 def request(method: str, path: str, source: str = origin) -> tuple[int, bytes]:
@@ -32,14 +52,6 @@ assert request("GET", "/article")[0] == 200
 assert request("GET", "/search?q=red+%26+blue")[0] == 200
 assert request("GET", "/search?q=wrong")[0] == 404
 assert request("POST", "/playback/pass", "https://other.invalid")[0] == 400
-if sys.argv[1] == "--profile-path":
-    root = Path(sys.argv[2])
-    status = "fail"
-else:
-    root = Path(os.environ["ELARIS_DATA_DIR"])
-    assert Path(os.environ["ELARIS_LADYBIRD_PROFILE_DIR"]) == root / "profile"
-    status = "pass"
-assert root.is_absolute() and root.is_dir()
 Path(sys.argv[0]).with_suffix(".profile").write_text(str(root))
 assert request("POST", "/navigation/" + status)[0] == 204
 if status == "pass":
@@ -56,6 +68,8 @@ class SiteTasksTest(unittest.TestCase):
             for client in clients:
                 client.write_text(f"#!{sys.executable}\n{CLIENT}")
                 client.chmod(0o700)
+                with site_tasks.launch(client.name, client, "https://example.invalid/") as process:
+                    self.assertEqual(process.wait(timeout=3), 0)
             result = subprocess.run(
                 [sys.executable, site_tasks.__file__, *clients, "--timeout", "2"],
                 check=False,

@@ -25,18 +25,33 @@ TASKS = {
 
 
 @contextmanager
-def launch(name: str, binary: Path, url: str) -> Generator[subprocess.Popen, None, None]:
+def launch(
+    name: str, binary: Path, url: str, *, local_only: bool = False
+) -> Generator[subprocess.Popen, None, None]:
     with tempfile.TemporaryDirectory() as directory:
         root = Path(directory).resolve()
+        profile = root / "profile" if name == "elaris" else root
         env = os.environ.copy()
         args = [str(binary)]
         if name == "elaris":
-            env.update(ELARIS_DATA_DIR=str(root), ELARIS_LADYBIRD_PROFILE_DIR=str(root / "profile"))
+            env.update(ELARIS_DATA_DIR=str(root), ELARIS_LADYBIRD_PROFILE_DIR=str(profile))
+            if local_only:
+                (root / "config.toml").write_text(
+                    "[content_blocking]\nenabled = false\n"
+                    "[updates]\nautomatic_checks = false\nautomatic_downloads = false\n"
+                )
         else:
             # Never load Elaris's patched libraries into the reference browser.
             for key in ("LD_LIBRARY_PATH", "DYLD_LIBRARY_PATH"):
                 env.pop(key, None)
             args.extend(["--profile-path", str(root)])
+        if local_only:
+            # --test-mode also exposes JS internals and forces CPU painting.
+            settings = profile / "config/Settings.json"
+            settings.parent.mkdir(parents=True)
+            settings.write_text(
+                json.dumps({"backgroundNetworking": {"enabled": False}, "contentBlockers": {"enabled": False}})
+            )
         with subprocess.Popen(
             [*args, url],
             env=env,
@@ -96,7 +111,7 @@ def local(name: str, binary: Path, timeout: int) -> dict[str, str]:
     with ThreadingHTTPServer(("127.0.0.1", 0), Handler) as server:
         origin = f"http://127.0.0.1:{server.server_port}"
         server.timeout = 0.1
-        with launch(name, binary, origin + "/") as process:
+        with launch(name, binary, origin + "/", local_only=True) as process:
             deadline = time.monotonic() + timeout
             while len(results) < len(TASKS) and time.monotonic() < deadline:
                 if process.poll() is not None:
