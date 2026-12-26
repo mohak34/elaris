@@ -256,6 +256,7 @@ impl TabDragState {
                 to_size,
                 start_pending: cross_section,
                 incoming: false,
+                selection: !dragging.pressed.selection.is_empty(),
             });
             if dragging.pressed.folder.is_some() {
                 self.settling = None;
@@ -291,6 +292,7 @@ impl TabDragState {
             to_size: dragging.pressed.size,
             start_pending: false,
             incoming: false,
+            selection: !dragging.pressed.selection.is_empty(),
         });
         (true, None)
     }
@@ -320,6 +322,7 @@ impl TabDragState {
                     to_size: dragging.pressed.size,
                     start_pending: false,
                     incoming: false,
+                    selection: !dragging.pressed.selection.is_empty(),
                 });
                 true
             }

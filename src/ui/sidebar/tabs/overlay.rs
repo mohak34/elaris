@@ -152,9 +152,7 @@ fn tab_drag_visual(
         reduced_motion,
         DragPresentation::Local {
             settling: state.tab_drag.has_settle(),
-            selected: !state
-                .dragged_selection(state.tab_drag.card_members())
-                .is_empty(),
+            selected: state.tab_drag.is_selection_settle(),
         },
     )
 }

@@ -121,6 +121,8 @@ pub(super) struct Settling {
     pub(super) to_size: [f32; 2],
     pub(super) start_pending: bool,
     pub(super) incoming: bool,
+    /// The card was held for a whole selection.
+    pub(super) selection: bool,
 }
 
 impl TabDragState {
