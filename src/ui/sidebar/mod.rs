@@ -750,8 +750,8 @@ fn search_field(
         },
     );
     if container.is_some() {
-        // The address takes only the room the chip leaves, so it truncates first.
-        title = title.w(0.0);
+        // The address truncates before the chip does, down to enough of it to know the site by.
+        title = title.w(0.0).min_w(theme::ICON_BUTTON * 1.5);
     }
     let launcher = row_button_titled(
         "omnibox-launcher",

@@ -36,7 +36,7 @@ pub(super) fn container_chip(info: &ContainerInfo, theme: &Theme) -> El {
         .gap(space::S1)
         .h(CHIP_HEIGHT)
         .px(CHIP_PADDING)
-        .min_w(0.0)
+        .min_w(space::S2 + 2.0 * CHIP_PADDING)
         .max_w(theme::ICON_BUTTON * 3.0 + 2.0 * CHIP_PADDING)
         .shrink()
         .radius(CHIP_RADIUS)

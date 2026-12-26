@@ -857,3 +857,79 @@ fn only_the_address_field_shows_a_tabs_container() {
         crate::app::unregister_window(window.state.window_id);
     }
 }
+
+#[test]
+fn a_long_container_name_leaves_the_sidebar_address_room() {
+    use crate::ui::theme;
+    const HOST: &str = "inbox.accounts.mail.example.test";
+    for (name, sidebar) in [
+        ("Mail", theme::SIDEBAR_WIDTH),
+        ("Mail", theme::SIDEBAR_MIN_WIDTH),
+        ("Corporate email account", theme::SIDEBAR_MIN_WIDTH),
+    ] {
+        let root = tempfile::tempdir().unwrap();
+        let host = crate::profiles::host(Paths::for_profile_root(root.path())).unwrap();
+        let home = ProfileId::DEFAULT;
+        let lease = host.services(home).unwrap().lease();
+        let container = lease.create_container(name, "pink").unwrap();
+        let mut state = AppState::new(Some(MAIL));
+        state.sidebar.width = sidebar;
+        let url = format!("https://{HOST}/");
+        state.open_in_container(home, container, &url, &mut Tx::default());
+        let mut window = elaris_ui::Runtime::new(
+            state,
+            crate::ui::view,
+            (1040.0, 760.0),
+            elaris_ui::Env::new(true, 1.0),
+        );
+        super::settle(&mut window);
+        let find = |window: &elaris_ui::Runtime<AppState>, key: &str| {
+            window
+                .elements()
+                .into_iter()
+                .find(|element| !element.exiting && element.key.as_deref() == Some(key))
+                .map(|element| element.rect)
+        };
+        let resting = find(&window, "address-container").unwrap();
+        let field = find(&window, "omnibox-launcher").unwrap();
+        window.pointer_move(field[0] + field[2] / 2.0, field[1] + field[3] / 2.0);
+        super::settle(&mut window);
+
+        let chip = find(&window, "address-container").unwrap();
+        let actions = find(&window, "omnibox-buttons").unwrap();
+        let dot = theme::accent_color(elaris_core::appearance::AccentColor::Pink);
+        let elements = window.elements();
+        let dot = elements
+            .iter()
+            .find(|element| element.fill == dot && element.rect[2] <= theme::ICON)
+            .unwrap()
+            .rect;
+        // The page's title is its address too, so look inside the field.
+        let address = elements
+            .iter()
+            .find(|element| {
+                element.text.as_deref() == Some(HOST)
+                    && element.rect[1] >= field[1]
+                    && element.rect[1] < field[1] + field[3]
+            })
+            .unwrap()
+            .rect;
+        let case = format!("{name} at {sidebar}: {address:?} {actions:?} {chip:?} {dot:?}");
+        assert!(address[2] >= theme::ICON_BUTTON * 1.5 - 0.5, "{case}");
+        assert!(address[0] + address[2] <= actions[0], "{case}");
+        for key in ["bookmark-star", "copy-link", "site-controls"] {
+            assert_eq!(find(&window, key).unwrap()[2], theme::ICON_BUTTON, "{case}");
+        }
+        assert!(actions[0] + actions[2] <= chip[0], "{case}");
+        assert!(chip[0] + chip[2] <= field[0] + field[2], "{case}");
+        assert_eq!(dot[2], elaris_ui::tok::space::S2, "{case}");
+        assert!(
+            dot[0] >= chip[0] && dot[0] + dot[2] <= chip[0] + chip[2],
+            "{case}"
+        );
+        if name == "Mail" {
+            assert_eq!(chip, resting, "{case}");
+        }
+        crate::app::unregister_window(window.state.window_id);
+    }
+}
