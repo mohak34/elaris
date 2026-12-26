@@ -147,6 +147,7 @@ impl AppState {
             None => (Settings::default(), None),
         };
         let (settings, shared_settings_revision) = shared.settings(settings);
+        let seen_shared_groups = shared.sharing().groups();
         let sidebar = SidebarState::remembered(&settings);
         let issues: Vec<_> = configuration_issue
             .into_iter()
@@ -235,6 +236,7 @@ impl AppState {
             represented_settings_revisions: Default::default(),
             represented_shields: Default::default(),
             shared_settings_revision,
+            seen_shared_groups,
             shared_permissions_revision,
             browsing_data_size_bytes: None,
             browsing_data_refresh_at: 0.0,

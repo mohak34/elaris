@@ -206,6 +206,9 @@ pub(crate) struct AppState {
     >,
     /// Last revision of the profile's settings copied into this window.
     pub(super) shared_settings_revision: u64,
+    /// The groups every profile shares, as this window last drew them.
+    pub(super) seen_shared_groups:
+        std::collections::BTreeSet<elaris_core::shared_settings::SettingsGroup>,
     /// Last settings revision of each other represented profile whose zoom its tabs follow.
     pub(super) represented_settings_revisions:
         std::collections::HashMap<elaris_core::context::ProfileId, u64>,

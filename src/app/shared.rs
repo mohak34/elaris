@@ -5,7 +5,16 @@
 use super::AppState;
 
 impl AppState {
+    /// Whether this window has to be drawn again, since its settings or the groups every profile
+    /// shares changed.
     pub(crate) fn sync_shared_settings(&mut self) -> bool {
+        let groups = self.shared_groups();
+        let regrouped =
+            std::mem::replace(&mut self.seen_shared_groups, groups) != self.seen_shared_groups;
+        self.sync_window_settings() | regrouped
+    }
+
+    fn sync_window_settings(&mut self) -> bool {
         self.sync_represented_settings();
         {
             let Some((settings, revision)) =

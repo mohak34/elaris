@@ -546,3 +546,27 @@ fn a_shared_change_reaches_the_engine_from_another_profiles_window() {
     assert!(sent.contains(&Command::SetSpareRenderer(false)), "{sent:?}");
     crate::app::unregister_window(other.window_id);
 }
+
+#[test]
+fn a_window_redraws_when_only_what_is_shared_changes() {
+    let mut desk = Desk::new();
+    desk.show(desk.office);
+    let mut other = AppState::new_window();
+    desk.show(desk.personal);
+    let settings = other.settings.clone();
+
+    share(&mut desk.state, [SettingsGroup::Performance]);
+    assert!(other.sync_shared_settings());
+    assert!(!other.sync_shared_settings());
+    share(
+        &mut desk.state,
+        [SettingsGroup::Performance, SettingsGroup::Keyboard],
+    );
+    assert!(other.sync_shared_settings());
+    desk.state.stop_sharing();
+    assert!(other.sync_shared_settings());
+    assert!(!other.sync_shared_settings());
+
+    assert_eq!(other.settings, settings);
+    crate::app::unregister_window(other.window_id);
+}
