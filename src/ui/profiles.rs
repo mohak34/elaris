@@ -99,6 +99,33 @@ pub(super) fn container_menu(
     )
 }
 
+/// "Open in Profile" for `url`, the address of `page` or of a link on it: every profile that can
+/// open, with the session `page` already uses checked. Left out for anything but a web address
+/// without sign-in details, and where there is no choice of profile.
+pub(super) fn profile_menu(
+    state: &AppState,
+    menu: Menu,
+    page: &crate::tab::Tab,
+    url: &str,
+) -> Menu {
+    if !state.offers_new_tab_profiles() || crate::browser::web_address(url).is_none() {
+        return menu;
+    }
+    let source = page.id();
+    let profiles = state.openable_profiles().map(|profile| {
+        let id = profile.id;
+        let current = id == page.profile() && page.container().is_none();
+        let url = url.to_owned();
+        MenuItem::new(profile.name.clone())
+            .checked(current)
+            .disabled(current)
+            .on_select_tx(move |state: &mut AppState, tx| {
+                state.open_in_profile(source, id, &url, tx)
+            })
+    });
+    menu.nested(Submenu::new("Open in Profile").items(profiles))
+}
+
 /// A badge's diameter in the sidebar and the profile menu, its glyph, and the dot that marks a
 /// profile with an open window.
 const BADGE: f32 = 20.0;

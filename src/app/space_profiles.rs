@@ -12,6 +12,7 @@ use std::sync::Arc;
 
 use elaris_core::context::ProfileId;
 use elaris_core::permissions::{PermissionKind, PermissionState, PermissionStore};
+use elaris_core::profiles::{ProfileInfo, ProfileState};
 use elaris_core::settings::{Settings, SettingsChange};
 use elaris_session::Session;
 
@@ -35,32 +36,77 @@ impl AppState {
         self.context_menu.is_some() && self.context_new_tab
     }
 
-    /// Whether the New Tab button offers a choice of profile: a window with spaces and more than
-    /// one profile that can open.
-    pub(crate) fn offers_new_tab_profiles(&self) -> bool {
-        self.has_spaces()
-            && self
-                .profile_list()
-                .iter()
-                .filter(|profile| profile.state == elaris_core::profiles::ProfileState::Active)
-                .count()
-                > 1
+    /// The profiles a tab can open in, the default first.
+    pub(crate) fn openable_profiles(&self) -> impl Iterator<Item = &ProfileInfo> {
+        self.profile_list()
+            .iter()
+            .filter(|profile| profile.state == ProfileState::Active)
     }
 
-    /// Opens a New Tab browsing with `profile`, in the space on screen, or with
-    /// `profile_tabs_in_own_space` in the space of `profile` last on screen when there is one.
+    /// Whether a new tab offers a choice of profile: a window with spaces and more than one
+    /// profile that can open.
+    pub(crate) fn offers_new_tab_profiles(&self) -> bool {
+        self.has_spaces() && self.openable_profiles().count() > 1
+    }
+
+    /// Opens a New Tab browsing with `profile`, in the space [`Self::show_space_for`] picks.
     pub(crate) fn new_tab_in_profile(&mut self, profile: ProfileId, tx: &mut elaris_ui::Tx) {
         let Some(profile) = self.represent_profile(profile.raw()) else {
             self.address_error = Some("This profile cannot be opened.".into());
             return;
         };
+        self.show_space_for(profile, tx);
+        super::lifecycle::new_tab_as(self, Some(profile), tx);
+    }
+
+    /// Opens the web page `url`, picked from a menu of the tab `source`, in a new tab of
+    /// `profile`'s default container. Only the address goes along; `source` stays as it is.
+    pub(crate) fn open_in_profile(
+        &mut self,
+        source: TabId,
+        profile: ProfileId,
+        url: &str,
+        tx: &mut elaris_ui::Tx,
+    ) {
+        self.dismiss_context_menu();
+        self.dismiss_page_menu();
+        if self.copy_to_profile(source, profile, url, tx).is_some() {
+            super::lifecycle::focus_opened_tab(self, tx);
+        } else {
+            self.toasts
+                .show(tx, "Could not open this page in the selected profile");
+        }
+    }
+
+    /// The tab [`Self::open_in_profile`] opens. The menu can outlive what it was drawn from, so
+    /// everything it offered is checked again before the space on screen changes.
+    fn copy_to_profile(
+        &mut self,
+        source: TabId,
+        profile: ProfileId,
+        url: &str,
+        tx: &mut elaris_ui::Tx,
+    ) -> Option<TabId> {
+        if !self.has_spaces() || self.browser.tab(source).is_none() {
+            return None;
+        }
+        let address = crate::browser::web_address(url)?;
+        self.sync_profile_directory();
+        self.openable_profiles().find(|info| info.id == profile)?;
+        let profile = self.represent_profile(profile.raw())?;
+        self.show_space_for(profile, tx);
+        self.open_tab_in_front_as(address.as_str(), profile).ok()
+    }
+
+    /// Shows the space a new tab of `profile` opens in: the one on screen, or with
+    /// `profile_tabs_in_own_space` the space of `profile` last on screen when there is one.
+    fn show_space_for(&mut self, profile: ProfileId, tx: &mut elaris_ui::Tx) {
         if self.app_setting(|settings| settings.profile_tabs_in_own_space)
             && let Some(space) = self.browser.last_space_of(profile)
             && space != self.browser.active_space()
         {
             self.switch_space(space, tx);
         }
-        super::lifecycle::new_tab_as(self, Some(profile), tx);
     }
 
     /// The default profile's services, which hold every window's saved session. None before
@@ -973,8 +1019,7 @@ pub(super) fn fold_profile_sessions(
         }
     };
     let others = profiles.into_iter().filter(|profile| {
-        profile.id != ProfileId::DEFAULT
-            && profile.state == elaris_core::profiles::ProfileState::Active
+        profile.id != ProfileId::DEFAULT && profile.state == ProfileState::Active
     });
     for profile in others {
         let services = match host.services(profile.id) {

@@ -382,6 +382,7 @@ pub(crate) fn view(state: &AppState, theme: &Theme, layer: &mut Vec<El>) {
         let url = info.url.clone();
         if !info.image && opens_elsewhere(&url) {
             menu = crate::ui::profiles::container_menu(state, menu, Some(tab), &url);
+            menu = crate::ui::profiles::profile_menu(state, menu, tab, &url);
             menu = menu.separator();
             menu = link_destinations(menu, state, id, request, &url);
         }

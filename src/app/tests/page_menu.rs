@@ -66,7 +66,9 @@ fn choose(runtime: &mut Runtime<AppState>, label: &str) {
     let [x, y, w, h] = runtime
         .elements()
         .into_iter()
-        .find(|element| element.role == "menuitem" && element.label.as_deref() == Some(label))
+        .find(|element| {
+            element.role.starts_with("menuitem") && element.label.as_deref() == Some(label)
+        })
         .unwrap_or_else(|| panic!("no {label} in {:?}", labels(runtime)))
         .rect;
     runtime.pointer_down(x + w / 2.0, y + h / 2.0);
@@ -133,6 +135,86 @@ fn a_link_opens_in_another_window_split_view_or_peek_and_saves() {
     runtime.update_if(|state, tx| crate::app::poll(state, 1.1, tx));
     runtime.frame(1.1);
     assert!(runtime.state.browser.peek.is_some());
+}
+
+/// The new tab loads the bare address: the source page never prepares the link for it, which would
+/// send its referrer and opener along.
+#[test]
+fn a_link_opens_in_another_profile_without_the_page_it_was_on() {
+    use elaris_core::context::{ContainerId, ContextKey, ProfileId};
+    use elaris_core::profiles::{ProfileInfo, ProfileState};
+    const TARGET: &str = "https://target.example/a";
+    let work = crate::profiles::other_profile_id();
+    for (url, offered) in [
+        (TARGET, true),
+        ("https://user:secret@target.example/a", false),
+        ("file:///tmp/a.html", false),
+    ] {
+        let (mut runtime, fake, tab) = window(false);
+        let state = &mut runtime.state;
+        state.profile_directory = [(ProfileId::DEFAULT, "Personal"), (work, "Work")]
+            .map(|(id, name)| ProfileInfo {
+                id,
+                name: name.into(),
+                state: ProfileState::Active,
+                color: None,
+                icon: None,
+            })
+            .to_vec();
+        state.browser.add_profile(work, None);
+        // A tab of Work, so the window keeps that profile open.
+        let space = state.browser.active_space();
+        state
+            .browser
+            .restore_tab_into(
+                "https://work.example/",
+                "Work page",
+                true,
+                crate::tab::TabSection::Regular,
+                space,
+                work,
+            )
+            .unwrap();
+        let source_url = state.browser.tab(tab).unwrap().url.clone();
+        open_menu(&mut runtime, &fake, tab, link(url));
+        assert_eq!(
+            labels(&runtime).contains(&"Open in Profile".to_owned()),
+            offered,
+            "{url}"
+        );
+        if !offered {
+            continue;
+        }
+
+        crate::ui::components::menu::open_submenu(
+            &mut runtime,
+            "page-context-menu",
+            "Open in Profile",
+        );
+        runtime.frame(0.5);
+        runtime.frame(0.9);
+        choose(&mut runtime, "Work");
+        let browser = &runtime.state.browser;
+        let opened = browser.active_tab().unwrap();
+        assert_ne!(opened.id(), tab);
+        assert_eq!((opened.url.as_str(), opened.profile()), (TARGET, work));
+        assert_eq!(browser.tab(tab).unwrap().url, source_url);
+        assert_eq!(browser.tab(tab).unwrap().profile(), ProfileId::DEFAULT);
+        let sent: Vec<_> = fake.commands.try_iter().collect();
+        assert!(sent.iter().any(|command| matches!(
+            command,
+            Command::Open(page, _, context, ..)
+                if *page == opened.id()
+                    && context.key == ContextKey::Persistent(work, ContainerId::DEFAULT)
+        )));
+        assert!(!sent.iter().any(|command| matches!(
+            command,
+            Command::View(
+                _,
+                ViewCommand::OpenContext { .. } | ViewCommand::LoadPrepared { .. }
+            )
+        )));
+    }
 }
 
 #[test]

@@ -360,6 +360,219 @@ fn the_hidden_tabs_menu_names_the_profile_of_a_tab_of_another() {
     }));
 }
 
+/// Opens a regular tab of `profile` at `url` in the space on screen and shows it.
+fn open_page(state: &mut AppState, url: &str, profile: ProfileId) -> crate::tab::TabId {
+    use crate::tab::TabSection;
+    let space = state.browser.active_space();
+    let tab = state
+        .browser
+        .restore_tab_into(url, "Page", false, TabSection::Regular, space, profile)
+        .unwrap();
+    state.activate(tab);
+    tab
+}
+
+fn open_tab_menu(runtime: &mut Runtime<AppState>, tab: crate::tab::TabId) {
+    runtime.update(|state, _| {
+        state.open_context_menu(Some(tab), PointerPress { x: 120.0, y: 160.0 });
+    });
+    runtime.frame(0.016);
+    runtime.frame(0.5);
+}
+
+fn offers(runtime: &Runtime<AppState>, label: &str) -> bool {
+    runtime
+        .elements()
+        .iter()
+        .any(|element| !element.exiting && element.label.as_deref() == Some(label))
+}
+
+#[test]
+fn open_in_profile_copies_the_address_and_leaves_the_tab_and_its_split() {
+    use crate::tab::TabSection;
+    use elaris_core::settings::TabLayout;
+    const URL: &str = "https://shop.example/basket?item=1#top";
+    for layout in [TabLayout::Vertical, TabLayout::Horizontal] {
+        let (mut runtime, work) = window();
+        let state = &mut runtime.state;
+        state.set_tab_layout(layout);
+        let beside = open_page(state, "https://beside.example/", work);
+        let source = open_page(state, URL, ProfileId::DEFAULT);
+        state.place_split_tab(beside, 1);
+        state.activate(source);
+        let home = state.browser.active_space();
+        let split = *state.browser.splits().next().expect("the tabs are split");
+        let tabs = state.browser.tabs().len();
+
+        open_tab_menu(&mut runtime, source);
+        let rows = crate::ui::components::menu::open_submenu(
+            &mut runtime,
+            "sidebar-context-menu",
+            "Open in Profile",
+        );
+        runtime.frame(0.516);
+        runtime.frame(1.0);
+        let row = |element: &elaris_ui::ElementInfo, name: &str| {
+            element
+                .key
+                .as_deref()
+                .is_some_and(|key| key.starts_with(&rows))
+                && element.label.as_deref() == Some(name)
+        };
+        let elements = runtime.elements();
+        let own = elements.iter().find(|element| row(element, "Personal"));
+        assert!(own.is_some_and(|own| own.role == "menuitemcheckbox" && !own.focusable));
+        let (x, y) = centre(&mut runtime, |element| row(element, "Work"));
+        runtime.pointer_down(x, y);
+        runtime.frame(0.0);
+        runtime.pointer_up(x, y);
+        runtime.frame(0.0);
+
+        let state = &runtime.state;
+        assert!(state.context_menu().is_none(), "{layout:?}");
+        assert_eq!(state.browser.tabs().len(), tabs + 1, "{layout:?}");
+        let copy = state.browser.active_tab().unwrap();
+        assert!(![source, beside].contains(&copy.id()), "{layout:?}");
+        assert_eq!(copy.url, URL);
+        assert_eq!((copy.space(), copy.profile()), (home, work));
+        assert_eq!(copy.section(), TabSection::Regular);
+        assert!(copy.container().is_none());
+        assert!(!copy.can_go_back);
+
+        let original = state.browser.tab(source).unwrap();
+        assert_eq!(original.url, URL);
+        assert_eq!(
+            (original.space(), original.profile()),
+            (home, ProfileId::DEFAULT)
+        );
+        assert_eq!(state.browser.space_profile(home), ProfileId::DEFAULT);
+        assert!(
+            state.browser.splits().any(|kept| *kept == split),
+            "{layout:?}: the split keeps its panes and proportions"
+        );
+    }
+}
+
+/// From a tab of another profile, its space's own profile is as much a choice as any.
+#[test]
+fn open_in_profile_goes_to_that_profiles_space_only_when_set() {
+    const URL: &str = "https://shop.example/";
+    let (mut runtime, work) = window();
+    let home = runtime.state.browser.active_space();
+    let office = runtime
+        .state
+        .browser
+        .create_space("Office", None, None, work)
+        .unwrap();
+    let source = open_page(&mut runtime.state, URL, work);
+
+    runtime.update(|state, tx| state.open_in_profile(source, ProfileId::DEFAULT, URL, tx));
+    assert_eq!(active_owner(&runtime.state), (home, ProfileId::DEFAULT));
+
+    runtime.update(|state, tx| {
+        state.set_profile_tabs_in_own_space(true);
+        state.open_in_profile(source, work, URL, tx);
+    });
+    assert_eq!(runtime.state.browser.active_space(), office);
+    assert_eq!(active_owner(&runtime.state), (office, work));
+    let source = runtime.state.browser.tab(source).unwrap();
+    assert_eq!((source.space(), source.profile()), (home, work));
+}
+
+/// The Work space would come on screen for a choice that goes through, so one that does not must
+/// leave the window on its own.
+#[test]
+fn open_in_profile_refuses_an_unsafe_address_or_a_stale_choice() {
+    const URL: &str = "https://shop.example/";
+    let refused = |url: &str, change: &dyn Fn(&mut AppState, crate::tab::TabId)| {
+        let (mut runtime, work) = window();
+        let state = &mut runtime.state;
+        let home = state.browser.active_space();
+        state
+            .browser
+            .create_space("Office", None, None, work)
+            .unwrap();
+        state.set_profile_tabs_in_own_space(true);
+        let source = open_page(state, URL, ProfileId::DEFAULT);
+        change(state, source);
+        let tabs = state.browser.tabs().len();
+        runtime.update(|state, tx| state.open_in_profile(source, work, url, tx));
+        let state = &runtime.state;
+        assert_eq!(state.browser.tabs().len(), tabs, "{url}");
+        assert_eq!(state.browser.active_space(), home, "{url}");
+        assert_eq!(
+            state.toasts.shown.last().unwrap().toast.message,
+            "Could not open this page in the selected profile"
+        );
+    };
+    for url in [
+        "https://user:secret@shop.example/",
+        "https://user@shop.example/",
+        "https://shop.example/\n",
+        "file:///etc/hostname",
+        "elaris://settings",
+        "about:blank",
+        "javascript:alert(1)",
+        "data:text/html,hello",
+        "blob:https://shop.example/1",
+        "moz-extension://00000000-0000-4000-8000-000000000001/tab.html",
+        "shop.example",
+        "",
+    ] {
+        refused(url, &|_, _| {});
+    }
+    for gone in [ProfileState::Creating, ProfileState::Deleting] {
+        refused(URL, &|state, _| state.profile_directory[1].state = gone);
+    }
+    refused(URL, &|state, _| state.profile_directory.truncate(1));
+    refused(URL, &|state, source| {
+        state.browser.close_tab(source);
+    });
+    refused(URL, &|state, _| state.mini = true);
+}
+
+#[test]
+fn open_in_profile_is_offered_only_for_a_web_page_with_a_choice_of_profile() {
+    const TITLE: &str = "Open in Profile";
+    let (mut runtime, _) = window();
+    let new_tab = runtime.state.browser.active_tab().unwrap().id();
+    let page = open_page(
+        &mut runtime.state,
+        "https://shop.example/",
+        ProfileId::DEFAULT,
+    );
+    open_tab_menu(&mut runtime, page);
+    assert!(offers(&runtime, TITLE));
+    open_tab_menu(&mut runtime, new_tab);
+    assert!(!offers(&runtime, TITLE));
+
+    runtime.state.profile_directory[1].state = ProfileState::Deleting;
+    open_tab_menu(&mut runtime, page);
+    assert!(!offers(&runtime, TITLE));
+}
+
+#[test]
+fn a_private_window_neither_offers_nor_takes_open_in_profile() {
+    const URL: &str = "https://shop.example/";
+    let work = crate::profiles::other_profile_id();
+    let mut state = AppState::new_private_window_with_url(URL);
+    state.settings.glass_enabled = false;
+    state.profile_directory = vec![info(ProfileId::DEFAULT, "Personal"), info(work, "Work")];
+    let tab = state.browser.active_tab().unwrap().id();
+    let mut runtime = Runtime::new(
+        state,
+        crate::ui::view,
+        (1280.0, 800.0),
+        Env::new(false, 1.0),
+    );
+    open_tab_menu(&mut runtime, tab);
+    assert!(!offers(&runtime, "Open in Profile"));
+    for profile in [ProfileId::DEFAULT, work] {
+        runtime.update(|state, tx| state.open_in_profile(tab, profile, URL, tx));
+        assert_eq!(runtime.state.browser.tabs().len(), 1);
+    }
+}
+
 /// Reopening a closed tab, or duplicating one, keeps the profile it browsed with, even in a
 /// space of another.
 #[test]

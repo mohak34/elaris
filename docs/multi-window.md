@@ -32,15 +32,21 @@ message says why.
 
 A named container follows its opener, including into a new tab, a popup, Peek or a mini
 window. **Open in Container** opens a separate copy of the address in the selected
-session of the source profile. The New Tab menu can also select a different profile for one
-tab; one for the default profile opens on an extension's New Tab page, when it has one, in
-any Space. A New Tab opened before the engine first says whether an extension has such a page
-opens on it once shown; if there is none then, one installed later leaves that tab alone. The
-tab list marks tabs that differ from their Space, on the icon when only that
-shows. History writes, popups, page downloads, searches for selected text and links opened in
-another window or in split view follow the originating tab, even after a switch. Windows using
-the same profile share its settings, site permissions and download records. The splits of a
-Space keep to the **Maximum panes** of its profile, whichever Space is on screen.
+session of the source profile. **Open in Profile**, in the menu of a tab or a link, opens a
+separate copy in the chosen profile's default container, in this Space or, when Settings sends
+new tabs of a profile to its own Space, there. Only the address goes along, never the sign-in,
+history or form data, and the original stays as it is. It is offered once there is more than
+one profile, for web addresses without sign-in details, and not in private or mini windows.
+
+The New Tab menu can also select a different profile for one tab; one for the default profile
+opens on an extension's New Tab page, when it has one, in any Space. A New Tab opened before
+the engine first says whether an extension has such a page opens on it once shown; if there is
+none then, one installed later leaves that tab alone. The tab list marks tabs that differ from
+their Space, on the icon when only that shows. History writes, popups, page downloads,
+searches for selected text and links opened in another window or in split view follow the
+originating tab, even after a switch. Windows using the same profile share its settings, site
+permissions and download records. The splits of a Space keep to the **Maximum panes** of its
+profile, whichever Space is on screen.
 
 Favourites belong to a profile, and Spaces with that profile share them. When no Space has
 it, they stay saved but hidden, and return once a Space takes the profile again, even after

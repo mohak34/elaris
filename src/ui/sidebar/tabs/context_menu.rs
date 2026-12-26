@@ -147,6 +147,7 @@ pub(crate) fn context_menu(state: &AppState, theme: &Theme, layer: &mut Vec<El>)
                 || page.url == elaris_session::internal::InternalPage::NewTab.address())
         {
             menu = crate::ui::profiles::container_menu(state, menu, Some(page), &page.url);
+            menu = crate::ui::profiles::profile_menu(state, menu, page, &page.url);
         }
         // Private windows keep no favourites or pinned tabs.
         if !state.browser.private {
@@ -553,11 +554,7 @@ fn folder_items(
 /// "New Tab in" each profile that can open, the space's own first.
 fn new_tab_profiles(state: &AppState, theme: &Theme, mut menu: Menu) -> Menu {
     let own = state.browser.active_profile();
-    let mut profiles: Vec<_> = state
-        .profile_list()
-        .iter()
-        .filter(|profile| profile.state == elaris_core::profiles::ProfileState::Active)
-        .collect();
+    let mut profiles: Vec<_> = state.openable_profiles().collect();
     profiles.sort_by_key(|profile| profile.id != own);
     for profile in profiles {
         let id = profile.id;
@@ -1094,6 +1091,28 @@ mod tests {
         let tab = state.browser.active_tab().unwrap().id();
         state.open_context_menu(Some(tab), PointerPress { x: 120.0, y: 160.0 });
         let (focused, prefix) = keyboard_focus(state, "Open in Container", &[Key::Right]);
+        assert_eq!(focused, [Some(format!("{prefix}1"))]);
+    }
+
+    #[test]
+    fn profile_menu_opens_from_the_keyboard_and_skips_the_current_session() {
+        use elaris_core::context::ProfileId;
+        use elaris_core::profiles::{ProfileInfo, ProfileState};
+
+        let mut state = AppState::new(Some("https://example.org/"));
+        let work = crate::profiles::other_profile_id();
+        state.profile_directory = [(ProfileId::DEFAULT, "Personal"), (work, "Work")]
+            .map(|(id, name)| ProfileInfo {
+                id,
+                name: name.into(),
+                state: ProfileState::Active,
+                color: None,
+                icon: None,
+            })
+            .to_vec();
+        let tab = state.browser.active_tab().unwrap().id();
+        state.open_context_menu(Some(tab), PointerPress { x: 120.0, y: 160.0 });
+        let (focused, prefix) = keyboard_focus(state, "Open in Profile", &[Key::Right]);
         assert_eq!(focused, [Some(format!("{prefix}1"))]);
     }
 

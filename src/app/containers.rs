@@ -169,11 +169,6 @@ impl AppState {
                 .show(tx, "Could not open this page in the selected container");
             return;
         }
-        self.sync_omnibox_tab();
-        if self.omnibox.open {
-            tx.focus("omnibox-input", false);
-        } else {
-            tx.focus(crate::ui::viewport::focus_key(&self.browser), false);
-        }
+        super::lifecycle::focus_opened_tab(self, tx);
     }
 }
