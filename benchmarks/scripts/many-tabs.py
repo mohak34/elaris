@@ -50,20 +50,44 @@ def available_mb():
     raise RuntimeError("no MemAvailable in /proc/meminfo")
 
 
+def process_fields(pid: int) -> list[str]:
+    """Fields from state (3) onward; the command can contain spaces and parentheses."""
+    stat = Path(f"/proc/{pid}/stat").read_bytes()
+    return stat.rsplit(b")", 1)[1].decode("ascii").split()
+
+
 def descendants(root):
-    """Every process under `root`, at any depth."""
+    """Every process under `root`, with its start tick for safe teardown."""
     parents = {}
     for entry in Path("/proc").iterdir():
         if entry.name.isdigit():
             try:
-                stat = (entry / "stat").read_text()
+                fields = process_fields(int(entry.name))
             except OSError:
                 continue
-            parents[int(entry.name)] = int(stat.rsplit(")", 1)[1].split()[1])
+            parents.setdefault(int(fields[1]), []).append(
+                (int(entry.name), int(fields[19]))
+            )
     pids = [root]
+    starts = {}
     for pid in pids:
-        pids.extend(child for child, parent in parents.items() if parent == pid)
-    return pids[1:]
+        for child, start in parents.get(pid, []):
+            starts[child] = start
+            pids.append(child)
+    return starts
+
+
+def kill_if_current(pid: int, start_tick: int) -> None:
+    # Validate after opening: a PID may be reused during the graceful close.
+    try:
+        fd = os.pidfd_open(pid)
+        try:
+            if int(process_fields(pid)[19]) == start_tick:
+                signal.pidfd_send_signal(fd, signal.SIGKILL)
+        finally:
+            os.close(fd)
+    except (FileNotFoundError, ProcessLookupError):
+        pass
 
 
 def group(pid, root):
@@ -78,7 +102,7 @@ def group(pid, root):
 
 def ticks(pid):
     try:
-        fields = Path(f"/proc/{pid}/stat").read_text().rsplit(")", 1)[1].split()
+        fields = process_fields(pid)
     except OSError:
         return None
     return int(fields[11]) + int(fields[12])
@@ -114,6 +138,7 @@ class Run:
         self.args = args
         self.out = Path(args.out)
         self.pid = None
+        self.start_tick = None
         self.address = None
         self.stable_id = None
         self.phases = {}
@@ -172,23 +197,32 @@ class Run:
             f"{key}={shlex.quote(str(value))}" for key, value in env.items()
         )
         pid_file = self.out / "pid"
-        script = (
-            f"echo $$ > {shlex.quote(str(pid_file))}; export {exports}; "
-            f"exec {shlex.quote(self.args.binary)} > {shlex.quote(str(self.out / 'log'))} 2>&1"
+        # Hyprland expands dollar signs in exec_cmd. Only Bash should expand these.
+        launcher = self.out / "launch.sh"
+        launcher.write_text(
+            "set -e\n"
+            "read -ra stat < /proc/self/stat\n"
+            f'printf "%s %s\\n" "$BASHPID" "${{stat[21]}}" > {shlex.quote(str(pid_file))}\n'
+            f"export {exports}\n"
+            f"exec {shlex.quote(self.args.binary)} > {shlex.quote(str(self.out / 'log'))} 2>&1\n"
         )
-        command = f"setsid bash -c {shlex.quote(script)}"
+        command = shlex.join(["setsid", "bash", str(launcher)])
         hyprctl(
             "dispatch",
             f'hl.dsp.exec_cmd({lua(command)}, {{ workspace = "special:agent silent", no_initial_focus = true }})',
         )
         for _ in range(100):
-            if pid_file.exists() and pid_file.read_text().strip():
-                self.pid = int(pid_file.read_text())
+            if pid_file.exists() and (record := pid_file.read_text()).endswith("\n"):
+                self.pid, self.start_tick = map(int, record.split())
                 break
             time.sleep(0.1)
         else:
             raise RuntimeError("Elaris did not start")
         for _ in range(300):
+            if not self.running():
+                raise RuntimeError(
+                    "Elaris exited before its window appeared; check the log"
+                )
             clients = json.loads(hyprctl("clients", "-j"))
             mine = [client for client in clients if client["pid"] == self.pid]
             if mine:
@@ -204,10 +238,21 @@ class Run:
             time.sleep(0.1)
         raise RuntimeError("Elaris window did not appear")
 
-    def stop(self):
+    def running(self) -> bool:
         if self.pid is None:
+            return False
+        try:
+            fields = process_fields(self.pid)
+            return fields[0] != "Z" and int(fields[19]) == self.start_tick
+        except (FileNotFoundError, ProcessLookupError):
+            return False
+
+    def stop(self):
+        if self.pid is None or self.start_tick is None or not self.running():
             return
         helpers = descendants(self.pid)
+        if not self.running():
+            return
         if self.address:
             try:
                 hyprctl(
@@ -217,11 +262,9 @@ class Run:
             except subprocess.CalledProcessError:
                 pass
             time.sleep(2)
-        for pid in [self.pid, *helpers]:
-            try:
-                os.kill(pid, signal.SIGKILL)
-            except ProcessLookupError:
-                pass
+        kill_if_current(self.pid, self.start_tick)
+        for pid, start in helpers.items():
+            kill_if_current(pid, start)
 
     def grab(self, save=None):
         """The window's pixels as raw RGB bytes, sampled sparsely, or None. With `save`, the
@@ -452,7 +495,7 @@ class Run:
                     raise RuntimeError(
                         f"{phase}: expected {loaded} loaded idle tabs with tab 1 active"
                     )
-                if not Path(f"/proc/{self.pid}").exists():
+                if not self.running():
                     raise RuntimeError(f"{phase}: Elaris exited")
                 pids = [self.pid, *descendants(self.pid)]
                 row = {
