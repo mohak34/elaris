@@ -111,9 +111,10 @@ hidden in a closed folder still count toward the drop index.
 Dragging any one of several selected rows moves the whole selection, in the order the lists show it.
 The held row's card follows the pointer, with a badge counting the tabs that move. Each moving row
 opens a box of its own where it would land and leaves its old place, so the rows around the boxes
-don't shift again on release. The browser's order changes only on release. A selection stays within
-its window's tab lists: Escape, or a release over the page or outside the window, leaves it where it
-was.
+don't shift again on release. Over the middle of a folder row no boxes open: the folder row lights
+up instead, as it does for a single tab. The browser's order changes only on release. A selection
+stays within its window's tab lists: Escape, or a release over the page or outside the window, leaves
+it where it was.
 
 ## Alignment lines
 
