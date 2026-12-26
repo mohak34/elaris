@@ -339,7 +339,10 @@ impl Manager {
             .find(|list| list.identifier == identifier)
             .cloned()
             .ok_or("Filter list not found.")?;
-        let url = list.url.as_deref().ok_or("Imported filter lists cannot be updated.")?;
+        let url = list
+            .url
+            .as_deref()
+            .ok_or("Imported filter lists cannot be updated.")?;
         let data = Downloader::new()?
             .fetch(url, || false)?
             .ok_or("Filter list update cancelled.")?;

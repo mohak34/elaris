@@ -215,7 +215,10 @@ pub(super) fn custom_filters(cx: &mut PageContext) -> Option<El> {
                     })
                     .build(&cx.kit)
             });
-            let actions = row().gap(theme::GRID).child(update).child(remove);
+            let actions = row()
+                .gap(theme::PAGE_ROW_GAP)
+                .children(update.into_iter())
+                .child(remove);
             setting_with(cx, title, detail, actions)
                 .key(format!("custom-filter-list-{}", list.identifier))
         })
