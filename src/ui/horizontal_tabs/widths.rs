@@ -73,7 +73,8 @@ pub(super) fn fixed_width(joined: Option<&Joined>, tab: &Tab) -> Option<f32> {
     matches!(joined?, Joined::Segment { folded: true }).then(|| split_tabs::folded_width(tab))
 }
 
-/// Each tab's width. Tabs `hidden` in closed folders take no share of the `spare` room.
+/// Each tab's width. Tabs `hidden` in closed folders take no share of the `spare` room, and a
+/// dragged selection takes its share where it lands.
 pub(super) fn regular_widths(
     state: &AppState,
     joined: &HashMap<TabId, Joined>,
@@ -83,6 +84,10 @@ pub(super) fn regular_widths(
     let tabs = state.browser.shown_tabs();
     let mut preferred = state.sidebar.preferred_tab_widths.borrow_mut();
     let freeze = state.tab_drag.has_preview();
+    let (landing, moving) = match state.tab_drag.landing_rows() {
+        Some((section, rows)) => (Some(section), rows.concat()),
+        None => (None, Vec::new()),
+    };
     let mut widths = HashMap::with_capacity(tabs.len());
     let mut extra = 0.0;
     let mut flexible = 0;
@@ -99,9 +104,13 @@ pub(super) fn regular_widths(
         };
         preferred.insert(id, width);
         widths.insert(id, width);
-        if full_tab(state, tab.section())
+        let shown_in = if moving.contains(&id) {
+            landing
+        } else {
+            (!hidden.contains_key(&id)).then(|| tab.section())
+        };
+        if shown_in.is_some_and(|section| full_tab(state, section))
             && fixed_width(joined.get(&id), tab).is_none()
-            && !hidden.contains_key(&id)
         {
             flexible += 1;
             extra += width - theme::HORIZONTAL_TAB_MIN;

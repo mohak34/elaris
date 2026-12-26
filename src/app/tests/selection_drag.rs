@@ -586,6 +586,52 @@ fn pins_that_left_the_strip_take_no_drop_where_they_were() {
     }
 }
 
+/// On a strip too narrow for every title, the tabs share the room by where the drag puts them.
+#[test]
+fn a_crowded_strip_keeps_its_widths_through_the_drop() {
+    use TabSection::{Favourite, Regular};
+    for (selected, pressed, section) in [
+        ("ABC", 'C', Regular),
+        ("ABC", 'A', Regular),
+        ("ABC", 'C', Favourite),
+        ("CE", 'C', Favourite),
+        ("CE", 'C', Regular),
+    ] {
+        for all_titles in [false, true] {
+            let case = format!("{selected} by {pressed} to {section:?}, all titles {all_titles}");
+            let mut tabs = Tabs::new("", "DABCEFGHIJKL", |state, id| {
+                state.set_tab_layout(TabLayout::Horizontal);
+                state.settings.split_all_titles = all_titles;
+                for (index, name) in ['A', 'G'].into_iter().enumerate() {
+                    state
+                        .browser
+                        .move_tab_to(id(name), Favourite, index)
+                        .unwrap();
+                }
+                state.activate(id('A'));
+                state.place_split_tab(id('B'), 1);
+            });
+            tabs.select(selected);
+            tabs.press(pressed);
+            let at = if section == Regular {
+                tabs.hold_past('H')
+            } else {
+                let at = tabs.center(&tabs.key('G'));
+                tabs.hold(at);
+                at
+            };
+            let places =
+                |tabs: &Tabs| ['D', 'F', 'H', 'I', 'L'].map(|name| tabs.rect(&tabs.key(name)));
+            let held = places(&tabs);
+            assert!(held[0][2] < theme::HORIZONTAL_TAB_MIN, "{case}: {held:?}");
+            tabs.release(at);
+            assert!(tabs.section(section).contains(pressed), "{case}");
+            let now = places(&tabs);
+            assert!(cover(&now, &held), "{case}: {held:?} then {now:?}");
+        }
+    }
+}
+
 #[test]
 fn a_selected_split_moves_whole_whichever_row_is_held() {
     for pressed in ['A', 'D'] {
