@@ -484,7 +484,7 @@ impl Browser {
     }
 
     /// A view's identity belongs to one engine session for life. Reopen the address
-    /// under a fresh identity, leaving the old page's history and storage behind.
+    /// under a fresh identity, leaving the old page's history, title, icon and storage behind.
     pub(super) fn reopen_in_profile(&mut self, index: usize, profile: ProfileId) -> TabId {
         let old = &self.tabs[index];
         self.decline_pending_install(old);
@@ -497,16 +497,20 @@ impl Browser {
         } else {
             let mut page = self.web_tab(
                 old.url.clone(),
-                old.title.clone(),
+                String::new(),
                 true,
                 (old.space(), profile.into()),
                 None,
             );
             page.asleep = old.asleep;
-            page.set_favicon(old.favicon_data.clone());
             page
         };
-        page.set_pinned_page(old.pinned_page().cloned());
+        page.set_pinned_page(old.pinned_page().map(|pinned| PinnedPage {
+            url: pinned.url.clone(),
+            title: String::new(),
+            favicon: None,
+            landing: pinned.landing.clone(),
+        }));
         page.set_section(old.section());
         page.set_folder(old.folder());
         page.set_custom_title(old.custom_title());

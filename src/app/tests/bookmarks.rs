@@ -1045,3 +1045,88 @@ fn return_opens_the_focused_bookmark_after_the_list_scrolls_away() {
         "https://example.com/2"
     );
 }
+
+/// Switching a space's profile reopens its pages signed out of the old account, so nothing the
+/// old account's pages were called may reach the new profile, now or after a restart.
+#[test]
+fn a_page_reopened_in_another_profile_brings_no_title_or_icon_to_its_bookmarks() {
+    const PAGE: &str = "https://docs.example/";
+    const PIN: &str = "https://pin.example/";
+    let root = tempfile::tempdir().unwrap();
+    let host = crate::profiles::host(crate::storage::Paths::for_profile_root(root.path())).unwrap();
+    let work = host.create("Work").unwrap();
+    let services = host.services(work).unwrap();
+    services
+        .shared()
+        .bookmarks(true)
+        .apply_startup(Default::default());
+    let mut state = AppState::new(Some("https://front.example/"));
+    state.represent_profile(work.raw()).unwrap();
+    let mut tx = Tx::default();
+    let front = state.browser.active_tab().unwrap().id();
+    for (url, section) in [(PAGE, TabSection::Regular), (PIN, TabSection::Pinned)] {
+        let tab = state.browser.open_tab(url).unwrap();
+        state.browser.restore_favicon(tab, 1, 1, vec![9; 4]);
+        let page = state.browser.tab_mut(tab).unwrap();
+        page.title = "Personal inbox".into();
+        page.loading = false;
+        page.engine.pending_load = None;
+        state.browser.move_tab_to(tab, section, 0).unwrap();
+        if section == TabSection::Pinned {
+            state.browser.rename_tab(tab, "Mine");
+        }
+    }
+    state.browser.activate_tab(front);
+    state.browser.tab_mut(front).unwrap().engine.pending_load = None;
+    let space = state.browser.active_space();
+    state.open_space_editor(Some(space), &mut tx);
+    state.pick_space_profile(work);
+    state.save_space_editor(&mut tx);
+    state.follow_space_profile();
+    assert_eq!(state.window_profile(), work);
+    let bookmarked = [PAGE, PIN].map(|url| {
+        let mut bookmarks = state.bookmarks();
+        bookmarks.add_link(BookmarkId::BAR, "", url, 0).unwrap()
+    });
+
+    let check = |state: &mut AppState, when: &str| {
+        for (url, section, custom) in [
+            (PAGE, TabSection::Regular, None),
+            (PIN, TabSection::Pinned, Some("Mine")),
+        ] {
+            let tab = state.browser.tabs().iter().find(|tab| tab.url == url);
+            let tab = tab.unwrap();
+            assert_eq!((tab.profile(), tab.section()), (work, section), "{when}");
+            assert_eq!(tab.custom_title(), custom, "{when}");
+            assert_eq!(tab.title, "", "{when}");
+            assert!(tab.favicon_data.is_none(), "{when}");
+            let pinned = tab.pinned_page().map(|page| page.url.as_str());
+            assert_eq!(pinned, custom.map(|_| PIN), "{when}");
+        }
+        let changed = crate::browser::Polled {
+            changed: true,
+            ..Default::default()
+        };
+        state.poll_bookmark_details(&changed, &mut Tx::default());
+        for id in bookmarked {
+            let bookmarks = state.bookmarks();
+            let link = bookmarks.get(id).unwrap();
+            assert_eq!(link.title, "", "{when}");
+            assert!(link.favicon.is_none(), "{when}");
+        }
+    };
+    check(&mut state, "after the switch");
+    let saved = serde_json::to_string(&state.session_snapshot()).unwrap();
+    assert!(!saved.contains("Personal inbox"));
+
+    let mut restored = AppState::build_inner(None, false, work);
+    restored.restore_session(&serde_json::from_str(&saved).unwrap());
+    check(&mut restored, "after a restart");
+    // A tab put back on its pinned page shows what that page was called.
+    let pin = restored.browser.tabs().iter().find(|tab| tab.url == PIN);
+    let pin = pin.unwrap().id();
+    restored.browser.reset_to_pinned_page(pin, true).unwrap();
+    check(&mut restored, "after a reset");
+    crate::app::unregister_window(restored.window_id);
+    crate::app::unregister_window(state.window_id);
+}
