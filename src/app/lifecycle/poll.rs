@@ -576,6 +576,7 @@ fn announce_downloads(state: &mut AppState, polled: &mut crate::browser::Polled,
         tx.announce(message, elaris_ui::LiveRegion::Polite);
     }
     if tx.window_visible()
+        && state.window_active != Some(false)
         && state.toasts.can_show_completion()
         && let Some((owner, id, filename)) = state.browser.take_download_completion()
     {
@@ -1050,6 +1051,10 @@ mod tests {
         assert!(polled.download_notices.contains_key(&id));
         announce_downloads(&mut background, &mut polled, &mut tx);
         assert!(background.toasts.shown.is_empty());
+        visible.window_active = Some(false);
+        announce_downloads(&mut visible, &mut polled, &mut tx);
+        assert!(visible.toasts.shown.is_empty());
+        visible.window_active = Some(true);
         announce_downloads(&mut visible, &mut polled, &mut tx);
         assert_eq!(visible.toasts.shown[0].toast.download, Some((work, id)));
         assert_eq!(visible.browser.take_download_completion(), None);
