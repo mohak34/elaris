@@ -17,13 +17,6 @@ impl Browser {
         })
     }
 
-    /// Every tab's load progress, to tell whether a poll moved any load bar.
-    pub(crate) fn load_progress(
-        &self,
-    ) -> impl ExactSizeIterator<Item = crate::tab::LoadProgress> + '_ {
-        self.tabs.iter().map(|tab| tab.load_progress)
-    }
-
     pub(crate) fn tabs(&self) -> &[Tab] {
         &self.tabs
     }

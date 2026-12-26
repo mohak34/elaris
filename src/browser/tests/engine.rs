@@ -427,6 +427,44 @@ fn shared_engine_updates_are_demultiplexed_to_the_owning_browser_window() {
 }
 
 #[test]
+fn mixed_window_bursts_only_advance_their_own_load_bars() {
+    let (engine, fake) = Engine::fake();
+    let mut first = Browser::default();
+    let mut second = Browser::default();
+    first.connect(engine.clone());
+    second.connect(engine);
+    for i in 0..64 {
+        first.open_tab(&format!("first-{i}.example")).unwrap();
+        second.open_tab(&format!("second-{i}.example")).unwrap();
+    }
+    let a = first.tabs()[55].id();
+    let b = first.tabs()[32].id();
+    let other = second.tabs()[46].id();
+    for (id, update) in [
+        (a, TabUpdate::Loading(true)),
+        (other, TabUpdate::Title("Other".into())),
+        (b, TabUpdate::Title("Background".into())),
+        (a, TabUpdate::Title("First".into())),
+    ] {
+        fake.updates.send(Update::Tab(id, update)).unwrap();
+    }
+    assert!(first.poll().progress_changed);
+    assert_eq!(first.tab(a).unwrap().title, "First");
+    assert_eq!(first.tab(b).unwrap().title, "Background");
+    assert!(second.tab(other).unwrap().title.is_empty());
+    assert!(!second.poll().progress_changed);
+    assert_eq!(second.tab(other).unwrap().title, "Other");
+    assert!(!first.poll().progress_changed);
+    assert!(first.release_load_progress());
+    assert!(!first.release_load_progress());
+    fake.updates
+        .send(Update::Tab(a, TabUpdate::Loading(false)))
+        .unwrap();
+    assert!(first.poll().progress_changed);
+    assert!(first.tab(a).unwrap().load_progress.done());
+}
+
+#[test]
 fn updates_for_a_closed_window_tab_are_discarded_without_affecting_other_windows() {
     let (engine, fake) = Engine::fake();
     let mut first = Browser::default();

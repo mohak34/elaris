@@ -181,7 +181,6 @@ impl AppState {
             extension_window: Default::default(),
             window_waker: None,
             profile_switch: None,
-            load_progress_before: Vec::new(),
             omnibox: omnibox::State::default(),
             gallery: Default::default(),
             bookmark_hint_cache: std::cell::RefCell::new(None),

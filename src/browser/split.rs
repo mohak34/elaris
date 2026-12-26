@@ -172,14 +172,7 @@ impl Browser {
     pub(crate) fn visible_tabs(&self) -> Vec<Option<TabId>> {
         self.displayed_split().map_or_else(
             || vec![self.selection.active(), None],
-            |split| {
-                let visible = split.panes();
-                if visible.contains(&None) || visible.contains(&self.selection.active()) {
-                    visible.to_vec()
-                } else {
-                    vec![self.selection.active(), None]
-                }
-            },
+            |split| split.panes().to_vec(),
         )
     }
 

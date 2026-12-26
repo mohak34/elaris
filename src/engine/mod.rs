@@ -609,10 +609,25 @@ impl Engine {
         }
     }
 
-    /// Takes only updates owned by this window's tabs. Other windows' notifications remain queued.
+    #[cfg(test)]
     pub(crate) fn updates_for(
         &self,
         tabs: impl FnOnce() -> Vec<TabId>,
+        private: bool,
+    ) -> Vec<Update> {
+        self.updates_matching(
+            || {
+                let tabs = tabs();
+                move |id| tabs.contains(&id)
+            },
+            private,
+        )
+    }
+
+    /// Takes only updates owned by this window's tabs. Other windows' notifications remain queued.
+    pub(crate) fn updates_matching<F: Fn(TabId) -> bool>(
+        &self,
+        membership: impl FnOnce() -> F,
         private: bool,
     ) -> Vec<Update> {
         let mut pending = self
@@ -629,7 +644,7 @@ impl Engine {
         if pending.is_empty() {
             return Vec::new();
         }
-        let tabs = tabs();
+        let owns = membership();
         let window = Owner {
             private,
             ..self.owner
@@ -638,7 +653,7 @@ impl Engine {
         let mut owned = Vec::new();
         let mut retained = VecDeque::new();
         // The window's tab list is fixed for this batch. Page events often
-        // arrive together, so only scan it once per run of the same tab.
+        // arrive together, so only look up each run of the same tab once.
         let mut last_owned = None;
         while let Some(update) = pending.pop_front() {
             if matches!(update, Update::WindowRequest(..)) {
@@ -693,7 +708,7 @@ impl Engine {
             }
             match update_tab(&update) {
                 Some(id) if !id.is_live() => {}
-                Some(id) if last_owned == Some(id) || tabs.contains(&id) => {
+                Some(id) if last_owned == Some(id) || owns(id) => {
                     last_owned = Some(id);
                     owned.push(update);
                 }

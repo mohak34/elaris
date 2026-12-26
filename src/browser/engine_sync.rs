@@ -2,12 +2,13 @@
 
 use std::time::Instant;
 
-use super::{Browser, Polled, peek};
+use super::{Browser, Polled};
 use crate::engine::{Command, Engine, ExtensionTarget, Update, ViewCommand};
-use crate::input;
 use crate::tab::{Tab, TabId};
 use elaris_core::perf::{self, Stage};
 use elaris_session::internal::InternalRoute;
+
+mod views;
 
 impl Browser {
     /// Forwards what changed to the engine and takes in what it reported. Rune calls it at the
@@ -31,28 +32,9 @@ impl Browser {
             polled.changed = true;
         }
         self.sync_engine();
-        let updates: Vec<Update> = self.engine.as_ref().map_or_else(Vec::new, |engine| {
-            engine.updates_for(
-                || {
-                    let mut tab_ids: Vec<_> = self.tabs.iter().map(Tab::id).collect();
-                    if let Some(peek) = &self.peek {
-                        tab_ids.push(peek.page.id());
-                    }
-                    tab_ids.extend(
-                        self.extension_sidebar
-                            .iter()
-                            .chain(&self.hidden_sidebars)
-                            .map(|p| p.page.id()),
-                    );
-                    tab_ids.extend(self.fetch_ids());
-                    tab_ids
-                },
-                self.private,
-            )
+        let updates = self.engine.as_ref().map_or_else(Vec::new, |engine| {
+            engine.updates_matching(|| |id| self.owns_view(id), self.private)
         });
-        // Page events often arrive in bursts. A preceding event may have closed or
-        // reordered tabs, so only reuse the position while the identity still matches.
-        let mut last_index = 0;
         let mut resize_popup = false;
         for update in updates {
             if let Update::ViewReset(id, epoch) = &update {
@@ -64,12 +46,7 @@ impl Browser {
                 }
                 continue;
             }
-            let tab_index = crate::engine::update_tab(&update).and_then(|id| {
-                if self.tabs.get(last_index).is_none_or(|tab| tab.id() != id) {
-                    last_index = self.tabs.iter().position(|tab| tab.id() == id)?;
-                }
-                Some(last_index)
-            });
+            let tab_index = crate::engine::update_tab(&update).and_then(|id| self.tab_slot(id));
             if tab_index.is_some_and(|index| self.tabs[index].pending_view_reset.is_some()) {
                 continue;
             }
@@ -109,17 +86,12 @@ impl Browser {
                     if matches!(update, crate::engine::TabUpdate::FullscreenAsked(true)) {
                         self.window.fullscreen_resize_deadline = None;
                     }
-                    if let Some(page) = self
-                        .peek
-                        .iter_mut()
-                        .map(|p| p.page.as_mut())
-                        .chain(
-                            self.extension_sidebar
-                                .iter_mut()
-                                .chain(&mut self.hidden_sidebars)
-                                .map(|p| p.page.as_mut()),
-                        )
-                        .find(|page| page.id() == id)
+                    if let Some(page) = views::auxiliary(
+                        &mut self.peek,
+                        &mut self.extension_sidebar,
+                        &mut self.hidden_sidebars,
+                    )
+                    .find(|page| page.id() == id)
                     {
                         if !matches!(&update,
                             crate::engine::TabUpdate::Navigation(url)
@@ -199,7 +171,9 @@ impl Browser {
                         );
                         polled.crashed.push((id, crash.clone()));
                     }
+                    let progress = tab.load_progress;
                     polled.changed |= tab.update(update);
+                    polled.progress_changed |= tab.load_progress != progress;
                     if committed {
                         polled
                             .committed
@@ -435,7 +409,10 @@ impl Browser {
         }
         polled.fetched = self.finish_fetches();
         polled.changed |= !polled.fetched.is_empty();
-        for id in self.visible_tabs().into_iter().flatten() {
+        let split = self.displayed_split();
+        let single = [self.selection.active()];
+        let panes = split.as_ref().map_or(single.as_slice(), |s| s.panes());
+        for &id in panes.iter().flatten() {
             if let Some(tab) = self.tab_mut(id)
                 && polled.poll_surface(tab)
             {
@@ -455,6 +432,12 @@ impl Browser {
             polled.downloads_changed = true;
         }
         polled
+    }
+
+    fn owns_view(&self, id: TabId) -> bool {
+        self.page(id).is_some()
+            || self.hidden_sidebars.iter().any(|p| p.page.id() == id)
+            || self.fetch_ids().any(|fetch| fetch == id)
     }
 
     pub(crate) fn set_hosted_pages_allowed(&mut self, allowed: bool) {
@@ -521,226 +504,6 @@ impl Browser {
     pub(crate) fn end_process(&self, tab: TabId, id: u64, pid: i64) {
         if let Some(engine) = &self.engine {
             engine.application().send(Command::EndProcess(tab, id, pid));
-        }
-    }
-
-    pub(super) fn send_color_scheme(&self) {
-        if let Some(engine) = &self.engine
-            && let Some(command) = self.color_scheme_command()
-        {
-            engine.send(command);
-        }
-    }
-
-    fn color_scheme_command(&self) -> Option<Command> {
-        let dark = self.window.dark.get()?;
-        (self.window.applied_dark.replace(Some(dark)) != Some(dark))
-            .then_some(Command::ColorScheme(dark))
-    }
-
-    /// Tells the engine what changed about each tab: whether it is shown and focused, the
-    /// viewport it lays out in, and its first page.
-    pub(super) fn sync_engine(&mut self) {
-        self.sync_engine_with_resize(true);
-    }
-
-    pub(super) fn sync_engine_with_resize(&mut self, _wait_for_frame: bool) {
-        let Some(engine) = &self.engine else {
-            return;
-        };
-        let engine = engine.batch();
-        // Before any first load, so the first page lays out in the right scheme.
-        if let Some(command) = self.color_scheme_command() {
-            engine.send(command);
-        }
-        let window = &self.window;
-        let scale = window.scale.get();
-        let split = self.displayed_split();
-        let selected = self.selection.active();
-        let input_page = self.input_page();
-        let peek_id = self.peek.as_ref().map(|peek| peek.page.id());
-        let peek_origin = match self.extension_popup() {
-            Some(popup) => popup.bounds.map(|[x, y, ..]| [x, y]),
-            None => self.input.peek_origin,
-        };
-        let panel_origin = self
-            .extension_sidebar
-            .as_ref()
-            .and_then(|p| p.bounds)
-            .map(|[x, y, ..]| [x, y]);
-        let panel = self
-            .extension_sidebar
-            .as_ref()
-            .filter(|p| p.visible && self.fullscreen_tab().is_none())
-            .map(|p| {
-                (
-                    p.page.id(),
-                    p.bounds
-                        .map_or([p.width, window.viewport[1]], |[_, _, w, h]| [w, h]),
-                )
-            });
-        let popup_size = self
-            .extension_popup()
-            .map(|popup| popup.size(window.viewport));
-        let hosted_pages_allowed = self.hosted_pages_allowed;
-        // Release the old focus before granting it to a different view.
-        for tab in self
-            .tabs
-            .iter_mut()
-            .chain(self.peek.iter_mut().map(|peek| peek.page.as_mut()))
-            .chain(
-                self.extension_sidebar
-                    .iter_mut()
-                    .chain(&mut self.hidden_sidebars)
-                    .map(|p| p.page.as_mut()),
-            )
-        {
-            if tab.engine.focused && input_page != Some(tab.id()) {
-                tab.engine.focused = false;
-                engine.send(Command::View(tab.id(), ViewCommand::Focus(false)));
-            }
-        }
-        let scheme_known = window.applied_dark.get().is_some();
-        let setup = self.view_setup();
-        let now = Instant::now();
-        for tab in self
-            .tabs
-            .iter_mut()
-            .chain(self.peek.iter_mut().map(|peek| peek.page.as_mut()))
-            .chain(
-                self.extension_sidebar
-                    .iter_mut()
-                    .chain(&mut self.hidden_sidebars)
-                    .map(|p| p.page.as_mut()),
-            )
-        {
-            if tab.is_internal() {
-                continue;
-            }
-            let id = tab.id();
-            let active = input_page == Some(id);
-            let side = match &split {
-                Some(split) => split.panes().iter().position(|pane| *pane == Some(id)),
-                None => (selected == Some(id)).then_some(0),
-            };
-            let is_peek = peek_id == Some(id);
-            let panel_size = panel
-                .filter(|(owner, _)| *owner == id)
-                .map(|(_, size)| size);
-            let on_screen =
-                !window.suspended && (is_peek || side.is_some() || panel_size.is_some());
-            if on_screen {
-                tab.last_seen = now;
-                tab.kept_awake.clear();
-            } else if tab.asleep || (!tab.engine.opened && tab.engine.deferred_load) {
-                continue;
-            }
-            if tab.asleep || !tab.engine.opened {
-                setup.open(&engine, tab, None);
-            }
-            let applied = &mut tab.engine;
-            let send = |command| engine.send(Command::View(id, command));
-            let origin = if is_peek {
-                peek_origin
-            } else if panel_size.is_some() {
-                panel_origin
-            } else {
-                side.and_then(|i| self.input.pane_origins.get(i).copied().flatten())
-            };
-            if on_screen && let Some(origin) = origin {
-                let pixels = origin.map(|p| input::device(p, scale));
-                if applied.screen_origin != Some(pixels) {
-                    applied.screen_origin = Some(pixels);
-                    send(ViewCommand::ScreenOrigin(pixels));
-                }
-            }
-            if applied.hidden == on_screen {
-                applied.hidden = !on_screen;
-                send(ViewCommand::Visible(on_screen));
-            }
-            // A Peek card scales its page, which a layer of its own can't follow; once promoted
-            // to a tab, the page moves to one.
-            let hosted = should_host_layer(
-                hosted_pages_allowed,
-                is_peek || panel_size.is_some(),
-                tab.surface.hosts_layer(),
-                window.suspended,
-            );
-            if applied.hosted != hosted {
-                applied.hosted = hosted;
-                send(ViewCommand::HostLayer(hosted));
-            }
-            // Hidden tabs keep their last layout, unless they have yet to load their first page.
-            if on_screen || (applied.pending_load.is_some() && !applied.deferred_load) {
-                // A page lays out for the size it is going to while the window still shows its last.
-                let entering = tab.fullscreen_change == Some(true);
-                let leaving = applied
-                    .windowed
-                    .filter(|_| tab.fullscreen_change == Some(false));
-                let size = if let Some(size) = leaving {
-                    size
-                } else if entering {
-                    window.size
-                } else if let Some(size) = panel_size {
-                    size
-                } else if is_peek {
-                    popup_size.unwrap_or_else(|| peek::geometry(window.viewport).page_size())
-                } else {
-                    side.zip(split).map_or(window.viewport, |(side, split)| {
-                        let [width, height] = window.viewport;
-                        let [_, _, width, height] =
-                            split.pane_rect([0.0, 0.0, width, height], side);
-                        [width, height]
-                    })
-                };
-                let [width, height] = size.map(|points| input::device(points, scale));
-                let scale = f64::from(scale);
-                let wanted = (width, height, scale);
-                if width > 0
-                    && height > 0
-                    && (applied.viewport != Some(wanted) || applied.fullscreen_resize_pending)
-                    && (window.fullscreen_resize_deadline.is_none()
-                        || applied.viewport.is_none()
-                        || leaving.is_some())
-                {
-                    #[cfg(all(feature = "ladybird-bridge", target_os = "macos"))]
-                    if _wait_for_frame && hosted && on_screen && applied.viewport.is_some() {
-                        elaris::ladybird::schedule_resize(
-                            id.raw(),
-                            width,
-                            height,
-                            self.display.refresh_rate,
-                        );
-                    }
-                    send(ViewCommand::Resize {
-                        width,
-                        height,
-                        scale,
-                    });
-                    applied.fullscreen_resize_pending = false;
-                    applied.viewport = Some(wanted);
-                }
-            }
-            // The first load waits for a viewport and the colour scheme, so the page lays out
-            // at its real size and never starts in the wrong scheme.
-            if applied.viewport.is_some()
-                && scheme_known
-                && (on_screen || !applied.deferred_load)
-                && let Some(url) = applied.pending_load.take()
-            {
-                tab.surface.request_preview_invalidation();
-                send(if std::mem::take(&mut applied.restore) {
-                    ViewCommand::Restore(url)
-                } else {
-                    tab.note_load(&url);
-                    ViewCommand::Load(url)
-                });
-            }
-            let focused = !window.suspended && active && window.focused && window.viewport_focused;
-            if tab.engine.focused != focused {
-                tab.engine.focused = focused;
-                send(ViewCommand::Focus(focused));
-            }
         }
     }
 }

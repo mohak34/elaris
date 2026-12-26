@@ -136,10 +136,7 @@ pub(crate) fn poll(state: &mut AppState, clock: f64, tx: &mut Tx) -> bool {
         tx.animated();
     }
     let previous_peek = state.browser.peek.as_ref().map(|peek| peek.page.id());
-    state.load_progress_before.clear();
-    state
-        .load_progress_before
-        .extend(state.browser.load_progress());
+    let tab_count = state.browser.tabs().len();
     let previous_fullscreen = state.browser.fullscreen_tab().is_some();
     state.browser.expire_fullscreen_resize(clock);
     let mut polled = state.browser.poll();
@@ -354,12 +351,7 @@ pub(crate) fn poll(state: &mut AppState, clock: f64, tx: &mut Tx) -> bool {
                 .is_some_and(|split| split.panes().iter().flatten().copied().any(holds_lock)),
     );
     // A poll commit lands at once unless asked, which would snap the load bar to its progress.
-    if load_released
-        || !state
-            .browser
-            .load_progress()
-            .eq(state.load_progress_before.iter().copied())
-    {
+    if load_released || polled.progress_changed || state.browser.tabs().len() != tab_count {
         tx.animated();
     }
     let folder_panel_changed = crate::ui::poll_folder_panel(state, clock, tx);
@@ -478,6 +470,7 @@ fn recover_from_crashes(state: &mut AppState, polled: &mut crate::browser::Polle
             Toast::new("A page ran out of memory").icon(&icons::ACTIVITY)
         } else if state.browser.allow_crash_reload(id) {
             state.reload(id);
+            polled.progress_changed = true;
             Toast::new("A page crashed, reloading it").icon(&icons::RELOAD)
         } else {
             Toast::new("A page keeps crashing").icon(&icons::INFO)

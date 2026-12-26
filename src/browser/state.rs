@@ -18,6 +18,7 @@ use elaris_session::spaces::{SpaceId, Spaces};
 pub(crate) struct Polled {
     /// Some tab's state changed, so the interface needs building again.
     pub(crate) changed: bool,
+    pub(crate) progress_changed: bool,
     /// This window's download list changed, so the kept history may need saving.
     pub(crate) downloads_changed: bool,
     /// File names of downloads that started in this poll.
@@ -175,6 +176,7 @@ pub(super) struct Window {
     /// Whether the window, and the viewport within it, have focus.
     pub(super) focused: bool,
     pub(super) viewport_focused: bool,
+    pub(super) synced_input: Option<TabId>,
     /// The native window is off-screen or the app has explicitly put it to rest.
     pub(super) suspended: bool,
 }
@@ -232,6 +234,7 @@ impl Default for Browser {
                 fullscreen_resize_deadline: None,
                 focused: true,
                 viewport_focused: false,
+                synced_input: None,
                 suspended: false,
             },
             last_poll: None,
