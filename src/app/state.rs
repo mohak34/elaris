@@ -438,6 +438,9 @@ pub(crate) struct AppState {
     pub(crate) navigation_menu: Option<(TabId, PointerPress)>,
     pub(crate) reload_menu: Option<(TabId, PointerPress)>,
     pub(super) context_menu: Option<(Option<TabId>, PointerPress)>,
+    /// How many times a sidebar menu has opened. The keyboard opens a row's menu at the same place
+    /// every time, so only this tells two of them apart.
+    pub(super) context_menu_openings: u64,
     /// The folder the open sidebar menu is for.
     pub(super) context_folder: Option<FolderId>,
     /// The sidebar menu is the New Tab button's list of profiles.

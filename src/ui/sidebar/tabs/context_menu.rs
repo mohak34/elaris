@@ -39,7 +39,8 @@ pub(crate) fn context_menu(state: &AppState, theme: &Theme, layer: &mut Vec<El>)
         new_tab_profiles(state, theme, menu).build(state, theme, layer);
         return;
     }
-    let mut menu = menu.native();
+    let opening = state.context_menu_opening();
+    let mut menu = menu.native(move |state| state.context_menu_opening() == opening);
     if let Some(folder) = state.context_folder() {
         let menu = menu.focus_return(super::folder_key(folder));
         folder_menu(state, theme, menu, folder).build(state, theme, layer);

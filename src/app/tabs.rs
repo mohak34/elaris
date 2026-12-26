@@ -1379,12 +1379,18 @@ impl super::AppState {
         self.open_menu_submenu = None;
         self.folder_move_search = elaris_ui::TextEdit::default();
         self.context_menu = Some((tab, point));
+        self.context_menu_openings += 1;
         self.context_folder = None;
         self.context_new_tab = false;
     }
 
     pub(crate) fn context_menu(&self) -> Option<(Option<TabId>, PointerPress)> {
         self.context_menu
+    }
+
+    /// Which opening of the sidebar menu is on screen, if any. Each has a number of its own.
+    pub(crate) fn context_menu_opening(&self) -> Option<u64> {
+        self.context_menu.map(|_| self.context_menu_openings)
     }
 
     pub(crate) fn dismiss_context_menu(&mut self) {

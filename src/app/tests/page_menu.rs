@@ -295,6 +295,69 @@ fn a_link_is_copied_only_while_its_own_menu_is_open_over_its_page() {
     }));
 }
 
+/// The answer of a platform menu can arrive once another menu has taken its place. Neither its
+/// rows nor its dismissal may touch that one.
+#[test]
+fn a_native_page_menu_answers_only_for_itself() {
+    use crate::ui::components::menu::queued_native;
+    let root = tempfile::tempdir().unwrap();
+    let paths = crate::storage::Paths::for_profile_root(root.path());
+    let host = crate::profiles::host(paths).unwrap();
+    let services = host.services(elaris_core::context::ProfileId::DEFAULT);
+    let _lease = services.unwrap().lease();
+    let (mut runtime, fake, tab) = window(false);
+    let queue = |runtime: &mut Runtime<AppState>| {
+        queued_native(|| {
+            runtime.update(|_, _| {});
+            runtime.frame(1.0);
+        })
+    };
+    let opens = |fake: &FakeEngine, request| {
+        fake.commands.try_iter().any(|command| {
+            command
+                == Command::View(
+                    tab,
+                    ViewCommand::OpenContext {
+                        request,
+                        new_tab: true,
+                    },
+                )
+        })
+    };
+
+    for answer in [Some("Open Link in New Tab"), Some("New Container…"), None] {
+        open_menu(&mut runtime, &fake, tab, link("https://target.example/a"));
+        let stale = queue(&mut runtime);
+        runtime.update(|state, _| state.dismiss_page_menu());
+        runtime.frame(1.0);
+        let newer = PageMenu {
+            request: 8,
+            ..link("https://newer.example/")
+        };
+        open_menu(&mut runtime, &fake, tab, newer);
+        runtime.state.toasts.shown.clear();
+
+        runtime.update(|state, tx| stale.answer(state, answer, tx));
+        assert!(!opens(&fake, 7), "{answer:?}");
+        let state = &runtime.state;
+        assert!(state.page_menu_answers(tab, 8), "{answer:?}");
+        assert_eq!(state.container_editor, None, "{answer:?}");
+        assert_eq!(state.toasts.shown.is_empty(), answer.is_none());
+
+        // The newer menu still answers for itself.
+        let current = queue(&mut runtime);
+        runtime.update(|state, tx| current.answer(state, answer, tx));
+        assert_eq!(opens(&fake, 8), answer == Some("Open Link in New Tab"));
+        let state = &mut runtime.state;
+        assert!(!state.page_menu.open(), "{answer:?}");
+        let editing = state.container_editor.is_some();
+        assert_eq!(editing, answer == Some("New Container…"));
+        runtime.update(|state, _| state.close_profile_editor());
+        runtime.frame(1.0);
+    }
+    crate::app::unregister_window(runtime.state.window_id);
+}
+
 /// The link belongs to the document it was on, so a reload of the same address ends its menu too.
 #[test]
 fn a_navigation_ends_the_menu_of_the_page_it_leaves() {

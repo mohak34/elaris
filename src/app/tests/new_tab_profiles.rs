@@ -531,6 +531,52 @@ fn open_in_profile_refuses_an_unsafe_address_or_a_stale_choice() {
     refused(URL, &|state, _| state.mini = true);
 }
 
+/// The answer of a platform menu can arrive once another menu has taken its place, even one of the
+/// same tab at the same point.
+#[test]
+fn a_native_tab_menu_answers_only_for_itself() {
+    use crate::ui::components::menu::queued_native;
+    let (mut runtime, work) = window();
+    let first = open_page(
+        &mut runtime.state,
+        "https://first.example/",
+        ProfileId::DEFAULT,
+    );
+    let second = open_page(
+        &mut runtime.state,
+        "https://second.example/",
+        ProfileId::DEFAULT,
+    );
+    let queue = |runtime: &mut Runtime<AppState>| {
+        queued_native(|| {
+            runtime.update(|_, _| {});
+            runtime.frame(1.0);
+        })
+    };
+    for newer in [first, second] {
+        for answer in [Some("Work"), None] {
+            open_tab_menu(&mut runtime, first);
+            let stale = queue(&mut runtime);
+            runtime.update(|state, _| state.dismiss_context_menu());
+            open_tab_menu(&mut runtime, newer);
+            let tabs = runtime.state.browser.tabs().len();
+            runtime.update(|state, tx| stale.answer(state, answer, tx));
+            let open = runtime.state.context_menu().and_then(|(tab, _)| tab);
+            assert_eq!(open, Some(newer), "{answer:?}");
+            assert_eq!(runtime.state.browser.tabs().len(), tabs);
+
+            let current = queue(&mut runtime);
+            runtime.update(|state, tx| current.answer(state, answer, tx));
+            assert!(runtime.state.context_menu().is_none());
+            let opened = runtime.state.browser.tabs().len() - tabs;
+            assert_eq!(opened, usize::from(answer.is_some()));
+            if answer.is_some() {
+                assert_eq!(active_owner(&runtime.state).1, work);
+            }
+        }
+    }
+}
+
 /// A native menu stays up while its tab loads another page or closes.
 #[test]
 fn a_tab_menu_copies_a_background_tab_but_not_a_page_it_has_left() {

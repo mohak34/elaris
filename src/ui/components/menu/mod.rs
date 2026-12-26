@@ -37,6 +37,8 @@ pub(crate) use dropdown::Dropdown;
 pub(crate) use highlight::poll as poll_highlight;
 pub(crate) use item::MenuItem;
 pub(crate) use layout::layout_presets;
+#[cfg(test)]
+pub(crate) use native::queued as queued_native;
 pub(crate) use native::{enabled as native_menus, present as present_native};
 pub(crate) use popover::Popover;
 #[cfg(test)]
@@ -52,6 +54,9 @@ pub(crate) type Apply = Box<dyn FnOnce(El) -> El>;
 
 /// Closes a menu, as pressing outside it or choosing a row does.
 type Close = Rc<dyn Fn(&mut AppState)>;
+
+/// Whether the state still has a menu open, rather than none or another.
+type Current = Rc<dyn Fn(&AppState) -> bool>;
 
 pub(crate) struct Menu {
     key: String,
@@ -69,8 +74,8 @@ pub(crate) struct Menu {
     /// The scrim behind an open menu, and the Escape handler for its panel.
     dismiss: Option<(El, Apply)>,
     close: Option<Close>,
-    /// Whether the platform draws the menu where it has one. See [`Menu::native`].
-    native: bool,
+    /// Set when the platform draws the menu where it has one. See [`Menu::native`].
+    native: Option<Current>,
     /// The band above the rows, and what leads the rows inside the body card below it.
     header: Option<(El, El)>,
     /// What keyboard focus returns to when the menu closes. See [`Menu::focus_return`].
@@ -177,7 +182,7 @@ impl Menu {
             fixed_width: false,
             dismiss: None,
             close: None,
-            native: false,
+            native: None,
             header: None,
             return_to: None,
             search: None,
@@ -288,16 +293,19 @@ impl Menu {
 
     /// Lets the platform draw this menu, when it opens at a point and the platform has menus of
     /// its own. Give it `on_close`, which the platform menu runs when it is dismissed.
-    pub(crate) fn native(mut self) -> Self {
-        self.native = true;
+    ///
+    /// The platform menu can answer after the state it was built from has moved on. `current` says
+    /// whether this very menu is still the open one; its rows and `on_close` only run while it is.
+    pub(crate) fn native(mut self, current: impl Fn(&AppState) -> bool + 'static) -> Self {
+        self.native = Some(Rc::new(current));
         self
     }
 
     /// Adds the menu to `layer` when open and returns the trigger in its place.
     pub(crate) fn build(mut self, state: &AppState, theme: &Theme, layer: &mut Vec<El>) -> El {
-        if let (true, true, Some(at)) = (self.native, native::enabled(), self.at) {
+        if let (Some(current), true, Some(at)) = (self.native.take(), native::enabled(), self.at) {
             if self.open {
-                native::request(&self.entries, at, self.close.take());
+                native::request(&self.entries, at, self.close.take(), current);
             }
             return self.trigger.take().unwrap_or_else(el);
         }

@@ -62,6 +62,11 @@ impl PageMenuState {
             .is_some_and(|(owner, _, menu)| *owner == id && menu.request == request)
     }
 
+    /// Whether the menu opened at `point` on the native page in tab `id` is still open.
+    pub(crate) fn internal_at(&self, id: TabId, point: PointerPress) -> bool {
+        self.internal == Some((id, point))
+    }
+
     pub(super) fn open_internal(&mut self, id: TabId, point: PointerPress) {
         *self = Self {
             internal: Some((id, point)),
@@ -329,7 +334,7 @@ pub(crate) fn view(state: &AppState, theme: &Theme, layer: &mut Vec<El>) {
     let id = *id;
     let request = info.request;
     let mut menu = context_menu(KEY, el(), Some(*point), crate::ui::window::size(state)[1])
-        .native()
+        .native(move |s| s.page_menu.answers(id, request))
         .on_close(|s: &mut AppState| s.dismiss_page_menu());
     if let Some(media) = info.media {
         menu = menu.item(
