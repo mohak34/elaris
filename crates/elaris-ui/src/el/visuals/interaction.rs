@@ -195,6 +195,13 @@ impl El {
         self
     }
 
+    /// Scale the element and its children on the same hover track as [`Self::group_opacity`].
+    pub fn group_scale(mut self, rest: f32, hovered: f32) -> Self {
+        let valid = |k: f32| k.is_finite() && k > 0.0;
+        self.vis.cold_mut().group_scale = (valid(rest) && valid(hovered)).then_some([rest, hovered]);
+        self
+    }
+
     /// Text or icon colour while the nearest ancestor group is hovered.
     pub fn group_color(mut self, c: Color) -> Self {
         self.vis.cold_mut().group_color = Some(c);
