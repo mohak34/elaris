@@ -90,9 +90,11 @@ news.example##.sponsor
 ## Clear browsing data on quit
 
 Under **Settings → Privacy & security → Clear on quit**, select the categories Elaris
-should clear at the end of a normal quit. Nothing is selected by default. Clearing cookies
-and site data signs you out. Clearing history or finished download records does not remove
-bookmarks, open tabs, or downloaded files. Closing one of several windows never triggers it.
+should clear at the end of a normal quit. Nothing is selected by default. Each profile used
+during the session has its own selection. Closing a window doesn't trigger cleanup, but a
+profile whose windows were all closed earlier is still cleared on quit if you opted in.
+Clearing cookies and site data signs you out. Clearing history or finished download records
+does not remove bookmarks, open tabs, or downloaded files.
 Force quit and power loss can interrupt cleanup. Elaris reports an unconfirmed cleanup in
 Privacy settings the next time it starts.
 

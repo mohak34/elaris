@@ -14,13 +14,15 @@ use std::collections::HashMap;
 use std::convert::Infallible;
 use std::io;
 use std::sync::mpsc::{self, Receiver, TryRecvError};
-use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError, Weak};
+use std::sync::{Arc, Mutex, MutexGuard, Once, OnceLock, PoisonError, Weak};
 
 use elaris_core::context::ProfileId;
 use elaris_core::profiles::{ProfileInfo, ProfileLease, ProfileRegistry};
 
 use crate::storage::{Paths, Storage};
 pub(crate) use shared::ProfileShared;
+
+type QuitSelection = std::collections::BTreeSet<elaris_core::settings::BrowsingDataKind>;
 
 /// Everything one profile owns for as long as a window or job holds this handle.
 pub(crate) struct ProfileServices {
@@ -32,6 +34,17 @@ pub(crate) struct ProfileServices {
     #[cfg_attr(test, allow(dead_code))]
     storage: Arc<Storage>,
     shared: Arc<ProfileShared>,
+    pub(crate) quit_cleanup: Once,
+    pub(crate) quit_cleanup_notice: Once,
+    retired_selection: Arc<OnceLock<QuitSelection>>,
+}
+
+impl Drop for ProfileServices {
+    fn drop(&mut self) {
+        if !self.quit_cleanup.is_completed() {
+            let _ = self.retired_selection.set(self.shared.quit_selection());
+        }
+    }
 }
 
 impl ProfileServices {
@@ -61,12 +74,14 @@ impl ProfileServices {
     }
 }
 
+#[derive(Clone)]
 enum Slot {
     Resident(Arc<ProfileServices>),
     Loaded {
         services: Weak<ProfileServices>,
+        retired_selection: Arc<OnceLock<QuitSelection>>,
         /// Disconnects once the storage worker has finished its writes and released its lease.
-        retired: Receiver<Infallible>,
+        retired: Arc<Mutex<Receiver<Infallible>>>,
     },
 }
 
@@ -76,15 +91,43 @@ impl Slot {
     fn services(&self) -> io::Result<Option<Arc<ProfileServices>>> {
         let (services, retired) = match self {
             Self::Resident(services) => return Ok(Some(Arc::clone(services))),
-            Self::Loaded { services, retired } => (services.upgrade(), retired),
+            Self::Loaded {
+                services, retired, ..
+            } => (services.upgrade(), retired),
         };
-        if services.is_none() && retired.try_recv() == Err(TryRecvError::Empty) {
+        if services.is_none()
+            && !retired
+                .try_lock()
+                .is_ok_and(|worker| worker.try_recv() == Err(TryRecvError::Disconnected))
+        {
             return Err(io::Error::new(
                 io::ErrorKind::WouldBlock,
                 "This profile is still saving. Try again in a moment.",
             ));
         }
         Ok(services)
+    }
+
+    fn quit_selection(&self) -> Option<QuitSelection> {
+        let (services, retired_selection, retired) = match self {
+            Self::Resident(profile) => return Some(profile.shared.quit_selection()),
+            Self::Loaded {
+                services,
+                retired_selection,
+                retired,
+            } => (services, retired_selection, retired),
+        };
+        if let Some(profile) = services.upgrade() {
+            return Some(profile.shared.quit_selection());
+        }
+        if retired_selection.get().is_some_and(QuitSelection::is_empty) {
+            return None;
+        }
+        let _ = retired
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .recv_timeout(crate::storage::STORAGE_FLUSH_TIMEOUT);
+        retired_selection.get().cloned()
     }
 }
 
@@ -131,13 +174,17 @@ impl Profiles {
             _lease: lease,
             storage: Arc::new(storage),
             shared: Arc::default(),
+            quit_cleanup: Once::new(),
+            quit_cleanup_notice: Once::new(),
+            retired_selection: Arc::default(),
         });
         let slot = if id == ProfileId::DEFAULT {
             Slot::Resident(Arc::clone(&services))
         } else {
             Slot::Loaded {
                 services: Arc::downgrade(&services),
-                retired,
+                retired_selection: Arc::clone(&services.retired_selection),
+                retired: Arc::new(Mutex::new(retired)),
             }
         };
         slots.insert(id, slot);
@@ -146,6 +193,35 @@ impl Profiles {
 
     fn slots(&self) -> MutexGuard<'_, HashMap<ProfileId, Slot>> {
         self.slots.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    pub(crate) fn for_each_quit_cleanup(
+        &self,
+        mut clear: impl FnMut(&ProfileServices, &QuitSelection),
+    ) {
+        let slots = self.slots().clone();
+        for (id, slot) in slots {
+            let Some(selected) = slot.quit_selection().filter(|s| !s.is_empty()) else {
+                continue;
+            };
+            match self.services(id) {
+                Ok(profile) => clear(&profile, &selected),
+                Err(error) => {
+                    elaris_core::log::warn!(
+                        "storage",
+                        "cannot open profile for quit cleanup: {error}"
+                    );
+                    if let Ok(lease) = self.registry.acquire(id)
+                        && let Err(error) = Storage::mark_missed_quit_cleanup(lease.paths())
+                    {
+                        elaris_core::log::warn!(
+                            "storage",
+                            "cannot mark missed quit cleanup: {error}"
+                        );
+                    }
+                }
+            }
+        }
     }
 
     #[allow(dead_code)]

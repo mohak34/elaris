@@ -28,7 +28,11 @@ use super::worker::WORKERS;
 use super::worker::{ClearTarget, Command, ProfileFiles, register_worker, run_worker};
 use elaris_session::Session;
 
-const STORAGE_FLUSH_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(30);
+pub(crate) const STORAGE_FLUSH_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(30);
+
+fn quit_cleanup_marker(paths: &Paths) -> std::path::PathBuf {
+    paths.application_dir.join("quit-cleanup-pending")
+}
 
 pub(crate) struct Storage {
     #[cfg(test)]
@@ -93,7 +97,7 @@ impl Storage {
             "configuration_load",
             || config::load_or_create(&paths.config_file),
         ));
-        let quit_cleanup_marker = paths.application_dir.join("quit-cleanup-pending");
+        let quit_cleanup_marker = quit_cleanup_marker(&paths);
         let previous_quit_cleanup_incomplete = quit_cleanup_marker.exists();
         let (session, session_writable) =
             match crate::startup_perf::measure_once("session_deserialization", || {
@@ -453,6 +457,10 @@ impl Storage {
 
     pub(crate) fn mark_quit_cleanup_pending(&self) -> io::Result<()> {
         session::write_private_atomic(&self.quit_cleanup_marker, b"pending\n", "quit cleanup")
+    }
+
+    pub(crate) fn mark_missed_quit_cleanup(paths: &Paths) -> io::Result<()> {
+        session::write_private_atomic(&quit_cleanup_marker(paths), b"pending\n", "quit cleanup")
     }
 
     pub(crate) fn mark_quit_cleanup_complete(&self) -> io::Result<()> {

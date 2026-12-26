@@ -243,6 +243,66 @@ fn windows_of_another_profile_do_not_follow_them() {
 }
 
 #[test]
+fn quitting_clears_history_once_for_each_opted_in_profile() {
+    use elaris_core::context::ProfileId;
+    use elaris_core::history::History;
+    use elaris_core::settings::BrowsingDataKind;
+
+    let _guard = session_registry_guard();
+    let root = tempfile::tempdir().unwrap();
+    let host =
+        crate::profiles::Profiles::open(elaris_core::paths::Paths::for_profile_root(root.path()))
+            .unwrap();
+    let window = |id| {
+        let services = host.services(id).unwrap();
+        let history = History::open(&services.paths().history_file).unwrap();
+        history.record_visit(ORIGIN, "Example").unwrap();
+        (AppState::profile_window(services, None), history)
+    };
+    let (mut personal, personal_history) = window(ProfileId::DEFAULT);
+    let mut other = AppState::profile_window(host.services(ProfileId::DEFAULT).unwrap(), None);
+    let (mut work, work_history) = window(host.create("Work").unwrap());
+    let (mut keep, kept_history) = window(host.create("Keep").unwrap());
+    let (mut closed, closed_history) = window(host.create("Closed").unwrap());
+    personal.toggle_clear_on_quit(BrowsingDataKind::History);
+    work.toggle_clear_on_quit(BrowsingDataKind::History);
+    closed.toggle_clear_on_quit(BrowsingDataKind::History);
+    let mut tx = Tx::default();
+    window_closed(&mut closed, &mut tx);
+    drop(closed);
+    assert_eq!(closed_history.recent(10).unwrap().len(), 1);
+    for state in [&mut other, &mut work, &mut personal, &mut keep] {
+        shut_down(state, &mut tx);
+    }
+    clear_browsing_data_on_quit(&host);
+    assert!(personal_history.recent(10).unwrap().is_empty());
+    assert!(work_history.recent(10).unwrap().is_empty());
+    assert!(closed_history.recent(10).unwrap().is_empty());
+    assert_eq!(kept_history.recent(10).unwrap().len(), 1);
+    personal_history.record_visit(ORIGIN, "After").unwrap();
+    clear_browsing_data_on_quit(&host);
+    assert_eq!(personal_history.recent(10).unwrap().len(), 1);
+}
+
+#[test]
+fn quitting_one_window_does_not_stop_the_shared_engine() {
+    let _guard = session_registry_guard();
+    let (engine, fake) = crate::engine::Engine::fake();
+    let mut first = AppState::new(None);
+    let mut second = AppState::new(None);
+    first.browser.connect(engine.clone());
+    second.browser.connect(engine);
+    shut_down(&mut first, &mut Tx::default());
+    assert!(
+        !fake
+            .commands
+            .try_iter()
+            .any(|command| matches!(command, crate::engine::Command::Shutdown))
+    );
+    shut_down(&mut second, &mut Tx::default());
+}
+
+#[test]
 fn permission_decisions_stay_inside_their_profile() {
     let profile = ProfileShared::detached();
     let mut first = AppState::new_in(&profile, None);

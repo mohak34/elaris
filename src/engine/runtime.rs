@@ -92,7 +92,7 @@ pub(super) struct Runtime {
     events: Rc<RefCell<Vec<(u64, Event)>>>,
     /// A cache clear that should reload its originating tab on completion.
     cache_reloads: HashMap<u64, TabId>,
-    next_cache_clear_request: u64,
+    next_clear_request: u64,
     /// Ladybird identifiers are private to the engine; browser IDs stay stable across commands.
     /// A transfer is named by the session it runs in as well as Ladybird's number, because each
     /// session numbers its own. `None` is the engine's own session.
@@ -204,7 +204,7 @@ impl Backend for Runtime {
                 retiring: Default::default(),
                 events,
                 cache_reloads: HashMap::new(),
-                next_cache_clear_request: 2,
+                next_clear_request: 1,
                 native_download_ids: HashMap::new(),
                 native_ids_by_download: HashMap::new(),
                 download_dirs: HashMap::new(),
@@ -382,6 +382,16 @@ impl Runtime {
         }
     }
 
+    fn clear_request_id(&mut self) -> u64 {
+        loop {
+            let request = self.next_clear_request;
+            self.next_clear_request = request.wrapping_add(1).max(1);
+            if !self.cache_reloads.contains_key(&request) {
+                return request;
+            }
+        }
+    }
+
     fn clear_cache_for_reload(&mut self, tab: TabId) -> Result<(), String> {
         // Only the cache of the session the tab belongs to may be cleared for it.
         let context = self
@@ -406,13 +416,7 @@ impl Runtime {
                     .reload_bypassing_cache();
             }
         };
-        let request = loop {
-            let request = self.next_cache_clear_request;
-            self.next_cache_clear_request = self.next_cache_clear_request.wrapping_add(1).max(2);
-            if !self.cache_reloads.contains_key(&request) {
-                break request;
-            }
-        };
+        let request = self.clear_request_id();
         self.cache_reloads.insert(request, tab);
         let cache = elaris::engine_api::BrowsingData {
             cache: true,

@@ -292,6 +292,47 @@ fn close_with_queued_session(
 }
 
 #[test]
+fn quit_cleanup_waits_for_the_closed_profiles_queued_saves() {
+    use elaris_core::settings::BrowsingDataKind;
+
+    let dir = tempfile::tempdir().unwrap();
+    let profiles = host_in(dir.path());
+    let work = profiles.create("Work").unwrap();
+    let services = profiles.services(work).unwrap();
+    let selected = QuitSelection::from([BrowsingDataKind::History]);
+    services.shared().publish_settings(&Settings {
+        clear_on_quit: selected.clone(),
+        ..Settings::default()
+    });
+    let last = session_of("https://last.example/");
+    let (resume, worker) = close_with_queued_session(services, last.clone());
+    let (finished, result) = mpsc::channel();
+    std::thread::scope(|scope| {
+        scope.spawn(|| {
+            let mut cleared = Vec::new();
+            profiles.for_each_quit_cleanup(|profile, selection| {
+                assert_eq!(profile.storage().take_sessions(), Some(vec![last.clone()]));
+                cleared.push((profile.id(), selection.clone()));
+            });
+            finished.send(cleared).unwrap();
+        });
+        assert_eq!(
+            result.recv_timeout(Duration::from_millis(100)),
+            Err(mpsc::RecvTimeoutError::Timeout)
+        );
+        let saving = profiles.services(work).err().unwrap();
+        assert_eq!(saving.kind(), io::ErrorKind::WouldBlock);
+        profiles.services(ProfileId::DEFAULT).unwrap();
+        resume.send(()).unwrap();
+        assert_eq!(
+            result.recv_timeout(Duration::from_secs(10)).unwrap(),
+            [(work, selected)]
+        );
+    });
+    worker.join().unwrap();
+}
+
+#[test]
 fn a_profile_reopens_only_after_its_previous_worker_finishes_writing() {
     let dir = tempfile::tempdir().unwrap();
     let profiles = host_in(dir.path());

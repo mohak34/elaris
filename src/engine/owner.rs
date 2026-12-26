@@ -84,7 +84,9 @@ impl Command {
             Self::ColorScheme(_) | Self::SelectionColors { .. } => Scope::Appearance,
             #[cfg(feature = "ladybird-bridge")]
             Self::ClearOnQuit(..) => Scope::Application,
-            Self::Processes(_) | Self::EndProcess(..) | Self::Shutdown => Scope::Diagnostic,
+            #[cfg(any(test, feature = "ladybird-bridge"))]
+            Self::Shutdown => Scope::Diagnostic,
+            Self::Processes(_) | Self::EndProcess(..) => Scope::Diagnostic,
             Self::Extensions(..) | Self::SetSpareRenderer(_) => Scope::DefaultApplication,
             Self::StartDownload(..) | Self::DownloadAction(..) => Scope::Transfer,
             Self::SetDownloadDirectory(_)
