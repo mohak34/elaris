@@ -241,7 +241,7 @@ impl Dispatch<WpPresentationFeedback, Weak<Page>> for State {
 
 #[cfg(test)]
 mod tests {
-    use super::super::{BufferEvents, dispatch_buffers, page_connections};
+    use super::super::{BufferEvents, dispatch_buffers, flush_wake, page_connections};
     use super::*;
     use std::io::Write;
     use std::os::unix::net::UnixStream;
@@ -259,6 +259,7 @@ mod tests {
         // SAFETY: The host connection outlives both guest queues.
         let (conn, buffers) = unsafe { page_connections(display) };
         let mut buffer_events = buffers.new_event_queue::<BufferEvents>();
+        let wake = flush_wake().unwrap();
         let mut queue = conn.new_event_queue::<State>();
         let handle = queue.handle();
         let registry = conn.display().get_registry(&handle, ());
@@ -317,7 +318,7 @@ mod tests {
                 server.write_all(&word.to_ne_bytes()).unwrap();
             }
             let mut ui_woken = false;
-            dispatch_buffers(&mut buffer_events, &conn, || ui_woken = true).unwrap();
+            dispatch_buffers(&mut buffer_events, &conn, &wake, || ui_woken = true).unwrap();
             assert!(ui_woken);
             // The buffer thread must never decode a sync_output, even for a host proxy.
             buffer_events.dispatch_pending(&mut BufferEvents).unwrap();

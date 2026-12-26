@@ -19,8 +19,9 @@
 
 use std::collections::HashMap;
 use std::ffi::c_void;
-use std::io::ErrorKind;
-use std::os::fd::{AsFd, AsRawFd, OwnedFd};
+use std::fs::File;
+use std::io::{ErrorKind, Read, Write};
+use std::os::fd::{AsFd, AsRawFd, FromRawFd, OwnedFd};
 use std::ptr::NonNull;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, PoisonError, Weak};
@@ -68,6 +69,7 @@ struct Presenter {
     // Keep cached wl_buffer proxies alive even if their dispatch thread exits.
     buffer_conn: Connection,
     buffer_queue: QueueHandle<BufferEvents>,
+    flush_wake: Arc<File>,
     compositor: WlCompositor,
     viewporter: WpViewporter,
     dmabuf: ZwpLinuxDmabufV1,
@@ -124,11 +126,38 @@ unsafe fn page_connections(display: NonNull<c_void>) -> (Connection, Connection)
     (connection(), connection())
 }
 
+fn flush_wake() -> Option<Arc<File>> {
+    // SAFETY: eventfd takes only an initial count and flags.
+    let fd = unsafe { libc::eventfd(0, libc::EFD_CLOEXEC | libc::EFD_NONBLOCK) };
+    (fd >= 0).then(|| {
+        // SAFETY: a successful call returns a new descriptor owned by this file.
+        Arc::new(unsafe { File::from_raw_fd(fd) })
+    })
+}
+
+/// Both queues write to the same display. The worker may already be waiting only for
+/// input, so have it retry a blocked flush or observe a terminal display error.
+fn flush_or_wake(conn: &Connection, mut wake: &File) -> Result<(), WaylandError> {
+    let Err(error) = conn.flush() else {
+        return Ok(());
+    };
+    if let Err(e) = wake.write_all(&1u64.to_ne_bytes())
+        && e.kind() != ErrorKind::WouldBlock
+    {
+        return Err(WaylandError::Io(e));
+    }
+    match error {
+        WaylandError::Io(e) if e.kind() == ErrorKind::WouldBlock => Ok(()),
+        error => Err(error),
+    }
+}
+
 /// A full send buffer must not stop us reading releases. Wait for either direction until
 /// the flush succeeds, then go back to waiting only for input.
 fn dispatch_buffers(
     queue: &mut EventQueue<BufferEvents>,
     pages: &Connection,
+    mut flush_wake: &File,
     wake_ui: impl FnOnce(),
 ) -> Result<(), DispatchError> {
     queue.dispatch_pending(&mut BufferEvents)?;
@@ -142,19 +171,32 @@ fn dispatch_buffers(
     let Some(read) = queue.prepare_read() else {
         return Ok(());
     };
-    let mut fd = libc::pollfd {
-        fd: read.connection_fd().as_raw_fd(),
-        events,
-        revents: 0,
-    };
-    // SAFETY: `fd` is one writable pollfd and the read guard keeps its socket alive.
-    while unsafe { libc::poll(&mut fd, 1, -1) } < 0 {
+    let mut fds = [
+        libc::pollfd {
+            fd: read.connection_fd().as_raw_fd(),
+            events,
+            revents: 0,
+        },
+        libc::pollfd {
+            fd: flush_wake.as_raw_fd(),
+            events: libc::POLLIN,
+            revents: 0,
+        },
+    ];
+    // SAFETY: both descriptors stay live and `fds` is writable for the entire call.
+    while unsafe { libc::poll(fds.as_mut_ptr(), fds.len() as _, -1) } < 0 {
         let error = std::io::Error::last_os_error();
         if error.kind() != ErrorKind::Interrupted {
             return Err(WaylandError::Io(error).into());
         }
     }
-    if fd.revents != libc::POLLOUT {
+    if fds[1].revents != 0 {
+        // One eventfd read drains all producers' wakes before the next flush.
+        flush_wake
+            .read_exact(&mut [0; 8])
+            .map_err(WaylandError::Io)?;
+    }
+    if fds[0].revents & !libc::POLLOUT != 0 {
         match read.read() {
             // The socket may now be empty just as winit goes to sleep. Probe the page
             // queue without dispatching any of its output references on this thread.
@@ -209,6 +251,8 @@ unsafe fn start(display: NonNull<c_void>, window: &elaris_ui::WindowHandle) {
             None
         };
         let pages = conn.clone();
+        let flush_wake = flush_wake()?;
+        let wake = flush_wake.clone();
         let wake_queued = Arc::new(AtomicBool::new(false));
         let queued = wake_queued.clone();
         let window = window.clone();
@@ -221,7 +265,8 @@ unsafe fn start(display: NonNull<c_void>, window: &elaris_ui::WindowHandle) {
                     }
                 };
                 let error = loop {
-                    if let Err(error) = dispatch_buffers(&mut buffer_events, &pages, wake_ui) {
+                    if let Err(error) = dispatch_buffers(&mut buffer_events, &pages, &wake, wake_ui)
+                    {
                         break error;
                     }
                 };
@@ -250,6 +295,7 @@ unsafe fn start(display: NonNull<c_void>, window: &elaris_ui::WindowHandle) {
             queue: handle,
             buffer_conn: buffers,
             buffer_queue,
+            flush_wake,
             compositor,
             viewporter,
             dmabuf,
@@ -293,7 +339,7 @@ impl Drop for Buffer {
         if let Made::Ready(buffer) = self.made.get_mut().unwrap_or_else(PoisonError::into_inner) {
             buffer.destroy();
             if let Some(presenter) = PRESENTER.get().and_then(Option::as_ref) {
-                let _ = presenter.buffer_conn.flush();
+                let _ = flush_or_wake(&presenter.buffer_conn, &presenter.flush_wake);
             }
         }
     }
@@ -587,7 +633,9 @@ impl PageSurface {
                     format,
                     zwp_linux_buffer_params_v1::Flags::empty(),
                 );
-                let _ = presenter.buffer_conn.flush();
+                if flush_or_wake(&presenter.buffer_conn, &presenter.flush_wake).is_err() {
+                    return Presented::Failed;
+                }
                 buffers.insert(frame.key, buffer);
                 return Presented::Pending;
             }
@@ -630,7 +678,7 @@ impl PageSurface {
         self.surface.commit();
         drop(held);
         drop(made);
-        if presenter.conn.flush().is_err() {
+        if flush_or_wake(&presenter.conn, &presenter.flush_wake).is_err() {
             return Presented::Failed;
         }
         Presented::Shown
@@ -746,7 +794,7 @@ impl PageSurface {
         }
         self.surface.commit();
         if let Some(presenter) = PRESENTER.get().and_then(Option::as_ref) {
-            let _ = presenter.conn.flush();
+            let _ = flush_or_wake(&presenter.conn, &presenter.flush_wake);
         }
     }
 
@@ -781,7 +829,7 @@ impl PageSurface {
         self.release();
         self.unmap();
         if let Some(presenter) = PRESENTER.get().and_then(Option::as_ref) {
-            let _ = presenter.conn.flush();
+            let _ = flush_or_wake(&presenter.conn, &presenter.flush_wake);
         }
     }
 
@@ -810,7 +858,7 @@ impl Drop for PageSurface {
         self.viewport.destroy();
         self.surface.destroy();
         if let Some(presenter) = PRESENTER.get().and_then(Option::as_ref) {
-            let _ = presenter.conn.flush();
+            let _ = flush_or_wake(&presenter.conn, &presenter.flush_wake);
         }
     }
 }
@@ -937,12 +985,61 @@ ignore_events!(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::io::{Read, Write};
     use std::os::unix::net::UnixStream;
+
+    fn fill_socket(mut client: &UnixStream) -> usize {
+        let mut filled = 0;
+        loop {
+            match client.write(&[0; 4096]) {
+                Ok(n) => filled += n,
+                Err(e) if e.kind() == ErrorKind::WouldBlock => return filled,
+                Err(e) => panic!("{e}"),
+            }
+        }
+    }
+
+    #[test]
+    fn blocked_producer_wakes_input_only_worker_without_a_server_event() {
+        let (client, server) = UnixStream::pair().unwrap();
+        client.set_nonblocking(true).unwrap();
+        server
+            .set_read_timeout(Some(Duration::from_secs(2)))
+            .unwrap();
+        let host = Connection::from_socket(client.try_clone().unwrap()).unwrap();
+        let display = NonNull::new(host.backend().display_ptr().cast()).unwrap();
+        // SAFETY: The host outlives both guest queues and the scoped worker.
+        let (pages, buffers) = unsafe { page_connections(display) };
+        let mut queue = buffers.new_event_queue::<BufferEvents>();
+        let handle = queue.handle();
+        let wake = flush_wake().unwrap();
+        let _marker = buffers.display().get_registry(&handle, ());
+        std::thread::scope(|scope| {
+            // Close the peer before joining the worker, even on timeout.
+            let mut server = server;
+            scope.spawn(|| {
+                while dispatch_buffers(&mut queue, &pages, &wake, || panic!("unexpected input"))
+                    .is_ok()
+                {}
+            });
+            // Only the worker can flush this marker. Its poll mask is now input-only.
+            server.read_exact(&mut [0; 12]).unwrap();
+            let filled = fill_socket(&client);
+            let registry = buffers.display().get_registry(&handle, ());
+            assert!(matches!(
+                buffers.flush(),
+                Err(WaylandError::Io(e)) if e.kind() == ErrorKind::WouldBlock
+            ));
+            flush_or_wake(&buffers, &wake).unwrap();
+            server.read_exact(&mut vec![0; filled]).unwrap();
+            let mut request = [0; 12];
+            server.read_exact(&mut request).unwrap();
+            assert_eq!(request[8..], registry.id().protocol_id().to_ne_bytes());
+        });
+    }
 
     #[test]
     fn buffer_worker_reads_while_flush_is_backpressured_then_retries() {
-        let (mut client, mut server) = UnixStream::pair().unwrap();
+        let (client, mut server) = UnixStream::pair().unwrap();
         client.set_nonblocking(true).unwrap();
         let host = Connection::from_socket(client.try_clone().unwrap()).unwrap();
         let display = NonNull::new(host.backend().display_ptr().cast()).unwrap();
@@ -950,18 +1047,14 @@ mod tests {
         let (pages, buffers) = unsafe { page_connections(display) };
         let mut queue = buffers.new_event_queue::<BufferEvents>();
         let registry = buffers.display().get_registry(&queue.handle(), ());
+        let wake = flush_wake().unwrap();
         let dispatch = |queue: &mut _| {
-            dispatch_buffers(queue, &pages, || panic!("buffer-only read woke the UI"))
+            dispatch_buffers(queue, &pages, &wake, || {
+                panic!("buffer-only read woke the UI")
+            })
         };
         // Fill the outbound socket while leaving a get_registry request in libwayland.
-        let mut filled = 0;
-        loop {
-            match client.write(&[0; 4096]) {
-                Ok(n) => filled += n,
-                Err(e) if e.kind() == ErrorKind::WouldBlock => break,
-                Err(e) => panic!("{e}"),
-            }
-        }
+        let filled = fill_socket(&client);
         assert!(matches!(
             queue.flush(),
             Err(WaylandError::Io(e)) if e.kind() == ErrorKind::WouldBlock
