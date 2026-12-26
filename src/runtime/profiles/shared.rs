@@ -72,13 +72,6 @@ impl ProfileShared {
             .unwrap_or_default()
     }
 
-    pub(super) fn global_privacy_control(&self) -> bool {
-        self.settings
-            .get()
-            .and_then(|settings| settings.read().ok())
-            .is_none_or(|settings| settings.global_privacy_control)
-    }
-
     #[cfg(target_os = "macos")]
     pub(crate) fn confirm_quit(&self) -> bool {
         self.settings

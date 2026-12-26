@@ -46,15 +46,22 @@ fn only_the_default_profile_sets_global_privacy_control() {
     let default = profiles.services(ProfileId::DEFAULT).unwrap();
     let id = profiles.registry().create("Other").unwrap();
     let other = profiles.services(id).unwrap();
-    let disabled = Settings {
-        global_privacy_control: false,
-        ..Settings::default()
+    let save = |profile: &ProfileServices, enabled| {
+        profile
+            .storage()
+            .save_setting(elaris_core::settings::SettingsChange::GlobalPrivacyControl(
+                enabled,
+            ))
+            .unwrap();
+        profile.storage().flush_on_close().unwrap();
     };
-    other.shared().publish_settings(&disabled);
-    assert!(profiles.global_privacy_control());
-    default.shared().publish_settings(&disabled);
-    other.shared().publish_settings(&Settings::default());
-    assert!(!profiles.global_privacy_control());
+    save(&other, false);
+    assert!(default.global_privacy_control());
+    assert!(other.global_privacy_control());
+    save(&default, false);
+    save(&other, true);
+    assert!(!default.global_privacy_control());
+    assert!(!other.global_privacy_control());
 }
 
 #[test]

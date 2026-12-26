@@ -13,6 +13,7 @@ mod shared;
 use std::collections::HashMap;
 use std::convert::Infallible;
 use std::io;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, TryRecvError};
 use std::sync::{Arc, Mutex, MutexGuard, Once, OnceLock, PoisonError, Weak};
 
@@ -33,6 +34,7 @@ pub(crate) struct ProfileServices {
     _lease: Arc<ProfileLease>,
     #[cfg_attr(test, allow(dead_code))]
     storage: Arc<Storage>,
+    global_privacy_control: Arc<AtomicBool>,
     shared: Arc<ProfileShared>,
     pub(crate) quit_cleanup: Once,
     pub(crate) quit_cleanup_notice: Once,
@@ -48,6 +50,10 @@ impl Drop for ProfileServices {
 }
 
 impl ProfileServices {
+    pub(crate) fn global_privacy_control(&self) -> bool {
+        self.global_privacy_control.load(Ordering::Relaxed)
+    }
+
     #[cfg_attr(not(feature = "ladybird-bridge"), allow(dead_code))]
     pub(crate) fn id(&self) -> ProfileId {
         self._lease.id()
@@ -136,6 +142,8 @@ pub(crate) struct Profiles {
     #[cfg_attr(test, allow(dead_code))]
     default_paths: Paths,
     slots: Mutex<HashMap<ProfileId, Slot>>,
+    /// All profiles read the last confirmed choice. Only the default storage worker updates it.
+    global_privacy_control: Arc<AtomicBool>,
 }
 
 impl Profiles {
@@ -148,6 +156,7 @@ impl Profiles {
             registry,
             default_paths,
             slots: Mutex::default(),
+            global_privacy_control: Arc::default(),
         })
     }
 
@@ -167,12 +176,17 @@ impl Profiles {
         let lease = Arc::new(lease);
         let (retiring, retired) = mpsc::channel();
         // Fields drop in order, so the lease is released before the slot hears of it.
-        let storage = Storage::open_holding(paths, (Arc::clone(&lease), retiring))?;
+        let storage = Storage::open_holding(
+            paths,
+            (Arc::clone(&lease), retiring),
+            (id == ProfileId::DEFAULT).then(|| Arc::clone(&self.global_privacy_control)),
+        )?;
         let services = Arc::new(ProfileServices {
             #[cfg(feature = "ladybird-bridge")]
             engine_root: self.default_paths.profile_dir.clone(),
             _lease: lease,
             storage: Arc::new(storage),
+            global_privacy_control: Arc::clone(&self.global_privacy_control),
             shared: Arc::default(),
             quit_cleanup: Once::new(),
             quit_cleanup_notice: Once::new(),
@@ -221,14 +235,6 @@ impl Profiles {
                     }
                 }
             }
-        }
-    }
-
-    /// Ladybird shares one preference across sessions, even if another profile starts the engine.
-    pub(crate) fn global_privacy_control(&self) -> bool {
-        match self.slots().get(&ProfileId::DEFAULT) {
-            Some(Slot::Resident(services)) => services.shared.global_privacy_control(),
-            _ => true,
         }
     }
 

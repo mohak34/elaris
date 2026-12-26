@@ -70,7 +70,7 @@ pub(super) enum Command {
     SavePassport(String),
     RecordLaunch(&'static str, Box<dyn FnOnce() + Send>),
     MeasureBrowsingData,
-    ReloadConfig,
+    ReloadConfig(Option<config::ResetScope>),
     /// Reports whether every ordinary session snapshot is saved.
     Flush(Sender<Result<(), String>>),
     FlushBarrier,
@@ -128,6 +128,7 @@ extern "C" fn finish_workers_at_exit() {
 
 pub(super) struct ProfileFiles {
     pub(super) paths: Paths,
+    pub(super) global_privacy_control: Option<Arc<AtomicBool>>,
     pub(super) startup_data: Arc<Mutex<Option<StartupData>>>,
     pub(super) bookmarks_save_error: SaveError,
     pub(super) session_writable: Arc<AtomicBool>,
@@ -144,6 +145,7 @@ pub(super) fn run_worker(
 ) {
     let ProfileFiles {
         paths,
+        global_privacy_control,
         startup_data,
         bookmarks_save_error,
         session_writable,
@@ -411,6 +413,12 @@ pub(super) fn run_worker(
             }
             Command::SaveSetting(change) => {
                 let result = config::write_change(&config_file, &change);
+                if result.is_ok()
+                    && let SettingsChange::GlobalPrivacyControl(enabled) = change
+                    && let Some(choice) = &global_privacy_control
+                {
+                    choice.store(enabled, Ordering::Relaxed);
+                }
                 config_events
                     .lock()
                     .expect("configuration event lock poisoned")
@@ -504,8 +512,14 @@ pub(super) fn run_worker(
                     .push(ConfigEvent::Saved(result));
                 notify(&shared);
             }
-            Command::ReloadConfig => {
-                let result = config::load_or_create(&config_file).map(Box::new);
+            Command::ReloadConfig(reset) => {
+                let result = reset
+                    .map_or(Ok(()), |scope| config::reset_settings(&config_file, scope))
+                    .and_then(|()| config::load_or_create(&config_file))
+                    .map(Box::new);
+                if let (Ok(load), Some(choice)) = (&result, &global_privacy_control) {
+                    choice.store(load.settings.global_privacy_control, Ordering::Relaxed);
+                }
                 config_events
                     .lock()
                     .expect("configuration event lock poisoned")

@@ -41,11 +41,23 @@ pub fn write_autoplay(
     write_site_setting(path, origin, AUTOPLAY_KEY, policy.map(AutoplayPolicy::key))
 }
 
-/// Restores preferences to their defaults, keeping the user's permissions, custom search
-/// providers and custom content filters, which are data rather than preferences.
-pub fn reset_settings(path: &Path) -> Result<(), String> {
+pub enum ResetScope {
+    All,
+    KeepGlobalPrivacyControl,
+}
+
+/// Restores preferences, keeping site permissions, custom search providers and custom filters.
+pub fn reset_settings(path: &Path, scope: ResetScope) -> Result<(), String> {
     let mut document = editable_document(DEFAULT_CONFIG)?;
     if let Some(previous) = read_document(path)? {
+        if matches!(scope, ResetScope::KeepGlobalPrivacyControl)
+            && let Some(privacy) = previous.get("privacy")
+        {
+            let table = privacy.as_table().ok_or("[privacy] must be a TOML table")?;
+            if let Some(choice) = table.get("global_privacy_control") {
+                document["privacy"]["global_privacy_control"] = choice.clone();
+            }
+        }
         if let Some(permissions) = previous.get("permissions") {
             document["permissions"] = permissions.clone();
         }

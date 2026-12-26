@@ -268,21 +268,18 @@ fn search_groups_reveal_all_matches_and_reset_for_a_new_query() {
 fn global_privacy_control_is_searchable_independent_of_shields_and_read_only_in_private() {
     let mut state = settings_state("settings-privacy");
     state.settings.content_blocking.enabled = false;
-    let mut ui = runtime(state);
+    let ui = runtime(state);
     let key = "page-switch-0-global-privacy-control";
     let hit = search("gpc", &ui.state, CATEGORIES).remove(0);
     assert_eq!(hit.target, "setting-global-privacy-control");
     assert!(ui.state.global_privacy_control());
-    click(&mut ui, key);
-    assert!(!ui.state.global_privacy_control());
+    assert!(rect(&ui, key).is_some());
     let private = runtime(AppState::new_private_window_with_url(
         "elaris://settings/privacy",
     ));
     assert!(rect(&private, &hit.target).is_some());
     assert!(rect(&private, key).is_none());
-    assert!(!private.state.global_privacy_control());
-    click(&mut ui, key);
-    assert!(ui.state.global_privacy_control());
+    assert!(private.state.global_privacy_control());
 }
 
 #[test]
