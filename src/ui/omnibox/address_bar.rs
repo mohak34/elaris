@@ -103,8 +103,7 @@ pub(in crate::ui) fn address_bar(
             .active_tab()
             .filter(|tab| !tab.is_internal())
             .map(|tab| tab.surface.toolbar_background(theme.page));
-        let page_theme =
-            page_background.map(|background| theme::toolbar_theme(&state.settings, background));
+        let page_theme = page_background.map(|background| theme::toolbar_theme(state, background));
         let theme = page_theme.as_ref().unwrap_or(theme);
         // Over the page, a field that does not blur it is opaque, so the page cannot show through.
         let field = match page_background {

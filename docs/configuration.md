@@ -9,6 +9,11 @@ See [profile migrations](profile-migrations.md) for how Elaris handles older or 
 
 The window follows the system light or dark appearance. Adjust the accent colour, glass and transparency in Settings > Appearance.
 
+In a window with several spaces, **Accent colour** changes only the space on screen, even when others
+use the same profile. The window takes that colour whenever you return to the space, also after a
+restart. A space you never coloured uses its profile's accent, which is what the setting changes in
+a window with one space. **Reset…** also clears the colours of the profile's spaces in that window.
+
 ## Glass on macOS
 
 In **Settings → Appearance → Window effects**, turn on Glass and choose **Frosted** for the
@@ -80,9 +85,10 @@ shared.
 While Search is shared, a space that chose its own search engine keeps using it, including one only
 its profile has. Spaces set to **Default** use the shared engine.
 
-History, bookmarks, downloads, sign-ins, site data, containers, permissions and a space's own search
-engine are never shared. Neither are per-site exceptions, link rules, page zoom, content blocking,
-Clear on quit, the sites Memory Saver keeps awake or how long before inactive tabs are archived.
+History, bookmarks, downloads, sign-ins, site data, containers, permissions, accent colours and a
+space's own search engine are never shared. Neither are per-site exceptions, link rules, page zoom,
+content blocking, Clear on quit, the sites Memory Saver keeps awake or how long before inactive tabs
+are archived.
 
 Shared values are kept in `shared-settings.toml` beside the default profile's `config.toml`, and
 each profile's own values stay in its own `config.toml`. While a group is shared, editing it in a

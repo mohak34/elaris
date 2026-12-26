@@ -102,12 +102,7 @@ groups! {
         Grain => grain,
         ReduceMotion => reduce_motion,
         ; apart {
-            accent_color,
             font,
-            #[cfg(target_os = "linux")]
-            follow_desktop_accent,
-            #[cfg(target_os = "linux")]
-            desktop_accent,
             #[cfg(target_os = "linux")]
             follow_desktop_font,
         }
@@ -160,13 +155,9 @@ fn apart_changes(group: SettingsGroup, settings: &Settings) -> Vec<SettingsChang
         SettingsGroup::Appearance => {
             // Without its key a setting follows the desktop.
             #[cfg(target_os = "linux")]
-            let (follow_accent, follow_font) =
-                (settings.follow_desktop_accent, settings.follow_desktop_font);
+            let follow_font = settings.follow_desktop_font;
             #[cfg(not(target_os = "linux"))]
-            let (follow_accent, follow_font) = (false, false);
-            if !follow_accent {
-                changes.push(SettingsChange::AccentColor(settings.accent_color));
-            }
+            let follow_font = false;
             if !follow_font {
                 changes.push(SettingsChange::Font(settings.font.clone()));
             }
@@ -193,7 +184,7 @@ impl SettingsChange {
     /// The group this setting is shared with, or None for one each profile always keeps itself.
     pub fn group(&self) -> Option<SettingsGroup> {
         match self {
-            Self::AccentColor(_) | Self::Font(_) => Some(SettingsGroup::Appearance),
+            Self::Font(_) => Some(SettingsGroup::Appearance),
             Self::SidebarWidth(_) => Some(SettingsGroup::Tabs),
             Self::SearchEngine(_) | Self::SearchEngines(_) | Self::SearchKeyword(..) => {
                 Some(SettingsGroup::Search)
@@ -308,6 +299,7 @@ mod tests {
             }
         }
         for change in [
+            SettingsChange::AccentColor(AccentColor::Purple),
             SettingsChange::SiteZoom("https://a.test".into(), None),
             SettingsChange::KeepAwakeSites(Vec::new()),
             SettingsChange::LinkRoutes(Vec::new()),
@@ -325,8 +317,9 @@ mod tests {
         let mut shared = SharedSettings::default();
         shared.choose(SettingsGroup::ALL.into(), &settings());
         let mut other = Settings::default();
+        let accent = other.accent();
         shared.apply_to(&mut other);
-        assert_eq!(other.accent_color, AccentColor::Purple);
+        assert_eq!(other.accent(), accent, "each profile has its own accent");
         assert_eq!(other.font, "Serif");
         assert_eq!(other.search_engine, SearchEngine::Custom(0));
         assert_eq!(other.custom_search_engines.len(), 1);
@@ -349,12 +342,12 @@ mod tests {
         );
         let mut seen = settings();
         shared.apply_to(&mut seen);
-        assert_eq!(seen.accent_color, AccentColor::Purple);
+        assert_eq!(seen.font, "Serif");
         assert!(!seen.compact_tabs);
 
         shared.choose([SettingsGroup::Tabs].into(), &now);
         shared.choose(SettingsGroup::ALL.into(), &now);
         shared.apply_to(&mut seen);
-        assert_eq!(seen.accent_color, AccentColor::Blue);
+        assert_eq!(seen.font, now.font);
     }
 }

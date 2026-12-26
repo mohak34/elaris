@@ -9,6 +9,7 @@ use crate::tab::TabId;
 use elaris_core::address::SearchEngine;
 #[cfg(not(elaris_ui = "linux"))]
 use elaris_core::appearance::GlassStyle;
+use elaris_core::appearance::{Accent, AccentColor};
 use elaris_core::config::{ConfigLoad, ResetScope};
 use elaris_core::context::ProfileId;
 use elaris_core::permissions::{AutoplayPolicy, PermissionKind, PermissionState, PermissionStore};
@@ -616,11 +617,45 @@ impl super::AppState {
         self.site_permissions_open = false;
     }
 
-    pub(crate) fn set_accent_color(&mut self, accent_color: elaris_core::appearance::AccentColor) {
+    /// The accent the user gave the space on screen, if it is one Elaris knows.
+    fn space_accent(&self) -> Option<AccentColor> {
+        let spaces = self.browser.spaces();
+        let color = spaces.get(self.browser.active_space())?.color.as_deref()?;
+        AccentColor::from_config_key(color)
+    }
+
+    /// The accent this window is drawn with: its space's, else the profile's.
+    pub(crate) fn accent(&self) -> Accent {
+        self.space_accent()
+            .map_or_else(|| self.settings.accent(), Accent::Named)
+    }
+
+    /// The settings for a surface that draws from a copy of them, with [`Self::accent`]. Never
+    /// saved: the space's accent would become the profile's.
+    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+    pub(crate) fn drawn_settings(&self) -> Settings {
+        let mut settings = self.settings.clone();
+        if let Some(accent) = self.space_accent() {
+            settings.set_accent_color(accent);
+        }
+        settings
+    }
+
+    /// Colours the space on screen. A window's only space takes the profile's accent instead, so
+    /// new windows and spaces start with it too.
+    pub(crate) fn set_accent_color(&mut self, accent_color: AccentColor) {
+        let space = self.browser.active_space();
+        if self.has_spaces() && self.browser.spaces().len() > 1 {
+            let color = accent_color.config_key().to_owned();
+            self.browser.set_space_color(space, Some(color));
+            return;
+        }
+        self.browser.set_space_color(space, None);
         if self.settings.set_accent_color(accent_color) {
             self.save_setting(SettingsChange::AccentColor(accent_color));
         }
     }
+
     pub(crate) fn settings_tab(&mut self) -> TabId {
         self.refresh_default_browser();
         if let Some(tab) = self.browser.internal_tab(InternalPage::Settings) {
@@ -1132,10 +1167,22 @@ impl super::AppState {
     }
 
     /// Puts every setting back to its default, shared ones for every profile, keeping site
-    /// permissions and custom search providers, then loads the result. Queued behind earlier saves
-    /// so none can overwrite the restored defaults.
+    /// permissions and custom search providers, then loads the result. The profile's spaces in
+    /// this window follow its accent again. Queued behind earlier saves so none can overwrite the
+    /// restored defaults.
     pub(crate) fn reset_settings(&mut self) {
         self.settings_reset_confirm = false;
+        let profile = self.window_profile();
+        let spaces = self.browser.spaces().all();
+        let coloured: Vec<_> = spaces
+            .iter()
+            .filter(|space| space.color.is_some())
+            .map(|space| space.id)
+            .filter(|space| self.browser.space_profile(*space) == profile)
+            .collect();
+        for space in coloured {
+            self.browser.set_space_color(space, None);
+        }
         let scope = if self.engine_owner().default_session() {
             ResetScope::All
         } else {
