@@ -21,7 +21,7 @@ const DISCOVER_SCROLL: &str = "discover-scroll";
 
 pub(super) fn view(cx: &mut PageContext) -> PageLayout {
     let (state, theme) = (cx.state, cx.theme);
-    if !state.extension_controls_allowed() {
+    if !state.browser.extensions_allowed(cx.tab) {
         return PageLayout::new(
             EXTENSIONS_SCROLL,
             &icons::EXTENSION,

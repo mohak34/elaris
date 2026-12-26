@@ -41,6 +41,16 @@ impl Browser {
         self.tabs.insert(slot, tab);
     }
 
+    pub(in crate::browser) fn replace_in_order(&mut self, slot: usize, tab: Tab) -> Tab {
+        let id = tab.id();
+        let old = std::mem::replace(&mut self.tabs[slot], tab);
+        if let Some(slots) = self.tab_slots.get_mut() {
+            slots.remove(&old.id());
+            slots.insert(id, slot);
+        }
+        old
+    }
+
     pub(in crate::browser) fn take_from_order(&mut self, slot: usize) -> Tab {
         let tab = self.tabs.remove(slot);
         let len = self.tabs.len();
@@ -81,6 +91,7 @@ impl Browser {
 mod tests {
     use super::*;
     use crate::tab::TabSection;
+    use elaris_core::context::ProfileId;
 
     fn filled() -> Browser {
         let mut browser = Browser::default();
@@ -112,10 +123,19 @@ mod tests {
         check(&mut browser);
         browser.move_tab_to(last, TabSection::Favourite, 0).unwrap();
         check(&mut browser);
-        let work = browser.create_space("Work", None, None).unwrap();
+        let work = browser
+            .create_space("Work", None, None, ProfileId::DEFAULT)
+            .unwrap();
         assert!(browser.move_tab_to_space(first, work));
         check(&mut browser);
         browser.focus_space(work);
+        check(&mut browser);
+
+        let other = crate::profiles::other_profile_id();
+        browser.add_profile(other, None);
+        let copies = browser.reopen_space_tabs(work, other, &[first]).unwrap();
+        assert!(browser.tab(first).is_none());
+        let first = copies[&first];
         check(&mut browser);
 
         let mut destination = filled();
@@ -149,7 +169,9 @@ mod tests {
         let closed = browser.tabs.last().unwrap().id();
         browser.close_tab(closed);
         let tab = browser.tabs[3].id();
-        let work = browser.create_space("Work", None, None).unwrap();
+        let work = browser
+            .create_space("Work", None, None, ProfileId::DEFAULT)
+            .unwrap();
         let parked = browser.tabs[5].id();
         assert!(browser.move_tab_to_space(parked, work));
         let expected = browser.folder_roots.clone();

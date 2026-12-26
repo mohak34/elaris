@@ -5,15 +5,40 @@ use std::time::Instant;
 use super::{Browser, Polled};
 use crate::engine::{Command, Engine, ExtensionTarget, Update, ViewCommand};
 use crate::tab::{Tab, TabId};
+use elaris_core::context::ProfileId;
 use elaris_core::perf::{self, Stage};
 use elaris_session::internal::InternalRoute;
 
 mod views;
 
 impl Browser {
-    /// Forwards what changed to the engine and takes in what it reported. Rune calls it at the
-    /// start of every frame; it never blocks.
+    /// Closes every view once the engine has restarted, and says whether it did. The next
+    /// [`Self::poll_noticed`] opens them again, so whoever calls this can hand the new engine its
+    /// settings before any page loads.
+    pub(crate) fn notice_restart(&mut self) -> bool {
+        if !self.engine.as_ref().is_some_and(Engine::notice_restart) {
+            return false;
+        }
+        self.restart_unreported = true;
+        self.window.applied_dark.set(None);
+        self.window.applied_selection.set(None);
+        self.reopen_after_restart();
+        true
+    }
+
+    /// [`Self::notice_restart`] and [`Self::poll_noticed`] in one, for a browser with no settings
+    /// to hand a new engine.
+    #[cfg(test)]
     pub(crate) fn poll(&mut self) -> Polled {
+        self.notice_restart();
+        self.poll_noticed()
+    }
+
+    /// Forwards what changed to the engine and takes in what it reported. The app calls it at the
+    /// start of every frame, after [`Self::notice_restart`]; it never blocks. A restart since then
+    /// waits for the next frame, and until then the engine handle drops commands for views, so none
+    /// opens before that frame's settings.
+    pub(crate) fn poll_noticed(&mut self) -> Polled {
         if perf::enabled() {
             let now = Instant::now();
             if let Some(last) = self.last_poll.replace(now) {
@@ -22,22 +47,40 @@ impl Browser {
         }
         let mut polled = Polled::default();
         polled.committed.extend(self.promoted_visit.take());
-        // Before the sync, so the tabs on screen open their views again in this same poll.
-        if let Some(restarts) = self.engine.as_ref().map(Engine::restarts)
-            && restarts != self.engine_restarts
-        {
-            self.engine_restarts = restarts;
-            self.reopen_after_restart();
+        if std::mem::take(&mut self.restart_unreported) {
             polled.engine_restarted = true;
             polled.changed = true;
         }
         self.sync_engine();
-        let updates = self.engine.as_ref().map_or_else(Vec::new, |engine| {
-            engine.updates_matching(|| |id| self.owns_view(id), self.private)
-        });
+        // Every profile's handle takes the notices that name its profile, such as downloads, so
+        // pages in spaces off screen still report them.
+        let active = self.active_profile();
+        let mut handles: Vec<(ProfileId, &Engine)> = self
+            .engine
+            .iter()
+            .map(|engine| (active, engine))
+            .chain(
+                self.engines
+                    .iter()
+                    .filter(|(profile, _)| **profile != active)
+                    .map(|(profile, engine)| (*profile, engine)),
+            )
+            .collect();
+        if self.private {
+            handles.truncate(1);
+        }
+        let updates: Vec<(ProfileId, Update)> = handles
+            .into_iter()
+            .flat_map(|(profile, engine)| {
+                engine
+                    .profile_updates(|| |id| self.owns_view(id), self.private)
+                    .into_iter()
+                    .map(move |update| (profile, update))
+            })
+            .collect();
         let mut resize_popup = false;
         let mut popup_layout = None;
-        for update in updates {
+        for (profile, update) in updates {
             if let Update::ViewReset(id, epoch) = &update {
                 if let Some(tab) = self.tab_mut(*id)
                     && tab.pending_view_reset == Some(*epoch)
@@ -176,17 +219,22 @@ impl Browser {
                     polled.changed |= tab.update(update);
                     polled.progress_changed |= tab.load_progress != progress;
                     if committed {
-                        polled
-                            .committed
-                            .push((id, tab.committed_url.clone(), tab.title.clone()));
+                        polled.committed.push((
+                            id,
+                            tab.profile(),
+                            tab.committed_url.clone(),
+                            tab.title.clone(),
+                        ));
                     }
                     if title_reported
                         && !tab.committed_url.is_empty()
                         && tab.url == tab.committed_url
                     {
-                        polled
-                            .titles
-                            .push((tab.committed_url.clone(), tab.title.clone()));
+                        polled.titles.push((
+                            tab.profile(),
+                            tab.committed_url.clone(),
+                            tab.title.clone(),
+                        ));
                     }
                     if session_changed {
                         self.mark_session_changed();
@@ -197,10 +245,6 @@ impl Browser {
                     if suggestions_changed {
                         self.bump_tabs_revision();
                     }
-                }
-                Update::PermissionSaved(origin, kind, state, _) => {
-                    polled.permission_choices.push((origin, kind, state));
-                    polled.changed = true;
                 }
                 Update::FormPicker(id, picker) => {
                     polled.form_pickers.push((id, picker));
@@ -286,8 +330,12 @@ impl Browser {
                     }
                 }
                 Update::Screenshot(id, result) => {
-                    polled.screenshots.push((id, result));
-                    polled.changed = true;
+                    let saved = result.is_ok();
+                    if let Some(owner) = self.finish_screenshot(id, result) {
+                        polled.downloads_changed.push(owner);
+                        polled.screenshots.push((owner, saved));
+                        polled.changed = true;
+                    }
                 }
                 Update::Activate(id) => polled.activate = Some(id),
                 Update::PopupClosed(id) => {
@@ -299,21 +347,16 @@ impl Browser {
                     polled.changed = true;
                 }
                 Update::NewTab(source, url, request, activate) => {
-                    if self.tab(source).is_some_and(|tab| !tab.is_internal())
+                    // The new tab browses with its opener's profile, in the opener's space,
+                    // whichever space is on screen by the time the engine asks.
+                    if self.page(source).is_some_and(|tab| !tab.is_internal())
+                        && self.opener_space(source).is_some()
                         && !InternalRoute::is_internal_address(&url)
                     {
-                        // Ladybird already parsed and authorized this navigation. Keep its referrer
-                        // and origin by transferring the descriptor instead of re-loading the URL.
-                        let tab = self.insert_tab(url);
-                        if let Some(tab) = self.tab_mut(tab) {
-                            tab.engine.pending_load = None;
-                            tab.link_source = Some(source);
-                        }
-                        self.send(tab, ViewCommand::LoadPrepared { source, request });
-                        self.join_source_folder(tab, source);
-                        if activate {
-                            self.activate_tab(tab);
-                        } else if self.selection.active() != Some(tab) {
+                        if let Some(tab) = self.insert_prepared(source, url, request, activate)
+                            && !activate
+                            && self.selection.active() != Some(tab)
+                        {
                             polled.background_tabs.push(tab);
                         }
                         polled.changed = true;
@@ -356,24 +399,34 @@ impl Browser {
                 }
                 Update::ContextImage(..) | Update::ContextMenu(..) | Update::Clipboard(..) => {}
                 Update::Failed(_) => unreachable!("terminal failures are shared by the engine"),
-                Update::Download(id, update, _) => {
-                    polled.started_downloads.extend(self.download_list().apply(
-                        id,
-                        update,
-                        self.private,
-                    ));
+                Update::Download(id, update, origin) => {
+                    let container = match origin {
+                        elaris_core::context::ContextKey::Persistent(_, id) => id,
+                        elaris_core::context::ContextKey::Private(_) => {
+                            elaris_core::context::ContainerId::DEFAULT
+                        }
+                    };
+                    let started =
+                        self.downloads_of(profile)
+                            .apply_in(id, update, self.private, container);
+                    polled
+                        .started_downloads
+                        .extend(started.map(|filename| (profile, filename)));
+                    polled.downloads_changed.push(profile);
                     polled.changed = true;
                 }
                 Update::DownloadStartFailed(id, error, _) => {
-                    self.download_list().record_error(id, error, true);
+                    self.downloads_of(profile).record_error(id, error, true);
+                    polled.downloads_changed.push(profile);
                     polled.changed = true;
                 }
                 Update::DownloadActionFailed(id, error, _) => {
-                    self.download_list().record_error(id, error, false);
+                    self.downloads_of(profile).record_error(id, error, false);
+                    polled.downloads_changed.push(profile);
                     polled.changed = true;
                 }
                 Update::DownloadDirectoryFailed(error, _) => {
-                    polled.download_directory_error = Some(error);
+                    polled.download_directory_errors.push((profile, error));
                     polled.changed = true;
                 }
                 Update::ContentBlockerRulesRejected(error, _) => {
@@ -388,11 +441,13 @@ impl Browser {
                 }
                 Update::WindowRequest(..)
                 | Update::ExtensionIcon(_)
-                | Update::ExtensionBindings(_) => {
+                | Update::ExtensionBindings(_)
+                | Update::PrivateDownloadsForgotten(_)
+                | Update::Restarted(_) => {
                     unreachable!("shared by the engine")
                 }
                 Update::Extensions(id, generation, target, list) => {
-                    if generation == self.engine_restarts {
+                    if self.engine.as_ref().map(Engine::generation) == Some(generation) {
                         polled.extensions.push((id, target, list));
                     }
                 }
@@ -439,8 +494,12 @@ impl Browser {
         }
         if self.take_download_change() {
             polled.changed = true;
-            polled.downloads_changed = true;
+            polled.downloads_changed.push(active);
         }
+        polled
+            .downloads_changed
+            .sort_unstable_by_key(|profile| profile.raw());
+        polled.downloads_changed.dedup();
         polled
     }
 
@@ -459,8 +518,7 @@ impl Browser {
     /// Asks the engine to describe its processes for the Task Manager in `tab`. Returns false
     /// without an engine, which has no processes to describe.
     pub(crate) fn request_processes(&self, tab: TabId) -> bool {
-        self.engine
-            .as_ref()
+        self.tab_engine(tab)
             .map(|engine| engine.application().send(Command::Processes(tab)))
             .is_some()
     }
@@ -473,13 +531,11 @@ impl Browser {
         target: ExtensionTarget,
         action: elaris::ladybird::ExtensionManagement,
     ) -> bool {
-        self.engine
-            .as_ref()
-            .filter(|_| self.engine_error.is_none())
+        self.extension_engine(tab)
             .map(|engine| {
                 engine.application().send(Command::Extensions(
                     tab,
-                    self.engine_restarts,
+                    engine.generation(),
                     target,
                     action,
                 ))
@@ -487,32 +543,40 @@ impl Browser {
             .is_some()
     }
 
-    pub(crate) fn take_window_request(
-        &self,
-        accepts: impl Fn(&elaris::ladybird::WindowRequest) -> bool,
-    ) -> Option<(u64, Box<elaris::ladybird::WindowRequest>)> {
-        self.engine.as_ref()?.take_window_request(accepts)
+    /// The Default profile's handle, whose extensions see and change windows, private ones too.
+    /// None in a window that does not use that profile.
+    pub(crate) fn extension_window_engine(&self) -> Option<&Engine> {
+        self.engines
+            .get(&ProfileId::DEFAULT)
+            .filter(|_| self.engine_error.is_none())
+    }
+
+    /// The Default profile's handle, for its own extension controls in `tab`. None for a tab of
+    /// another profile, in a private window, or once the engine failed.
+    pub(crate) fn extension_engine(&self, tab: TabId) -> Option<&Engine> {
+        self.default_extension_engine()
+            .filter(|_| self.extensions_allowed(tab))
+    }
+
+    /// Native pages have no registered view, so check their owner before using app authority.
+    pub(crate) fn extensions_allowed(&self, id: TabId) -> bool {
+        !self.private && self.tab(id).is_some_and(Tab::default_context)
+    }
+
+    fn default_extension_engine(&self) -> Option<&Engine> {
+        self.engines
+            .get(&ProfileId::DEFAULT)
+            .filter(|engine| self.engine_error.is_none() && engine.manages_extensions())
     }
 
     pub(crate) fn extension_icons(&self) -> Option<crate::engine::ExtensionIcons> {
-        self.engine
-            .as_ref()
-            .filter(|_| !self.private && self.manages_extensions())
+        self.default_extension_engine()
             .map(crate::engine::Engine::extension_icons)
-    }
-
-    /// Whether this window's engine handle may manage extensions: the default profile's ordinary
-    /// windows only.
-    pub(crate) fn manages_extensions(&self) -> bool {
-        self.engine
-            .as_ref()
-            .filter(|_| self.engine_error.is_none())
-            .is_some_and(crate::engine::Engine::manages_extensions)
     }
 
     /// Ends the engine process with Ladybird's child ID `id`, for the Task Manager in `tab`.
     pub(crate) fn end_process(&self, tab: TabId, id: u64, pid: i64) {
-        if let Some(engine) = &self.engine {
+        if let Some(engine) = self.tab_engine(tab) {
             engine.application().send(Command::EndProcess(tab, id, pid));
         }
     }

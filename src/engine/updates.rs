@@ -54,15 +54,14 @@ pub(crate) enum Update {
     DownloadStartFailed(DownloadId, String, elaris_core::context::ContextKey),
     DownloadActionFailed(DownloadId, String, elaris_core::context::ContextKey),
     DownloadDirectoryFailed(String, elaris_core::context::ContextKey),
+    /// The engine has read that a profile's private downloads are forgotten. What it reports of
+    /// that profile's private session from here on is a new one's.
+    PrivateDownloadsForgotten(elaris_core::context::ProfileId),
+    /// The engine restarted, for this many times in all. Everything reported before it is of an
+    /// engine that is gone, and what that one was asked and did not answer never will be.
+    Restarted(u64),
     /// Ladybird rejected a proposed user ruleset, leaving its active filters untouched.
     ContentBlockerRulesRejected(String, elaris_core::context::ContextKey),
-    /// A permission the user chose to keep, in the context whose view asked.
-    PermissionSaved(
-        String,
-        elaris_core::permissions::PermissionKind,
-        elaris_core::permissions::PermissionState,
-        elaris_core::context::ContextKey,
-    ),
     /// The engine's processes, for the Task Manager in this tab.
     Processes(TabId, Result<Vec<elaris_core::processes::Process>, String>),
     /// A process the Task Manager in this tab asked to end could not be ended.
@@ -226,8 +225,7 @@ impl Update {
             | Self::DownloadStartFailed(_, _, origin)
             | Self::DownloadActionFailed(_, _, origin)
             | Self::DownloadDirectoryFailed(_, origin)
-            | Self::ContentBlockerRulesRejected(_, origin)
-            | Self::PermissionSaved(_, _, _, origin) => Some(*origin),
+            | Self::ContentBlockerRulesRejected(_, origin) => Some(*origin),
             Self::Extensions(_, _, ExtensionTarget::Removal(_), _) => {
                 Some(elaris_core::context::ContextKey::DEFAULT)
             }

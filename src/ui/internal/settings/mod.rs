@@ -25,6 +25,7 @@ mod profiles;
 mod results;
 mod row;
 mod search;
+mod sharing;
 mod shell;
 mod sites;
 mod style;

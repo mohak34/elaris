@@ -14,7 +14,7 @@ use crate::tab::{FolderId, Tab, TabId, TabSection};
 use crate::ui::components::controls::icon_button_frame;
 use crate::ui::components::menu::{Menu, MenuItem};
 use crate::ui::sidebar::hover;
-use crate::ui::sidebar::tabs::{folder_key, tab_icon};
+use crate::ui::sidebar::tabs::{folder_key, spoken_label, tab_icon};
 use crate::ui::theme::{self, Theme};
 use crate::ui::{icons, viewport};
 
@@ -167,7 +167,7 @@ fn populate(mut menu: Menu, state: &AppState, theme: &Theme, entries: Vec<TabId>
         let depth = folders.len();
         path = folders;
         menu = menu.item(
-            MenuItem::new(tab.label())
+            MenuItem::new(spoken_label(state, tab))
                 .lead(tab_icon(state, tab, active == Some(id), theme::ICON, theme))
                 .checked(active == Some(id))
                 .indent(depth)

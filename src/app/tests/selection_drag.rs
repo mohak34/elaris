@@ -650,7 +650,7 @@ fn a_selection_whose_split_breaks_up_mid_drag_stays_put() {
             let mut at = tabs.hold_past('G');
             let load = elaris_core::config::parse("[split_view]\nmax_panes = 2").unwrap();
             tabs.runtime
-                .update(|state, tx| state.apply_config_load(load, tx));
+                .update(|state, tx| state.apply_config_load(load, 0, tx));
             if polled {
                 tabs.runtime.poll = Some(crate::app::poll);
                 tabs.runtime.frame(1.0 / 60.0);

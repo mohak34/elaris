@@ -29,6 +29,10 @@ Pausing reloads the page and only changes this session; resume without editing
 the permanent exceptions. Private windows inherit the profile's filters but
 cannot edit them. Their pauses are separate and temporary.
 
+When a space shows a page of another profile, these controls act on the page's
+own profile. **Settings and rules** and a picked element open in a space of that
+profile, so picking needs one in the window.
+
 - The count is native blocked requests for the current page, including repeated
   requests to one host. It is not a count of ads, cosmetic matches, URL rewrites
   or unique hosts. A missing snapshot is not a zero. The panel polls while open.

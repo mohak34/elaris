@@ -42,10 +42,17 @@ impl Browser {
         let Some(engine) = &self.engine else {
             return;
         };
-        let engine = engine.batch();
+        let pass = engine.batch();
+        // Each page's commands go through the handle of the profile it lives in, and the whole
+        // pass wakes the engine once.
+        let batches: std::collections::HashMap<_, _> = self
+            .engines
+            .iter()
+            .map(|(profile, engine)| (*profile, pass.through(engine)))
+            .collect();
         // Before any first load, so the first page lays out in the right scheme.
         if let Some(command) = self.color_scheme_command() {
-            engine.send(command);
+            pass.send(command);
         }
         let input_page = self.input_page();
         let previous_input = std::mem::replace(&mut self.window.synced_input, input_page);
@@ -64,9 +71,8 @@ impl Browser {
             .and_then(|p| p.bounds)
             .map(|[x, y, ..]| [x, y]);
         let panel = self
-            .extension_sidebar
-            .as_ref()
-            .filter(|p| p.visible && self.fullscreen_tab().is_none())
+            .shown_sidebar()
+            .filter(|_| self.fullscreen_tab().is_none())
             .map(|p| {
                 (
                     p.page.id(),
@@ -92,9 +98,12 @@ impl Browser {
                     .find(|page| page.id() == previous)
                 });
             if let Some(page) = page
-                && std::mem::take(&mut page.engine.focused)
+                && page.engine.focused
+                && let Some(engine) = page.handle(&self.engines)
             {
-                engine.send(Command::View(previous, ViewCommand::Focus(false)));
+                page.engine.focused = false;
+                pass.through(&engine)
+                    .send(Command::View(previous, ViewCommand::Focus(false)));
             }
         }
         let scheme_known = window.applied_dark.get().is_some();
@@ -109,6 +118,15 @@ impl Browser {
             if tab.is_internal() {
                 continue;
             }
+            let named = tab.container().and_then(|_| tab.handle(&self.engines));
+            let batch = named.as_ref().map(|engine| pass.through(engine));
+            let Some(engine) = (if tab.container().is_some() {
+                batch.as_ref()
+            } else {
+                batches.get(&tab.profile())
+            }) else {
+                continue;
+            };
             let id = tab.id();
             let active = input_page == Some(id);
             let side = match &split {
@@ -128,7 +146,7 @@ impl Browser {
                 continue;
             }
             if tab.asleep || !tab.engine.opened {
-                setup.open(&engine, tab, None);
+                setup.open(engine, tab, None);
             }
             let applied = &mut tab.engine;
             let send = |command| engine.send(Command::View(id, command));

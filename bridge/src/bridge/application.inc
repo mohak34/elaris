@@ -192,18 +192,6 @@ class ElarisApplication final : public WebView::Application {
     }
 
     ErrorOr<AK::LexicalPath> default_path_for_downloaded_file(AK::ByteString const& file) const override;
-    // Elaris chooses download paths itself, so Ladybird only asks here for a screenshot, which goes to the download
-    // directory.
-    NonnullRefPtr<Core::Promise<AK::ByteString>> ask_user_for_download_path(AK::ByteString const& file) const override {
-        if (!saving_screenshot)
-            return WebView::Application::ask_user_for_download_path(file);
-        auto path = default_path_for_downloaded_file(file);
-        if (path.is_error())
-            return Core::Promise<AK::ByteString>::rejected(path.release_error());
-        return Core::Promise<AK::ByteString>::resolved(path.value().string());
-    }
-    // Set while a screenshot is being saved.
-    bool saving_screenshot{false};
 #if defined(AK_OS_MACOS) || defined(AK_OS_LINUX)
     void resolve_external_url_handler(URL::URL const& url,
                                       WebView::ExternalURLHandlerCallback callback) const override {

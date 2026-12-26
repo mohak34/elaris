@@ -132,10 +132,10 @@ fn browsing_data(cx: &mut PageContext) -> El {
         .build(&cx.kit)
         .key("settings-clear-data");
     let description = match (
-        &cx.state.clear_data_status,
+        cx.state.clear_data_failure(),
         cx.state.browsing_data_size_bytes,
     ) {
-        (Some(status), _) => status.clone(),
+        (Some(failure), _) => failure.to_owned(),
         (None, Some(bytes)) => {
             format!(
                 "{} Using {}.",

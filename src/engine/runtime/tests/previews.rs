@@ -12,7 +12,7 @@ fn static_page(profile: &Path, html: &str) -> (Runtime, TabId, Surface) {
     let surface = Surface::default();
     surface.request_preview_invalidation();
     for command in [
-        Command::Open(tab, surface.clone(), false, 60.0.into(), 0),
+        Command::Open(tab, surface.clone(), ViewContext::DEFAULT, 60.0.into(), 0),
         Command::View(
             tab,
             ViewCommand::Resize {

@@ -183,7 +183,7 @@ fn pin(cx: &PageContext, item: &InstalledExtension) -> El {
         || if horizontal {
             cx.state.is_extension_pinned(&item.id)
         } else {
-            cx.state.settings.pinned_extensions.in_address_bar(&item.id)
+            cx.state.pinned_extensions().in_address_bar(&item.id)
         };
     let label = if pinned {
         "Unpin"

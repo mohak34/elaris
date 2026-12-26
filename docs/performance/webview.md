@@ -260,11 +260,13 @@ processes left, five runs out of five.
 
 - **Thread affinity.** Ladybird requires every call on the thread that initialised it, not the
   main thread; the engine thread is that thread. The bridge checks it on every call.
-- **Shutdown.** Rune ends the process from inside its event loop, so no Elaris code runs after
-  the window goes except exit handlers. Closing the window only asks the engine to close. An
-  `atexit` handler then sends the close if it was not sent, and waits for the engine thread, so no
-  Ladybird code runs while the process tears down Ladybird's statics; it runs before them because
-  they were registered first. The wait is after the window has gone, so nothing is seen to block.
+- **Shutdown.** Closing the last window only asks the engine to close. Rune then ends the process
+  from inside its event loop with `_exit`, which skips exit handlers, so the app's `fast_exit` step
+  sends the close if it was not sent and waits up to 10 seconds for the engine thread. Ladybird
+  writes recent cookies and HSTS policies as it stops, so ending sooner would lose them. An `atexit`
+  handler does the same for any other exit, so no Ladybird code runs while the process tears down
+  Ladybird's statics; it runs before them because they were registered first. The wait is after the
+  window has gone, so nothing is seen to block.
 - **Rune pacing.** A `Pixels::set` alone wakes Rune, but in debug builds that drew only every
   other refresh (30 frames/s). Asking for the next frame (`Tx::wake_after(ZERO)`) while the
   engine's frame count rises keeps Rune on the display link, as the old per-frame pump did.

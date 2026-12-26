@@ -230,6 +230,11 @@ fn reset_dialog(cx: &mut PageContext) {
         .build(&kit)
         .key("reset-settings-cancel")
         .autofocus();
+    let shared = if cx.state.shared_groups().is_empty() {
+        ""
+    } else {
+        " Settings you share across profiles are reset in all of them."
+    };
     Dialog::new("reset-settings", "Reset all settings?")
         .open(true)
         .fit()
@@ -242,9 +247,9 @@ fn reset_dialog(cx: &mut PageContext) {
                 .pb(theme::DIALOG_INSET)
                 .gap(theme::PAGE_SECTION_GAP)
                 .child(
-                    text(
-                        "Every setting returns to its default, including keyboard shortcuts. Site permissions, search engines and custom filters are kept.",
-                    )
+                    text(format!(
+                        "Every setting returns to its default, including keyboard shortcuts.{shared} Site permissions, search engines and custom filters are kept."
+                    ))
                     .font(type_::BODY)
                     .color(cx.theme.text_muted)
                     .wrap(),

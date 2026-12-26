@@ -149,14 +149,15 @@ fn main() {
 }
 
 fn finish_shutdown() {
-    if let Some(profiles) = profiles::opened() {
+    if let Some(profiles) = &profiles::opened() {
         app::clear_browsing_data_on_quit(profiles);
     }
-    #[cfg(feature = "ladybird-bridge")]
-    engine::finish_at_exit();
-    startup_perf::write_report();
-    #[cfg(all(target_os = "linux", feature = "linux-updates"))]
-    app::linux_updates::finish();
+    // An approved update replaces this process with the new version, so the engine finishes first.
+    engine::finish(|| {
+        startup_perf::write_report();
+        #[cfg(all(target_os = "linux", feature = "linux-updates"))]
+        app::linux_updates::finish();
+    });
 }
 
 fn app_spec(init: fn() -> app::AppState, mini: bool) -> AppSpec<app::AppState> {

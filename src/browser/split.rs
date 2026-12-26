@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 use super::{Browser, TabId};
+use crate::tab::TabSection;
+use elaris_core::context::ProfileId;
 
 pub(crate) use elaris_session::split::{DIVIDER, MAX_PANES, PaneDrop, Split, widths};
 /// A split as it was before Remove Pane or Exit Split View, for Undo. See
@@ -57,13 +59,49 @@ impl Browser {
         }
     }
 
-    /// Makes every split fit the Maximum panes limit. Panes past it leave as normal tabs, placed
-    /// right after the split's other tabs in their section, and a split left with one tab ends.
-    /// An active tab that leaves the split on screen stays active and shows alone.
+    /// Sets the limit of `profile`, one that is not the window's own, and trims its splits.
+    pub(crate) fn set_other_split_limit(&mut self, profile: ProfileId, limit: usize) {
+        if self.split_limits.insert(profile, limit) != Some(limit) {
+            self.trim_splits();
+        }
+    }
+
+    /// Makes `profile` the window's own, with its own limit, in place of `previous`. Splits of
+    /// both keep the panes their own profile allows.
+    pub(crate) fn follow_split_limit(
+        &mut self,
+        previous: ProfileId,
+        profile: ProfileId,
+        limit: usize,
+    ) {
+        self.split_limits.insert(previous, self.split_view_limit);
+        self.split_limits.remove(&profile);
+        self.split_view_limit = limit;
+    }
+
+    /// The Maximum panes limit of the profile whose space a split of `tabs` is in.
+    pub(crate) fn split_limit(&self, tabs: impl IntoIterator<Item = TabId>) -> usize {
+        tabs.into_iter()
+            .find_map(|tab| self.tab(tab))
+            .map(|tab| match tab.section() {
+                TabSection::Favourite => tab.profile(),
+                _ => self.space_profile(tab.space()),
+            })
+            .and_then(|profile| self.split_limits.get(&profile).copied())
+            .unwrap_or(self.split_view_limit)
+            .min(MAX_PANES)
+    }
+
+    /// Makes every split fit its profile's Maximum panes limit. Panes past it leave as normal
+    /// tabs, placed right after the split's other tabs in their section, and a split left with
+    /// one tab ends. An active tab that leaves the split on screen stays active and shows alone.
     pub(crate) fn trim_splits(&mut self) {
-        let limit = self.split_view_limit.min(MAX_PANES);
         let mut groups = Vec::new();
+        let active_was_shown = self.displayed_split().is_some();
+        let current = self.split.take();
+        let parked = std::mem::take(&mut self.parked_splits);
         let mut trim = |split: Split| {
+            let limit = self.split_limit(split.tabs());
             if split.pane_count <= limit {
                 return Some(split);
             }
@@ -71,12 +109,8 @@ impl Browser {
             groups.push((split, leaving));
             kept
         };
-        let active_was_shown = self.displayed_split().is_some();
-        let current = self.split.take().and_then(&mut trim);
-        let parked: Vec<_> = std::mem::take(&mut self.parked_splits)
-            .into_iter()
-            .filter_map(&mut trim)
-            .collect();
+        let current = current.and_then(&mut trim);
+        let parked: Vec<_> = parked.into_iter().filter_map(&mut trim).collect();
         self.split = current;
         self.parked_splits = parked;
         if groups.is_empty() {
@@ -216,12 +250,13 @@ impl Browser {
             };
             self.begin_split(partner, usize::from(side == 0));
         }
-        if let Some(split) = &mut self.split {
+        if let Some(mut split) = self.split {
             if split.panes().contains(&Some(id)) && split.panes().get(side) == Some(&None) {
                 return;
             }
-            while side >= split.pane_count && side < self.split_view_limit.min(MAX_PANES) {
-                *split = split.grown();
+            let limit = self.split_limit(split.tabs());
+            while side >= split.pane_count && side < limit {
+                split = split.grown();
             }
             let side = side.min(split.pane_count.saturating_sub(1));
             if let Some(existing) = split.panes.iter().position(|pane| *pane == Some(id)) {
@@ -229,6 +264,7 @@ impl Browser {
             } else {
                 split.panes[side] = Some(id);
             }
+            self.split = Some(split);
         }
         self.release_parked(id);
         self.mark_session_changed();
@@ -242,11 +278,11 @@ impl Browser {
         if self.tab(id).is_none() {
             return;
         }
-        let limit = self.split_view_limit.min(MAX_PANES);
         let Some(split) = self.displayed_split() else {
             self.place_split(id, usize::from(!left));
             return;
         };
+        let limit = self.split_limit(split.tabs());
         let edge = if left {
             split.panes().first()
         } else {
@@ -323,7 +359,17 @@ impl Browser {
         }
         let side = self.link_side(source);
         self.send(source, super::ViewCommand::PrepareContext(request));
-        let tab = self.insert_tab(url);
+        // The prepared navigation loads only in the session of the page that prepared it.
+        let space = self.opener_space(source).unwrap_or(self.active_space);
+        let profile = self.tab(source)?.site();
+        let tab = self.insert_tab_in(
+            url,
+            String::new(),
+            false,
+            TabSection::Regular,
+            (space, profile),
+            None,
+        );
         if let Some(page) = self.tab_mut(tab) {
             page.engine.pending_load = None;
         }
@@ -342,7 +388,7 @@ impl Browser {
 
     /// [`Self::link_side`] in `split`.
     pub(super) fn link_side_in(&self, split: &Split, source: TabId) -> usize {
-        let limit = self.split_view_limit.min(MAX_PANES);
+        let limit = self.split_limit(split.tabs());
         let panes = split.panes();
         let at = panes.iter().position(|pane| *pane == Some(source));
         if let Some(empty) = panes.iter().position(Option::is_none) {
@@ -371,20 +417,18 @@ impl Browser {
     /// Adds an empty pane for the split picker, at the end of the last row or in a new row
     /// below, unless one already waits for a tab.
     pub(crate) fn add_split_pane(&mut self, below: bool) -> bool {
-        let Some(split) = &mut self.split else {
+        let Some(before) = self.split else {
             return false;
         };
-        if split.pane_count >= self.split_view_limit.min(MAX_PANES) || split.panes().contains(&None)
-        {
+        if before.pane_count >= self.split_limit(before.tabs()) || before.panes().contains(&None) {
             return false;
         }
-        let before = *split;
-        *split = if below {
-            split.grown_below()
+        let added = if below {
+            before.grown_below()
         } else {
-            split.grown()
+            before.grown()
         };
-        let added = *split;
+        self.split = Some(added);
         self.added_pane = Some((added, before));
         self.mark_session_changed();
         true
@@ -537,11 +581,7 @@ impl Browser {
             current,
             active,
         } = undo;
-        if before.tabs().any(|id| {
-            self.tab(id)
-                .is_none_or(|tab| !tab.in_space(self.active_space))
-        }) || before.panes().len() > self.split_view_limit.min(MAX_PANES)
-        {
+        if !self.shows_all(&before) || before.panes().len() > self.split_limit(before.tabs()) {
             return false;
         }
         let parked = after.and_then(|after| self.parked_splits.iter().position(|s| *s == after));
@@ -620,7 +660,22 @@ impl Browser {
         }
     }
 
-    /// Brings back the parked split that holds `id`, parking the split it replaces.
+    /// Puts the current split away once one of its tabs no longer shows in the active space.
+    pub(crate) fn park_hidden_split(&mut self) {
+        if self.split.is_some_and(|split| !self.shows_all(&split)) {
+            self.park_split();
+        }
+    }
+
+    /// Whether every tab of `split` shows in the active space.
+    fn shows_all(&self, split: &Split) -> bool {
+        split
+            .tabs()
+            .all(|id| self.tab(id).is_some_and(|tab| self.shows(tab)))
+    }
+
+    /// Brings back the parked split that holds `id`, parking the split it replaces. A split with
+    /// a tab the active space does not show stays put away, and `id` shows alone.
     pub(super) fn restore_parked_split(&mut self, id: TabId) {
         if self.split.is_some_and(|split| split.contains(id)) {
             return;
@@ -632,6 +687,9 @@ impl Browser {
         else {
             return;
         };
+        if !self.shows_all(&self.parked_splits[index]) {
+            return;
+        }
         let split = self.parked_splits.remove(index);
         self.park_split();
         self.split = Some(split);
@@ -899,7 +957,9 @@ mod tests {
     #[test]
     fn undo_does_not_pull_a_pane_from_another_space() {
         let mut browser = Browser::default();
-        let work = browser.create_space("Work", None, None).unwrap();
+        let work = browser
+            .create_space("Work", None, None, elaris_core::context::ProfileId::DEFAULT)
+            .unwrap();
         let a = browser.open_tab("a.example").unwrap();
         let b = browser.open_tab("b.example").unwrap();
         browser.split = Split::of(&[a, b], 0.5);
@@ -1259,7 +1319,9 @@ mod tests {
             browser
                 .move_tab_to(favourite, TabSection::Favourite, 0)
                 .unwrap();
-            let work = browser.create_space("Work", None, None).unwrap();
+            let work = browser
+                .create_space("Work", None, None, browser.active_profile())
+                .unwrap();
             browser.focus_space(work);
             let [a, b, c, d] = ["a.example", "b.example", "c.example", "d.example"]
                 .map(|url| browser.open_tab(url).unwrap());

@@ -2,15 +2,18 @@
 
 use elaris_session::spaces::Space;
 use elaris_ui::tok::{space, type_};
-use elaris_ui::{Align, Cx, El, ScrollSpec, TextStyle, col, el, row, text};
+use elaris_ui::{Align, El, ScrollSpec, TextStyle, col, el, row, text};
 use elaris_ui_kit::{Button, ButtonVariant, Kit};
 
 use super::fields;
 use crate::app::AppState;
-use crate::ui::components::{controls, widgets};
+use crate::ui::components::widgets;
 use crate::ui::theme::{self, Theme};
 
-pub(in crate::ui) fn view(state: &AppState, cx: &mut Cx<AppState>, theme: &Theme) -> Option<El> {
+/// The dialog's width inside its padding.
+const FIELD_WIDTH: f32 = 272.0;
+
+pub(in crate::ui) fn view(state: &AppState, theme: &Theme) -> Option<El> {
     let editor = state.spaces_ui.editor.as_ref()?;
     let spaces = state.browser.spaces();
     let creating = state.making_space();
@@ -73,49 +76,7 @@ pub(in crate::ui) fn view(state: &AppState, cx: &mut Cx<AppState>, theme: &Theme
             &mut menus,
         ));
     } else {
-        let switch = controls::switch(
-            state,
-            cx,
-            &kit,
-            "space-separate-profile".into(),
-            "Separate Profile",
-            |state| {
-                state
-                    .spaces_ui
-                    .editor
-                    .as_ref()
-                    .is_some_and(|editor| editor.separate_profile)
-            },
-            |state, separate, _| {
-                if let Some(editor) = state.spaces_ui.editor.as_mut() {
-                    editor.separate_profile = separate;
-                    editor.error = None;
-                }
-            },
-        );
-        let profile = row()
-            .w_full()
-            .h(40.0)
-            .pl(14.0)
-            .pr(space::S2)
-            .radius(20.0)
-            .fill(well)
-            .center_y()
-            .child(
-                text("Separate Profile")
-                    .font(TextStyle::new(13.0, 550.0))
-                    .color(theme.text),
-            )
-            .child(el().grow(1.0))
-            .child(switch);
-        let help = text("When on, this space opens in a new window with its own sign-ins and browsing history. Extensions stay in the default profile.")
-        .w_full()
-        .wrap()
-        .px(14.0)
-        .mt(space::S2)
-        .font(TextStyle::new(11.5, 400.0).lh(16.0))
-        .color(theme.text_muted.alpha(0.8));
-        body = body.child(col().w_full().child(profile).child(help));
+        body = body.child(pickers(state, theme, &mut menus));
     }
     body = body.children(editor.error.as_ref().map(|error| {
         text(error.clone())
@@ -158,6 +119,13 @@ pub(in crate::ui) fn view(state: &AppState, cx: &mut Cx<AppState>, theme: &Theme
         .pt(space::S2)
         .child(action(cancel, "space-cancel"))
         .child(action(submit, key));
+    let height = if editor.confirm_delete {
+        208.0
+    } else if creating {
+        324.0
+    } else {
+        372.0
+    };
     let panel = widgets::block_pointer(col())
         .key(if creating {
             "space-creator"
@@ -166,7 +134,7 @@ pub(in crate::ui) fn view(state: &AppState, cx: &mut Cx<AppState>, theme: &Theme
         })
         .w_full()
         .max_w(304.0)
-        .h(if editor.confirm_delete { 208.0 } else { 324.0 })
+        .h(height)
         .shrink()
         .min_h(0.0)
         .padding(16.0)
@@ -200,6 +168,28 @@ pub(in crate::ui) fn view(state: &AppState, cx: &mut Cx<AppState>, theme: &Theme
             .child(kit.elevate(panel, &kit.elevation.overlay))
             .children(menus),
     )
+}
+
+/// The profile and search engine fields, the same whether the space is being made or edited.
+fn pickers(state: &AppState, theme: &Theme, menus: &mut Vec<El>) -> El {
+    let native = crate::ui::components::menu::native_menus();
+    col()
+        .w_full()
+        .gap(space::S2)
+        .child(fields::profile_picker(
+            state,
+            theme,
+            FIELD_WIDTH,
+            native,
+            menus,
+        ))
+        .child(fields::engine_picker(
+            state,
+            theme,
+            FIELD_WIDTH,
+            native,
+            menus,
+        ))
 }
 
 fn edit_options(
@@ -240,13 +230,7 @@ fn edit_options(
             .w_full(),
         );
     }
-    let mut options = col().w_full().gap(space::S2).child(fields::engine_picker(
-        state,
-        theme,
-        272.0,
-        crate::ui::components::menu::native_menus(),
-        menus,
-    ));
+    let mut options = pickers(state, theme, menus);
     let mut manage = row().w_full().gap(space::S2);
     if state.can_add_space() {
         manage = manage.child(

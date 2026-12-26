@@ -93,14 +93,11 @@ pub(super) fn regular_widths(
     let mut flexible = 0;
     for tab in tabs {
         let id = tab.id();
-        let label = tab.label();
+        let measure = || preferred_width(tab.label());
         let width = if freeze || tab.loading {
-            preferred
-                .get(&id)
-                .copied()
-                .unwrap_or_else(|| preferred_width(label))
+            preferred.get(&id).copied().unwrap_or_else(measure)
         } else {
-            preferred_width(label)
+            measure()
         };
         preferred.insert(id, width);
         widths.insert(id, width);

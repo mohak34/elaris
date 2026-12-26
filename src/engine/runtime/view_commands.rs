@@ -52,11 +52,11 @@ pub(super) fn apply_to_view(
         ViewCommand::ReplyToPasskey { request_id, answer } => {
             web.reply_to_passkey(request_id, answer)
         }
-        ViewCommand::ReplyToPermission { request_id, choice } => {
-            web.reply_to_permission(request_id, choice)
+        ViewCommand::ReplyToPermission { .. } => {
+            unreachable!("permission replies are handled before other view commands")
         }
         ViewCommand::AllowPermissionWhileVisiting { request_id } => {
-            web.allow_permission_while_visiting(request_id)
+            web.allow_permission_while_visiting(request_id).map(drop)
         }
         ViewCommand::ReplyToDialog {
             request_id,

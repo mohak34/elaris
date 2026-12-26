@@ -210,32 +210,33 @@ impl WebView {
         })
     }
 
-    /// Replies to the active permission prompt if its document still owns it.
+    /// Replies to the active permission prompt. True when the choice answered it, and false when it
+    /// was dismissed or its document no longer asks, so there is no decision to save.
     pub fn reply_to_permission(
         &mut self,
         request_id: u64,
         choice: Option<bool>,
-    ) -> Result<(), String> {
-        // SAFETY: The view is live on its owner thread.
-        status_result(unsafe {
-            elaris_ladybird_reply_to_permission(
-                self.raw.as_ptr(),
-                request_id,
-                permission_choice(choice),
-            )
-        })
+    ) -> Result<bool, String> {
+        self.answer_permission(request_id, permission_choice(choice))
     }
 
     /// Allows the active permission prompt only while its site is in use. Nothing is saved.
-    pub fn allow_permission_while_visiting(&mut self, request_id: u64) -> Result<(), String> {
-        // SAFETY: The view is live on its owner thread.
+    pub fn allow_permission_while_visiting(&mut self, request_id: u64) -> Result<bool, String> {
+        self.answer_permission(request_id, PERMISSION_ALLOW_WHILE_VISITING)
+    }
+
+    fn answer_permission(&mut self, request_id: u64, choice: i32) -> Result<bool, String> {
+        let mut accepted = 0;
+        // SAFETY: The view is live on its owner thread and `accepted` outlives the call.
         status_result(unsafe {
             elaris_ladybird_reply_to_permission(
                 self.raw.as_ptr(),
                 request_id,
-                PERMISSION_ALLOW_WHILE_VISITING,
+                choice,
+                &mut accepted,
             )
-        })
+        })?;
+        Ok(accepted != 0)
     }
 
     /// Reads or changes one decision for the committed origin of a private view.

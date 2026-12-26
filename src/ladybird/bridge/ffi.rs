@@ -417,6 +417,7 @@ unsafe extern "C" {
         view: *mut RawView,
         request_id: u64,
         choice: i32,
+        accepted: *mut i32,
     ) -> i32;
     pub(super) fn elaris_ladybird_set_permission_default(
         bridge: *mut RawBridge,
