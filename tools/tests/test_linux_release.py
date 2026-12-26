@@ -7,19 +7,30 @@ import subprocess
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
+from tools import release_inventory as sbom
 from tools.release_assets import release_assets
 from tools.elaris_cli.version import application_version
 
 PACKAGER = Path(__file__).resolve().parents[2] / "packaging/linux/make-appimage.sh"
-VERSION = f"v{application_version()}"
+VERSION = application_version()
 
 
 class LinuxReleaseTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.commit, cls.pin = subprocess.check_output(
+            ["git", "rev-parse", "HEAD", "HEAD:vendor/ladybird"], cwd=sbom.ROOT, text=True,
+        ).splitlines()
+
     def setUp(self):
         directory = tempfile.TemporaryDirectory()
         self.addCleanup(directory.cleanup)
         self.root = Path(directory.name)
+        env = patch.dict(os.environ, GITHUB_SHA=self.commit, GITHUB_REF="refs/heads/main")
+        env.start()
+        self.addCleanup(env.stop)
 
     def write(self, name, data=b"asset"):
         path = self.root / name
@@ -27,18 +38,30 @@ class LinuxReleaseTests(unittest.TestCase):
         path.write_bytes(data)
         return path
 
-    def stage_release(self, version=VERSION):
+    def stage_release(self, version=VERSION, *, sparkle=False):
         def inventory(stem, target):
-            bom = {
-                "bomFormat": "CycloneDX", "components": [{"type": "library", "name": "zlib", "version": "1.4"}],
-                "metadata": {"component": {"version": version}, "properties": [
-                    {"name": "elaris:target", "value": target},
-                    {"name": "elaris:commit", "value": os.environ.get("GITHUB_SHA", "a" * 40)},
-                ]},
-            }
-            path = self.write(stem + ".cdx.json", json.dumps(bom).encode())
-            digest = hashlib.sha256(path.read_bytes()).hexdigest()
-            self.write(stem + ".BUILD-INFO.txt", f"SBOM SHA-256: {digest}  {path.name}\n".encode())
+            rust = []
+            for name, lock in (("elaris-core", "elaris"), ("libweb_rust", "ladybird"),
+                               ("elaris_fetch_rust", "content-blocker")):
+                crate = sbom.library(name, "0.3.0", "cargo:path")
+                crate["properties"].append(sbom.prop("lock", lock))
+                rust.append(crate)
+            port = sbom.library("zlib", "1.4", "vcpkg")
+            port["properties"].append(sbom.prop("port-version", "0"))
+            native = [port]
+            if target == "macos-arm64" and sparkle:
+                native.append(sbom.library("Sparkle", "2.11.1", "framework"))
+            triplet = next(key for key, value in sbom.TARGETS.items() if value == target)
+            with patch.object(sbom.engine, "_output", side_effect=[self.pin, self.pin, self.commit]), \
+                    patch.object(sbom, "rust_components", return_value=rust), \
+                    patch.object(sbom, "native_components", return_value=native):
+                bom = sbom.inventory(version, triplet, self.root, self.root)
+            platform = "macOS arm64" if target == "macos-arm64" else f"Linux {target.split('-')[1]}"
+            self.write(stem + ".BUILD-INFO.txt", (
+                f"Elaris {version} ({platform})\nElaris commit: {self.commit}\nLadybird commit: {self.pin}\n"
+                "Elaris UI: built from this commit (derived from Rune; see third_party/rune/PROVENANCE.md)\n"
+            ).encode())
+            self.write_inventory(self.root / (stem + ".cdx.json"), bom)
 
         mac = f"macos/Elaris-{version}-macos-arm64"
         inventory(mac, "macos-arm64")
@@ -51,6 +74,13 @@ class LinuxReleaseTests(unittest.TestCase):
                 package = self.write(linux + suffix, arch.encode())
                 digest = hashlib.sha256(package.read_bytes()).hexdigest()
                 self.write(linux + suffix + ".sha256", f"{digest}  {package.name}\n".encode())
+
+    def write_inventory(self, path, bom):
+        path.write_text(json.dumps(bom))
+        digest = hashlib.sha256(path.read_bytes()).hexdigest()
+        info = path.with_name(path.name.replace(".cdx.json", ".BUILD-INFO.txt"))
+        header = info.read_text().split("SBOM SHA-256: ")[0]
+        info.write_text(f"{header}SBOM SHA-256: {digest}  {path.name}\n")
 
     def test_both_linux_architectures_are_required(self):
         self.stage_release()
@@ -76,13 +106,58 @@ class LinuxReleaseTests(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, "Inventory checksum mismatch"):
                     release_assets(self.root, VERSION)
                 self.stage_release()
-        path = inventories[0]
-        path.write_bytes(inventories[-1].read_bytes())
-        digest = hashlib.sha256(path.read_bytes()).hexdigest()
-        info = path.with_name(path.name.replace(".cdx.json", ".BUILD-INFO.txt"))
-        info.write_text(f"SBOM SHA-256: {digest}  {path.name}\n")
+        self.write_inventory(inventories[0], json.loads(inventories[-1].read_text()))
         with self.assertRaisesRegex(ValueError, "does not match release"):
             release_assets(self.root, VERSION)
+
+    def test_matching_checksum_cannot_hide_incomplete_inventory(self):
+        self.stage_release()
+        path = next((self.root / "macos").glob("*.cdx.json"))
+        original = path.read_text()
+        for field, change in {
+            "zlib only": lambda b: b.update(components=b["components"][-1:]),
+            "schema": lambda b: b.update(specVersion="1.5"),
+            "missing metadata": lambda b: b.pop("metadata"),
+            "application": lambda b: b["metadata"]["component"].update(name="other"),
+            "type": lambda b: b["metadata"]["component"].update(type="library"),
+            "release version": lambda b: b["metadata"]["component"].update(version="wrong"),
+            "commit": lambda b: b["metadata"]["properties"].remove(sbom.prop("commit", self.commit)),
+            "engine pin": lambda b: b["components"][0].update(version="b" * 40),
+            "blank version": lambda b: b["components"][-1].update(version=""),
+            "vcpkg": lambda b: b["components"].pop(),
+            "browser": lambda b: b["components"].pop(1),
+            "engine crates": lambda b: b["components"].pop(2),
+            "blocker": lambda b: b["components"].pop(3),
+            "missing lock": lambda b: b["components"][1]["properties"].pop(),
+        }.items():
+            with self.subTest(field=field):
+                bom = json.loads(original)
+                change(bom)
+                self.write_inventory(path, bom)
+                with self.assertRaises(ValueError):
+                    release_assets(self.root, VERSION)
+
+    def test_build_info_must_match_checkout(self):
+        self.stage_release()
+        info = next((self.root / "linux").glob("*.BUILD-INFO.txt"))
+        original = info.read_text()
+        for revision in (self.commit, self.pin):
+            with self.subTest(revision=revision):
+                info.write_text(original.replace(revision, "f" * 40))
+                with self.assertRaises(ValueError):
+                    release_assets(self.root, VERSION)
+
+    def test_only_public_tags_require_the_sparkle_framework(self):
+        for version in ("0.3.0", "1.0.0-beta.1", "1.0.0"):
+            with self.subTest(version=version), patch.dict(os.environ, GITHUB_REF=f"refs/tags/v{version}"):
+                self.stage_release(version)
+                with self.assertRaises(ValueError):
+                    release_assets(self.root, version)
+                self.stage_release(version, sparkle=True)
+                release_assets(self.root, version)
+        with patch.dict(os.environ, GITHUB_REF="refs/tags/v1.0.0-alpha.1"):
+            self.stage_release("1.0.0-alpha.1")
+            release_assets(self.root, "1.0.0-alpha.1")
 
     def test_rejects_wrong_linux_checksum(self):
         self.stage_release()

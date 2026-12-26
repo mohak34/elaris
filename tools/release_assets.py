@@ -6,10 +6,61 @@ import hashlib
 import json
 import os
 import re
+import subprocess
 import sys
+from collections import defaultdict
 from pathlib import Path
 
 LINUX_ARCHES = ("x86_64", "aarch64")
+
+
+def properties(item: dict) -> dict[str, list[str]]:
+    values = defaultdict(list)
+    for entry in item["properties"]:
+        name, value = entry["name"], entry["value"]
+        if not isinstance(name, str) or not isinstance(value, str) or not value.strip():
+            raise ValueError("Invalid inventory property")
+        values[name].append(value)
+    return values
+
+
+def check_inventory(bom: dict, target: str, version: str, commit: str, pin: str) -> None:
+    metadata = bom["metadata"]
+    identity = properties(metadata)
+    if (bom["bomFormat"] != "CycloneDX" or bom["specVersion"] != "1.6"
+            or type(bom["version"]) is not int or bom["version"] != 1
+            or metadata["component"] != {"type": "application", "name": "Elaris", "version": version}
+            or identity["elaris:target"] != [target] or identity["elaris:commit"] != [commit]):
+        raise ValueError(f"Inventory does not match release: {target}")
+
+    locks = set()
+    engines = []
+    has_ports = has_sparkle = False
+    for component in bom["components"]:
+        name, resolved = component["name"], component["version"]
+        if component["type"] != "library" or not all(isinstance(s, str) and s.strip() for s in (name, resolved)):
+            raise ValueError(f"Invalid inventory component: {target}")
+        fields = properties(component)
+        source, = fields["elaris:source"]
+        if source == "engine":
+            engines.append((name, resolved))
+        elif source.startswith("cargo:") and source != "cargo:" and fields["elaris:lock"]:
+            locks.update(fields["elaris:lock"])
+        elif source == "vcpkg":
+            revision, = fields["elaris:port-version"]
+            if not revision.isdecimal():
+                raise ValueError(f"Invalid vcpkg port revision: {name}")
+            has_ports = True
+        elif source == "framework" and name == "Sparkle":
+            has_sparkle = True
+        elif source != "debian-source":
+            raise ValueError(f"Unexpected or incomplete inventory source for {name}: {source}")
+    if engines != [("Ladybird", pin)] or not has_ports or locks != {"elaris", "ladybird", "content-blocker"}:
+        raise ValueError(f"Incomplete or stale dependency inventory: {target}")
+    # Only public tags configure the updater. Signed test builds also use a release version.
+    public_tag = os.environ.get("GITHUB_REF") == f"refs/tags/v{version}" and "-alpha." not in version
+    if target == "macos-arm64" and public_tag and not has_sparkle:
+        raise ValueError("Missing Sparkle framework in public macOS inventory")
 
 
 def release_assets(directory: Path, version: str) -> list[Path]:
@@ -39,22 +90,26 @@ def release_assets(directory: Path, version: str) -> list[Path]:
         if path.is_symlink() or not path.is_file() or not path.stat().st_size:
             raise ValueError(f"Missing, empty, or invalid release file: {path}")
 
+    commit, pin = subprocess.check_output(
+        ["git", "rev-parse", "HEAD", "HEAD:vendor/ladybird"], cwd=Path(__file__).resolve().parents[1], text=True,
+    ).splitlines()
+    if os.environ.get("GITHUB_SHA", commit) != commit:
+        raise ValueError("Checkout does not match release commit")
     for target, stem in targets.items():
         info = stem.with_name(stem.name + ".BUILD-INFO.txt")
         inventory = stem.with_name(stem.name + ".cdx.json")
         data = inventory.read_bytes()
         digest = hashlib.sha256(data).hexdigest()
-        if f"SBOM SHA-256: {digest}  {inventory.name}" not in info.read_text().splitlines():
+        lines = info.read_text().splitlines()
+        if f"SBOM SHA-256: {digest}  {inventory.name}" not in lines:
             raise ValueError(f"Inventory checksum mismatch: {inventory}")
-        bom = json.loads(data)
-        metadata = bom.get("metadata", {})
-        properties = metadata.get("properties", [])
-        commit = os.environ.get("GITHUB_SHA")
-        if (bom.get("bomFormat") != "CycloneDX" or not bom.get("components")
-                or metadata.get("component", {}).get("version") != version
-                or {"name": "elaris:target", "value": target} not in properties
-                or (commit and {"name": "elaris:commit", "value": commit} not in properties)):
-            raise ValueError(f"Inventory does not match release: {inventory}")
+        platform = "macOS arm64" if target == "macos-arm64" else f"Linux {target.removeprefix('linux-')}"
+        if lines[:3] != [f"Elaris {version} ({platform})", f"Elaris commit: {commit}", f"Ladybird commit: {pin}"]:
+            raise ValueError(f"Build info does not match release: {info}")
+        try:
+            check_inventory(json.loads(data), target, version, commit, pin)
+        except (KeyError, TypeError) as error:
+            raise ValueError(f"Malformed inventory: {inventory}") from error
 
     for package, checksum in linux_packages:
         digest, separator, filename = checksum.read_text().rstrip("\n").partition("  ")
@@ -76,7 +131,7 @@ def main() -> int:
     args = parser.parse_args()
     try:
         print(*release_assets(args.directory, args.version), sep="\n")
-    except (OSError, ValueError) as error:
+    except (OSError, ValueError, subprocess.CalledProcessError) as error:
         print(f"Release asset validation failed: {error}", file=sys.stderr)
         return 1
     return 0
