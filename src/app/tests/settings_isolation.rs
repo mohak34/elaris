@@ -1101,40 +1101,53 @@ fn a_shared_memory_saver_mode_decides_for_the_tabs_of_every_profile() {
 fn a_tab_is_kept_awake_by_the_choices_of_its_own_profile() {
     const KEPT: &str = "https://kept.example/";
     const CHAT: &str = "https://chat.example/";
-    let mut desk = Desk::new();
-    let (engine, _fake) = crate::engine::Engine::fake();
-    desk.state.browser.connect(engine);
-    let work = desk.work;
-    let mut open = |url, section| {
-        [ProfileId::DEFAULT, work].map(|profile| idle_tab(&mut desk, url, profile, section))
-    };
-    let kept = open(KEPT, TabSection::Regular);
-    let chat = open(CHAT, TabSection::Regular);
-    let favourite = open("https://mail.example/", TabSection::Favourite);
-    for profile in [ProfileId::DEFAULT, work] {
-        desk.change_settings(profile, |own| own.memory_saver = MemorySaver::Maximum);
-    }
-    desk.change_settings(work, |own| {
-        own.keep_awake_sites = vec!["kept.example".into()];
-        own.memory_saver = MemorySaver::Balanced;
-    });
-    let services = desk.host.services(work).unwrap();
-    services.shared().decide_permissions(
-        "https://chat.example",
-        &[PermissionKind::Notifications],
-        |store| {
-            store.set(
-                "https://chat.example",
-                PermissionKind::Notifications,
-                PermissionState::Allow,
-            );
-        },
-    );
-    desk.state.sync_shared_settings();
-    desk.state.sync_shared_permissions();
+    // Past the idle limit of Balanced too, so only the choices below keep a tab awake.
+    let idle = std::time::Duration::from_secs(40 * 60);
+    for shown_office in [false, true] {
+        let mut desk = Desk::new();
+        let (engine, _fake) = crate::engine::Engine::fake();
+        desk.state.browser.connect(engine);
+        let front = desk.state.browser.open_tab("https://front.example/");
+        let front = front.unwrap();
+        let work = desk.work;
+        let mut open = |url, section| {
+            [ProfileId::DEFAULT, work].map(|profile| {
+                let tab = idle_tab(&mut desk, url, profile, section);
+                let page = desk.state.browser.tab_mut(tab).unwrap();
+                page.last_seen = std::time::Instant::now() - idle;
+                tab
+            })
+        };
+        let kept = open(KEPT, TabSection::Regular);
+        let chat = open(CHAT, TabSection::Regular);
+        let plain = open("https://plain.example/", TabSection::Regular);
+        let favourite = open("https://mail.example/", TabSection::Favourite);
+        assert_eq!(desk.state.browser.active_tab().unwrap().id(), front);
+        desk.change_settings(ProfileId::DEFAULT, |own| {
+            own.memory_saver = MemorySaver::Maximum;
+        });
+        desk.change_settings(work, |own| {
+            own.keep_awake_sites = vec!["kept.example".into()];
+            own.memory_saver = MemorySaver::Balanced;
+        });
+        let services = desk.host.services(work).unwrap();
+        services.shared().decide_permissions(
+            "https://chat.example",
+            &[PermissionKind::Notifications],
+            |store| {
+                store.set(
+                    "https://chat.example",
+                    PermissionKind::Notifications,
+                    PermissionState::Allow,
+                );
+            },
+        );
+        if shown_office {
+            desk.show(desk.office);
+        }
+        desk.state.sync_shared_settings();
+        desk.state.sync_shared_permissions();
 
-    for space in [desk.personal, desk.office] {
-        desk.show(space);
         for (tabs, reason) in [
             (kept, AwakeReason::KeepAwakeSite),
             (chat, AwakeReason::Notifications),
@@ -1146,10 +1159,11 @@ fn a_tab_is_kept_awake_by_the_choices_of_its_own_profile() {
             });
             assert_eq!(awake, [false, true], "{reason:?}");
         }
-    }
-    desk.state.poll_memory_saver(&mut Tx::default());
-    for [home, work] in [kept, chat] {
-        assert!(sleeps(&desk.state, home));
-        assert!(!sleeps(&desk.state, work));
+
+        desk.state.poll_memory_saver(&mut Tx::default());
+        let asleep = |tabs: [TabId; 2]| tabs.map(|tab| sleeps(&desk.state, tab));
+        assert_eq!(asleep(plain), [true, true]);
+        assert_eq!(asleep(kept), [true, false]);
+        assert_eq!(asleep(chat), [true, false]);
     }
 }
