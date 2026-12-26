@@ -175,6 +175,10 @@ and its sources are part of the cache key. Release engines use a separate key th
 
 `./elaris patches refresh` regenerates every fuzzy patch against the checkout so it applies cleanly again; conflicts still need fixing by hand.
 
+CMake also applies each `THEN` sequence to the same staged files, with fuzz disabled.
+Run `./elaris cpp-configure` after refreshing patches: a patch can apply on its own but
+depend on context that an earlier patch in the sequence changed.
+
 The weekly `Ladybird patches` workflow runs the `--upstream` check so drift shows up before a bump.
 
 Elaris also applies [disable-reporting.patch](patches/disable-reporting.patch) to LibWebView. It keeps Ladybird's crash capture running but never keeps or submits crash reports, and it makes web-compatibility report submissions fail before any network request. The two switches are `reporting_enabled` in `ReportSubmission.cpp` and the `crash_report_sending()` getter in `Settings.h`.
