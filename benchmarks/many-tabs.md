@@ -88,6 +88,11 @@ matching `libelaris_ladybird.so`. `--out` must not exist yet. Results go to `sum
 `samples.csv` in it, with screenshots of each timed switch and of the loaded, returned and video
 states.
 
+The harness requires Python 3.9+ and Linux 5.3+ with pidfd support. Hyprland runs `launch.sh`
+from the output directory. It records the browser PID and process start tick in `pid` before
+`exec`. After requesting a window close, the harness uses pidfds to stop any remaining browser
+or helper whose start tick still matches.
+
 ## Hidden-tab GPU retention on Linux
 
 Use the same Hyprland setup and a Ladybird build with Vulkan DMA-BUF support. Start with

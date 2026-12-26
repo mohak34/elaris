@@ -3,13 +3,67 @@
 import json
 import os
 import runpy
+import shlex
+import signal
+import subprocess
+import sys
 import tempfile
 import unittest
 from argparse import Namespace
 from pathlib import Path
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 
 from gpu_retention import snapshot
+
+
+@unittest.skipUnless(sys.platform == "linux", "requires procfs and pidfds")
+class LaunchTests(unittest.TestCase):
+    def test_exec_handoff_and_stale_pid(self) -> None:
+        harness = runpy.run_path(str(Path(__file__).with_name("many-tabs.py")))
+        tmp = tempfile.TemporaryDirectory(prefix="launch test ")
+        self.addCleanup(tmp.cleanup)
+        args = Namespace(out=tmp.name, binary="/bin/cat", library_path="")
+        run = harness["Run"](args)
+        children = []
+
+        def dispatch(action: str, command: str) -> str:
+            if action == "monitors":
+                return "[]"
+            if action == "dispatch":
+                shell, _ = json.JSONDecoder().raw_decode(
+                    command.removeprefix("hl.dsp.exec_cmd(")
+                )
+                child = subprocess.Popen(
+                    shlex.split(shell.replace("$$", "$")), stdin=subprocess.PIPE
+                )
+                children.append(child)
+                self.addCleanup(child.wait, timeout=5)
+                self.addCleanup(child.kill)
+                assert child.stdin is not None
+                self.addCleanup(child.stdin.close)
+                return ""
+            self.assertEqual(action, "clients")
+            pid = children[0].pid
+            if not Path(f"/proc/{pid}/exe").samefile("/bin/cat"):
+                return "[]"
+            client = {
+                "pid": pid,
+                "address": "test",
+                "stableId": 1,
+                "workspace": {"name": "special:agent"},
+            }
+            return json.dumps([client])
+
+        with patch.dict(run.launch.__globals__, hyprctl=dispatch):
+            run.launch()
+            child = children[0]
+            self.assertEqual(run.pid, child.pid)
+            with patch.object(signal, "pidfd_send_signal") as send:
+                harness["kill_if_current"](run.pid, run.start_tick - 1)
+                send.assert_not_called()
+            run.address = None
+            run.stop()
+            self.assertEqual(child.wait(timeout=5), -signal.SIGKILL)
 
 
 class RetentionTests(unittest.TestCase):
