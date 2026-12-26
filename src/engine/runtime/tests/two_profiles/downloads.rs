@@ -379,6 +379,13 @@ pub(super) fn page_downloads(
         }
     };
     let cancel = ask(runtime, tabs[0], "cancel-x.bin");
+    // A Save may be waiting in Ladybird before the window has seen its event.
+    handles[0].send(Command::CloseForSleep(tabs[0]));
+    assert!(matches!(
+        deliver(runtime, fake).as_slice(),
+        [Update::SleepClosed(tab, false)] if *tab == tabs[0]
+    ));
+    assert!(runtime.views[&tabs[0]].view.has_download_prompt());
     save(runtime, tabs[1], &y, "unprompted-y.bin");
     let chosen = base.join("chosen-private.bin");
     let reply = |tab, request_id, destination| {
@@ -392,6 +399,7 @@ pub(super) fn page_downloads(
     };
     handles[0].send(reply(tabs[0], cancel, None));
     assert!(deliver(runtime, fake).is_empty());
+    assert!(!runtime.views[&tabs[0]].view.has_download_prompt());
     let request = ask(runtime, tabs[2], "prompt-private.bin");
     // Neither a stale response nor the wrong view can claim this destination.
     handles[0].send(reply(tabs[0], cancel, Some(chosen.clone())));

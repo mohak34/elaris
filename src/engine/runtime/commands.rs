@@ -34,6 +34,7 @@ impl Runtime {
                 command,
                 Command::Open(..)
                     | Command::Close(_)
+                    | Command::CloseForSleep(_)
                     | Command::CloseForReset(..)
                     | Command::View(_, ViewCommand::Visible(_))
             );
@@ -326,6 +327,19 @@ impl Runtime {
             Command::Close(tab) => {
                 self.close_view(tab);
                 return None;
+            }
+            Command::CloseForSleep(tab) => {
+                // Check and close on the callback thread, without another Ladybird pump between.
+                let pending = self
+                    .views
+                    .get(&tab)
+                    .is_some_and(|view| view.view.has_download_prompt());
+                if pending {
+                    self.ladybird.forget_discarded(tab.raw());
+                } else {
+                    self.close_view(tab);
+                }
+                return Some(Update::SleepClosed(tab, !pending));
             }
             Command::CloseForReset(tab, epoch) => {
                 self.close_view(tab);

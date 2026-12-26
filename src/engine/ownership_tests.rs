@@ -742,6 +742,7 @@ fn a_closed_tab_is_not_claimed_by_another_profile_and_a_reset_keeps_its_owner() 
     let a = TabId::next();
     open(&first, a, false);
     first.send(Command::CloseForReset(a, 1));
+    assert!(!second.try_send(Command::CloseForSleep(a)));
     // The reset reuses the identity: only its owner can open it again.
     open(&second, a, false);
     open(&first, a, false);

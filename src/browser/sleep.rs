@@ -115,34 +115,63 @@ impl Browser {
     /// history and sessionStorage among them, the view closes. A tab Ladybird kept loaded, that the
     /// user came back to meanwhile, or whose page is asking whether it may leave, stays awake and
     /// counts as just seen, so it isn't asked about again until it has been idle as long once more.
-    pub(super) fn finish_sleep(&mut self, id: TabId, kept: bool, blockers: u32) -> bool {
+    pub(super) fn finish_sleep(&mut self, id: TabId, kept: bool, blockers: u32) {
         let Some(engine) = self.tab_engine(id) else {
-            return false;
+            return;
         };
         let visible =
             self.visible_tabs().contains(&Some(id)) || self.selection.active() == Some(id);
-        let Some(tab) = self.tab_mut(id).filter(|tab| tab.engine.sleep_requested) else {
-            return false;
+        let Some(tab) = self
+            .tab_mut(id)
+            .filter(|tab| tab.engine.sleep_requested && !tab.engine.closing_for_sleep)
+        else {
+            return;
         };
         let visible = visible || tab.awaiting_close || tab.choosing_download_path();
         if std::mem::take(&mut tab.engine.force_sleep) && !kept && !visible {
             // The user asked while Memory Saver's request was out, so ask again, forced.
             request_sleep(&engine, tab, true, true);
-            return false;
+            return;
         }
-        tab.engine.sleep_requested = false;
         if visible || !kept {
+            tab.engine.sleep_requested = false;
             if kept {
                 engine.send(Command::ForgetSleep(id));
             } else {
                 tab.kept_awake = AwakeReason::from_ladybird(blockers);
             }
             tab.last_seen = Instant::now();
+            return;
+        }
+        // A prompt can arrive after this window drained its events. Only the engine can commit
+        // the sleep, and it must keep delivering events until then.
+        if engine.try_send(Command::CloseForSleep(id)) {
+            tab.engine.closing_for_sleep = true;
+        } else {
+            tab.engine.sleep_requested = false;
+        }
+    }
+
+    pub(super) fn sleep_closed(&mut self, id: TabId, closed: bool) -> bool {
+        let Some(tab) = self.tab_mut(id).filter(|tab| tab.engine.closing_for_sleep) else {
+            return false;
+        };
+        tab.engine.closing_for_sleep = false;
+        tab.engine.sleep_requested = false;
+        tab.engine.force_sleep = false;
+        if !closed {
+            tab.last_seen = Instant::now();
             return false;
         }
-        engine.discard_tab_updates(id);
-        engine.send(Command::Close(id));
-        tab.close_view(true);
+        // A navigation requested after CloseForSleep must load in place of the saved history.
+        let pending = tab.engine.pending_load.take();
+        tab.close_view(pending.is_none());
+        if let Some(url) = pending {
+            tab.engine.pending_load = Some(url);
+            if let Some(engine) = self.tab_engine(id) {
+                engine.send(Command::ForgetSleep(id));
+            }
+        }
         self.forget_view_keys(id);
         true
     }

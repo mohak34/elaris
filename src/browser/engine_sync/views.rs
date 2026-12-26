@@ -116,7 +116,7 @@ impl Browser {
             &mut self.hidden_sidebars,
         );
         for tab in self.tabs.iter_mut().chain(extra) {
-            if tab.is_internal() {
+            if tab.is_internal() || tab.engine.closing_for_sleep {
                 continue;
             }
             let named = tab.container().and_then(|_| tab.handle(&self.engines));

@@ -19,6 +19,8 @@ pub(crate) enum Update {
     Tab(TabId, TabUpdate),
     /// Confirms the old page's view is gone before a reset view reports updates.
     ViewReset(TabId, u64),
+    /// Whether the engine closed the prepared view or kept it for a pending download.
+    SleepClosed(TabId, bool),
     Thumbnail(TabId, Thumbnail),
     /// Selected page text for the find bar's guarded initial query.
     FindSelection(TabId, u64, String),
@@ -240,6 +242,7 @@ pub(crate) fn update_tab(update: &Update) -> Option<TabId> {
     match update {
         Update::Tab(id, _)
         | Update::ViewReset(id, _)
+        | Update::SleepClosed(id, _)
         | Update::Thumbnail(id, _)
         | Update::FindSelection(id, _, _)
         | Update::PickedElement(id, _, _)

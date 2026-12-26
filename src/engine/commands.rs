@@ -56,6 +56,8 @@ pub(crate) enum Command {
     ShieldsSnapshot(TabId, Option<bool>),
     /// Destroys the tab's view. Nothing more is reported for it.
     Close(TabId),
+    /// Closes a prepared sleeping view only if no Save request still needs it.
+    CloseForSleep(TabId),
     /// Closes the old view and reports a barrier before a reset reuses its tab identity.
     CloseForReset(TabId, u64),
     /// Forgets what a sleeping tab had, as it closed without waking.

@@ -469,6 +469,7 @@ int32_t elaris_ladybird_create_with_options(const char* resource_dir, const char
 int32_t elaris_ladybird_set_download_directory(ElarisLadybird* bridge, const char* path);
 /* Ask before page downloads in this view's session. NULL cancels a pending choice. */
 void elaris_ladybird_set_download_prompt(ElarisLadybirdView*, int32_t ask);
+int32_t elaris_ladybird_has_download_prompt(ElarisLadybirdView*);
 int32_t elaris_ladybird_reply_to_download(ElarisLadybirdView*, uint64_t request_id, const char* path);
 /* Starts an HTTP(S) URL through Ladybird's request server and returns its Ladybird-side ID. */
 int32_t elaris_ladybird_start_download(ElarisLadybird* bridge, const char* url, const char* suggested_filename,

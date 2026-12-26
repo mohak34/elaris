@@ -458,6 +458,7 @@ unsafe extern "C" {
         response_size: usize,
     ) -> i32;
     pub(super) fn elaris_ladybird_set_download_prompt(view: *mut RawView, ask: i32);
+    pub(super) fn elaris_ladybird_has_download_prompt(view: *mut RawView) -> i32;
     pub(super) fn elaris_ladybird_reply_to_download(
         view: *mut RawView,
         request_id: u64,

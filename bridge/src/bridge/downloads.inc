@@ -28,6 +28,10 @@ extern "C" void elaris_ladybird_set_download_prompt(ElarisLadybirdView* handle, 
         prompt = {};
 }
 
+extern "C" int32_t elaris_ladybird_has_download_prompt(ElarisLadybirdView* handle) {
+    return handle && on_owner_thread(handle->bridge) && !handle->download_prompts.empty();
+}
+
 // The picker returns only a path. It can't authorize replacing a particular file, so leave
 // collision handling to FileDownloader's exclusive rename at completion.
 static bool valid_download_destination(AK::LexicalPath const& path) {

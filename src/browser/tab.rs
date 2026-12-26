@@ -301,6 +301,8 @@ pub(crate) struct Applied {
     pub(crate) bitmap: bool,
     /// Asked to sleep, and waiting for Ladybird's answer.
     pub(crate) sleep_requested: bool,
+    /// The view may already be gone. Wait for the engine before sending layout or a new load.
+    pub(crate) closing_for_sleep: bool,
     /// The user asked for this sleep while Memory Saver's request was out, so it sleeps even if
     /// Ladybird keeps it awake.
     pub(crate) force_sleep: bool,

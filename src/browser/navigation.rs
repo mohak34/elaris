@@ -56,7 +56,11 @@ impl Browser {
         tab.url.clone_from(&url);
         tab.error = None;
         // A tab the engine has not laid out yet loads once it has.
-        if open_view || self.engine.is_none() || tab.engine.pending_load.is_some() {
+        if open_view
+            || self.engine.is_none()
+            || tab.engine.pending_load.is_some()
+            || tab.engine.closing_for_sleep
+        {
             tab.engine.pending_load = Some(url);
         } else {
             tab.note_load(&url);

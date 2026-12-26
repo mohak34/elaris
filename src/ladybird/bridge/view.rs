@@ -327,6 +327,12 @@ impl WebView {
         unsafe { elaris_ladybird_set_download_prompt(self.raw.as_ptr(), i32::from(ask)) }
     }
 
+    /// Includes requests whose events have yet to reach the window.
+    pub fn has_download_prompt(&self) -> bool {
+        // SAFETY: The view is live and on its owner's thread.
+        unsafe { elaris_ladybird_has_download_prompt(self.raw.as_ptr()) != 0 }
+    }
+
     pub fn reply_to_download(
         &self,
         request_id: u64,

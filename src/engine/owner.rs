@@ -125,6 +125,7 @@ impl Command {
             Self::View(tab, _)
             | Self::ShieldsSnapshot(tab, _)
             | Self::CloseForReset(tab, _)
+            | Self::CloseForSleep(tab)
             | Self::ForgetSleep(tab)
             | Self::PreflightClose(tab)
             | Self::ClearCacheAndReload(tab)

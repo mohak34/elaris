@@ -77,7 +77,7 @@ impl Browser {
                     .map(move |update| (profile, update))
             })
             .collect();
-        let mut resize_popup = false;
+        let mut sync_views = false;
         let mut popup_layout = None;
         let mut sleep_replies = Vec::new();
         for (profile, update) in updates {
@@ -113,6 +113,14 @@ impl Browser {
                 Update::Tab(id, crate::engine::TabUpdate::Slept { kept, blockers }) => {
                     // A Save request later in this batch also needs the view to stay alive.
                     sleep_replies.push((id, kept, blockers));
+                    polled.changed = true;
+                }
+                Update::SleepClosed(id, closed) => {
+                    if self.sleep_closed(id, closed) {
+                        polled.slept.push(id);
+                    }
+                    // The user may have returned to the tab while the engine was closing it.
+                    sync_views = true;
                     polled.changed = true;
                 }
                 Update::Tab(id, update) => {
@@ -334,7 +342,8 @@ impl Browser {
                         .and_then(|p| p.extension.as_mut())
                     {
                         let preferred = size.map(|n| n as f32);
-                        resize_popup |= popup.preferred != preferred;
+                        let resize_popup = popup.preferred != preferred;
+                        sync_views |= resize_popup;
                         popup.preferred = preferred;
                         let was_ready = popup.ready;
                         popup.ready |= matches!(update, Update::ExtensionSize(..));
@@ -476,11 +485,9 @@ impl Browser {
             }
         }
         for (id, kept, blockers) in sleep_replies {
-            if self.finish_sleep(id, kept, blockers) {
-                polled.slept.push(id);
-            }
+            self.finish_sleep(id, kept, blockers);
         }
-        if resize_popup {
+        if sync_views {
             self.sync_engine();
         }
         if let Some((id, size)) = popup_layout
