@@ -436,6 +436,75 @@ mod tests {
         }
     }
 
+    /// The pins that come back bring the closed window's spaces, whose profile may be another.
+    #[test]
+    fn a_page_keeps_its_profile_in_the_window_that_takes_another_profiles_pins() {
+        use elaris_core::context::{ContainerId, ProfileId};
+        const PAGE: &str = "https://work.example/";
+        type Open = fn(&AppState) -> Option<AppState>;
+        let ways: [(Open, &str); 2] = [
+            (|mini| super::destination(mini, PAGE), PAGE),
+            (
+                |mini| mini.related_window(None, false),
+                InternalPage::NewTab.address(),
+            ),
+        ];
+        for named in [false, true] {
+            for (open, page) in ways {
+                let root = tempfile::tempdir().unwrap();
+                let paths = crate::storage::Paths::for_profile_root(root.path());
+                let host = crate::profiles::host(paths).unwrap();
+                let work = host.create("Work").unwrap();
+                let container = if named {
+                    let services = host.services(work).unwrap();
+                    services.lease().create_container("Mail", "blue").unwrap()
+                } else {
+                    ContainerId::DEFAULT
+                };
+                let mut last = AppState::new(Some("https://pin.example/"));
+                let pin = last.browser.active_tab().unwrap().id();
+                last.browser
+                    .move_tab_to(pin, TabSection::Pinned, 0)
+                    .unwrap();
+                let opener = AppState::build_inner(None, false, work);
+                let mut mini = opener.empty_related_window().unwrap();
+                let space = mini.browser.active_space();
+                let site = mini.browser.site(work, container).unwrap();
+                mini.browser
+                    .restore_tab_into(PAGE, "", false, TabSection::Regular, space, site)
+                    .unwrap();
+                let shared = last.session_shared();
+                shared
+                    .sessions()
+                    .store(last.window_id, last.session_snapshot());
+                shared.sessions().close_final(last.window_id);
+
+                let mut full = open(&mini).unwrap();
+                let check = |full: &AppState| {
+                    let pins = full.browser.section_tabs(TabSection::Pinned);
+                    let pins: Vec<_> = pins.map(|tab| (tab.url.as_str(), tab.profile())).collect();
+                    assert_eq!(pins, [("https://pin.example/", ProfileId::DEFAULT)]);
+                    let tab = full.browser.active_tab().unwrap();
+                    assert_eq!((tab.url.as_str(), tab.profile()), (page, work));
+                    let kept = named && page == PAGE;
+                    let expected = if kept {
+                        container
+                    } else {
+                        ContainerId::DEFAULT
+                    };
+                    assert_eq!(tab.container_id(), expected);
+                };
+                check(&full);
+                full.follow_space_profile();
+                full.persist_session_if_changed();
+                check(&full);
+                for window in [last, opener, mini, full] {
+                    crate::app::unregister_window(window.window_id);
+                }
+            }
+        }
+    }
+
     #[test]
     fn mini_find_and_notifications_are_visible() {
         let mut state = AppState::external_window("https://example.com/".into());

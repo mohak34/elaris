@@ -574,19 +574,21 @@ impl AppState {
         Some(window.start_related(Some(url), private))
     }
 
-    /// This window, just built empty, with `url` or a new tab open in it.
+    /// This window, just built empty, with `url` or a new tab open in it. That page browses with
+    /// the window's profile even if the pins it takes bring a space of another on screen.
     fn start_related(mut self, url: Option<&str>, private: bool) -> Self {
         if private && !self.browser.private {
             self.make_private();
         }
+        let profile = self.browser.active_profile();
         self.adopt_closed_pins();
         if let Some(url) = url {
-            if let Err(error) = self.browser.open_tab(url) {
+            if let Err(error) = self.open_tab_as(url, profile) {
                 self.open_omnibox(omnibox::Mode::New);
                 self.address_error = Some(error.to_string());
             }
         } else {
-            self.open_tab_in_front(InternalPage::NewTab.address())
+            self.open_tab_in_front_as(InternalPage::NewTab.address(), profile)
                 .expect("valid built-in New Tab route");
             self.open_omnibox(omnibox::Mode::New);
         }
