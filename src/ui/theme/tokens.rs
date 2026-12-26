@@ -689,10 +689,6 @@ pub(crate) const MENU_NAV_HEIGHT: f32 = 30.0;
 pub(crate) const MENU_NAV_GAP: f32 = space::S1;
 /// Concentric with the body card, which is concentric with the panel.
 pub(crate) const MENU_NAV_RADIUS: f32 = MENU_ITEM_RADIUS - MENU_INSET;
-/// The leading accent mark that makes the active sidebar tab legible without relying on its fill.
-pub(crate) const ACTIVE_TAB_MARKER_WIDTH: f32 = 3.0;
-pub(crate) const ACTIVE_TAB_MARKER_HEIGHT: f32 = 14.0;
-pub(crate) const ACTIVE_TAB_MARKER_INSET: f32 = space::S1;
 
 /// Emphasise the current item without changing text size or row height.
 pub(crate) fn row_type(current: bool) -> elaris_ui::TextStyle {
