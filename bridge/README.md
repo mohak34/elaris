@@ -181,6 +181,20 @@ depend on context that an earlier patch in the sequence changed.
 
 The weekly `Ladybird patches` workflow runs the `--upstream` check so drift shows up before a bump.
 
+The [Rust dependencies patch](patches/rust-dependencies.patch) updates the `2026.52.0` engine's
+Rust dependencies without writing to the Ladybird checkout. CMake stages `Cargo.lock` and the
+build and license modules together. The pinned Cargo uses `CARGO_RESOLVER_LOCKFILE_PATH` for
+the engine workspace; the separate content blocker keeps its own lockfile. Builds use `--locked`.
+After `./elaris cpp-configure`, audit the effective inputs from the repository root:
+
+```sh
+cargo audit -f build/cpp-ladybird/elaris-rust-dependencies/compiled/Cargo.lock
+cargo audit -f bridge/content-blocker/Cargo.lock
+```
+
+Recheck both when updating Ladybird. Remove the patch and its staging block once the upstream
+lockfile includes the fixed versions of `serde_json`, `url` and `curve25519-dalek` (via `dtls`).
+
 Elaris also applies [disable-reporting.patch](patches/disable-reporting.patch) to LibWebView. It keeps Ladybird's crash capture running but never keeps or submits crash reports, and it makes web-compatibility report submissions fail before any network request. The two switches are `reporting_enabled` in `ReportSubmission.cpp` and the `crash_report_sending()` getter in `Settings.h`.
 
 If reporting is enabled later, only engine crashes can be reported. `ElarisApplication` overrides `captures_browser_crashes()` to `false`, so the Elaris host process never installs Ladybird's browser crash handler. Engine processes (WebContent, RequestServer, ImageDecoder, Compositor, and the other helpers) still capture crashes. Hub, which is part of the engine, still captures its own. Every report names `application` (`elaris`), `application_version` (from `Cargo.toml`) and `engine` (`ladybird`), next to the Ladybird build information. A future reporting backend can change the two switches and set `ReportSubmission::set_post_function` to its own transport.

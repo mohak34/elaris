@@ -5,6 +5,17 @@ set(ELARIS_BRIDGE_DIR "${CMAKE_CURRENT_LIST_DIR}")
 
 include("${ELARIS_BRIDGE_DIR}/Peek.cmake")
 
+set(ELARIS_RUST_DIR "${CMAKE_BINARY_DIR}/elaris-rust-dependencies")
+elaris_stage_ladybird("${ELARIS_RUST_DIR}"
+    "Cargo.lock;Meta/CMake/rust_crate.cmake;Meta/CMake/licenses.cmake" rust-dependencies)
+set(ELARIS_LADYBIRD_LOCKFILE "${ELARIS_RUST_DIR}/compiled/Cargo.lock")
+set(ELARIS_RUST_MODULES "${ELARIS_RUST_DIR}/compiled/Meta/CMake")
+foreach(helper IN ITEMS run_quiet.cmake sync_rust_ffi_header.cmake start_sccache_server.cmake
+        RustCrateInit.cpp.in rust_crate_symbols.map)
+    configure_file("${CMAKE_SOURCE_DIR}/Meta/CMake/${helper}" "${ELARIS_RUST_MODULES}/${helper}" COPYONLY)
+endforeach()
+list(PREPEND CMAKE_MODULE_PATH "${ELARIS_RUST_MODULES}")
+
 # Links LibFetch against Elaris's build of its Rust archive, which can save and restore a content blocker.
 function(elaris_replace_fetch_archive)
     get_target_property(fetch_binary_dir LibFetch BINARY_DIR)
