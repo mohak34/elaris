@@ -6,8 +6,19 @@ set(ELARIS_BRIDGE_DIR "${CMAKE_CURRENT_LIST_DIR}")
 include("${ELARIS_BRIDGE_DIR}/Peek.cmake")
 
 set(ELARIS_RUST_DIR "${CMAKE_BINARY_DIR}/elaris-rust-dependencies")
+file(GLOB_RECURSE compositor_sources CONFIGURE_DEPENDS RELATIVE "${CMAKE_SOURCE_DIR}"
+    "${CMAKE_SOURCE_DIR}/Services/Compositor/Rust/*.rs"
+    "${CMAKE_SOURCE_DIR}/Services/Compositor/Rust/*.toml")
 elaris_stage_ladybird("${ELARIS_RUST_DIR}"
-    "Cargo.lock;Meta/CMake/rust_crate.cmake;Meta/CMake/licenses.cmake" rust-dependencies)
+    "Cargo.lock;Cargo.toml;Meta/CMake/rust_crate.cmake;Meta/CMake/licenses.cmake;${compositor_sources}"
+    rust-dependencies compact-tile-surfaces)
+file(GLOB rust_peers RELATIVE "${CMAKE_SOURCE_DIR}" "${CMAKE_SOURCE_DIR}/Services/*" "${CMAKE_SOURCE_DIR}/Meta/*")
+list(REMOVE_ITEM rust_peers Services/Compositor Meta/CMake)
+foreach(peer IN ITEMS AK Libraries Tests Utilities ${rust_peers})
+    if(IS_DIRECTORY "${CMAKE_SOURCE_DIR}/${peer}")
+        file(CREATE_LINK "${CMAKE_SOURCE_DIR}/${peer}" "${ELARIS_RUST_DIR}/compiled/${peer}" SYMBOLIC)
+    endif()
+endforeach()
 set(ELARIS_LADYBIRD_LOCKFILE "${ELARIS_RUST_DIR}/compiled/Cargo.lock")
 set(ELARIS_RUST_MODULES "${ELARIS_RUST_DIR}/compiled/Meta/CMake")
 foreach(helper IN ITEMS run_quiet.cmake sync_rust_ffi_header.cmake start_sccache_server.cmake
