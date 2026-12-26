@@ -465,7 +465,7 @@ impl Browser {
                 .iter()
                 .chain(panes[..at].iter().rev())
                 .copied()
-                .find(|id| !ids.contains(id))
+                .find(|id| !ids.contains(id) && self.tab(*id).is_some_and(|tab| self.shows(tab)))
                 .or_else(|| self.neighbour_outside_split(active, |tab| !ids.contains(&tab.id())));
             match next {
                 Some(next) => self.activate_tab(next),

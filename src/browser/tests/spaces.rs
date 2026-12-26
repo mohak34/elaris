@@ -889,3 +889,36 @@ fn changing_a_space_profile_parks_a_split_with_a_favourite_it_hides() {
     assert_eq!(browser.parked_splits.len(), 1);
     assert_eq!(browser.active_tab().map(Tab::id), Some(own));
 }
+
+#[test]
+fn moving_the_active_tab_away_never_shows_its_hidden_split_partner() {
+    let (mut browser, office, other) = space_of_other_profile();
+    let personal = browser.spaces().first();
+    let own = browser.open_tab("https://own.example/").unwrap();
+    let stays = browser.open_tab("https://stays.example/").unwrap();
+    let reading = browser
+        .create_space("Reading", None, None, ProfileId::DEFAULT)
+        .unwrap();
+    browser.focus_space(reading);
+    browser.open_tab("https://reading.example/").unwrap();
+    browser.focus_space(personal);
+    let hidden = favourite(&mut browser, "https://fav.example/");
+    browser.split = Split::of(&[own, hidden], 0.5);
+    browser.activate_tab(own);
+    browser.set_space_profile(personal, other);
+    assert_eq!(browser.active_tab().map(Tab::id), Some(own));
+    assert_eq!(browser.parked_splits.len(), 1);
+
+    assert!(browser.move_tabs_to_space(&[own], office));
+    assert_eq!(browser.active_space(), personal);
+    assert_eq!(browser.active_tab().map(Tab::id), Some(stays));
+
+    // With nothing else to show, the space goes blank rather than leave the screen.
+    assert!(browser.move_tabs_to_space(&[stays], office));
+    assert_eq!(browser.active_space(), personal);
+    assert!(browser.active_tab().is_none());
+    assert_eq!(
+        browser.tab(hidden).unwrap().section(),
+        TabSection::Favourite
+    );
+}
