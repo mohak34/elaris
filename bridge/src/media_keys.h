@@ -2,6 +2,8 @@
 
 #pragma once
 
+#include <AK/TemporaryChange.h>
+
 #include <LibWebView/MediaSessionCoordinator.h>
 
 #include "media_controls.h"
@@ -9,13 +11,12 @@
 namespace Elaris {
 
 class MediaKeys {
+    using Action = Web::Bindings::MediaSessionAction;
+
   public:
-    struct Session {
+    struct Target {
         u64 view_id;
         u64 activation;
-    };
-    struct Target {
-        Session session;
         String title;
         bool playing;
 
@@ -26,43 +27,52 @@ class MediaKeys {
     };
 
     void forget(u64 view_id) {
-        if (m_paused.has_value() && m_paused->view_id == view_id)
+        if (m_paused.has_value() && m_paused->source.view_id == view_id)
             m_paused.clear();
     }
 
     // Ladybird's global session can be a manually paused tab. Only resume the activation we paused;
     // otherwise take the first playing view in tab creation order, independent of keyboard focus.
-    void consider(Optional<Target>& target, u64 view_id, Optional<WebView::NowPlayingState> const& state) {
+    void consider(WebView::MediaSessionCoordinator& sessions, Optional<Target>& target, u64 view_id,
+                  Optional<WebView::NowPlayingState> const& state) {
         using Playback = Web::Bindings::MediaSessionPlaybackState;
         if (!state.has_value() || state->playback_state == Playback::None) {
             forget(view_id);
             return;
         }
         bool playing = state->playback_state == Playback::Playing;
-        if (m_paused.has_value() && m_paused->view_id == view_id) {
-            if (m_paused->activation != state->activation_counter || (playing && m_paused->confirmed))
+        if (m_paused.has_value() && m_paused->source.view_id == view_id) {
+            if (m_paused->activation != state->activation_counter || (playing && m_paused->confirmed) ||
+                (!playing && source_for_action(sessions, view_id, Action::Play) != m_paused->source))
                 m_paused.clear();
             else if (!playing) {
                 m_paused->confirmed = true;
-                target = Target{*m_paused, state->title, false};
+                target = Target{view_id, state->activation_counter, state->title, false};
                 return;
             }
         }
         if (playing && !target.has_value())
-            target = Target{{view_id, state->activation_counter}, state->title, true};
+            target = Target{view_id, state->activation_counter, state->title, true};
     }
 
     void handle(WebView::MediaSessionCoordinator& sessions, Optional<Target> const& target, MediaCommand command) {
-        using Action = Web::Bindings::MediaSessionAction;
-        if (!target.has_value())
+        if (!target.has_value() || (target->playing && command == MediaCommand::Play) ||
+            (!target->playing && command == MediaCommand::Pause))
             return;
-        if (target->playing && command != MediaCommand::Play) {
-            m_paused = Pause{target->session};
-            sessions.handle_action_for_view(target->session.view_id, Action::Pause);
-        } else if (!target->playing && command != MediaCommand::Pause) {
-            m_paused.clear();
-            sessions.handle_action_for_view(target->session.view_id, Action::Play);
+        auto action = target->playing ? Action::Pause : Action::Play;
+        auto source = source_for_action(sessions, target->view_id, action);
+        if (action == Action::Pause) {
+            if (!source.has_value())
+                return;
+            m_paused = Pause{*source, target->activation};
+        } else {
+            if (!m_paused.has_value())
+                return;
+            auto paused = m_paused.release_value();
+            if (source != paused.source || target->activation != paused.activation)
+                return;
         }
+        sessions.on_action(*source, action, {}, {}, {});
     }
 
     bool update_now_playing(Optional<Target> const& target) {
@@ -76,8 +86,23 @@ class MediaKeys {
     }
 
   private:
+    // The coordinator only exposes the selected page through this synchronous callback. Restore the
+    // application's handler before dispatch: calling it grants the page user activation.
+    static Optional<WebView::MediaSessionSource> source_for_action(WebView::MediaSessionCoordinator& sessions,
+                                                                   u64 view_id, Action action) {
+        if (!sessions.on_action)
+            return {};
+        Optional<WebView::MediaSessionSource> source;
+        AK::TemporaryChange<decltype(sessions.on_action)> capture(
+            sessions.on_action, [&](auto selected, auto, auto, auto, auto) { source = selected; });
+        sessions.handle_action_for_view(view_id, action);
+        return source;
+    }
+
     // Playback can still report Playing while the pause is in flight.
-    struct Pause : Session {
+    struct Pause {
+        WebView::MediaSessionSource source;
+        u64 activation;
         bool confirmed{};
     };
     Optional<Pause> m_paused;

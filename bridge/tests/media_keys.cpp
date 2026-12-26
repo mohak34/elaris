@@ -22,7 +22,7 @@ int main() {
     auto target = [&] {
         Optional<Elaris::MediaKeys::Target> selected;
         for (auto id : {a.view_id, b.view_id})
-            keys.consider(selected, id, sessions.state_for_view(id));
+            keys.consider(sessions, selected, id, sessions.state_for_view(id));
         return selected;
     };
     unsigned actions = 0;
@@ -76,7 +76,7 @@ int main() {
     expected = Action::Play;
     keys.handle(sessions, target(), MediaCommand::Play);
     VERIFY(actions == 6);
-    VERIFY(target()->session.view_id == b.view_id);
+    VERIFY(target()->view_id == b.view_id);
     VERIFY(keys.update_now_playing(target()));
 
     auto state = sessions.state_for_view(b.view_id).release_value();
@@ -95,6 +95,44 @@ int main() {
     sessions.remove_view(b.view_id);
     VERIFY(keys.update_now_playing(target()));
     VERIFY(!keys.update_now_playing(target()));
+
+    // Two pages in the same view can independently reach the same activation counter.
+    constexpr WebView::MediaSessionSource other{a.view_id, Web::PageId{3}};
+    report(other, Playback::Paused, 6);
+    report(a, Playback::Playing, 6);
+    expected = Action::Pause;
+    keys.handle(sessions, target(), MediaCommand::Pause);
+    report(a, Playback::Paused, 6);
+    VERIFY(actions == 7);
+    auto paused = target();
+    VERIFY(paused.has_value() && !paused->playing);
+    sessions.remove(a);
+    expected = Action::Play;
+    keys.handle(sessions, paused, MediaCommand::Play);
+    VERIFY(actions == 7);
+    VERIFY(!target().has_value());
+
+    report(a, Playback::Playing, 6);
+    expected = Action::Pause;
+    keys.handle(sessions, target(), MediaCommand::Pause);
+    report(a, Playback::Paused, 6);
+    sessions.remove(a);
+    VERIFY(!target().has_value());
+    keys.handle(sessions, target(), MediaCommand::Toggle);
+    VERIFY(actions == 8);
+
+    report(a, Playback::Playing, 7);
+    auto unsupported = sessions.state_for_view(a.view_id).release_value();
+    unsupported.supported_actions = {Action::Play};
+    sessions.update(a, unsupported, {});
+    keys.handle(sessions, target(), MediaCommand::Pause);
+    report(a, Playback::Paused, 7);
+    VERIFY(!target().has_value());
+    VERIFY(actions == 8);
+    expected = Action::Play;
+    sessions.handle_action_for_view(a.view_id, Action::Play);
+    VERIFY(actions == 9);
+    std::puts("Media keys: rejected a different page with the same view and activation counter");
     std::puts("Media keys: paused and resumed A, ignored manual pauses and replacement sessions");
     std::puts("Now Playing: normalized a lone surrogate, preserved embedded NUL and skipped identical updates");
 }

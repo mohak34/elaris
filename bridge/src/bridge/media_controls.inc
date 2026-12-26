@@ -13,7 +13,7 @@ static void media_command(ElarisLadybird& bridge, Elaris::MediaCommand command) 
     Optional<Elaris::MediaKeys::Target> target;
     for (auto* handle : bridge.views) {
         auto id = handle->view->view_id();
-        bridge.media_keys.consider(target, id, sessions.state_for_view(id));
+        bridge.media_keys.consider(sessions, target, id, sessions.state_for_view(id));
     }
     bridge.media_keys.handle(sessions, target, command);
 }

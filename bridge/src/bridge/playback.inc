@@ -23,7 +23,7 @@ static void sync_playback(ElarisLadybird& bridge) {
     for (auto* handle : bridge.views) {
         auto state = sessions.state_for_view(handle->view->view_id());
 #if defined(AK_OS_MACOS)
-        bridge.media_keys.consider(target, handle->view->view_id(), state);
+        bridge.media_keys.consider(sessions, target, handle->view->view_id(), state);
 #endif
         auto& previous = handle->playback;
         if (!state.has_value()) {
