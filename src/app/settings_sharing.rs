@@ -7,7 +7,6 @@ use std::collections::BTreeSet;
 use elaris_core::shared_settings::SettingsGroup;
 
 use super::AppState;
-use crate::engine::Command;
 
 impl AppState {
     /// A private window never decides what other profiles get.
@@ -72,18 +71,21 @@ impl AppState {
         }
         // A change made in another window counts before this one's settings become the shared ones.
         self.sync_shared_settings();
+        let performance = self.shares_settings(SettingsGroup::Performance);
         self.shared.sharing().choose(groups, &self.settings);
         if let Err(error) = self.shared.save_sharing(self.storage.as_deref()) {
             self.configuration_issue = Some(error);
         }
         self.sync_shared_settings();
         // Who decides on the app's one spare renderer changes with the performance group.
+        if self.shares_settings(SettingsGroup::Performance) == performance {
+            return;
+        }
         let keep = if self.can_set_spare_renderer() {
             self.settings.keep_spare_renderer
         } else {
             self.app_setting(|settings| settings.keep_spare_renderer)
         };
-        self.browser
-            .send_application(Command::SetSpareRenderer(keep));
+        self.browser.set_spare_renderer(keep);
     }
 }

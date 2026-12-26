@@ -892,7 +892,7 @@ impl super::AppState {
     pub(super) fn sync_engine_spare_renderer(&self) {
         if self.can_set_spare_renderer() {
             self.browser
-                .send_application(Command::SetSpareRenderer(self.settings.keep_spare_renderer));
+                .set_spare_renderer(self.settings.keep_spare_renderer);
         }
     }
 

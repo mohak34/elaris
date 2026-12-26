@@ -116,12 +116,15 @@ impl Browser {
         }
     }
 
-    /// Sends a command that belongs to the application rather than to this window's profile: the
-    /// Task Manager's. The engine still refuses it from a private
-    /// window when it would change what persists.
-    pub(crate) fn send_application(&self, command: Command) {
+    /// Sets whether the engine keeps a spare renderer, one choice for the whole app, whichever
+    /// profile this window shows. It goes through the default profile's application handle, the
+    /// only one the engine takes it from, and never from a private window.
+    pub(crate) fn set_spare_renderer(&self, keep: bool) {
         if let Some(engine) = &self.engine {
-            engine.application().send(command);
+            engine
+                .for_profile(ProfileId::DEFAULT, None)
+                .application()
+                .send(Command::SetSpareRenderer(keep));
         }
     }
 

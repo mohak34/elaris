@@ -685,3 +685,38 @@ fn a_window_redraws_when_only_what_is_shared_changes() {
     assert_eq!(other.settings, settings);
     crate::app::unregister_window(other.window_id);
 }
+
+#[test]
+fn a_lone_window_of_another_profile_decides_on_the_spare_renderer_while_performance_is_shared() {
+    use crate::engine::{Command, Engine};
+    let mut desk = Desk::new();
+    desk.show(desk.office);
+    let (engine, fake) = Engine::fake();
+    let owner = desk.state.engine_owner();
+    desk.state.browser.connect(engine.owned_by(owner));
+    let state = &mut desk.state;
+    let sent = || {
+        let commands = fake.commands.try_iter();
+        commands
+            .filter_map(|command| match command {
+                Command::SetSpareRenderer(keep) => Some(keep),
+                _ => None,
+            })
+            .collect::<Vec<_>>()
+    };
+
+    state.set_keep_spare_renderer(true);
+    assert!(sent().is_empty(), "Work's own setting is not the app's");
+    share(state, [SettingsGroup::Search]);
+    assert!(sent().is_empty());
+    share(state, [SettingsGroup::Search, SettingsGroup::Performance]);
+    assert_eq!(sent(), [false]);
+    state.set_keep_spare_renderer(true);
+    assert_eq!(sent(), [true]);
+    state.sync_engine_spare_renderer();
+    assert_eq!(sent(), [true], "as when the engine starts");
+    share(state, [SettingsGroup::Performance]);
+    assert!(sent().is_empty());
+    state.stop_sharing();
+    assert_eq!(sent(), [false]);
+}
