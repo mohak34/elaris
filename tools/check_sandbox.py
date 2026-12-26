@@ -203,7 +203,9 @@ def matches_installation(candidate: Path, app: Path) -> bool:
             if image.get("image-path") == image_path
             for entity in image["system-entities"] if "mount-point" in entity
         ]
-        return len(mounts) == 1 and all(
+        if len(mounts) != 1 or app.parent.samefile(mounts[0]):
+            return False
+        return all(
             _hash(app.parent / name) == _hash(mounts[0] / name) for name in ("elaris", *SERVICE_BY_HELPER)
         )
 

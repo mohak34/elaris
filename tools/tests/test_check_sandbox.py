@@ -154,7 +154,7 @@ class CandidateGate(unittest.TestCase):
             f"Elaris {self.version} ({'macOS' if mac else 'Linux'} {self.arch})\n"
             f"Elaris commit: {self.commit}\nLadybird commit: {self.pin}\nBuild host: private\n"
         )
-        prefix = self.root / "Elaris"
+        prefix = self.root / ("Applications/Elaris.app" if mac else "Elaris")
         self.app = prefix / ("Contents/MacOS/elaris" if mac else "bin/elaris")
         self.helpers = self.app.parent if mac else prefix / "libexec"
         self.app.parent.mkdir(parents=True)
@@ -252,3 +252,16 @@ class CandidateGate(unittest.TestCase):
         self.assertIn("installed executables", self.check(2)["error"])
         self.commands[-1] = plistlib.dumps({"images": []})
         self.assertIn("installed executables", self.check(2)["error"])
+
+    def test_macos_rejects_running_the_mounted_candidate_directly_or_by_alias(self) -> None:
+        self.package(mac=True)
+        mounted = self.root / "mounted/Elaris.app"
+        alias = self.root / "Applications/Shortcut.app"
+        alias.symlink_to(mounted, target_is_directory=True)
+        for bundle in (mounted, alias):
+            with self.subTest(bundle=bundle.name):
+                self.helpers = bundle / "Contents/MacOS"
+                self.app = self.helpers / "elaris"
+                record = self.check(2)
+                self.assertEqual(record["status"], "OBSERVED")
+                self.assertIn("installed executables", record["error"])

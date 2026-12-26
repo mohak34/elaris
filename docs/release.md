@@ -40,7 +40,8 @@ packages are available. This gate needs a normal desktop session on each target.
 
 1. Check out the release tag in Git. Put the draft artifact, its `.sha256` and the target's `.BUILD-INFO.txt`
    together with their original names. Verify the download as above, then install a fresh copy in a clean test
-   account and start only that copy. Keep the DMG mounted on macOS. Linux needs `ss` from iproute2.
+   account and start only that copy. On macOS, keep the DMG mounted for comparison and launch Elaris from
+   Applications. Running the app from the DMG blocks the check. Linux needs `ss` from iproute2.
 2. From the checkout, run `python3 -m http.server 8765 --bind 127.0.0.1 --directory assets`. Open
    `http://127.0.0.1:8765/dmg-background.png` in Elaris. Set `candidate` to the downloaded artifact path in
    a second terminal. Within 30 seconds of seeing the image, before the idle decoder exits, run:
