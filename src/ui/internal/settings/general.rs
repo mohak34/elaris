@@ -111,7 +111,7 @@ fn startup(cx: &mut PageContext) -> El {
     let select = Dropdown::new("settings-startup", "Startup behavior")
         .width(super::shell::control_width(cx))
         .options(OPTIONS.map(|option| (option, option.label())))
-        .current(cx.state.settings.startup)
+        .current(cx.state.app_setting(|settings| settings.startup))
         .on_choose(AppState::set_startup)
         .build(cx.state, cx.theme, cx.overlays);
     setting(cx, &STARTUP, select)

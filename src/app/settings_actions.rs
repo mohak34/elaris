@@ -753,11 +753,11 @@ impl super::AppState {
     }
 
     pub(crate) fn set_startup(&mut self, startup: StartupMode) {
-        if self.settings.startup == startup {
-            return;
+        if self.app_setting(|settings| settings.startup) != startup {
+            self.save_app_setting(SettingsChange::Startup(startup), |settings| {
+                settings.set_startup(startup);
+            });
         }
-        self.settings.set_startup(startup);
-        self.save_setting(SettingsChange::Startup(startup));
     }
 
     pub(crate) fn set_profile_switch_mode(&mut self, mode: ProfileSwitchMode) {

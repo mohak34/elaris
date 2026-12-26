@@ -174,7 +174,8 @@ impl super::AppState {
         )) {
             return true;
         }
-        if self.settings.startup != elaris_core::settings::StartupMode::RestoreSession
+        if self.app_setting(|settings| settings.startup)
+            != elaris_core::settings::StartupMode::RestoreSession
             || self.restored_windows.is_empty()
         {
             return false;

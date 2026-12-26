@@ -5,6 +5,7 @@
 use super::*;
 use crate::profiles::Profiles;
 use crate::storage::Paths;
+use crate::tab::TabSection;
 use elaris_core::context::ProfileId;
 use elaris_core::settings::Settings;
 use std::sync::Arc;
@@ -52,6 +53,13 @@ impl Desk {
     fn settings(&self, profile: ProfileId) -> Settings {
         let services = self.host.services(profile).unwrap();
         services.shared().settings(Settings::default()).0
+    }
+
+    fn change_settings(&self, profile: ProfileId, change: impl FnOnce(&mut Settings)) {
+        let mut settings = self.settings(profile);
+        change(&mut settings);
+        let services = self.host.services(profile).unwrap();
+        services.shared().publish_settings(&settings);
     }
 
     /// What `profile`'s configuration file says once every change is written.
@@ -120,4 +128,63 @@ fn drafts_and_filters_of_one_profiles_settings_stay_out_of_the_next() {
     assert_eq!(state.keyword_form.input.text, "");
     assert_eq!(state.shortcut_recorder.recording, None);
     assert!(!state.settings_reset_confirm);
+}
+
+#[test]
+fn the_startup_choice_is_one_setting_whichever_profile_is_on_screen() {
+    let mut desk = Desk::new();
+    desk.show(desk.office);
+
+    desk.state.set_startup(StartupMode::BlankWindow);
+
+    assert_eq!(
+        desk.settings(ProfileId::DEFAULT).startup,
+        StartupMode::BlankWindow
+    );
+    assert_eq!(
+        desk.settings(desk.work).startup,
+        StartupMode::RestoreSession
+    );
+    assert!(desk.config(ProfileId::DEFAULT).contains("mode = \"blank\""));
+    assert!(!desk.config(desk.work).contains("mode = \"blank\""));
+    desk.show(desk.personal);
+    assert_eq!(desk.state.settings.startup, StartupMode::BlankWindow);
+    // Choosing what another profile's own file happens to say still changes it.
+    desk.show(desk.office);
+    desk.state.set_startup(StartupMode::RestoreSession);
+    assert_eq!(
+        desk.settings(ProfileId::DEFAULT).startup,
+        StartupMode::RestoreSession
+    );
+}
+
+#[test]
+fn extra_windows_restore_by_the_app_wide_startup_choice() {
+    let mut desk = Desk::new();
+    let mut saved = AppState::new(Some("https://page.example/"));
+    let pin = saved.browser.open_tab("https://pin.example/").unwrap();
+    saved
+        .browser
+        .move_tab_to(pin, TabSection::Pinned, 0)
+        .unwrap();
+    let session = saved.session_snapshot();
+    crate::app::unregister_window(saved.window_id);
+    desk.show(desk.office);
+    for (app, work, tabs) in [
+        (StartupMode::RestoreSession, StartupMode::BlankWindow, 2),
+        (StartupMode::BlankWindow, StartupMode::RestoreSession, 1),
+    ] {
+        desk.change_settings(ProfileId::DEFAULT, |settings| settings.startup = app);
+        desk.change_settings(desk.work, |settings| settings.startup = work);
+        let window = desk.state.new_window_from_session(session.clone()).unwrap();
+        let sections: Vec<_> = window
+            .browser
+            .tabs()
+            .iter()
+            .map(|tab| tab.section())
+            .collect();
+        assert!(sections.contains(&TabSection::Pinned));
+        assert_eq!(sections.len(), tabs, "{app:?}");
+        crate::app::unregister_window(window.window_id);
+    }
 }

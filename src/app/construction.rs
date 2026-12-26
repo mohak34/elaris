@@ -765,7 +765,8 @@ impl AppState {
 
     pub(super) fn open_start_page(&mut self, start: Option<&str>, session: Option<&Session>) {
         if let Some(session) = session {
-            if start.is_none() && self.settings.startup == StartupMode::RestoreSession {
+            let startup = self.app_setting(|settings| settings.startup);
+            if start.is_none() && startup == StartupMode::RestoreSession {
                 self.restore_session(session);
             } else {
                 self.restore_persistent_tabs(session);
