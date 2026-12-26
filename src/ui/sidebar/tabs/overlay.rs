@@ -96,10 +96,14 @@ pub(in crate::ui) fn drag_overlay(
                 DragPresentation::Incoming,
             ));
         } else {
-            overlays.push(
+            let mut card =
                 tab_drag_visual(state, tab, &members, active, visual, theme, reduced_motion)
-                    .opacity(card_opacity),
-            );
+                    .opacity(card_opacity);
+            if !state.tab_drag.selection().is_empty() {
+                // The held row stays in the list, so a card fading in would show both titles.
+                card = card.instant_changes().transition(Transition::none());
+            }
+            overlays.push(card);
         }
         // Over the card, which can cover the place it lands in.
         if let Some([x, y, w, h]) = state.tab_drag.drop_line() {
