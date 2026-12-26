@@ -463,6 +463,32 @@ fn a_selected_split_moves_whole_whichever_row_is_held() {
     }
 }
 
+/// With one pane in favourites, the split's other rows stand apart in the list, so a selection takes
+/// just the rows it names. A row dragged alone still brings the partner beside it.
+#[test]
+fn a_selection_leaves_an_unselected_partner_of_a_scattered_split() {
+    for (selected, pressed, order) in [("AD", 'D', ["PAD", "BE"]), ("", 'A', ["PAB", "DE"])] {
+        let mut tabs = Tabs::new("P", "ABCDE", |state, id| {
+            state.browser.split_view_limit = 3;
+            state.browser.place_split(id('B'), 1);
+            assert!(state.browser.add_split_pane(false));
+            state.browser.place_split(id('C'), 2);
+            state
+                .browser
+                .move_tab_to(id('C'), TabSection::Favourite, 0)
+                .unwrap();
+        });
+        let split = ['A', 'B', 'C'].map(|name| tabs.id(name));
+        tabs.select(selected);
+        tabs.press(pressed);
+        tabs.drop_past('P');
+        assert_eq!(tabs.order(), order, "{selected:?}");
+        assert_eq!(tabs.section(TabSection::Favourite), "C");
+        let browser = &tabs.runtime.state.browser;
+        assert_eq!(browser.split_members(split[0]), split);
+    }
+}
+
 #[test]
 fn a_selection_dropped_on_a_favourite_or_a_pinned_tile_keeps_its_order() {
     let mut tabs = Tabs::new("", "FABCD", |state, id| {

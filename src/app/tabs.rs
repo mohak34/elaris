@@ -1106,8 +1106,21 @@ impl super::AppState {
                 }
             }
         }
+        self.commit_exact_tab_move(&moving, section, target_index, folder, slot)
+    }
+
+    /// [`Self::commit_tab_move_group`] for just `moving`, in that order: a dragged selection
+    /// already lists every tab that moves, and leaves the split partners it doesn't list.
+    pub(crate) fn commit_exact_tab_move(
+        &mut self,
+        moving: &[TabId],
+        section: TabSection,
+        target_index: usize,
+        folder: Option<FolderId>,
+        slot: Option<usize>,
+    ) -> Result<(), crate::browser::Error> {
         if let Some(slot) = slot {
-            self.browser.place_tabs_at(&moving, section, folder, slot)?;
+            self.browser.place_tabs_at(moving, section, folder, slot)?;
             self.persist_session_if_changed();
             return Ok(());
         }
@@ -1120,7 +1133,7 @@ impl super::AppState {
             .filter(|id| !moving.contains(id))
             .nth(target_index);
         let mut previous = None;
-        for tab in moving {
+        for &tab in moving {
             let others: Vec<TabId> = self
                 .browser
                 .section_tabs(section)

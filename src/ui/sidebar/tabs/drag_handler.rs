@@ -154,7 +154,13 @@ pub(in crate::ui) fn tab_drag_handler(
                 tx.focus(crate::ui::viewport::focus_key(&state.browser), false);
             }
             if let Some(drop) = drop {
-                match state.commit_tab_move_group(
+                let commit = if alone {
+                    AppState::commit_tab_move_group
+                } else {
+                    AppState::commit_exact_tab_move
+                };
+                match commit(
+                    state,
                     &drop.tabs,
                     drop.target.section,
                     drop.target.index,
