@@ -8,8 +8,13 @@ Cookie Notices and Annoyances pair their Fanboy lists with the corresponding
 uBlock Origin filters. You can also add EasyList Germany, Liste FR or EasyList Spanish as
 needed. Aggressive keeps your selections and adds Fanboy Social and AdGuard
 URL Tracking. These extra lists cost more memory and may break sites.
-Lists are downloaded, not bundled: on first use there is no list protection
-until a download succeeds. Reload an already open page after changing filters.
+Trackers includes a small built-in set of third-party network rules that works
+before any download. It blocks known tracking endpoints and selected CDN
+scripts for FingerprintJS, ThumbmarkJS and ClientJS. Sites that use those
+scripts for fraud checks may need a site exception. These rules do not change
+browser APIs or prevent inline, self-hosted or repackaged fingerprinting code
+from reading device information. The subscription lists take effect after
+download. Reload an already open page after changing filters.
 
 ## For one site
 
