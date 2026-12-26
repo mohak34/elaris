@@ -14,7 +14,7 @@ impl AppState {
             self.toasts.show(tx, message);
             tx.announce(message, LiveRegion::Polite);
         }
-        if self.download_dialog_open {
+        if self.download_dialog_open || tx.file_dialog_busy() {
             return;
         }
         let Some((owner, filename, reply)) = self.browser.take_download_prompt() else {

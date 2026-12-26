@@ -256,6 +256,29 @@ fn page_downloads_ask_one_at_a_time_and_keep_the_profile_folder() {
 }
 
 #[test]
+fn a_page_download_waits_for_an_unrelated_file_picker() {
+    let (mut ui, fake) = page_undo::window();
+    ui.poll = Some(crate::app::poll);
+    ui.update(|_, tx| {
+        tx.open_file(Default::default(), |_: &mut AppState, _, _| {});
+    });
+    let tab = ui.state.browser.active_tab().unwrap().id();
+    fake.updates
+        .send(crate::engine::Update::DownloadPrompt(tab, 1, "report.pdf".into()))
+        .unwrap();
+    settle(&mut ui);
+    assert_eq!(ui.file_dialog().unwrap().0, elaris_ui::FileDialogKind::Open);
+    assert!(download_replies(&fake).is_empty());
+    ui.resolve_file_dialog(None).unwrap();
+    settle(&mut ui);
+    assert_eq!(ui.file_dialog().unwrap().0, elaris_ui::FileDialogKind::Save);
+    assert!(download_replies(&fake).is_empty());
+    ui.resolve_file_dialog(None).unwrap();
+    settle(&mut ui);
+    assert_eq!(download_replies(&fake), [(tab, 1, None)]);
+}
+
+#[test]
 fn a_queued_save_dialog_follows_the_tab_after_a_move_or_rollback() {
     use crate::engine::{Engine, Update};
 
