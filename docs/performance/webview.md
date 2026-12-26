@@ -134,7 +134,8 @@ GPU can render into and export one of the desktop's explicit tiled layouts
 **Wayland**, as Ladybird's own Linux UI does (`UI/Qt/WaylandPageSurface.cpp`): each tab's frames
 go to a `wl_surface` of its own (`src/engine/wayland.rs`) on the windows' display connection.
 The UI thread dispatches surface and presentation events alongside winit's output changes.
-A separate thread handles buffer imports and releases while the UI is busy.
+A separate thread handles buffer imports and releases while the UI is busy. If it reads
+page events from the shared socket, it wakes the UI to dispatch them without requesting a frame.
 Rune makes it a desynchronized subsurface below the window,
 at the page's place, punches that place out of its pixels, and switches the window to
 premultiplied alpha with no opaque region (`NativeSurface::set_wayland_surface`). Each frame is

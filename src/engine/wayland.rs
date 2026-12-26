@@ -126,7 +126,11 @@ unsafe fn page_connections(display: NonNull<c_void>) -> (Connection, Connection)
 
 /// A full send buffer must not stop us reading releases. Wait for either direction until
 /// the flush succeeds, then go back to waiting only for input.
-fn dispatch_buffers(queue: &mut EventQueue<BufferEvents>) -> Result<(), DispatchError> {
+fn dispatch_buffers(
+    queue: &mut EventQueue<BufferEvents>,
+    pages: &Connection,
+    wake_ui: impl FnOnce(),
+) -> Result<(), DispatchError> {
     queue.dispatch_pending(&mut BufferEvents)?;
     let events = match queue.flush() {
         Ok(()) => libc::POLLIN,
@@ -152,6 +156,9 @@ fn dispatch_buffers(queue: &mut EventQueue<BufferEvents>) -> Result<(), Dispatch
     }
     if fd.revents != libc::POLLOUT {
         match read.read() {
+            // The socket may now be empty just as winit goes to sleep. Probe the page
+            // queue without dispatching any of its output references on this thread.
+            Ok(_) if pages.prepare_read().is_none() => wake_ui(),
             Ok(_) => {}
             Err(WaylandError::Io(e)) if e.kind() == ErrorKind::WouldBlock => {}
             Err(error) => return Err(error.into()),
@@ -165,7 +172,7 @@ fn dispatch_buffers(queue: &mut EventQueue<BufferEvents>) -> Result<(), Dispatch
 ///
 /// # Safety
 /// `display` is the live `wl_display` of every window Elaris opens, which outlives them.
-unsafe fn start(display: NonNull<c_void>) {
+unsafe fn start(display: NonNull<c_void>, window: &elaris_ui::WindowHandle) {
     PRESENTER.get_or_init(|| {
         // SAFETY: The caller provides the event loop's live display.
         let (conn, buffers) = unsafe { page_connections(display) };
@@ -201,11 +208,20 @@ unsafe fn start(display: NonNull<c_void>) {
         } else {
             None
         };
+        let pages = conn.clone();
+        let wake_queued = Arc::new(AtomicBool::new(false));
+        let queued = wake_queued.clone();
+        let window = window.clone();
         std::thread::Builder::new()
             .name("elaris-wayland".to_owned())
             .spawn(move || {
+                let wake_ui = || {
+                    if !queued.swap(true, Ordering::AcqRel) {
+                        window.wake_display_queue();
+                    }
+                };
                 let error = loop {
-                    if let Err(error) = dispatch_buffers(&mut buffer_events) {
+                    if let Err(error) = dispatch_buffers(&mut buffer_events, &pages, wake_ui) {
                         break error;
                     }
                 };
@@ -217,7 +233,11 @@ unsafe fn start(display: NonNull<c_void>) {
             .ok()?;
         let pending = conn.clone();
         let watch = elaris_ui::watch_display_queue(
-            move || pending.prepare_read().is_none(),
+            move || {
+                // Rearm before probing, including when a previous turn already drained the queue.
+                wake_queued.store(false, Ordering::Release);
+                pending.prepare_read().is_none()
+            },
             move || {
                 if let Err(error) = queue.dispatch_pending(&mut state) {
                     elaris_core::log::warn!("engine", "Wayland page events: {error}");
@@ -246,7 +266,7 @@ pub(crate) fn start_for(window: &elaris_ui::WindowHandle) {
     });
     if let Ok(Some(display)) = display {
         // SAFETY: winit owns the `wl_display` for the event loop, which outlives every window.
-        unsafe { start(display) };
+        unsafe { start(display, window) };
     }
 }
 
@@ -924,9 +944,15 @@ mod tests {
     fn buffer_worker_reads_while_flush_is_backpressured_then_retries() {
         let (mut client, mut server) = UnixStream::pair().unwrap();
         client.set_nonblocking(true).unwrap();
-        let connection = Connection::from_socket(client.try_clone().unwrap()).unwrap();
-        let mut queue = connection.new_event_queue::<BufferEvents>();
-        let registry = connection.display().get_registry(&queue.handle(), ());
+        let host = Connection::from_socket(client.try_clone().unwrap()).unwrap();
+        let display = NonNull::new(host.backend().display_ptr().cast()).unwrap();
+        // SAFETY: The host outlives both guest queues.
+        let (pages, buffers) = unsafe { page_connections(display) };
+        let mut queue = buffers.new_event_queue::<BufferEvents>();
+        let registry = buffers.display().get_registry(&queue.handle(), ());
+        let dispatch = |queue: &mut _| {
+            dispatch_buffers(queue, &pages, || panic!("buffer-only read woke the UI"))
+        };
         // Fill the outbound socket while leaving a get_registry request in libwayland.
         let mut filled = 0;
         loop {
@@ -946,15 +972,15 @@ mod tests {
             }
         };
         send(&server);
-        dispatch_buffers(&mut queue).unwrap();
+        dispatch(&mut queue).unwrap();
         assert_eq!(queue.dispatch_pending(&mut BufferEvents).unwrap(), 1);
         server.read_exact(&mut vec![0; filled]).unwrap();
         send(&server);
-        dispatch_buffers(&mut queue).unwrap();
+        dispatch(&mut queue).unwrap();
         server.set_nonblocking(true).unwrap();
         server.read_exact(&mut [0; 12]).unwrap();
         drop(server);
-        assert!(dispatch_buffers(&mut queue).is_err());
+        assert!(dispatch(&mut queue).is_err());
     }
 
     struct Replay {

@@ -241,7 +241,7 @@ impl Dispatch<WpPresentationFeedback, Weak<Page>> for State {
 
 #[cfg(test)]
 mod tests {
-    use super::super::{BufferEvents, page_connections};
+    use super::super::{BufferEvents, dispatch_buffers, page_connections};
     use super::*;
     use std::io::Write;
     use std::os::unix::net::UnixStream;
@@ -310,11 +310,15 @@ mod tests {
         };
         let take = || page.held.lock().unwrap().feedback.take();
         let mut send = |object: u32, opcode: u16, args: &[u32]| {
+            // Rune's last pending check saw an empty queue. Only the worker reads next.
+            assert!(conn.prepare_read().is_some());
             let header = ((8 + 4 * args.len() as u32) << 16) | u32::from(opcode);
             for word in [object, header].iter().chain(args) {
                 server.write_all(&word.to_ne_bytes()).unwrap();
             }
-            host.prepare_read().unwrap().read().unwrap();
+            let mut ui_woken = false;
+            dispatch_buffers(&mut buffer_events, &conn, || ui_woken = true).unwrap();
+            assert!(ui_woken);
             // The buffer thread must never decode a sync_output, even for a host proxy.
             buffer_events.dispatch_pending(&mut BufferEvents).unwrap();
             assert!(conn.prepare_read().is_none());
