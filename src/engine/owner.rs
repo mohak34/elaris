@@ -42,7 +42,7 @@ impl Owner {
 
     /// Whether this is the default profile's ordinary session, whose data and settings the
     /// engine-wide commands change. A private window of that profile is not.
-    pub(super) fn default_session(self) -> bool {
+    pub(crate) fn default_session(self) -> bool {
         self.is_engine_default() && !self.private
     }
 

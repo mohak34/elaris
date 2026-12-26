@@ -1443,21 +1443,21 @@ fn reset_restores_defaults_but_keeps_permissions_engines_and_custom_filters() {
 }
 
 #[test]
-fn global_privacy_control_requires_a_boolean_opt_in() {
+fn global_privacy_control_defaults_on_and_preserves_an_opt_out() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("config.toml");
     let settings = || load_or_create(&path).unwrap().settings;
-    assert!(!parse("").unwrap().settings.global_privacy_control);
-    assert!(!settings().global_privacy_control);
-    fs::write(&path, "[privacy]\nglobal_privacy_control = true\n").unwrap();
-    write_change(&path, &SettingsChange::ClearOnQuit(Default::default())).unwrap();
+    assert!(parse("").unwrap().settings.global_privacy_control);
     assert!(settings().global_privacy_control);
-    reset_settings(&path).unwrap();
+    write_change(&path, &SettingsChange::GlobalPrivacyControl(false)).unwrap();
+    write_change(&path, &SettingsChange::ClearOnQuit(Default::default())).unwrap();
     assert!(!settings().global_privacy_control);
+    reset_settings(&path).unwrap();
+    assert!(settings().global_privacy_control);
 
     let invalid =
-        parse("[privacy]\nglobal_privacy_control = 'true'\nclear_on_quit = ['cache']").unwrap();
-    assert!(!invalid.settings.global_privacy_control);
+        parse("[privacy]\nglobal_privacy_control = 'false'\nclear_on_quit = ['cache']").unwrap();
+    assert!(invalid.settings.global_privacy_control);
     assert_eq!(invalid.issues.len(), 1);
     assert_eq!(invalid.settings.clear_on_quit.len(), 1);
 }

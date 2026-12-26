@@ -204,6 +204,15 @@ pub fn write_change(path: &Path, change: &SettingsChange) -> Result<(), String> 
             Value::from(*enabled),
         );
     }
+    if let SettingsChange::GlobalPrivacyControl(enabled) = change {
+        return put(
+            path,
+            document,
+            "privacy",
+            "global_privacy_control",
+            Value::from(*enabled),
+        );
+    }
     if let SettingsChange::ClearOnQuit(kinds) = change {
         let kinds: toml_edit::Array = kinds.iter().map(|kind| kind.key()).collect();
         return put(
@@ -311,6 +320,7 @@ pub fn write_change(path: &Path, change: &SettingsChange) -> Result<(), String> 
     let (section, key, value) = match change {
         SettingsChange::AutomaticUpdate { .. }
         | SettingsChange::ConfirmQuit(_)
+        | SettingsChange::GlobalPrivacyControl(_)
         | SettingsChange::ClearOnQuit(_)
         | SettingsChange::KeepAwakeSites(_)
         | SettingsChange::LinkRoutes(_)

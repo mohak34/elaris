@@ -90,22 +90,25 @@ news.example##.sponsor
 ## Global Privacy Control
 
 Global Privacy Control (GPC) asks websites not to sell or share your personal information.
-It is off by default. To opt in, set this key in the default profile's `config.toml`:
+It is on by default. In a regular window of the default profile, go to **Settings → Privacy
+& security → Website privacy** and switch **Ask websites not to sell or share my personal
+information** on or off. You can also set it in the default profile's `config.toml`:
 
 ```toml
 [privacy]
 global_privacy_control = true
 ```
 
-Quit and reopen Elaris after changing the key. All profiles and private windows share
+Quit and reopen Elaris after changing the setting. All profiles and private windows share
 the setting. When enabled, pages see `navigator.globalPrivacyControl` as `true`.
 Ladybird sends `Sec-GPC: 1` on page navigations, page fetches, dedicated worker
 script loads and fetches from dedicated workers. Requests from service workers
 and separately hosted shared workers can omit the header. This includes page
 requests forwarded by a service worker.
 
-Set the key to `false` or remove it to omit the header and return `false` on pages.
-The signal itself does not block trackers.
+An existing `false` value stays off. When off, Elaris omits the header and pages see `false`.
+Removing the key restores the default. The signal is independent of Elaris Shields and
+does not itself block trackers.
 
 ## Clear browsing data on quit
 

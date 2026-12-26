@@ -23,6 +23,22 @@ use elaris_core::settings::{
 use elaris_session::internal::InternalPage;
 
 impl super::AppState {
+    pub(crate) fn global_privacy_control(&self) -> bool {
+        if self.engine_owner().is_engine_default() {
+            self.settings.global_privacy_control
+        } else {
+            crate::profiles::opened().is_none_or(crate::profiles::Profiles::global_privacy_control)
+        }
+    }
+
+    pub(crate) fn set_global_privacy_control(&mut self, enabled: bool) {
+        if self.engine_owner().default_session() && self.settings.global_privacy_control != enabled
+        {
+            self.settings.global_privacy_control = enabled;
+            self.save_setting(SettingsChange::GlobalPrivacyControl(enabled));
+        }
+    }
+
     pub(crate) fn set_confirm_quit(&mut self, enabled: bool) {
         if self.settings.confirm_quit != enabled {
             self.settings.confirm_quit = enabled;
