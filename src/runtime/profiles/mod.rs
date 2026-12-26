@@ -148,6 +148,15 @@ impl Profiles {
         self.slots.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
+    /// Ladybird shares one preference across sessions, even if another profile starts the engine.
+    #[cfg(any(test, feature = "ladybird-bridge"))]
+    pub(crate) fn global_privacy_control(&self) -> bool {
+        match self.slots().get(&ProfileId::DEFAULT) {
+            Some(Slot::Resident(services)) => services.shared.global_privacy_control(),
+            _ => false,
+        }
+    }
+
     #[allow(dead_code)]
     pub(crate) fn registry(&self) -> &ProfileRegistry {
         &self.registry

@@ -452,6 +452,10 @@ int32_t elaris_ladybird_create(const char* resource_dir, const char* profile_dir
 int32_t elaris_ladybird_create_with_session(const char* resource_dir, const char* profile_dir,
                                             int32_t restore_session_cookies, ElarisLadybirdEventCallback callback,
                                             void* context, ElarisLadybird** out_bridge);
+int32_t elaris_ladybird_create_with_options(const char* resource_dir, const char* profile_dir,
+                                            int32_t restore_session_cookies, int32_t global_privacy_control,
+                                            ElarisLadybirdEventCallback callback, void* context,
+                                            ElarisLadybird** out_bridge);
 /* An optional per-application destination override. NULL restores the operating system Downloads directory. */
 int32_t elaris_ladybird_set_download_directory(ElarisLadybird* bridge, const char* path);
 /* Starts an HTTP(S) URL through Ladybird's request server and returns its Ladybird-side ID. */
