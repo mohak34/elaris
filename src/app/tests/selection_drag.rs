@@ -96,6 +96,19 @@ impl Tabs {
         self.find(key).unwrap_or_else(|| panic!("missing {key}"))
     }
 
+    /// The boxes a dragged selection lands in, and how strongly each shows.
+    fn boxes(&self) -> Vec<([f32; 4], f32)> {
+        self.runtime
+            .elements()
+            .into_iter()
+            .filter(|element| {
+                let key = element.key.as_deref().unwrap_or_default();
+                key.contains("-drop-box-") && element.opacity > 0.0
+            })
+            .map(|element| (element.rect, element.opacity))
+            .collect()
+    }
+
     fn center(&self, key: &str) -> [f32; 2] {
         let [x, y, w, h] = self.rect(key);
         [x + w / 2.0, y + h / 2.0]
@@ -218,24 +231,25 @@ fn separately_selected_tabs_gather_in_order_where_the_box_opens() {
     }
 }
 
-/// Whichever of the four is held, the box has room for all of them, so the rows around it already
-/// lie where the drop leaves them.
+/// Whichever of the four is held, each has a box, so the rows around them already lie where the
+/// drop leaves them.
 #[test]
-fn four_selected_tabs_open_a_box_of_four_rows() {
-    const BOX: &str = "Regular-drop-box";
+fn four_selected_tabs_open_four_boxes() {
     const BADGE: &str = "tab-drag-count";
     for pressed in ['A', 'C', 'E', 'G'] {
         let mut tabs = Tabs::new("P", "ABCDEFGHIJ", |_, _| {});
         tabs.select("GECA");
-        assert_eq!((tabs.find(BOX), tabs.find(BADGE)), (None, None));
+        assert_eq!((tabs.boxes().len(), tabs.find(BADGE)), (0, None));
         tabs.press(pressed);
         let at = tabs.hold_past('H');
 
-        let [_, top, _, height] = tabs.rect(BOX);
-        assert_eq!(height, 4.0 * theme::ROW_HEIGHT + 3.0 * theme::TAB_GAP);
-        let [_, first, ..] = tabs.rect(&tabs.key('A'));
-        let [_, last, _, row] = tabs.rect(&tabs.key('G'));
-        assert_eq!([top, top + height], [first, last + row], "{pressed}");
+        let boxes: Vec<_> = tabs.boxes().into_iter().map(|(rect, _)| rect).collect();
+        let slots = ['A', 'C', 'E', 'G'].map(|name| tabs.rect(&tabs.key(name)));
+        assert_eq!(boxes, slots, "{pressed}");
+        for pair in boxes.windows(2) {
+            assert_eq!(pair[0][3], theme::ROW_HEIGHT);
+            assert_eq!(pair[1][1] - pair[0][1], theme::ROW_HEIGHT + theme::TAB_GAP);
+        }
         let [card_x, card_y, card_w, card_h] = tabs.rect("tab-drag-visual");
         let [x, y, w, h] = tabs.rect(BADGE);
         assert!(x > card_x && x + w < card_x + card_w, "{pressed}");
@@ -252,11 +266,53 @@ fn four_selected_tabs_open_a_box_of_four_rows() {
         tabs.release(at);
         assert_eq!(tabs.order(), ["P", "BDFHACEGIJ"], "{pressed}");
         assert_eq!(places(&tabs), before, "{pressed}");
-        assert_eq!((tabs.find(BOX), tabs.find(BADGE)), (None, None));
+        assert_eq!((tabs.boxes().len(), tabs.find(BADGE)), (0, None));
 
         tabs.press('B');
         tabs.hold_past('H');
-        assert_eq!((tabs.find(BOX), tabs.find(BADGE)), (None, None));
+        assert_eq!((tabs.boxes().len(), tabs.find(BADGE)), (0, None));
+    }
+}
+
+/// The four boxes show together from the first frame of the drag and keep their distance on every
+/// frame after it, however fast the pointer turns back or changes section.
+#[test]
+fn drop_boxes_move_as_one() {
+    for horizontal in [false, true] {
+        let mut tabs = Tabs::new("PQR", "ABCDEFGHIJ", |state, _| {
+            if horizontal {
+                state.set_tab_layout(TabLayout::Horizontal);
+            }
+        });
+        tabs.select("ACEG");
+        let axis = usize::from(!horizontal);
+        let [list, start, pinned] = ['J', 'B', 'Q'].map(|name| tabs.center(&tabs.key(name)));
+        tabs.press('G');
+        let mut travelled = false;
+        for frames in [1, 2, 5, 12] {
+            for at in [list, start, pinned, start, list, pinned] {
+                let mut last = None;
+                for frame in 0..frames {
+                    tabs.drag_to(at);
+                    let boxes = tabs.boxes();
+                    let case = format!("horizontal {horizontal}, {frame} of {frames}: {boxes:?}");
+                    assert_eq!(boxes.len(), 4, "{case}");
+                    let pitch = boxes[0].0[axis + 2] + theme::TAB_GAP;
+                    for pair in boxes.windows(2) {
+                        let apart = pair[1].0[axis] - pair[0].0[axis];
+                        assert!((apart - pitch).abs() < 0.1, "{case}");
+                        assert_eq!(pair[0].1, pair[1].1, "{case}");
+                    }
+                    let place = boxes[0].0[axis];
+                    travelled |= last.is_some_and(|last: f32| (last - place).abs() > 1.0);
+                    last = Some(place);
+                }
+            }
+        }
+        assert!(travelled, "horizontal {horizontal}");
+        tabs.runtime.pointer_up(pinned[0], pinned[1]);
+        tabs.runtime.frame(1.0 / 60.0);
+        assert_eq!(tabs.boxes(), []);
     }
 }
 
@@ -275,6 +331,10 @@ fn tiles_and_the_strip_make_room_before_the_drop() {
         let at = tabs.center(&tabs.key('P'));
         tabs.press('D');
         tabs.hold([at[0] - 8.0, at[1]]);
+        let boxes: Vec<_> = tabs.boxes().into_iter().map(|(rect, _)| rect).collect();
+        let peers = ['B', 'E', 'F'].map(|name| tabs.rect(&tabs.key(name)));
+        assert_eq!(boxes.len(), 4, "horizontal {horizontal}");
+        assert_eq!([boxes[0], boxes[2], boxes[3]], peers);
         let places =
             |tabs: &Tabs| ['P', 'Q', 'R', 'A', 'C', 'G'].map(|name| tabs.rect(&tabs.key(name)));
         let before = places(&tabs);

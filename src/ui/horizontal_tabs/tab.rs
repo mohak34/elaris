@@ -18,8 +18,8 @@ use crate::ui::components::surface;
 use crate::ui::sidebar::drag::{PreviewItem, RowKind};
 use crate::ui::sidebar::hover;
 use crate::ui::sidebar::tabs::{
-    Speaker, activate_pressed, close_pressed, dim_if_asleep, end_button, line_key, open_tab_menu,
-    outgoing_slot, tab_drag_handler, tab_icon, with_audio,
+    Speaker, activate_pressed, close_pressed, dim_if_asleep, drop_boxes, end_button, line_key,
+    open_tab_menu, outgoing_slot, slot_shows_box, tab_drag_handler, tab_icon, with_audio,
 };
 use crate::ui::split_tabs::{self, SplitItem, Unit, units};
 use crate::ui::tab_name;
@@ -97,10 +97,10 @@ pub(super) fn section_view(
     if section != TabSection::Favourite {
         let count = strip.lines.len();
         group = group
-            .children(drop_box(
+            .children(landing_boxes(
                 state,
                 section,
-                &folders::spans(state, strip, widths),
+                folders::spans(state, strip, widths),
                 theme,
             ))
             .children(strip.outgoing.map(|tab| {
@@ -159,7 +159,7 @@ pub(super) fn section_view(
         x += width + theme::TAB_GAP;
     }
     group = group
-        .children(drop_box(state, section, &spans, theme))
+        .children(landing_boxes(state, section, spans, theme))
         .children(
             state
                 .tab_drag
@@ -186,37 +186,28 @@ pub(super) fn section_view(
     group
 }
 
-/// The box behind the slots a dragged selection lands in, from where each of the section's items
-/// starts and how wide it is.
-fn drop_box(
+/// How strongly the strip's drop boxes show.
+const BOX_OPACITY: f32 = 0.38;
+
+/// The boxes a dragged selection lands in, from where each of the section's items starts and how
+/// wide it is.
+fn landing_boxes(
     state: &AppState,
     section: TabSection,
-    spans: &[(PreviewItem, [f32; 2])],
+    spans: Vec<(PreviewItem, [f32; 2])>,
     theme: &Theme,
-) -> Option<El> {
-    if state.tab_drag.selection().is_empty() || !state.tab_drag.box_shows() {
-        return None;
-    }
-    let mut slots = spans
-        .iter()
+) -> impl Iterator<Item = El> {
+    let rects = spans
+        .into_iter()
         .filter(|(item, _)| matches!(item, PreviewItem::DropSlot(..) | PreviewItem::PeerSlot(_)))
-        .map(|(_, span)| *span);
-    let [start, width] = slots.next()?;
-    let [last, last_width] = slots.next_back().unwrap_or([start, width]);
-    Some(
-        el().key(format!("strip-{section:?}-drop-box"))
-            .absolute(start, 0.0)
-            .size(last + last_width - start, theme::HORIZONTAL_TAB_HEIGHT)
-            .radius(theme::HORIZONTAL_TAB_RADIUS)
-            .fill(theme.tab_drop_indicator)
-            .opacity(0.38)
-            .motion(theme::spatial_motion(
-                state.reduced_motion(),
-                theme::TAB_REORDER_MOTION,
-            ))
-            .animate_layout()
-            .inert()
-            .a11y_hidden(),
+        .map(|(_, [x, width])| [x, 0.0, width, theme::HORIZONTAL_TAB_HEIGHT]);
+    drop_boxes(
+        state,
+        section,
+        rects,
+        theme::HORIZONTAL_TAB_RADIUS,
+        BOX_OPACITY,
+        theme,
     )
 }
 
@@ -240,8 +231,8 @@ fn item_view(
                 })
                 .radius(theme::HORIZONTAL_TAB_RADIUS)
                 .fill(theme.tab_drop_indicator)
-                .opacity(if state.tab_drag.selection().is_empty() {
-                    0.38
+                .opacity(if slot_shows_box(state) {
+                    BOX_OPACITY
                 } else {
                     0.0
                 })

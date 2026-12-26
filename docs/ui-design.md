@@ -109,11 +109,11 @@ last row leads out. A dragged folder that would pass the fifth level goes up unt
 hidden in a closed folder still count toward the drop index.
 
 Dragging any one of several selected rows moves the whole selection, in the order the lists show it.
-The held row's card follows the pointer, with a badge counting the tabs that move. One box with room
-for every moving row opens where they would land, and they leave their old places, so the rows
-around the box don't shift again on release. Icon tiles open a box each. The browser's order changes
-only on release. A selection stays within its window's tab lists: Escape, or a release over the page
-or outside the window, leaves it where it was.
+The held row's card follows the pointer, with a badge counting the tabs that move. Each moving row
+opens a box of its own where it would land and leaves its old place, so the rows around the boxes
+don't shift again on release. The browser's order changes only on release. A selection stays within
+its window's tab lists: Escape, or a release over the page or outside the window, leaves it where it
+was.
 
 ## Alignment lines
 

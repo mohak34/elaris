@@ -7,7 +7,7 @@ use elaris_ui::{El, GrowthSpec, MotionSource, col, el, icon, row, text};
 
 use super::line_view;
 use super::placeholder::{
-    drop_placeholder, outgoing_slot, peer_slot, pin_spot, source_placeholder,
+    drop_boxes, drop_placeholder, outgoing_slot, peer_slot, pin_spot, source_placeholder,
 };
 use super::row::{favourite_split_tile, tab_tile};
 use crate::app;
@@ -65,7 +65,8 @@ pub(super) fn favourites(
             state.tab_drag.set_favourite_grid(rect);
             tx.live_only();
         });
-    for range in &ranges {
+    let mut landing = Vec::new();
+    for (row_index, range) in ranges.iter().enumerate() {
         let row_count = range.len();
         let width = favourite_tile_width(content_width, row_count);
         let mut tile_row = row()
@@ -90,6 +91,14 @@ pub(super) fn favourites(
                 }
                 Unit::Item(item) => *item,
             };
+            if let PreviewItem::DropSlot(..) | PreviewItem::PeerSlot(_) = item {
+                landing.push([
+                    (index - range.start) as f32 * (width + theme::FAVOURITE_GAP),
+                    row_index as f32 * (theme::FAVOURITE_TILE_HEIGHT + theme::FAVOURITE_GAP),
+                    width,
+                    theme::FAVOURITE_TILE_HEIGHT,
+                ]);
+            }
             let tile = match item {
                 PreviewItem::Tab(id) => tabs.get(&id).map_or_else(el, |tab| {
                     tab_tile(
@@ -104,9 +113,7 @@ pub(super) fn favourites(
                         theme,
                     )
                 }),
-                PreviewItem::PeerSlot(id) => {
-                    peer_slot(state, id, TabSection::Favourite, width, motion, theme)
-                }
+                PreviewItem::PeerSlot(id) => peer_slot(state, id, TabSection::Favourite, width),
                 PreviewItem::SourceSlot(id) => source_placeholder(
                     id,
                     state.tab_drag.members(id),
@@ -139,6 +146,17 @@ pub(super) fn favourites(
             state.tab_drag.set_section_rect(TabSection::Favourite, rect);
             tx.live_only();
         })
+        .children(
+            drop_boxes(
+                state,
+                TabSection::Favourite,
+                landing,
+                theme::FAVOURITE_TILE_RADIUS,
+                1.0,
+                theme,
+            )
+            .map(El::continuous_corners),
+        )
         .child(grid)
         .diagnostic_animation_source(MotionSource::Favourites)
 }
@@ -277,6 +295,7 @@ pub(super) fn section_rows(
             .is_empty();
         return section_holder.child(rows.child(pin_spot(targeted, motion, theme).arrives_whole()));
     }
-    let (rows, drop_box) = line_view::populate(rows, state, section, active, theme, reduced_motion);
-    section_holder.children(drop_box).child(rows)
+    let (rows, drop_boxes) =
+        line_view::populate(rows, state, section, active, theme, reduced_motion);
+    section_holder.children(drop_boxes).child(rows)
 }

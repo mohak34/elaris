@@ -2,16 +2,17 @@
 
 //! Placeholder slots shown while a tab is dragged: the drop target and the source's vacated slot.
 
-use std::ops::Range;
-
 use elaris_ui::tok::type_;
-use elaris_ui::{El, Spring, el, row, text};
+use elaris_ui::{El, Spring, Transition, el, row, text};
 
 use super::drag_handler::tab_drag_handler;
 use crate::app::AppState;
 use crate::tab::{TabId, TabSection};
 use crate::ui::split_tabs::group_key;
 use crate::ui::theme::{self, Theme};
+
+/// How strongly a list's drop boxes show.
+pub(super) const ROW_BOX_OPACITY: f32 = 0.28;
 
 /// The slot a drop lands in: `width` wide for a tile, or the full row of a list when it is 0.
 #[allow(clippy::too_many_arguments)]
@@ -39,7 +40,7 @@ pub(super) fn drop_placeholder(
             .radius(theme::FAVOURITE_TILE_RADIUS)
             .continuous_corners()
             .fill(theme.tab_drop_indicator)
-            .opacity(if state.tab_drag.box_shows() { 1.0 } else { 0.0 })
+            .opacity(if slot_shows_box(state) { 1.0 } else { 0.0 })
             .motion(motion)
             .position_in_set(index + 1, count)
             .on_layout_tx(move |state: &mut AppState, rect, tx| {
@@ -61,13 +62,11 @@ pub(super) fn drop_placeholder(
             .radius(theme::ROW_RADIUS)
             .continuous_corners()
             .fill(theme.tab_drop_indicator)
-            .opacity(
-                if !state.tab_drag.box_shows() || shares_box(state, section) {
-                    0.0
-                } else {
-                    0.28
-                },
-            )
+            .opacity(if slot_shows_box(state) {
+                ROW_BOX_OPACITY
+            } else {
+                0.0
+            })
             .motion(motion)
             .position_in_set(index + 1, count)
             .on_layout_tx(move |state: &mut AppState, rect, tx| {
@@ -86,82 +85,60 @@ pub(super) fn drop_placeholder(
     }
 }
 
-/// Whether the dragged selection's rows in `section` lie on one [`drop_box`], rather than each
-/// showing a box of its own as grid tiles do.
-fn shares_box(state: &AppState, section: TabSection) -> bool {
-    !state.tab_drag.selection().is_empty()
-        && !(section == TabSection::Pinned && state.pinned_grid())
-}
-
-/// The box behind the `rows` a dragged selection lands in, `indent` in from the list's edge.
-pub(super) fn drop_box(
+/// The boxes a dragged selection lands in, one at each of `rects` in the section. The slots they
+/// cover stay blank, as each slot moves there from its row's old place while the boxes open whole
+/// where they belong and move as one.
+pub(in crate::ui) fn drop_boxes(
     state: &AppState,
     section: TabSection,
-    rows: Range<usize>,
-    indent: f32,
-    motion: Spring,
+    rects: impl IntoIterator<Item = [f32; 4]>,
+    radius: f32,
+    opacity: f32,
     theme: &Theme,
-) -> Option<El> {
-    if rows.is_empty() || !state.tab_drag.box_shows() || !shares_box(state, section) {
-        return None;
-    }
-    let step = theme::ROW_HEIGHT + theme::TAB_GAP;
-    Some(
-        el().key(format!("{section:?}-drop-box"))
-            .pin(
-                Some(indent),
-                Some(rows.start as f32 * step),
-                Some(0.0),
-                None,
-            )
-            .h(rows.len() as f32 * step - theme::TAB_GAP)
-            .radius(theme::ROW_RADIUS)
-            .continuous_corners()
-            .fill(theme.tab_drop_indicator)
-            .opacity(0.28)
-            .motion(motion)
-            .animate_layout()
-            .inert()
-            .a11y_hidden(),
-    )
+) -> impl Iterator<Item = El> {
+    let shows = !state.tab_drag.selection().is_empty() && state.tab_drag.box_shows();
+    let motion = theme::spatial_motion(state.reduced_motion(), theme::TAB_REORDER_MOTION);
+    let fill = theme.tab_drop_indicator;
+    rects
+        .into_iter()
+        .filter(move |_| shows)
+        .enumerate()
+        .map(move |(index, [x, y, w, h])| {
+            el().key(format!("{section:?}-drop-box-{index}"))
+                .absolute(x, y)
+                .size(w, h)
+                .radius(radius)
+                .fill(fill)
+                .opacity(opacity)
+                .motion(motion)
+                .animate_layout()
+                .transition(Transition::none())
+                .inert()
+                .a11y_hidden()
+        })
 }
 
-/// The room another row of a dragged selection takes where it lands: `width` wide for a tile,
-/// which shows its own box, or the full row of a list when it is 0.
-pub(super) fn peer_slot(
-    state: &AppState,
-    tab: TabId,
-    section: TabSection,
-    width: f32,
-    motion: Spring,
-    theme: &Theme,
-) -> El {
-    let favourite = section == TabSection::Favourite;
+/// Whether the slot of what is dragged shows the box itself: a selection has [`drop_boxes`].
+pub(in crate::ui) fn slot_shows_box(state: &AppState) -> bool {
+    state.tab_drag.box_shows() && state.tab_drag.selection().is_empty()
+}
+
+/// The room another row of a dragged selection takes where it lands: `width` wide for a tile, or
+/// the full row of a list when it is 0.
+pub(super) fn peer_slot(state: &AppState, tab: TabId, section: TabSection, width: f32) -> El {
     let slot = el()
         .key(super::tab_key(state, tab, section))
-        .h(if favourite {
+        .h(if section == TabSection::Favourite {
             theme::FAVOURITE_TILE_HEIGHT
         } else {
             theme::ROW_HEIGHT
         })
-        .motion(motion)
         .a11y_hidden();
-    let slot = if width > 0.0 {
+    if width > 0.0 {
         slot.w(width)
     } else {
         slot.w_full()
-    };
-    if !state.tab_drag.box_shows() || !favourite && shares_box(state, section) {
-        return slot;
     }
-    slot.radius(if favourite {
-        theme::FAVOURITE_TILE_RADIUS
-    } else {
-        theme::ROW_RADIUS
-    })
-    .continuous_corners()
-    .fill(theme.tab_drop_indicator)
-    .opacity(if favourite { 1.0 } else { 0.28 })
 }
 
 /// The spot a tab dragged over a window with no pinned tabs drops into to be pinned. It lights up
