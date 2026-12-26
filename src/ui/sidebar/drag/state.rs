@@ -81,6 +81,8 @@ pub(super) enum Gesture {
 pub(super) struct Pressed {
     pub(super) tab: TabId,
     pub(super) members: Vec<TabId>,
+    /// Every tab a drop moves: `members`, or the whole selection when they are part of one.
+    pub(super) moving: Vec<TabId>,
     /// The folder pressed by its header, which drags whole with `members` as its tabs.
     pub(super) folder: Option<FolderId>,
     pub(super) source: TabDropTarget,
@@ -92,6 +94,12 @@ pub(super) struct Pressed {
     pub(super) size: [f32; 2],
 }
 
+impl Pressed {
+    pub(super) fn is_selection(&self) -> bool {
+        self.moving.len() != self.members.len()
+    }
+}
+
 pub(super) struct Dragging {
     pub(super) pressed: Pressed,
     pub(super) target: Option<TabDropTarget>,
@@ -101,6 +109,8 @@ pub(super) struct Dragging {
     /// The slot the list shows. A drop into a folder that shows nothing inside, shut or empty,
     /// keeps the last one, so the header stays under the pointer instead of sliding away.
     pub(super) shown: Option<TabDropTarget>,
+    /// The line marking where a selection lands, in window coordinates.
+    pub(super) line: Option<[f32; 4]>,
 }
 
 pub(super) struct Settling {
@@ -467,8 +477,28 @@ impl TabDragState {
         }
     }
 
+    /// The tabs of a dragged selection, in displayed order. Empty for any other drag.
+    pub(crate) fn selection(&self) -> &[TabId] {
+        match &self.gesture {
+            Some(Gesture::Dragging(dragging)) if dragging.pressed.is_selection() => {
+                &dragging.pressed.moving
+            }
+            _ => &[],
+        }
+    }
+
+    /// The line marking where the dragged selection lands, in window coordinates.
+    pub(crate) fn drop_line(&self) -> Option<[f32; 4]> {
+        match &self.gesture {
+            Some(Gesture::Dragging(dragging)) => dragging.line,
+            _ => None,
+        }
+    }
+
+    /// Whether the floating card stands in for `tab`. A selection's rows stay in the list.
     pub(crate) fn is_hidden(&self, tab: TabId) -> bool {
-        matches!(&self.gesture, Some(Gesture::Dragging(dragging)) if dragging.pressed.members.contains(&tab))
+        matches!(&self.gesture, Some(Gesture::Dragging(dragging))
+            if !dragging.pressed.is_selection() && dragging.pressed.members.contains(&tab))
             || self
                 .settling
                 .as_ref()

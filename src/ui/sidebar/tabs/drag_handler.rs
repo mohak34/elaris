@@ -19,6 +19,7 @@ pub(in crate::ui) fn tab_drag_handler(
     row.on_drag(move |state: &mut AppState, drag, tx| match drag.phase {
         elaris_ui::Phase::Down => {
             let members = members(state);
+            let selection = state.dragged_selection(&members);
             hover::dismiss(state);
             state.sync_folder_outline();
             let favourite_splits = crate::ui::split_tabs::favourite_splits(state);
@@ -49,6 +50,7 @@ pub(in crate::ui) fn tab_drag_handler(
                 grab,
                 size,
             );
+            state.tab_drag.press_selection(selection);
         }
         elaris_ui::Phase::Move => {
             let result = state
@@ -58,13 +60,16 @@ pub(in crate::ui) fn tab_drag_handler(
             // The card, not this row, says whether a split moves: a split that loses a tab
             // mid-drag rebuilds the held row as a lone tab.
             let grouped = state.tab_drag.card_members().len() > 1;
-            let external =
-                active && crate::app::cross_window_drag::track(state, id, grouped, drag, false);
+            // A selection moves within the tab lists only.
+            let alone = state.tab_drag.selection().is_empty();
+            let external = active
+                && alone
+                && crate::app::cross_window_drag::track(state, id, grouped, drag, false);
             let outside_changed = state.tab_drag.set_outside(external);
             if !active {
                 crate::app::cross_window_drag::clear(state.window_id);
             }
-            let preview = (active && !external)
+            let preview = (active && alone && !external)
                 .then(|| crate::ui::viewport::drop_preview(state, id, grouped, drag.window_point()))
                 .flatten();
             if state.split_preview != preview {
@@ -94,33 +99,36 @@ pub(in crate::ui) fn tab_drag_handler(
             }
 
             let grouped = state.tab_drag.card_members().len() > 1;
+            let alone = state.tab_drag.selection().is_empty();
             // A card that no longer matches its tabs, such as a split that broke up or was
             // reordered under it, drops nothing.
             let stale = state.tab_drag.is_dragging()
                 && !state.browser.carries(id, state.tab_drag.card_members());
             let cancelled = drag.cancelled() || stale;
             let active = !cancelled && state.tab_drag.is_dragging();
-            if active && !grouped {
+            if active && (!grouped || !alone) {
                 state
                     .tab_drag
                     .move_to(state.browser.shown_tabs(), drag.window_point());
             }
-            let external =
-                active && crate::app::cross_window_drag::track(state, id, grouped, drag, true);
+            let external = active
+                && alone
+                && crate::app::cross_window_drag::track(state, id, grouped, drag, true);
             if !external {
                 crate::app::cross_window_drag::clear(state.window_id);
             }
-            let detached = !external && active && crate::app::detach::release(state, id, grouped);
+            let detached =
+                !external && active && alone && crate::app::detach::release(state, id, grouped);
             state.tab_drag.set_outside(external);
             let local = active && !external && !detached;
             let point = drag.window_point();
-            let target = local
+            let target = (local && alone)
                 .then(|| crate::ui::viewport::drop_preview(state, id, grouped, point))
                 .flatten();
             // Dropping a split on its own pages does not change the layout, but the page
             // still consumes the drop. Don't animate a duplicate split card over the pages.
             let page_owns_drop = target.is_some()
-                || (local && grouped && crate::ui::viewport::over_page(state, point));
+                || (local && alone && grouped && crate::ui::viewport::over_page(state, point));
             state.split_preview = None;
             let (was_dragging, drop) = state.tab_drag.end(
                 state.browser.shown_tabs(),
@@ -161,7 +169,7 @@ pub(in crate::ui) fn tab_drag_handler(
                 }
             }
             if was_dragging {
-                if page_owns_drop {
+                if page_owns_drop || !alone {
                     tx.instant();
                 } else {
                     tx.animated();

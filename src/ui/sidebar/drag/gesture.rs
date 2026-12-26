@@ -55,6 +55,7 @@ impl TabDragState {
         let slot = source_slot(&self.outline(section, tabs), &members, None, folder);
         self.gesture = Some(Gesture::Pressed(Pressed {
             tab,
+            moving: members.clone(),
             members,
             folder: None,
             source: TabDropTarget {
@@ -73,6 +74,15 @@ impl TabDragState {
             origin,
             size,
         }));
+    }
+
+    /// Makes the pressed row carry `selection`, which holds it. An empty one changes nothing.
+    pub(crate) fn press_selection(&mut self, selection: Vec<TabId>) {
+        if !selection.is_empty()
+            && let Some(Gesture::Pressed(pressed)) = &mut self.gesture
+        {
+            pressed.moving = selection;
+        }
     }
 
     /// Presses `folder`'s header, which sits in `section`: a drag moves the folder whole, with
@@ -102,6 +112,7 @@ impl TabDragState {
         let slot = source_slot(&lines, &[], Some(folder), parent);
         self.gesture = Some(Gesture::Pressed(Pressed {
             tab: members.first().copied().unwrap_or(TabId::NONE),
+            moving: members.clone(),
             members,
             folder: Some(folder),
             source: TabDropTarget {
@@ -144,6 +155,7 @@ impl TabDragState {
                     header: None,
                     open_at: None,
                     shown: None,
+                    line: None,
                 };
                 let changed = self.update_target(&mut dragging, tabs);
                 self.gesture = Some(Gesture::Dragging(dragging));
@@ -209,7 +221,7 @@ impl TabDragState {
                     .saturating_sub(
                         dragging
                             .pressed
-                            .members
+                            .moving
                             .iter()
                             .filter(|id| {
                                 tabs.iter()
@@ -218,6 +230,8 @@ impl TabDragState {
                             .count(),
                     )
         });
+        // Folders and selections have no card to land: the lists show them moved at once.
+        let lands = dragging.pressed.folder.is_none() && !dragging.pressed.is_selection();
         let placeholder = target.and_then(|target| {
             self.placeholder
                 .filter(|(section, _)| *section == target.section)
@@ -248,19 +262,19 @@ impl TabDragState {
                 start_pending: cross_section,
                 incoming: false,
             });
-            if dragging.pressed.folder.is_some() {
+            if !lands {
                 self.settling = None;
             }
             return (
                 true,
                 Some(Drop {
-                    tabs: dragging.pressed.members.clone(),
+                    tabs: dragging.pressed.moving,
                     target,
                     folder: dragging.pressed.folder,
                 }),
             );
         }
-        if dragging.pressed.folder.is_some() {
+        if !lands {
             return (true, None);
         }
 
@@ -288,7 +302,11 @@ impl TabDragState {
         };
         match gesture {
             Gesture::Pressed(_) => false,
-            Gesture::Dragging(dragging) if dragging.pressed.folder.is_some() => true,
+            Gesture::Dragging(dragging)
+                if dragging.pressed.folder.is_some() || dragging.pressed.is_selection() =>
+            {
+                true
+            }
             Gesture::Dragging(dragging) => {
                 self.settling = Some(Settling {
                     tab: dragging.pressed.tab,
@@ -312,6 +330,7 @@ impl TabDragState {
 
     fn update_target(&self, dragging: &mut Dragging, tabs: &[Tab]) -> bool {
         let previous = (dragging.target, dragging.valid);
+        let previous_line = dragging.line.take();
         let pointer = self.list_point(dragging.pressed.pointer);
         // A folder moves between pinned and regular tabs, never into favourites.
         let Some(section) = self.drop_section(pointer).filter(|section| {
@@ -326,13 +345,14 @@ impl TabDragState {
         };
         let (index, folder, slot) = self.insertion_target(
             tabs,
-            &dragging.pressed.members,
+            &dragging.pressed.moving,
             section,
             pointer,
             dragging.target,
             Placement {
                 top_level: false,
                 folder: dragging.pressed.folder,
+                in_place: dragging.pressed.is_selection(),
             },
         );
         let target = TabDropTarget {
@@ -363,12 +383,15 @@ impl TabDragState {
         if folder.is_none_or(|folder| {
             let lines = outline::prune(
                 &self.outline(section, tabs),
-                &pressed.members,
+                &pressed.moving,
                 pressed.folder,
             );
             outline::shows_inside(&lines, folder)
         }) {
             dragging.shown = Some(target);
+        }
+        if pressed.is_selection() && header.is_none() {
+            dragging.line = self.insertion_line(tabs, &pressed.moving, target, pointer);
         }
         // Tap firmly on entering another section, such as favourites, and tick as the slot
         // moves within one; not when the drag first picks a target.
@@ -379,7 +402,9 @@ impl TabDragState {
                 haptics::play(Haptic::Tick);
             }
         }
-        header_changed || previous != (dragging.target, dragging.valid)
+        header_changed
+            || previous_line != dragging.line
+            || previous != (dragging.target, dragging.valid)
     }
 
     fn matches_order(

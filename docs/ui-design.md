@@ -108,6 +108,12 @@ counts as inside its folder: the gap under an open folder row leads in, the gap 
 last row leads out. A dragged folder that would pass the fifth level goes up until it fits. Tabs
 hidden in a closed folder still count toward the drop index.
 
+Dragging any one of several selected rows moves the whole selection, in the order the lists show it.
+Every row stays where it is while the held row's card follows the pointer. A line marks where the
+selection would land, or the folder row under the pointer lights up. Release moves it at once. A
+selection stays within its window's tab lists: Escape, or a release over the page or outside the
+window, leaves it where it was.
+
 ## Alignment lines
 
 Gridline review, 21 November 2026:

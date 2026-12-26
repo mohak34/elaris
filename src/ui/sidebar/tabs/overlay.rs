@@ -3,7 +3,7 @@
 //! Floating drag visuals for tabs: the overlay layer that follows the pointer and settles into place.
 
 use elaris_ui::tok::type_;
-use elaris_ui::{El, Spring, el, icon, row, text};
+use elaris_ui::{El, Spring, Transition, el, icon, row, text};
 
 use super::icon::tab_icon;
 use crate::app::AppState;
@@ -70,6 +70,19 @@ pub(in crate::ui) fn drag_overlay(
         && let Some(visual) = state.tab_drag.visual()
         && let Some(tab) = state.browser.tab(visual.tab)
     {
+        if let Some([x, y, w, h]) = state.tab_drag.drop_line() {
+            overlays.push(
+                el().key("tab-drop-line")
+                    .absolute(x, y)
+                    .size(w, h)
+                    .radius(theme::TAB_DROP_LINE / 2.0)
+                    .fill(theme.tab_drop_indicator)
+                    .inert()
+                    .a11y_hidden()
+                    .instant_changes()
+                    .transition(Transition::none()),
+            );
+        }
         // The drag lists a split's panes in pane order, whichever of them was pressed.
         let members: Vec<&Tab> = state
             .tab_drag

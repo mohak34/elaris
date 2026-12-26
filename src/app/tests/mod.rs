@@ -71,6 +71,7 @@ mod profiles;
 mod resting_pointer;
 mod screen_costs;
 mod scroll_copies;
+mod selection_drag;
 mod session;
 mod settings;
 mod settings_shots;
