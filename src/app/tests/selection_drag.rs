@@ -353,7 +353,9 @@ fn drop_boxes_glide_like_a_single_tabs_box() {
         });
         tabs.select(selected);
         let axis = usize::from(!horizontal);
-        let [end, start] = ['H', 'B'].map(|name| tabs.center(&tabs.key(name)));
+        // Off the middle of the row, where the box could open on either side of it.
+        let mut start = tabs.center(&tabs.key('B'));
+        start[axis] -= tabs.rect(&tabs.key('B'))[axis + 2] / 4.0;
         let place = |tabs: &Tabs| {
             if selected.is_empty() {
                 return tabs.rect(&tabs.key('G'));
@@ -368,7 +370,7 @@ fn drop_boxes_glide_like_a_single_tabs_box() {
             boxes[0].0
         };
         tabs.press('G');
-        tabs.hold(end);
+        tabs.hold_past('H');
         let from = place(&tabs);
         let pitch = from[axis + 2] + theme::TAB_GAP;
         let mut places = vec![from[axis]];
