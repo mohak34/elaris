@@ -130,8 +130,8 @@ pub(super) fn profiles(cx: &mut PageContext) -> El {
                             actions([
                                 Button::new("Delete Container")
                                     .variant(ButtonVariant::Danger)
-                                    .on_press(move |state: &mut AppState| {
-                                        state.delete_container(profile, id)
+                                    .on_press_tx(move |state: &mut AppState, tx| {
+                                        state.delete_container(profile, id, tx)
                                     })
                                     .build(&cx.kit),
                                 Button::new("Cancel")

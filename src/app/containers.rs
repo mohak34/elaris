@@ -84,7 +84,7 @@ impl AppState {
         }
     }
 
-    pub(crate) fn delete_container(&mut self, profile: ProfileId, id: ContainerId) {
+    pub(crate) fn delete_container(&mut self, profile: ProfileId, id: ContainerId, tx: &mut Tx) {
         if self.container_delete.take() != Some((profile, id))
             || self.browser.private
             || self.window_profile() != profile
@@ -92,6 +92,20 @@ impl AppState {
             return;
         }
         self.profile_error = self.remove_container(profile, id).err();
+        let holds = move |session: &elaris_session::Session| {
+            session.uses_container(profile.raw(), id.raw())
+        };
+        // Nothing else can take the container out of a saved window that is not open.
+        let saved =
+            self.profile_error.is_some() && self.session_shared().sessions().skipped().any(holds);
+        if saved {
+            self.offer_skipped_windows(
+                "Saved windows still use this container",
+                "Reopen them to close its tabs",
+                holds,
+                tx,
+            );
+        }
         REVISION.fetch_add(1, Ordering::Release);
         self.sync_containers();
     }
@@ -105,15 +119,11 @@ impl AppState {
         if !self.session_persistence_blocked() {
             windows.store(self.window_id, self.session_snapshot());
         }
-        if windows.open().chain(windows.skipped()).any(|session| {
-            session
-                .tab_owners()
-                .iter()
-                .enumerate()
-                .any(|(index, owner)| {
-                    *owner == profile.raw() && session.tab_container(index) == Some(id.raw())
-                })
-        }) {
+        if windows
+            .open()
+            .chain(windows.skipped())
+            .any(|session| session.uses_container(profile.raw(), id.raw()))
+        {
             return Err(
                 "Close this container’s tabs, including saved windows, before deleting it.".into(),
             );

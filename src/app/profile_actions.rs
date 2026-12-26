@@ -253,10 +253,27 @@ impl AppState {
         if !saved {
             return true;
         }
-        let offer = Toast::new("Saved windows still use this profile")
-            .detail("Reopen them to change their spaces and tabs")
+        self.offer_skipped_windows(
+            "Saved windows still use this profile",
+            "Reopen them to change their spaces and tabs",
+            move |session| session.uses_profile(id.raw()),
+            tx,
+        );
+        true
+    }
+
+    /// Offers to reopen the saved windows `wanted` picks that are not open.
+    pub(super) fn offer_skipped_windows(
+        &mut self,
+        message: &'static str,
+        detail: &'static str,
+        wanted: impl Fn(&elaris_session::Session) -> bool + 'static,
+        tx: &mut Tx,
+    ) {
+        let offer = Toast::new(message)
+            .detail(detail)
             .action("Restore", move |state, tx| {
-                let windows = state.reopen_skipped_windows(id);
+                let windows = state.reopen_skipped_windows(wanted);
                 if windows.is_empty() {
                     state.toasts.show(tx, "Could not reopen the saved windows");
                 }
@@ -265,7 +282,6 @@ impl AppState {
                 }
             });
         self.toasts.show(tx, offer);
-        true
     }
 
     /// Deletes `id` once nothing holds it. A profile that a space opens new tabs in, that owns

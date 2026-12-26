@@ -652,6 +652,13 @@ impl Session {
             || (self.spaces.is_empty() && self.identity().profile == profile)
     }
 
+    /// Whether any tab browses in `container` of `profile`.
+    pub fn uses_container(&self, profile: u64, container: u64) -> bool {
+        let owners = self.tab_owners();
+        (0..owners.len())
+            .any(|index| owners[index] == profile && self.tab_container(index) == Some(container))
+    }
+
     /// The names of the saved spaces that browse with `profile`.
     pub fn spaces_of(&self, profile: u64) -> impl Iterator<Item = &str> {
         let owner = self.identity().profile;

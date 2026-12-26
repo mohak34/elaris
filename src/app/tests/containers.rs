@@ -301,7 +301,7 @@ fn container_session_restores_favourites_and_refuses_deleted_owners() {
             .any(|tab| tab.section() == TabSection::Favourite && tab.container_id() == id)
     );
     state.container_delete = Some((profile, id));
-    state.delete_container(profile, id);
+    state.delete_container(profile, id, &mut Tx::default());
     assert!(state.profile_error.is_some());
     for window in [state, restored] {
         crate::app::unregister_window(window.window_id);
@@ -341,7 +341,7 @@ fn deleting_a_container_waits_for_the_last_tab_close_to_reach_disk() {
     assert!((0..saved.tabs.len()).any(|i| saved.tab_container(i) == Some(id.raw())));
     state.browser.close_tab(tab);
     state.container_delete = Some((profile, id));
-    state.delete_container(profile, id);
+    state.delete_container(profile, id, &mut Tx::default());
     assert_eq!(state.profile_error, None);
     assert!(lease.in_container(id).is_err());
     let saved = disk();
@@ -505,4 +505,57 @@ fn clearing_data_reaches_healthy_containers_beside_a_damaged_one() {
     assert_eq!(cleared, [ContextKey::Persistent(profile, healthy)]);
     assert!(state.clear_data_failure().is_some());
     crate::app::unregister_window(state.window_id);
+}
+
+#[test]
+fn a_closed_window_that_blocks_a_container_deletion_can_be_reopened() {
+    let root = tempfile::tempdir().unwrap();
+    let host = crate::profiles::host(Paths::for_profile_root(root.path())).unwrap();
+    let profile = ProfileId::DEFAULT;
+    let lease = host.services(profile).unwrap().lease();
+    let [id, other] = ["Clients", "Mail"].map(|name| lease.create_container(name, "blue").unwrap());
+    let mut state = AppState::new(Some(MAIL));
+    let delete = |state: &mut AppState| {
+        state.container_delete = Some((profile, id));
+        state.delete_container(profile, id, &mut Tx::default());
+    };
+    state.open_in_container(profile, id, MAIL, &mut Tx::default());
+    let tab = state.browser.active_tab().unwrap().id();
+    delete(&mut state);
+    assert!(state.profile_error.is_some());
+    assert!(
+        state.toasts.shown.is_empty(),
+        "an open window needs no offer"
+    );
+
+    let saved = [id, other].map(|container| {
+        let mut window = AppState::new(None);
+        window.open_in_container(profile, container, MAIL, &mut Tx::default());
+        let session = window.session_snapshot();
+        crate::app::unregister_window(window.window_id);
+        session
+    });
+    state.session_shared().sessions().guard_skipped(saved);
+    state.browser.close_tab(tab);
+    delete(&mut state);
+    assert!(state.profile_error.is_some());
+    assert!(lease.in_container(id).is_ok());
+    let offer = &state.toasts.shown.last().unwrap().toast;
+    assert_eq!(offer.action.as_ref().unwrap().label, "Restore");
+
+    let mut windows =
+        state.reopen_skipped_windows(|session| session.uses_container(profile.raw(), id.raw()));
+    assert_eq!(windows.len(), 1, "only the windows holding this container");
+    let mut window = windows.remove(0);
+    let tab = window.browser.active_tab().unwrap();
+    assert_eq!((tab.profile(), tab.container_id()), (profile, id));
+    let tab = tab.id();
+    window.browser.close_tab(tab);
+    window.persist_session();
+    delete(&mut state);
+    assert_eq!(state.profile_error, None);
+    assert!(lease.in_container(id).is_err());
+    for window in [state, window] {
+        crate::app::unregister_window(window.window_id);
+    }
 }

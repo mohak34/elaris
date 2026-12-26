@@ -701,14 +701,14 @@ impl AppState {
             .collect()
     }
 
-    /// A window for every saved window of `profile` this launch left closed, saved with the open
-    /// ones. A window that cannot open stays saved and closed.
-    pub(super) fn reopen_skipped_windows(&self, profile: ProfileId) -> Vec<Self> {
+    /// A window for every saved window `wanted` picks that this launch left closed, saved with the
+    /// open ones. A window that cannot open stays saved and closed.
+    pub(super) fn reopen_skipped_windows(&self, wanted: impl Fn(&Session) -> bool) -> Vec<Self> {
         let shared = self.session_shared();
         let skipped: Vec<_> = shared
             .sessions()
             .skipped()
-            .filter(|session| session.uses_profile(profile.raw()))
+            .filter(|session| wanted(session))
             .cloned()
             .collect();
         skipped

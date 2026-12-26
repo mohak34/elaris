@@ -818,7 +818,7 @@ fn a_closed_window_that_blocks_a_profile_deletion_can_be_reopened() {
     assert_eq!(offer.action.as_ref().unwrap().label, "Restore");
     assert_eq!(skipped_urls(&paths), ["https://play.example/"]);
 
-    let windows = state.reopen_skipped_windows(play);
+    let windows = state.reopen_skipped_windows(|session| session.uses_profile(play.raw()));
     assert_eq!(windows.len(), 1);
     assert_eq!(tab_urls(&windows[0]), ["https://play.example/"]);
     assert_eq!(windows[0].browser.tabs()[0].profile(), play);
@@ -906,7 +906,7 @@ fn restoring_closed_windows_leaves_out_history_cleared_since_the_offer() {
     let foreign = closed(&["https://foreign.example/"], own + 1);
     shared.sessions().guard_skipped([foreign.clone()]);
 
-    let windows = state.reopen_skipped_windows(play);
+    let windows = state.reopen_skipped_windows(|session| session.uses_profile(play.raw()));
     let urls: Vec<_> = windows.iter().map(tab_urls).collect();
     assert_eq!(urls, [["https://pin.example/"]]);
     let left: Vec<_> = shared.sessions().skipped().cloned().collect();
