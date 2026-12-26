@@ -137,6 +137,9 @@ pub(crate) struct Toasts {
 impl Toasts {
     pub(crate) fn can_show_completion(&self) -> bool {
         self.shown.len() < MAX_VISIBLE
+            && self.shown.last().is_none_or(|shown| {
+                shown.toast.persistent || shown.toast.download.is_some()
+            })
             && !self.shown.iter().any(|shown| Some(shown.id) == self.completion)
     }
 

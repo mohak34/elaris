@@ -280,7 +280,6 @@ pub(crate) fn poll(state: &mut AppState, clock: f64, tx: &mut Tx) -> bool {
     let browsing_data_changed =
         update_browsing_data_size(state, clock, tx, showing_privacy_settings);
     let shared_settings_changed = state.sync_shared_settings() | state.sync_separate_favourites();
-    announce_downloads(state, &mut polled, tx);
     state.follow_keybindings();
     let gpc = showing_privacy_settings.then(|| state.gpc_switch_value());
     let gpc_changed = std::mem::replace(&mut state.displayed_gpc, gpc) != gpc && gpc.is_some();
@@ -384,6 +383,8 @@ pub(crate) fn poll(state: &mut AppState, clock: f64, tx: &mut Tx) -> bool {
     let swipe_interrupted = std::mem::take(&mut state.spaces_ui.settle_pending);
     // After every tab change above, so a tab opened this frame has its row in this frame's commit.
     let tab_revealed = crate::ui::reveal_active_tab(state, tx);
+    // Let page notices such as validation errors take the foreground first.
+    announce_downloads(state, &mut polled, tx);
     let changed = deactivated_drag
         || swipe_interrupted
         || profile_deleted
@@ -1111,6 +1112,31 @@ mod tests {
             report(saved, Status::Completed);
             assert!(runtime.state.browser.poll().download_notices.is_empty());
         }
+    }
+
+    #[test]
+    fn a_page_notice_gets_its_turn_before_a_simultaneous_completion() {
+        let mut state = AppState::new(Some("example.com"));
+        let mut tx = Tx::default();
+        let mut polled = crate::browser::Polled::default();
+        let owner = state.browser.downloads_owner();
+        let id = DownloadId::next().unwrap();
+        let list = std::sync::Arc::default();
+        state
+            .browser
+            .share_downloads(owner, std::sync::Arc::clone(&list));
+        assert_eq!(
+            list.lock().unwrap().apply(id, completed("file.pdf"), false),
+            Some(Notice::Completed)
+        );
+        polled.validation_message = Some("Enter a name".into());
+        apply_page_updates(&mut state, &mut polled, &mut tx);
+        announce_downloads(&mut state, &mut polled, &mut tx);
+        assert_eq!(state.toasts.shown.len(), 1);
+        assert!(state.toasts.shown[0].toast.download.is_none());
+        state.toasts.settle(f64::INFINITY);
+        announce_downloads(&mut state, &mut polled, &mut tx);
+        assert_eq!(state.toasts.shown[0].toast.download, Some((owner, id)));
     }
 
     #[test]
