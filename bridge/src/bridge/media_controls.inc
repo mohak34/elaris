@@ -1,58 +1,32 @@
 #if defined(AK_OS_MACOS)
-// Pauses the media a view is playing, and resumes only what such a pause stopped, so the media keys act on what the
-// person was watching.
-static constexpr auto pause_media_script = R"js((() => {
-    for (const media of document.querySelectorAll('video, audio')) {
-        if (!media.paused) {
-            media.__elarisResume = true;
-            media.pause();
-        }
-    }
-})())js"sv;
-
-static constexpr auto resume_media_script = R"js((() => {
-    for (const media of document.querySelectorAll('video, audio')) {
-        if (media.__elarisResume) {
-            media.__elarisResume = false;
-            const playing = media.play();
-            if (playing && playing.catch)
-                playing.catch(() => {});
-        }
-    }
-})())js"sv;
-
-// Runs on the owner thread. The media playing in a tab is the target, and failing that the focused tab is.
-static void media_command(ElarisLadybird& bridge, Elaris::MediaCommand command) {
-    ElarisLadybirdView* target = nullptr;
-    for (auto* view : bridge.views) {
-        if (!view->picture_in_picture && view->view->is_playing_audio()) {
-            target = view;
-            break;
-        }
-    }
-    if (!target && bridge.focused_view && !bridge.focused_view->picture_in_picture)
-        target = bridge.focused_view;
-    if (!target)
+// Ladybird keeps the last activated session selected through a pause and remembers which elements it paused.
+static void media_command(Elaris::MediaCommand command) {
+    using Action = Web::Bindings::MediaSessionAction;
+    using Playback = Web::Bindings::MediaSessionPlaybackState;
+    auto& sessions = s_application->media_session_coordinator();
+    auto const& state = sessions.now_playing_state();
+    if (!state.has_value())
         return;
-    bool pause = command == Elaris::MediaCommand::Pause ||
-                 (command == Elaris::MediaCommand::Toggle && target->view->is_playing_audio());
-    target->view->run_javascript(MUST(String::from_utf8(pause ? pause_media_script : resume_media_script)));
+    if (state->playback_state == Playback::Playing && command != Elaris::MediaCommand::Play)
+        sessions.handle_action(Action::Pause);
+    else if (state->playback_state == Playback::Paused && command != Elaris::MediaCommand::Pause)
+        sessions.handle_action(Action::Play);
 }
 #endif
 
-// Shows the playing tab in Now Playing, or clears it when no tab is playing.
-static void update_now_playing(ElarisLadybird& bridge) {
+static void update_now_playing(ElarisLadybird& bridge, Optional<WebView::NowPlayingState> const& state) {
 #if defined(AK_OS_MACOS)
     if (!bridge.media_controls)
         return;
-    for (auto const* view : bridge.views) {
-        if (!view->picture_in_picture && view->view->is_playing_audio()) {
-            bridge.media_controls->set_now_playing(to_utf8(view->view->title()), true);
-            return;
-        }
+    using Playback = Web::Bindings::MediaSessionPlaybackState;
+    if (!state.has_value() || state->playback_state == Playback::None) {
+        bridge.media_controls->clear_now_playing();
+        return;
     }
-    bridge.media_controls->clear_now_playing();
+    bridge.media_controls->set_now_playing(state->title.to_byte_string().characters(),
+                                           state->playback_state == Playback::Playing);
 #else
     (void)bridge;
+    (void)state;
 #endif
 }

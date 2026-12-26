@@ -101,7 +101,6 @@ static int32_t create_view(ElarisLadybird* bridge, uint64_t view_id, WebView::Br
             break;
         case WebView::TabIndicator::PlayingAudio:
             emit(handle, ELARIS_LADYBIRD_PLAYING_AUDIO, {}, visible);
-            update_now_playing(*handle->bridge);
             break;
         }
     };

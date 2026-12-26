@@ -158,10 +158,9 @@ extern "C" int32_t elaris_ladybird_create_with_session(char const* resource_dir,
 #if defined(AK_OS_MACOS)
     auto* bridge = *out_bridge;
     bridge->media_link = std::make_shared<OwnerLink>();
-    bridge->media_controls =
-        Elaris::MediaControls::create([link = bridge->media_link, bridge](Elaris::MediaCommand command) {
-            post_to_owner(link, [bridge, command] { media_command(*bridge, command); });
-        });
+    bridge->media_controls = Elaris::MediaControls::create([link = bridge->media_link](Elaris::MediaCommand command) {
+        post_to_owner(link, [command] { media_command(command); });
+    });
 #endif
     (*out_bridge)->download_observer =
         std::make_unique<ElarisDownloadObserver>(**out_bridge, s_application->file_downloader());

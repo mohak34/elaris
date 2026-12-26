@@ -2,8 +2,9 @@ class PlaybackObserver final : public WebView::MediaSessionPlatformBackend {
   public:
     explicit PlaybackObserver(ElarisLadybird& bridge) : m_bridge(bridge) {}
 
-    void update(Optional<WebView::NowPlayingState> const&) override {
+    void update(Optional<WebView::NowPlayingState> const& state) override {
         m_bridge.playback_dirty = true;
+        update_now_playing(m_bridge, state);
     }
 
   private:
