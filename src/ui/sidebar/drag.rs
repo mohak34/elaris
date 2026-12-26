@@ -5,7 +5,6 @@
 
 mod geometry;
 mod gesture;
-mod marker;
 mod outline;
 mod scroll;
 mod settle;

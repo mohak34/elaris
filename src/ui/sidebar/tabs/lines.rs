@@ -120,14 +120,6 @@ impl Lines {
                     let panes = split
                         .as_ref()
                         .map_or(std::slice::from_ref(&id), |group| group.panes.as_slice());
-                    // A dragged selection leaves the held row in place, still holding the press.
-                    if !state.tab_drag.selection().is_empty()
-                        && panes
-                            .iter()
-                            .any(|tab| state.tab_drag.card_members().contains(tab))
-                    {
-                        held = Some(rows.len());
-                    }
                     for tab in panes {
                         if let Some(location) = tabs.get_mut(tab) {
                             location.row = Some(rows.len());

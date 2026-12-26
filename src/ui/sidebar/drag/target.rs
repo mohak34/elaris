@@ -22,8 +22,6 @@ pub(super) struct Placement {
     pub(super) top_level: bool,
     /// The folder dragged whole, which stays within the depth limit.
     pub(super) folder: Option<FolderId>,
-    /// The lists keep every row in place, dragged ones included, and open no slot.
-    pub(super) in_place: bool,
 }
 
 /// Where a drop lands: the tab index, the folder, and the exact entry slot when the list knows it.
@@ -43,7 +41,6 @@ impl TabDragState {
             Placement {
                 top_level: true,
                 folder: None,
-                in_place: false,
             },
         );
         Some(TabDropTarget {
@@ -191,10 +188,6 @@ impl TabDragState {
         if section == TabSection::Favourite
             && let Some(grid) = self.favourite_grid
         {
-            if placement.in_place {
-                let index = self.favourite_index_in_place(tabs, dragged, pointer, previous);
-                return (index, None, None);
-            }
             let index = self.favourite_insertion_index(tabs, dragged, pointer, previous, grid);
             return (index, None, None);
         }
@@ -262,7 +255,18 @@ impl TabDragState {
         let fits = |container: Option<FolderId>| {
             outline::inner_depth(&lines, container) + height <= MAX_FOLDER_DEPTH
         };
-        let pointer = self.along(pointer);
+        let pointer = if self.horizontal {
+            [pointer[1], pointer[0]]
+        } else {
+            pointer
+        };
+        let along = |[x, y, w, h]: [f32; 4]| {
+            if self.horizontal {
+                [y, x, h, w]
+            } else {
+                [x, y, w, h]
+            }
+        };
         let landing = |container: Option<FolderId>, slot: usize| {
             let at = outline::position(&lines, container, slot);
             (outline::tabs_before(&lines, at), container, Some(slot))
@@ -285,7 +289,7 @@ impl TabDragState {
             let Some(rect) = rect else { continue };
             let moving_down = previous.is_some_and(|target| before >= target.index);
             let moving_up = previous.is_some_and(|target| before < target.index);
-            let rect = &self.along_rect(*rect);
+            let rect = &along(*rect);
             if let LineKind::Header(folder) = line.kind
                 && !placement.top_level
                 && contains(*rect, pointer)
@@ -350,20 +354,6 @@ impl TabDragState {
         landing(container, slot)
     }
 
-    /// A point read along the list: the strip runs sideways, so there its axes swap.
-    pub(super) fn along(&self, [x, y]: [f32; 2]) -> [f32; 2] {
-        if self.horizontal { [y, x] } else { [x, y] }
-    }
-
-    /// The same for a rect. Swapping twice gives the rect back.
-    pub(super) fn along_rect(&self, [x, y, w, h]: [f32; 4]) -> [f32; 4] {
-        if self.horizontal {
-            [y, x, h, w]
-        } else {
-            [x, y, w, h]
-        }
-    }
-
     /// Where each favourite tile starts among the favourite tabs, leaving out `dragged`. A split
     /// the grid joins is one tile, placed where its first tab is.
     fn favourite_starts(&self, tabs: &[Tab], dragged: &[TabId]) -> Vec<usize> {
@@ -388,59 +378,6 @@ impl TabDragState {
             }
         }
         starts
-    }
-
-    /// The same tiles, with where each one shows.
-    pub(super) fn favourite_tiles(
-        &self,
-        tabs: &[Tab],
-        dragged: &[TabId],
-    ) -> Vec<(usize, Option<[f32; 4]>)> {
-        let others: Vec<TabId> = tabs
-            .iter()
-            .filter(|tab| tab.section() == TabSection::Favourite && !dragged.contains(&tab.id()))
-            .map(Tab::id)
-            .collect();
-        self.favourite_starts(tabs, dragged)
-            .into_iter()
-            .map(|start| {
-                let tab = others[start];
-                let split = self
-                    .favourite_splits
-                    .iter()
-                    .find(|split| split.contains(&tab));
-                let rect = split
-                    .and_then(|split| self.group_rect(split[0]))
-                    .or_else(|| self.tab_rect(tab));
-                (start, rect)
-            })
-            .collect()
-    }
-
-    fn favourite_index_in_place(
-        &self,
-        tabs: &[Tab],
-        dragged: &[TabId],
-        pointer: [f32; 2],
-        previous: Option<TabDropTarget>,
-    ) -> usize {
-        self.favourite_tiles(tabs, dragged)
-            .into_iter()
-            .find(|(start, rect)| {
-                let moving_down = previous.is_some_and(|target| *start >= target.index);
-                let moving_up = previous.is_some_and(|target| *start < target.index);
-                rect.is_some_and(|rect| !tile_before_pointer(rect, pointer, moving_down, moving_up))
-            })
-            .map_or_else(
-                || {
-                    tabs.iter()
-                        .filter(|tab| {
-                            tab.section() == TabSection::Favourite && !dragged.contains(&tab.id())
-                        })
-                        .count()
-                },
-                |(start, _)| start,
-            )
     }
 
     fn favourite_insertion_index(

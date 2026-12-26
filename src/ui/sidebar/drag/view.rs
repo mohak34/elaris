@@ -68,17 +68,6 @@ impl TabDragState {
             }
             return items;
         };
-        if dragging.pressed.is_selection() {
-            // The rows stay in place; only a section without any opens a slot.
-            if items.is_empty()
-                && dragging
-                    .target
-                    .is_some_and(|target| target.section == section)
-            {
-                items.push(PreviewItem::DropSlot(dragging.pressed.tab, false));
-            }
-            return items;
-        }
         if dragging.pressed.source.section == section {
             items.retain(|item| {
                 !matches!(item, PreviewItem::Tab(id) if dragging.pressed.members.contains(id))
@@ -115,11 +104,6 @@ impl TabDragState {
     pub(crate) fn preview_rows(&self, section: TabSection, lines: &[Line]) -> Vec<PreviewRow> {
         let mut lines = Cow::Borrowed(lines);
         let slot = match &self.gesture {
-            // The rows stay in place; only a section without any opens a slot.
-            Some(Gesture::Dragging(dragging)) if dragging.pressed.is_selection() => dragging
-                .target
-                .filter(|target| lines.is_empty() && target.section == section)
-                .map(|target| (target, PreviewItem::DropSlot(dragging.pressed.tab, false))),
             Some(Gesture::Dragging(dragging)) => {
                 let pressed = &dragging.pressed;
                 let target = dragging
@@ -191,7 +175,7 @@ impl TabDragState {
         let Some(Gesture::Dragging(drag)) = &self.gesture else {
             return None;
         };
-        if drag.pressed.folder.is_some() || drag.pressed.is_selection() {
+        if drag.pressed.folder.is_some() || !drag.pressed.selection.is_empty() {
             return None;
         }
         Some((self.visual()?, drag.pressed.grab))

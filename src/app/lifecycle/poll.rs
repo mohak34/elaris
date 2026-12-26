@@ -609,9 +609,6 @@ fn update_find_selection(state: &mut AppState, polled: &crate::browser::Polled) 
     }
 }
 
-/// How often a dragged selection's drop line checks where the rows are.
-const DROP_LINE_REFRESH: std::time::Duration = std::time::Duration::from_millis(16);
-
 fn update_tab_drag(state: &mut AppState, clock: f64, tx: &mut Tx) -> bool {
     let mut changed = state.tab_drag.cancel_missing_settle(&state.browser);
     if state.tab_drag.is_dragging() {
@@ -638,10 +635,6 @@ fn update_tab_drag(state: &mut AppState, clock: f64, tx: &mut Tx) -> bool {
             state.tab_drag.refresh_target(state.browser.shown_tabs());
             tx.animated();
             changed = true;
-        }
-        if !state.tab_drag.selection().is_empty() {
-            // The drop line follows rows that scroll or unfold under a still pointer.
-            tx.wake_after(DROP_LINE_REFRESH);
         }
         if let Some(y) = state.tab_drag.scroll_target(clock) {
             if state.horizontal_tabs() {

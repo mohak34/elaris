@@ -169,7 +169,7 @@ pub(in crate::ui) fn tab_drag_handler(
                 }
             }
             if was_dragging {
-                if page_owns_drop || !alone {
+                if page_owns_drop {
                     tx.instant();
                 } else {
                     tx.animated();

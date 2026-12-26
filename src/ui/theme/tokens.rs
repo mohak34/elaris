@@ -749,8 +749,6 @@ pub(crate) const TAB_DRAG_SCROLL_EDGE: f32 = 34.0;
 pub(crate) const TAB_DRAG_SCROLL_MAX: f32 = 520.0;
 pub(crate) const TAB_DRAG_SHADOW_Y: f32 = 3.0;
 pub(crate) const TAB_DRAG_SHADOW_BLUR: f32 = 8.0;
-/// The line that marks where a dragged selection lands.
-pub(crate) const TAB_DROP_LINE: f32 = 2.0;
 pub(crate) const FAVOURITE_TILE_HEIGHT: f32 = 48.0;
 pub(crate) const FAVOURITE_TILE_MIN_WIDTH: f32 = 40.0;
 pub(crate) const FAVOURITE_TILE_RADIUS: f32 = radius::MD;
