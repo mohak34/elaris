@@ -194,9 +194,12 @@ fn extra_windows_restore_by_the_app_wide_startup_choice() {
     }
 }
 
-fn press_h(state: &mut AppState) {
+/// The key History has by default: macOS keeps Command-H for hiding the app.
+const HISTORY_KEY: char = if cfg!(target_os = "macos") { 'y' } else { 'h' };
+
+fn press_history_key(state: &mut AppState) {
     let event = KeyEvent {
-        key: Key::Command('h'),
+        key: Key::Command(HISTORY_KEY),
         mods: Mods {
             cmd: true,
             ..Mods::default()
@@ -219,9 +222,10 @@ fn each_window_answers_to_the_shortcuts_of_the_profile_it_shows() {
     const HISTORY: &str = "elaris://history";
     let mut desk = Desk::new();
     desk.change_settings(desk.work, |settings| {
-        settings
-            .keybindings
-            .insert("duplicate_tab".into(), vec![Chord::new('h', false, false)]);
+        settings.keybindings.insert(
+            "duplicate_tab".into(),
+            vec![Chord::new(HISTORY_KEY, false, false)],
+        );
     });
     let mut tx = Tx::default();
     let mut other = AppState::new_window();
@@ -232,7 +236,7 @@ fn each_window_answers_to_the_shortcuts_of_the_profile_it_shows() {
         .open_tab("https://work.example/")
         .unwrap();
 
-    press_h(&mut desk.state);
+    press_history_key(&mut desk.state);
     let work_tabs = |state: &AppState| {
         let urls = urls(state).into_iter();
         urls.filter(|url| *url == "https://work.example/").count()
@@ -243,12 +247,14 @@ fn each_window_answers_to_the_shortcuts_of_the_profile_it_shows() {
     // Windows that open or move to another profile behind it leave its keys alone.
     let built = AppState::new_window();
     other.follow_keybindings();
-    press_h(&mut desk.state);
+    press_history_key(&mut desk.state);
     assert_eq!(work_tabs(&desk.state), 3);
 
     crate::app::on_window_focus(&mut desk.state, false, &mut tx);
     crate::app::on_window_focus(&mut other, true, &mut tx);
-    press_h(&mut other);
+    // While the address field is open, macOS uses Command-Y to redo in it.
+    other.omnibox.close();
+    press_history_key(&mut other);
     assert!(urls(&other).contains(&HISTORY));
     desk.state.follow_keybindings();
     assert!(crate::shortcuts::installed().is_empty());
@@ -258,7 +264,7 @@ fn each_window_answers_to_the_shortcuts_of_the_profile_it_shows() {
     crate::app::on_window_focus(&mut desk.state, true, &mut tx);
     assert!(crate::shortcuts::installed().contains_key("duplicate_tab"));
     desk.show(desk.personal);
-    press_h(&mut desk.state);
+    press_history_key(&mut desk.state);
     assert!(urls(&desk.state).contains(&HISTORY));
     for window in [built.window_id, other.window_id] {
         crate::app::unregister_window(window);
