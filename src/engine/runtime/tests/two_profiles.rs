@@ -19,7 +19,7 @@ use restoration::session_restoration;
 use settings::session_settings;
 
 use super::*;
-use crate::engine::{Engine, Owner};
+use crate::engine::{Engine, Owner, SessionScope};
 use elaris_core::context::{ContainerId, ProfileId};
 use elaris_core::paths::Paths;
 use elaris_core::profiles::{ProfileRegistry, ProfileState};
