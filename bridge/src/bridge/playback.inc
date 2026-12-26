@@ -2,9 +2,8 @@ class PlaybackObserver final : public WebView::MediaSessionPlatformBackend {
   public:
     explicit PlaybackObserver(ElarisLadybird& bridge) : m_bridge(bridge) {}
 
-    void update(Optional<WebView::NowPlayingState> const& state) override {
+    void update(Optional<WebView::NowPlayingState> const&) override {
         m_bridge.playback_dirty = true;
-        update_now_playing(m_bridge, state);
     }
 
   private:
@@ -18,8 +17,14 @@ static void sync_playback(ElarisLadybird& bridge) {
     auto now = MonotonicTime::now();
     size_t sources = 0;
     bool advancing = false;
+#if defined(AK_OS_MACOS)
+    Optional<Elaris::MediaKeys::Target> target;
+#endif
     for (auto* handle : bridge.views) {
         auto state = sessions.state_for_view(handle->view->view_id());
+#if defined(AK_OS_MACOS)
+        bridge.media_keys.consider(target, handle->view->view_id(), state);
+#endif
         auto& previous = handle->playback;
         if (!state.has_value()) {
             if (previous.has_value()) {
@@ -52,6 +57,9 @@ static void sync_playback(ElarisLadybird& bridge) {
         previous = AK::move(state);
         handle->playback_second = second;
     }
+#if defined(AK_OS_MACOS)
+    update_now_playing(bridge, target);
+#endif
     if (sources < 2 && !advancing) {
         bridge.playback_timer = nullptr;
         return;

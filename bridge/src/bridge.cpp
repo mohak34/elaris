@@ -139,7 +139,7 @@
 #include <memory>
 #include <vector>
 
-#include "media_controls.h"
+#include "media_keys.h"
 #include "picture_in_picture.h"
 #endif
 #include <LibCompositing/PictureInPictureControls.h>
@@ -208,6 +208,7 @@ struct ElarisLadybird {
     // Media keys and Now Playing. Commands reach the owner thread only while `media_link` is live.
     std::shared_ptr<OwnerLink> media_link;
     AK::OwnPtr<Elaris::MediaControls> media_controls;
+    Elaris::MediaKeys media_keys{};
 #endif
 };
 
@@ -616,6 +617,7 @@ extern "C" void elaris_ladybird_destroy_view(ElarisLadybirdView* handle) {
         elaris_ladybird_destroy_view(child);
     auto close = handle->popup_closed ? AK::Function<void()>{} : handle->view->prepare_for_close_without_prompting();
     views.erase(std::remove(views.begin(), views.end(), handle), views.end());
+    forget_media_session(*handle);
     if (handle->extension_prompt) {
         if (handle->extension_prompt == ELARIS_EXTENSION_PERMISSION)
             s_application->answer_extension_permission_prompt(handle->extension_request, false);
