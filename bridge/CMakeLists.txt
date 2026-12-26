@@ -235,6 +235,10 @@ function(elaris_add_ladybird_bridge)
         add_executable(elaris_snapshot_test "${ELARIS_BRIDGE_DIR}/tests/snapshot.cpp")
         target_compile_features(elaris_snapshot_test PRIVATE cxx_std_20)
         add_test(NAME elaris_snapshot_test COMMAND elaris_snapshot_test)
+        add_executable(elaris_media_keys_test "${ELARIS_BRIDGE_DIR}/tests/media_keys.cpp")
+        target_compile_features(elaris_media_keys_test PRIVATE cxx_std_20)
+        target_link_libraries(elaris_media_keys_test PRIVATE AK LibWebView LibWebCommon LibGfx)
+        add_test(NAME elaris_media_keys_test COMMAND elaris_media_keys_test)
         # Keep test-only identity creation and child termination out of runtime artifacts.
         elaris_add_bridge(elaris_session_probes)
         set_target_properties(elaris_session_probes PROPERTIES

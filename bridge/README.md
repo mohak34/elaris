@@ -103,6 +103,24 @@ the retired session's clients. Ladybird's `request_server_client_sessions` test 
 clients to remain connected for views that survive reset, so that assertion does not apply to
 the patched engine. Use `elaris_ladybird_download_smoke` to check the private reset in Elaris.
 
+## macOS media keys
+
+Play/Pause targets the first playing view in creation order, even when another tab has focus.
+After a key pauses a session, Play or Toggle resumes only that page's session. Same-document
+history traversal preserves the target. Replacing the document, closing the view or a renderer
+crash clears it. Ladybird dispatches the site's Media Session handlers
+when present. Its default action remembers which elements it paused in the active document.
+
+Ladybird's `ActiveMediaSessionTracker` admits audible media elements with a duration of at
+least five seconds and excludes `MediaStream` sources. A shorter clip stays ineligible even
+when it loops for longer than five seconds. Such a clip can light the tab's audio indicator
+without being controllable through media keys.
+
+The `elaris_media_keys_test` CTest exercises routing and Now Playing updates against Ladybird's
+coordinator without a window. On macOS, also play two eligible tracks in tab A, pause one on
+the page, then play and manually pause a track in tab B. With B focused, press Play/Pause
+twice. Only A's playing track should pause and resume.
+
 ## Focused local C++ checks
 
 On macOS, build the dependencies and tests through Elaris so the native library pins below apply:

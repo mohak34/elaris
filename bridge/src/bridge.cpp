@@ -140,7 +140,7 @@
 #include <memory>
 #include <vector>
 
-#include "media_controls.h"
+#include "media_keys.h"
 #include "picture_in_picture.h"
 #endif
 #include <LibCompositing/PictureInPictureControls.h>
@@ -209,6 +209,7 @@ struct ElarisLadybird {
     // Media keys and Now Playing. Commands reach the owner thread only while `media_link` is live.
     std::shared_ptr<OwnerLink> media_link;
     AK::OwnPtr<Elaris::MediaControls> media_controls;
+    Elaris::MediaKeys media_keys{};
 #endif
 };
 
@@ -303,8 +304,6 @@ struct ElarisLadybirdView {
     // Set once the whole tree has been asked for again, until it arrives; changes to the old tree are dropped
     // meanwhile.
     bool accessibility_whole_tree_pending{};
-    // A Picture-in-Picture window's own view. Rust never sees it, and media keys leave it out.
-    bool picture_in_picture{};
     // The translation state last reported, so only changes are sent.
     std::string translation_state{};
     // Elaris asked to put the tab to sleep; any other discard request, such as from Ladybird's own discarder, is
@@ -442,6 +441,7 @@ void ElarisApplication::display_error_dialog(AK::StringView message) const {
 
 #include "bridge/permissions.inc"
 #include "bridge/bitmaps.inc"
+#include "bridge/media_controls.inc"
 #include "bridge/playback.inc"
 
 static std::string to_utf8(AK::Utf16String const& value) {
@@ -470,7 +470,6 @@ void ElarisApplication::open_navigation_in_new_tab(Web::HTML::PreparedNavigation
     }
 }
 
-#include "bridge/media_controls.inc"
 #include "bridge/startup.inc"
 #include "bridge/downloads.inc"
 #include "bridge/create_view.inc"
@@ -619,12 +618,12 @@ extern "C" void elaris_ladybird_destroy_view(ElarisLadybirdView* handle) {
         elaris_ladybird_destroy_view(child);
     auto close = handle->popup_closed ? AK::Function<void()>{} : handle->view->prepare_for_close_without_prompting();
     views.erase(std::remove(views.begin(), views.end(), handle), views.end());
+    forget_media_session(*handle);
     if (handle->extension_prompt) {
         if (handle->extension_prompt == ELARIS_EXTENSION_PERMISSION)
             s_application->answer_extension_permission_prompt(handle->extension_request, false);
         s_application->show_next_extension_prompt();
     }
-    update_now_playing(*handle->bridge);
     delete handle;
     if (close)
         close();
