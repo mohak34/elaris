@@ -450,6 +450,65 @@ fn every_pinned_tab_can_leave_together() {
     }
 }
 
+/// The emptied section keeps no gap or divider for the press it holds, so the drop moves no row.
+#[test]
+fn the_list_keeps_no_room_for_pins_that_all_leave() {
+    let mut shifts = Vec::new();
+    for grid in [false, true] {
+        for favourite in [false, true] {
+            for bottom in [false, true] {
+                for regular in ["ABCD", ""] {
+                    let case = format!(
+                        "grid {grid}, favourite {favourite}, bottom {bottom}, regular {regular:?}"
+                    );
+                    let mut tabs = Tabs::new("PQR", &format!("{regular}F"), |state, id| {
+                        state.set_pinned_tabs_grid(grid);
+                        if bottom {
+                            state.settings.new_tab_position = NewTabPosition::Bottom;
+                        }
+                        if favourite {
+                            let browser = &mut state.browser;
+                            browser
+                                .move_tab_to(id('F'), TabSection::Favourite, 0)
+                                .unwrap();
+                        } else {
+                            state.browser.close_tab(id('F'));
+                        }
+                        state.activate(id('R'));
+                    });
+                    let places = |tabs: &Tabs| -> Vec<_> {
+                        let rects = regular.chars().map(|name| tabs.rect(&tabs.key(name)));
+                        rects.collect()
+                    };
+                    tabs.select("PQR");
+                    tabs.press('Q');
+                    let blank = [100.0, 600.0];
+                    tabs.hold(blank);
+                    let held = places(&tabs);
+                    let boxes: Vec<_> = tabs.boxes().into_iter().map(|(rect, _)| rect).collect();
+                    assert_eq!(boxes.len(), 3, "{case}");
+
+                    tabs.runtime.pointer_up(blank[0], blank[1]);
+                    tabs.runtime.frame(1.0 / 60.0);
+                    let first = places(&tabs);
+                    settle(&mut tabs.runtime);
+                    let order = format!("{regular}PQR");
+                    assert_eq!(tabs.order(), ["", order.as_str()], "{case}");
+                    let slots = ['P', 'Q', 'R'].map(|name| tabs.rect(&tabs.key(name)));
+                    if !cover(&first, &held)
+                        || !cover(&places(&tabs), &held)
+                        || !cover(&boxes, &slots)
+                    {
+                        let shift = slots[0][1] - boxes[0][1];
+                        shifts.push(format!("{case}: {shift}"));
+                    }
+                }
+            }
+        }
+    }
+    assert!(shifts.is_empty(), "{shifts:#?}");
+}
+
 /// The press lives on in the emptied section, which takes no room but still takes the tabs back.
 #[test]
 fn the_strip_keeps_no_room_for_pins_that_all_leave() {

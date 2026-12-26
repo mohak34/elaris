@@ -281,14 +281,20 @@ pub(super) fn view(
             .is_empty();
     let private = state.browser.private;
     let pin_spot = shows_pin_spot(state);
+    let pinned_emptied = sections::pinned_only_holds_press(state);
     // The spot stands in for the section without its divider, so the list does not shift again
     // as a dragged tab reaches it.
-    let pinned_divider = has_pinned && !pin_spot;
+    let pinned_divider = has_pinned && !pin_spot && !pinned_emptied;
     let has_regular_tabs = state
         .browser
         .section_tabs(TabSection::Regular)
         .next()
-        .is_some();
+        .is_some()
+        || pinned_emptied
+            && state
+                .tab_drag
+                .landing_rows()
+                .is_some_and(|(section, _)| section == TabSection::Regular);
     let reorder_motion = theme::spatial_motion(reduced_motion, theme::TAB_REORDER_MOTION);
     let new_tab_position = state.settings.new_tab_position;
     let fold = theme::spatial_motion(reduced_motion, theme::TAB_FOLD_MOTION);
@@ -323,7 +329,7 @@ pub(super) fn view(
     if has_pinned || pin_spot {
         scroll_content = scroll_content.child(
             section_rows(state, TabSection::Pinned, active, theme, reduced_motion)
-                .pb(theme::TAB_GAP)
+                .pb(if pinned_emptied { 0.0 } else { theme::TAB_GAP })
                 .fold_glide(fold),
         );
     }

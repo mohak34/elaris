@@ -223,6 +223,18 @@ pub(super) fn shows_pin_spot(state: &AppState) -> bool {
         && state.browser.section_root(TabSection::Pinned).is_empty()
 }
 
+/// Whether a dragged selection takes every pinned row elsewhere, which leaves the section only the
+/// held tab's press. It then takes no room, as after the drop.
+pub(super) fn pinned_only_holds_press(state: &AppState) -> bool {
+    let section = TabSection::Pinned;
+    state.tab_drag.gathered_away(section).is_some()
+        && state
+            .tab_drag
+            .preview_rows(section, &state.folder_outline(section))
+            .len()
+            == 1
+}
+
 /// The key of the growth row that holds one line of a pinned or regular list. A tab or folder
 /// keeps its line while it turns into its drag slot, so the held press keeps its place in the
 /// tree. A slot for something from the other section is the section's own, as its source keeps
