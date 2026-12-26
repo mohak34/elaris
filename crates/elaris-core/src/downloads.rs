@@ -509,6 +509,11 @@ impl DownloadList {
         None
     }
 
+    /// An incoming toast interrupted this completion before its timer ran out.
+    pub fn defer_completion(&mut self, private: bool, id: DownloadId) {
+        self.modes[usize::from(private)].completions.insert(id);
+    }
+
     /// Report transitions only to the window applying the update in the matching privacy mode.
     pub fn apply(&mut self, id: DownloadId, update: Update, private: bool) -> Option<Notice> {
         self.apply_in(id, update, private, crate::context::ContainerId::DEFAULT)

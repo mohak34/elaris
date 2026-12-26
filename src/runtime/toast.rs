@@ -128,6 +128,7 @@ pub(crate) struct Toasts {
     pub(crate) shown: Vec<Shown>,
     /// Only the newest card is readable in a collapsed stack. Give each save its own turn.
     completion: Option<u64>,
+    pub(crate) interrupted_download: Option<(ProfileId, DownloadId)>,
     /// The pointer is over the stack, which keeps its toasts up until it leaves.
     pub(crate) hovered: bool,
     /// Keyboard focus is on a toast, which spreads the stack and keeps it up, as hovering does.
@@ -137,10 +138,10 @@ pub(crate) struct Toasts {
 impl Toasts {
     pub(crate) fn can_show_completion(&self) -> bool {
         self.shown.len() < MAX_VISIBLE
-            && self.shown.last().is_none_or(|shown| {
-                shown.toast.persistent || shown.toast.download.is_some()
+            && self.shown.iter().all(|shown| {
+                shown.toast.persistent
+                    || (shown.toast.download.is_some() && Some(shown.id) != self.completion)
             })
-            && !self.shown.iter().any(|shown| Some(shown.id) == self.completion)
     }
 
     pub(crate) fn show_completion(
@@ -167,6 +168,13 @@ impl Toasts {
 
     pub(crate) fn show_with_id(&mut self, tx: &mut Tx, toast: impl Into<Toast>) -> u64 {
         let toast = toast.into();
+        // A new card would cover the filename, even if the stack still has room.
+        if let Some(id) = self.completion.take()
+            && let Some(shown) = self.shown.pop_if(|shown| shown.id == id)
+            && shown.expires.is_some_and(|expires| tx.clock() < expires)
+        {
+            self.interrupted_download = shown.toast.download;
+        }
         let lifetime = if toast.action.is_some() {
             ACTION_LIFETIME
         } else {
@@ -186,11 +194,7 @@ impl Toasts {
             let oldest = self
                 .shown
                 .iter()
-                .position(|shown| {
-                    !shown.toast.persistent
-                        && shown.toast.action.is_none()
-                        && Some(shown.id) != self.completion
-                })
+                .position(|shown| !shown.toast.persistent && shown.toast.action.is_none())
                 .or_else(|| self.shown.iter().position(|shown| !shown.toast.persistent))
                 .unwrap_or(0);
             self.shown.remove(oldest);

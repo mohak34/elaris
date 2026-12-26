@@ -576,6 +576,9 @@ fn announce_downloads(state: &mut AppState, polled: &mut crate::browser::Polled,
     if let Some(message) = started_message(&started) {
         tx.announce(message, elaris_ui::LiveRegion::Polite);
     }
+    if let Some((owner, id)) = state.toasts.interrupted_download.take() {
+        state.browser.defer_download_completion(owner, id);
+    }
     if tx.window_visible()
         && state.window_active != Some(false)
         && state.toasts.can_show_completion()
@@ -1140,6 +1143,51 @@ mod tests {
     }
 
     #[test]
+    fn an_interrupted_completion_waits_behind_undo_without_displacing_it() {
+        use crate::toast::{MAX_VISIBLE, Toast};
+
+        let mut state = AppState::new(Some("example.com"));
+        let mut tx = Tx::default();
+        let mut polled = crate::browser::Polled::default();
+        let owner = state.browser.downloads_owner();
+        let id = DownloadId::next().unwrap();
+        let list = std::sync::Arc::default();
+        state
+            .browser
+            .share_downloads(owner, std::sync::Arc::clone(&list));
+        assert_eq!(
+            list.lock().unwrap().apply(id, completed("work.pdf"), false),
+            Some(Notice::Completed)
+        );
+        for _ in 1..MAX_VISIBLE {
+            let notice = Toast::new("Keep").action("Undo", |_, _| {}).persistent();
+            state.toasts.show(&mut tx, notice);
+        }
+        for notice in [
+            Toast::new("Closed tab").action("Undo", |_, _| {}),
+            Toast::new("Copied"),
+        ] {
+            announce_downloads(&mut state, &mut polled, &mut tx);
+            assert_eq!(
+                state.toasts.shown.last().unwrap().toast.download,
+                Some((owner, id))
+            );
+            state.toasts.show(&mut tx, notice);
+            announce_downloads(&mut state, &mut polled, &mut tx);
+            assert_eq!(state.toasts.shown.len(), MAX_VISIBLE);
+            assert!(state.toasts.shown.last().unwrap().toast.download.is_none());
+            state.toasts.settle(f64::INFINITY);
+            assert_eq!(state.toasts.shown.len(), MAX_VISIBLE - 1);
+        }
+        announce_downloads(&mut state, &mut polled, &mut tx);
+        assert_eq!(
+            state.toasts.shown.last().unwrap().toast.download,
+            Some((owner, id))
+        );
+        assert_eq!(state.browser.take_download_completion(), None);
+    }
+
+    #[test]
     fn a_burst_of_completions_waits_for_space_and_each_gets_a_turn() {
         use crate::toast::{MAX_VISIBLE, Toast};
 
@@ -1171,7 +1219,10 @@ mod tests {
             announce_downloads(&mut state, &mut polled, &mut tx);
             announce_downloads(&mut state, &mut polled, &mut tx);
             assert_eq!(state.toasts.shown.len(), MAX_VISIBLE);
-            assert_eq!(state.toasts.shown.last().unwrap().toast.download, Some((owner, id)));
+            assert_eq!(
+                state.toasts.shown.last().unwrap().toast.download,
+                Some((owner, id))
+            );
             state.toasts.settle(f64::INFINITY);
         }
         assert_eq!(state.browser.take_download_completion(), None);
