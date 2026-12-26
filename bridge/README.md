@@ -87,6 +87,11 @@ Retirement asks only that session's RequestServer children to quit gracefully. C
 control connection alone can leave a child waiting for another client after a renderer crash.
 The bridge still waits for those children to exit before releasing or clearing the profile.
 
+Elaris closes private views before reset. Its `private-request-servers` patch then disconnects
+the retired session's clients. Ladybird's `request_server_client_sessions` test expects old
+clients to remain connected for views that survive reset, so that assertion does not apply to
+the patched engine. Use `elaris_ladybird_download_smoke` to check the private reset in Elaris.
+
 ## Focused local C++ checks
 
 On macOS, build the dependencies and tests through Elaris so the native library pins below apply:
@@ -301,8 +306,9 @@ notifications = "allow"
 autoplay = "allow"
 ```
 
-The same fixture server also serves `external.html` (external link prompts and the missing-handler
-notice) and `storage.html` (site data clearing); the example exercises both.
+The same fixture server also serves `external.html` and `storage.html`. The example checks that an
+unhandled page link does not raise a dialog, but opening it from the browser's context menu shows
+the missing-handler notice. It also checks external link prompts on macOS and site data clearing.
 
 ## Elaris Shields
 
