@@ -31,11 +31,8 @@ impl Browser {
         }
         self.invalidate_find(id);
         let setup = self.view_setup();
-        let tab = self
-            .tabs
-            .iter_mut()
-            .find(|tab| tab.id() == id)
-            .ok_or(Error::NoSuchTab(id))?;
+        let slot = self.tab_slot(id).ok_or(Error::NoSuchTab(id))?;
+        let tab = &mut self.tabs[slot];
         let open_view = tab.is_internal();
         if open_view {
             tab.extension_prompt = None;

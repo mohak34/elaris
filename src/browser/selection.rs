@@ -35,7 +35,7 @@ impl Browser {
         id: TabId,
         wanted: impl Fn(&Tab) -> bool,
     ) -> Option<TabId> {
-        let index = self.tabs.iter().position(|tab| tab.id() == id)?;
+        let index = self.tab_slot(id)?;
         let group = self.split_members(id);
         let active = self.active_space;
         let fits = |tab: &Tab| !group.contains(&tab.id()) && tab.in_space(active) && wanted(tab);

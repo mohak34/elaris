@@ -92,7 +92,7 @@ impl Browser {
                     .tabs()
                     .filter(|other| !leaving.contains(other) || placed.contains(other))
                     .filter(|other| self.tab(*other).map(|tab| tab.section()) == section)
-                    .max_by_key(|other| self.tabs.iter().position(|tab| tab.id() == *other));
+                    .max_by_key(|other| self.tab_slot(*other));
                 if anchor.is_none_or(|after| self.place_after(tab, after)) {
                     placed.push(tab);
                 }

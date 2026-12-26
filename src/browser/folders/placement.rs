@@ -181,8 +181,8 @@ impl Browser {
             }
         }
         if section == TabSection::Favourite {
-            let source = self.tabs.iter().position(|tab| tab.id() == id).unwrap_or(0);
-            let tab = self.tabs.remove(source);
+            let source = self.tab_slot(id).unwrap_or(0);
+            let tab = self.take_from_order(source);
             let start = self
                 .tabs
                 .partition_point(|tab| tab.section() == TabSection::Favourite);
@@ -192,7 +192,7 @@ impl Browser {
                 .filter(|(_, tab)| tab.section() == TabSection::Favourite)
                 .nth(index)
                 .map_or(start, |(at, _)| at);
-            self.tabs.insert(at, tab);
+            self.insert_in_order(at, tab);
         } else {
             let slot = self.slot_for_index(section, folder, index);
             self.container_mut(section, folder)
