@@ -58,7 +58,7 @@ impl GpuSurface {
 
     /// Whether a subsurface shows the frames now, so a frame Rune could not import hides nothing.
     /// Until the compositor makes its first buffer, Rune shows the page.
-    #[cfg(any(test, feature = "ladybird-bridge"))]
+    #[cfg(feature = "ladybird-bridge")]
     pub(in crate::engine) fn subsurface_shown(&self) -> bool {
         if !wayland::available() {
             return false;

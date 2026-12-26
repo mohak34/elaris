@@ -353,13 +353,6 @@ impl Completion {
         true
     }
 
-    #[cfg(test)]
-    fn clear_displayed(&self) {
-        let mut state = self.state();
-        state.displayed = None;
-        self.advance(state);
-    }
-
     /// Releases every frame before `latest`, Ladybird's newest, once the renderers still reading
     /// them are done. Only for a view with none of those frames on show or still to show.
     #[cfg(any(test, feature = "ladybird-bridge"))]

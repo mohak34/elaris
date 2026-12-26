@@ -39,13 +39,32 @@ fn a_finished_bitmap_wakes_once_and_respects_outstanding_readers() {
     assert_eq!(gpu.completed(), 8);
     assert_eq!(wakes.load(Ordering::Relaxed), 1);
     linux.completion.wayland_submitted(10);
+    // Serial 9 was never held by either renderer and can be released now.
+    assert_eq!(gpu.completed(), 9);
+    assert_eq!(wakes.load(Ordering::Relaxed), 2);
     gpu.complete_bitmap(11);
-    assert_eq!(gpu.completed(), 8);
-    assert_eq!(wakes.load(Ordering::Relaxed), 1);
+    // Finishing the bitmap must not release the compositor's buffer at serial 10.
+    assert_eq!(gpu.completed(), 9);
+    assert_eq!(wakes.load(Ordering::Relaxed), 2);
     linux.completion.wayland_finished(10);
     assert_eq!(gpu.completed(), 11);
     gpu.complete_bitmap(11);
     assert_eq!(wakes.load(Ordering::Relaxed), 3);
+}
+
+#[test]
+fn evicting_a_hidden_frame_waits_for_wayland_and_keeps_the_newest_frame() {
+    let gpu = GpuSurface::new();
+    let linux = gpu.linux();
+    assert!(linux.completion.display(8));
+    linux.completion.wayland_submitted(8);
+    assert!(gpu.evict(10));
+    assert_eq!(gpu.completed(), 7);
+    linux.completion.wayland_finished(8);
+    assert_eq!(gpu.completed(), 9);
+    gpu.release_outdated(12);
+    assert_eq!(gpu.completed(), 11);
+    assert!(linux.completion.display(12));
 }
 
 #[test]
