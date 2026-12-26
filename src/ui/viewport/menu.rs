@@ -45,6 +45,23 @@ impl PageMenuState {
         self.current.is_some() || self.internal.is_some()
     }
 
+    /// Whether tab `id` has a menu open, or a press the engine has yet to answer with one.
+    pub(crate) fn belongs_to(&self, id: TabId) -> bool {
+        [
+            self.anchor.map(|(owner, _)| owner),
+            self.current.as_ref().map(|(owner, ..)| *owner),
+            self.internal.map(|(owner, _)| owner),
+        ]
+        .contains(&Some(id))
+    }
+
+    /// Whether the menu the engine answered `request` with is still open on tab `id`.
+    fn answers(&self, id: TabId, request: u64) -> bool {
+        self.current
+            .as_ref()
+            .is_some_and(|(owner, _, menu)| *owner == id && menu.request == request)
+    }
+
     pub(super) fn open_internal(&mut self, id: TabId, point: PointerPress) {
         *self = Self {
             internal: Some((id, point)),
@@ -62,10 +79,7 @@ impl AppState {
     /// Whether the page menu the engine answered `request` with is still open on tab `id`, and
     /// the page is still in front.
     pub(crate) fn page_menu_answers(&self, id: TabId, request: u64) -> bool {
-        let Some((owner, _, menu)) = &self.page_menu.current else {
-            return false;
-        };
-        *owner == id && menu.request == request && in_front(self, id)
+        self.page_menu.answers(id, request) && in_front(self, id)
     }
 }
 

@@ -290,8 +290,83 @@ fn a_link_is_copied_only_while_its_own_menu_is_open_over_its_page() {
     assert!(!copies(7, &AppState::dismiss_page_menu));
     assert!(!copies(7, &|state| state.omnibox.open = true));
     assert!(!copies(7, &|state| {
-        state.browser.open_tab("another.example").unwrap();
+        let other = state.browser.open_tab("another.example").unwrap();
+        state.browser.activate_tab(other);
     }));
+}
+
+/// The link belongs to the document it was on, so a reload of the same address ends its menu too.
+#[test]
+fn a_navigation_ends_the_menu_of_the_page_it_leaves() {
+    use crate::app::CopySource;
+    use crate::engine::TabUpdate;
+    const TARGET: &str = "https://target.example/a";
+    let committed =
+        |tab, url: &str| Update::Tab(tab, TabUpdate::NavigationCommitted(url.to_owned()));
+    let poll = |runtime: &mut Runtime<AppState>, fake: &FakeEngine, updates: Vec<Update>| {
+        for update in updates {
+            fake.updates.send(update).unwrap();
+        }
+        runtime.update_if(|state, tx| crate::app::poll(state, 0.5, tx));
+    };
+    let copies = |runtime: &mut Runtime<AppState>, tab| {
+        let mut copied = false;
+        runtime.update(|state, tx| {
+            let source = CopySource::Link { tab, request: 7 };
+            state.copy_address(source, TARGET, tx, |_, _| copied = true);
+        });
+        copied
+    };
+
+    for reload in [true, false] {
+        let (mut runtime, fake, tab) = window(false);
+        let here = runtime.state.browser.tab(tab).unwrap().url.clone();
+        poll(&mut runtime, &fake, vec![committed(tab, &here)]);
+        open_menu(&mut runtime, &fake, tab, link(TARGET));
+        assert!(copies(&mut runtime, tab));
+        let to = if reload {
+            here
+        } else {
+            "https://next.example/".to_owned()
+        };
+        poll(&mut runtime, &fake, vec![committed(tab, &to)]);
+        assert!(!runtime.state.page_menu.open(), "{to}");
+        assert!(!copies(&mut runtime, tab), "{to}");
+    }
+
+    // The press was on the page that left, whether its menu arrives after the commit, in the
+    // same poll or later, or just before it.
+    let press = |runtime: &mut Runtime<AppState>| {
+        runtime.secondary_down(PAGE[0], PAGE[1]);
+        runtime.secondary_up(PAGE[0], PAGE[1]);
+        runtime.frame(0.05);
+    };
+    let (mut runtime, fake, tab) = window(false);
+    let commit = || committed(tab, "https://next.example/");
+    let menu = || Update::ContextMenu(tab, link(TARGET));
+    for polls in [
+        vec![vec![commit()], vec![menu()]],
+        vec![vec![commit(), menu()]],
+        vec![vec![menu(), commit()]],
+    ] {
+        press(&mut runtime);
+        for updates in polls {
+            poll(&mut runtime, &fake, updates);
+        }
+        assert!(!runtime.state.page_menu.open());
+        assert!(!copies(&mut runtime, tab));
+    }
+
+    // Another tab's page is no part of it.
+    let other = runtime.state.browser.open_tab("other.example").unwrap();
+    open_menu(&mut runtime, &fake, tab, link(TARGET));
+    poll(
+        &mut runtime,
+        &fake,
+        vec![committed(other, "https://next.example/")],
+    );
+    assert!(runtime.state.page_menu.open());
+    assert!(copies(&mut runtime, tab));
 }
 
 #[test]

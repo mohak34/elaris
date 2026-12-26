@@ -236,7 +236,8 @@ pub(crate) fn poll(state: &mut AppState, clock: f64, tx: &mut Tx) -> bool {
     crate::ui::form_picker::poll(state, &mut polled, tx);
     let peek_changed = update_peek(state, previous_peek, clock, tx);
     close_site_controls_after_navigation(state, &polled);
-    let page_ui_closed = state.sync_page_ui();
+    let page_menu_closed = close_page_menu_after_navigation(state, &polled, tx);
+    let page_ui_closed = state.sync_page_ui() || page_menu_closed;
     if page_ui_closed {
         // The native site controls popover was polled above, and closes on the next poll.
         tx.wake_after(std::time::Duration::ZERO);
@@ -615,6 +616,24 @@ fn close_site_controls_after_navigation(state: &mut AppState, polled: &crate::br
     {
         state.site_permissions_open = false;
     }
+}
+
+/// Closes the page menu of a tab that loaded another document, a reload of the same address
+/// included, and forgets a press the page has yet to answer. Whether there was one.
+fn close_page_menu_after_navigation(
+    state: &mut AppState,
+    polled: &crate::browser::Polled,
+    tx: &mut Tx,
+) -> bool {
+    let left = polled
+        .committed
+        .iter()
+        .any(|(tab, ..)| state.page_menu.belongs_to(*tab));
+    if left {
+        state.dismiss_page_menu();
+        tx.animated();
+    }
+    left
 }
 
 fn update_find_selection(state: &mut AppState, polled: &crate::browser::Polled) {

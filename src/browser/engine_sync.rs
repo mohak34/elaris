@@ -218,6 +218,8 @@ impl Browser {
                     polled.changed |= tab.update(update);
                     polled.progress_changed |= tab.load_progress != progress;
                     if committed {
+                        // A menu reported before the commit is for the page that just left.
+                        polled.menu.take_if(|(owner, _)| *owner == id);
                         polled.committed.push((
                             id,
                             tab.profile(),
