@@ -176,6 +176,17 @@ fn a_save_requested_after_the_sleep_decision_keeps_the_original_view() {
     assert!(browser.sleep_tab(id, true, false));
 }
 
+fn navigation(fake: &FakeEngine, id: TabId) -> Vec<Command> {
+    sent(fake)
+        .into_iter()
+        .filter(|cmd| match cmd {
+            Command::View(tab, command) => *tab == id && command.invalidates_preview(),
+            Command::ClearCacheAndReload(tab) | Command::ForgetSleep(tab) => *tab == id,
+            _ => false,
+        })
+        .collect()
+}
+
 #[test]
 fn a_navigation_during_sleep_follows_restoration_of_the_original_page() {
     use crate::engine::Update;
@@ -191,25 +202,57 @@ fn a_navigation_during_sleep_follows_restoration_of_the_original_page() {
     browser.activate_tab(id);
     browser.navigate(id, "https://new.example/").unwrap();
     browser.poll();
-    assert!(!sent(&fake).iter().any(
-        |cmd| matches!(cmd, Command::View(tab, ViewCommand::Load(_)) if *tab == id)
-    ));
+    assert!(navigation(&fake, id).is_empty());
     fake.updates.send(Update::SleepClosed(id, true)).unwrap();
     browser.poll();
-    let commands = sent(&fake);
-    assert!(!commands.contains(&Command::ForgetSleep(id)));
-    let navigation: Vec<_> = commands
-        .into_iter()
-        .filter(|cmd| matches!(cmd, Command::View(tab, c) if *tab == id && c.invalidates_preview()))
-        .collect();
     assert_eq!(
-        navigation,
+        navigation(&fake, id),
         [
             view(id, ViewCommand::Restore("https://background.example".into())),
             view(id, ViewCommand::Load("https://new.example/".into())),
         ]
     );
     assert!(!browser.tab(id).unwrap().asleep);
+}
+
+#[test]
+fn history_commands_wait_for_a_retained_or_restored_view() {
+    use crate::engine::Update;
+
+    for closed in [false, true] {
+        let (mut browser, fake) = ready();
+        browser.open_tab("active.example").unwrap();
+        let id = browser.open_tab("background.example").unwrap();
+        browser.poll();
+        assert!(browser.sleep_tab(id, true, false));
+        report_sleep(&fake, id, true);
+        browser.poll();
+        sent(&fake);
+        browser.activate_tab(id);
+        browser.go_back(id);
+        browser.go_forward(id);
+        browser.traverse_to_step(id, 7);
+        browser.reload_clearing_cache(id);
+        assert!(navigation(&fake, id).is_empty());
+        fake.updates.send(Update::SleepClosed(id, closed)).unwrap();
+        browser.poll();
+        let mut expected = Vec::new();
+        if closed {
+            expected.push(view(
+                id,
+                ViewCommand::Restore("https://background.example".into()),
+            ));
+        }
+        expected.extend([
+            view(id, ViewCommand::Traverse(-1)),
+            view(id, ViewCommand::Traverse(1)),
+            view(id, ViewCommand::TraverseToStep(7)),
+            Command::ClearCacheAndReload(id),
+        ]);
+        assert_eq!(navigation(&fake, id), expected);
+        browser.poll();
+        assert!(navigation(&fake, id).is_empty());
+    }
 }
 
 #[test]

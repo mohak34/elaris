@@ -254,11 +254,15 @@ impl Browser {
             // When sleep was declined, the original view is already ready for these commands.
             if tab.engine.pending_load.is_none() && !tab.engine.after_sleep.is_empty() {
                 for command in std::mem::take(&mut tab.engine.after_sleep) {
-                    if let ViewCommand::Load(url) = &command {
-                        tab.note_load(url);
+                    if let Command::View(_, view) = &command {
+                        if let ViewCommand::Load(url) = view {
+                            tab.note_load(url);
+                        }
+                        if view.invalidates_preview() {
+                            tab.surface.request_preview_invalidation();
+                        }
                     }
-                    tab.surface.request_preview_invalidation();
-                    send(command);
+                    engine.send(command);
                 }
             }
             let focused = !window.suspended && active && window.focused && window.viewport_focused;
