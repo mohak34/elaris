@@ -11,6 +11,7 @@ from tools import check_sandbox as sandbox
 HELPERS = {2: "ladybird-render", 3: "ladybird-net", 4: "ladybird-gpu", 5: "ladybird-image"}
 BASELINE = b"NoNewPrivs:\t1\nSeccomp:\t2\nSeccomp_filters:\t1\n"
 FILTERED = b"Name:\tprivate page\nNoNewPrivs:\t1\nSeccomp:\t2\nSeccomp_filters:\t2\n"
+UNFILTERED = b"Threads:\t1\nNoNewPrivs:\t0\nSeccomp:\t0\nSeccomp_filters:\t0\n"
 
 
 class SandboxReport(unittest.TestCase):
@@ -56,6 +57,35 @@ class SandboxReport(unittest.TestCase):
             text = self.linux({3: b"", 6: status}, 1, "ladybird-render")
             self.assertIn("OBSERVED WebContent", text)
             self.assertIn("FAIL WebContent", text)
+
+    def test_zygote_requires_a_dedicated_seqpacket_pair_with_hub(self) -> None:
+        with (
+            patch.object(sandbox, "socket_inodes", side_effect=[{b"21"}, {b"22"}]),
+            patch.object(sandbox.subprocess, "check_output", return_value=b"* 21 * 22\n") as ss,
+        ):
+            self.assertTrue(sandbox.is_zygote(2, 1))
+            self.assertIn("unix_seqpacket", ss.call_args.args[0])
+        with (
+            patch.object(sandbox, "socket_inodes", side_effect=[{b"21"}, {b"23"}]),
+            patch.object(sandbox.subprocess, "check_output", return_value=b"* 21 * 22\n"),
+        ):
+            self.assertFalse(sandbox.is_zygote(2, 1))
+        with patch.object(sandbox, "socket_inodes", return_value={b"21", b"22"}):
+            self.assertFalse(sandbox.is_zygote(2, 1))
+
+    def test_launcher_never_counts_as_a_renderer_or_excuses_another_process(self) -> None:
+        with patch.object(sandbox, "is_zygote", side_effect=lambda pid, parent: pid == 2):
+            text = self.linux({2: UNFILTERED}, 0, "ladybird-render")
+            self.assertIn("EXCEPTION Zygote", text)
+            self.assertIn("OBSERVED WebContent", text)
+            self.assertIn("NOT SEEN WebContent (required)", self.linux({2: UNFILTERED}, 2))
+            text = self.linux({2: UNFILTERED, 6: UNFILTERED}, 1, "ladybird-render")
+            self.assertIn("FAIL WebContent", text)
+        with patch.object(sandbox, "is_zygote", side_effect=PermissionError("private path")):
+            self.assertIn("PARTIAL", self.linux({2: UNFILTERED}, 2, "ladybird-render"))
+        with patch.object(sandbox, "is_zygote", return_value=True):
+            text = self.linux({2: UNFILTERED, 6: UNFILTERED}, 2, "ladybird-render")
+            self.assertIn("UNKNOWN: multiple renderer launchers", text)
 
     def test_exceptions_are_platform_specific(self) -> None:
         self.assertIn("FAIL CameraServer", self.linux({6: b"Seccomp: 0"}, 1, "ladybird-camera"))

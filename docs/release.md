@@ -34,7 +34,8 @@ one, so without a warm cache each release recompiles Ladybird (about an hour on 
 
 ## Check the installed helpers
 
-Use a clean test account with one installed release running normally. From the matching source checkout, serve a
+Use a clean test account with one installed release running normally. Linux needs `ss` from iproute2 to
+identify the renderer launcher. From the matching source checkout, serve a
 local image with `python3 -m http.server 8765 --bind 127.0.0.1 --directory assets`. Open
 `http://127.0.0.1:8765/dmg-background.png` in Elaris. Once the image appears, run this in a second terminal
 within 30 seconds, before the idle decoder exits:
@@ -54,6 +55,11 @@ SystemProbe and macOS ProcessReaper are exceptions. The pinned
 is also an exception. Review these against
 [Ladybird's process model](https://github.com/LadybirdBrowser/ladybird/blob/839165a3e293f736395ac4268ce3c5ea1f489e99/Documentation/ProcessArchitecture.md#sandboxing)
 and service implementations when changing the pin.
+
+On Linux the [zygote](https://github.com/LadybirdBrowser/ladybird/blob/839165a3e293f736395ac4268ce3c5ea1f489e99/Libraries/LibCore/Zygote.cpp)
+also runs as `ladybird-render`. It waits before sandbox setup. The check exempts a single-threaded launcher only
+when its sole non-stdio socket is an anonymous `SOCK_SEQPACKET` pair with Elaris. Each renderer closes that socket
+and receives stream IPC. The launcher never satisfies the WebContent requirement.
 
 - **OBSERVED (0):** WebContent, RequestServer, Compositor and ImageDecoder were seen, and every sampled helper
   subject to policy showed the expected indicators. Linux checks the process leader's `/proc` status for
