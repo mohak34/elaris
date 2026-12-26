@@ -338,8 +338,11 @@ pub(super) fn view(
         section_rows(state, TabSection::Regular, active, theme, reduced_motion).fold_glide(fold),
     );
     if new_tab_position == NewTabPosition::Bottom {
-        scroll_content =
-            scroll_content.child(block("new-tab-slot", new_tab_button(theme)).pt(theme::TAB_GAP));
+        let button = new_tab_button(theme).on_layout_tx(|state: &mut AppState, rect, tx| {
+            state.tab_drag.set_new_tab_rect(Some(rect));
+            tx.live_only();
+        });
+        scroll_content = scroll_content.child(block("new-tab-slot", button).pt(theme::TAB_GAP));
     }
 
     let scroll_live = state.tab_drag.scroll_live();

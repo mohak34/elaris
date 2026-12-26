@@ -2,6 +2,7 @@
 
 //! Pointer handling for dragging a tab: pressing, moving, and releasing it into a new place.
 
+use elaris_core::settings::NewTabPosition;
 use elaris_ui::El;
 
 use crate::app::AppState;
@@ -51,6 +52,9 @@ pub(in crate::ui) fn tab_drag_handler(
                 size,
             );
             state.tab_drag.press_selection(&selection);
+            if state.settings.new_tab_position != NewTabPosition::Bottom {
+                state.tab_drag.set_new_tab_rect(None);
+            }
         }
         elaris_ui::Phase::Move => {
             let result = state

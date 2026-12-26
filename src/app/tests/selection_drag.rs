@@ -4,7 +4,7 @@ use elaris_ui::{Env, Mods, PhysicalInput, Runtime};
 
 use super::*;
 use crate::ui::{horizontal_tabs, theme};
-use elaris_core::settings::TabLayout;
+use elaris_core::settings::{NewTabPosition, TabLayout};
 
 /// A window with a tab for each letter of `pinned`, then of `regular`, showing the first regular
 /// one.
@@ -719,6 +719,59 @@ fn a_selection_released_on_new_tab_after_a_valid_target_stays_put() {
     tabs.release(at);
     assert_eq!(tabs.order(), ["PQ", "ABCD"]);
     assert!(tabs.selects("AC"));
+}
+
+#[test]
+fn a_selection_released_on_new_tab_under_the_list_stays_put() {
+    let mut tabs = Tabs::new("PQ", "ABCD", |state, _| {
+        state.settings.new_tab_position = NewTabPosition::Bottom;
+    });
+    tabs.select("AC");
+    tabs.press('C');
+    tabs.hold_past('D');
+    assert_eq!(tabs.shown("ABCD"), "BDAC");
+    let at = tabs.center("new-tab");
+    tabs.hold(at);
+    assert_eq!(tabs.shown("ABCD"), "ABCD");
+    tabs.release(at);
+    assert_eq!(tabs.order(), ["PQ", "ABCD"]);
+    assert!(tabs.selects("AC"));
+
+    let [x, y, w, h] = tabs.rect("new-tab");
+    let blank = [x + w / 2.0, y + h * 3.0];
+    tabs.press('C');
+    tabs.hold(blank);
+    tabs.release(blank);
+    assert_eq!(tabs.order(), ["PQ", "BDAC"]);
+
+    tabs.select("");
+    let at = tabs.center("new-tab");
+    tabs.press('B');
+    tabs.hold(at);
+    tabs.release(at);
+    assert_eq!(tabs.order(), ["PQ", "DACB"]);
+}
+
+/// Without a target the list loses the room it opened, so the button leaves the still pointer.
+#[test]
+fn a_selection_stays_off_new_tab_as_the_list_shrinks_under_it() {
+    let mut tabs = Tabs::new("PQR", "ABCD", |state, _| {
+        state.set_pinned_tabs_grid(true);
+        state.settings.new_tab_position = NewTabPosition::Bottom;
+    });
+    tabs.select("PQ");
+    tabs.press('P');
+    tabs.hold_past('D');
+    let open = tabs.rect("new-tab");
+    let at = tabs.center("new-tab");
+    tabs.drag_to(at);
+    for _ in 0..60 {
+        tabs.drag_to(at);
+        assert!(tabs.boxes().is_empty());
+    }
+    assert!(tabs.rect("new-tab")[1] < open[1]);
+    tabs.release(at);
+    assert_eq!(tabs.order(), ["PQR", "ABCD"]);
 }
 
 #[test]

@@ -41,6 +41,8 @@ pub(crate) struct TabDragState {
     pub(super) sidebar_end: Option<f32>,
     /// The right edge of the horizontal strip, which spans the window.
     pub(super) strip_end: Option<f32>,
+    /// Where the New Tab button under the sidebar's list is.
+    pub(super) new_tab: Option<[f32; 4]>,
     /// The scroll viewport publishes its current offset and range without rebuilding the view.
     pub(super) scroll: Live<[f32; 2]>,
     pub(super) last_scroll_tick: Option<f64>,
@@ -70,6 +72,7 @@ impl Default for TabDragState {
             viewport: None,
             sidebar_end: None,
             strip_end: None,
+            new_tab: None,
             scroll: Live::new([0.0; 2]),
             last_scroll_tick: None,
         }
@@ -111,6 +114,9 @@ pub(super) struct Dragging {
     /// The slot the list shows. A drop into a folder that shows nothing inside, shut or empty,
     /// keeps the last one, so the header stays under the pointer instead of sliding away.
     pub(super) shown: Option<TabDropTarget>,
+    /// The New Tab button's place as the pointer reached it. It keeps refusing the drop until the
+    /// pointer leaves it, though the list may shrink and take the button elsewhere.
+    pub(super) on_new_tab: Option<[f32; 4]>,
 }
 
 pub(super) struct Settling {
@@ -151,6 +157,11 @@ impl TabDragState {
         if valid_rect(rect) {
             self.strip_end = Some(rect[0] + rect[2]);
         }
+    }
+
+    /// Where the New Tab button is while it sits under the list, which takes no selection there.
+    pub(crate) fn set_new_tab_rect(&mut self, rect: Option<[f32; 4]>) {
+        self.new_tab = rect.filter(|rect| valid_rect(*rect));
     }
 
     pub(crate) fn set_horizontal_viewport(&mut self, rect: [f32; 4]) {

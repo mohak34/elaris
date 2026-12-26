@@ -163,6 +163,7 @@ impl TabDragState {
                     header: None,
                     open_at: None,
                     shown: None,
+                    on_new_tab: None,
                 };
                 let changed = self.update_target(&mut dragging, tabs);
                 self.gesture = Some(Gesture::Dragging(dragging));
@@ -333,10 +334,21 @@ impl TabDragState {
     fn update_target(&self, dragging: &mut Dragging, tabs: &[Tab]) -> bool {
         let previous = (dragging.target, dragging.valid);
         let pointer = self.list_point(dragging.pressed.pointer);
-        // A selection can't leave the window, so past the strip's end it has no target.
-        let outside = self.horizontal
-            && !dragging.pressed.selection.is_empty()
-            && self.strip_end.is_some_and(|end| pointer[0] >= end);
+        let raw = dragging.pressed.pointer;
+        dragging.on_new_tab = [dragging.on_new_tab, self.new_tab]
+            .into_iter()
+            .flatten()
+            .find(|button| {
+                contains(*button, raw) && self.viewport.is_none_or(|list| contains(list, raw))
+            });
+        // A selection can't leave the window, so past the strip's end it has no target, nor has it
+        // one on the New Tab button.
+        let outside = !dragging.pressed.selection.is_empty()
+            && if self.horizontal {
+                self.strip_end.is_some_and(|end| pointer[0] >= end)
+            } else {
+                dragging.on_new_tab.is_some()
+            };
         // A folder moves between pinned and regular tabs, never into favourites.
         let Some(section) = self.drop_section(pointer).filter(|section| {
             !outside && (dragging.pressed.folder.is_none() || *section != TabSection::Favourite)

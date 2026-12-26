@@ -113,8 +113,8 @@ The held row's card follows the pointer, with a badge counting the tabs that mov
 opens a box of its own where it would land and leaves its old place, so the rows around the boxes
 don't shift again on release. Over the middle of a folder row no boxes open: the folder row lights
 up instead, as it does for a single tab. The browser's order changes only on release. A selection
-stays within its window's tab lists: Escape, or a release over the page or outside the window, leaves
-it where it was.
+stays within its window's tab lists: Escape, or a release over the page, on New Tab or outside the
+window, leaves it where it was.
 
 ## Alignment lines
 
