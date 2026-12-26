@@ -14,7 +14,7 @@ import tempfile
 import termios
 import time
 from collections.abc import Generator
-from contextlib import contextmanager, suppress
+from contextlib import contextmanager
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
@@ -45,8 +45,11 @@ def ui_running(pid: int) -> bool:
 
 def stop(process: subprocess.Popen) -> None:
     for sig in (signal.SIGTERM, signal.SIGKILL):
-        with suppress(ProcessLookupError):
+        try:
             os.killpg(process.pid, sig)
+        except (ProcessLookupError, PermissionError):
+            if group_members(process.pid):
+                raise
         deadline = time.monotonic() + 2
         while time.monotonic() < deadline:
             if not group_members(process.pid):
