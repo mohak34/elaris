@@ -632,6 +632,42 @@ fn a_crowded_strip_keeps_its_widths_through_the_drop() {
     }
 }
 
+/// Lowering the pane limit changes how many rows a split fills. A drag of that split ends there;
+/// one of other tabs goes on.
+#[test]
+fn a_selection_whose_split_breaks_up_mid_drag_stays_put() {
+    for (selected, order) in [("ABCD", "ABCDEFG"), ("DE", "ABCFGDE")] {
+        for polled in [false, true] {
+            let case = format!("{selected}, polled {polled}");
+            let mut tabs = Tabs::new("P", "ABCDEFG", |state, id| {
+                state.browser.split_view_limit = 3;
+                state.browser.place_split(id('B'), 1);
+                assert!(state.browser.add_split_pane(false));
+                state.browser.place_split(id('C'), 2);
+            });
+            tabs.select(selected);
+            tabs.press('D');
+            let mut at = tabs.hold_past('G');
+            let load = elaris_core::config::parse("[split_view]\nmax_panes = 2").unwrap();
+            tabs.runtime
+                .update(|state, tx| state.apply_config_load(load, tx));
+            if polled {
+                tabs.runtime.poll = Some(crate::app::poll);
+                tabs.runtime.frame(1.0 / 60.0);
+                let goes_on = selected == "DE";
+                assert_eq!(tabs.runtime.state.tab_drag.is_dragging(), goes_on, "{case}");
+                assert_eq!(tabs.boxes().len(), if goes_on { 2 } else { 0 }, "{case}");
+                if goes_on {
+                    at = tabs.hold_past('G');
+                }
+            }
+            tabs.release(at);
+            assert_eq!(tabs.order(), ["P", order], "{case}");
+            assert!(tabs.selects(selected), "{case}");
+        }
+    }
+}
+
 #[test]
 fn a_selected_split_moves_whole_whichever_row_is_held() {
     for pressed in ['A', 'D'] {

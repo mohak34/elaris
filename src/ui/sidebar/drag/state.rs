@@ -517,6 +517,14 @@ impl TabDragState {
         }
     }
 
+    /// The rows the dragged selection fills where it lands. Empty for any other drag.
+    pub(crate) fn selection_rows(&self) -> &[Vec<TabId>] {
+        match &self.gesture {
+            Some(Gesture::Dragging(dragging)) => &dragging.pressed.rows,
+            _ => &[],
+        }
+    }
+
     /// Whether the slots the list opens show the drop box, rather than a lit folder header alone
     /// marking the drop.
     pub(crate) fn box_shows(&self) -> bool {

@@ -184,6 +184,13 @@ impl super::AppState {
         rows
     }
 
+    /// Whether splits formed or broke up under the dragged selection, so its rows no longer stand
+    /// for what a drop leaves.
+    pub(crate) fn dragged_rows_changed(&self) -> bool {
+        let rows = self.tab_drag.selection_rows();
+        self.browser.joined_rows(rows) != rows
+    }
+
     /// The selected tabs in tab order, when there are at least two and the split view fits them.
     pub(crate) fn splittable_selection(&self) -> Option<Vec<TabId>> {
         let tabs: Vec<_> = self

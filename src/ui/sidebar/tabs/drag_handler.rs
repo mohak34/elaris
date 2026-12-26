@@ -108,7 +108,8 @@ pub(in crate::ui) fn tab_drag_handler(
             // A card that no longer matches its tabs, such as a split that broke up or was
             // reordered under it, drops nothing.
             let stale = state.tab_drag.is_dragging()
-                && !state.browser.carries(id, state.tab_drag.card_members());
+                && (!state.browser.carries(id, state.tab_drag.card_members())
+                    || state.dragged_rows_changed());
             let cancelled = drag.cancelled() || stale;
             let active = !cancelled && state.tab_drag.is_dragging();
             if active && (!grouped || !alone) {
