@@ -348,8 +348,13 @@ impl Layout {
         if self.lines.held == Some(index)
             && let Some(tab) = state.tab_drag.outgoing_tab(self.section)
         {
-            return el()
-                .key(line.key(state, self.section))
+            // A row of tiles has no key, so neither has what holds the press of one of them.
+            let holder = if self.section == TabSection::Pinned && state.tab_drag.pinned_tile(tab) {
+                el()
+            } else {
+                el().key(line.key(state, self.section))
+            };
+            return holder
                 .h(0.0)
                 .a11y_hidden()
                 .child(outgoing_slot(state, tab, self.section));

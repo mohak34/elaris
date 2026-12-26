@@ -185,7 +185,7 @@ impl TabDragState {
     }
 
     /// Whether `tab` shows as an icon tile while it is in the Pinned section.
-    pub(super) fn pinned_tile(&self, tab: TabId) -> bool {
+    pub(crate) fn pinned_tile(&self, tab: TabId) -> bool {
         self.pinned_grid
             .as_ref()
             .is_some_and(|split_rows| !split_rows.contains(&tab))

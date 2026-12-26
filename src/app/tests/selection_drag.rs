@@ -439,11 +439,13 @@ fn a_selection_across_sections_moves_to_the_one_it_drops_in() {
 
 #[test]
 fn every_pinned_tab_can_leave_together() {
-    let mut tabs = Tabs::new("PQR", "XY", |_, _| {});
-    tabs.select("PQR");
-    tabs.press('Q');
-    tabs.drop_past('X');
-    assert_eq!(tabs.order(), ["", "XPQRY"]);
+    for grid in [false, true] {
+        let mut tabs = Tabs::new("PQR", "XY", |state, _| state.set_pinned_tabs_grid(grid));
+        tabs.select("PQR");
+        tabs.press('Q');
+        tabs.drop_past('X');
+        assert_eq!(tabs.order(), ["", "XPQRY"], "grid {grid}");
+    }
 }
 
 #[test]
