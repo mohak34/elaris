@@ -538,7 +538,6 @@ fn present_screenshots(state: &mut AppState, polled: &crate::browser::Polled, tx
 
 /// Completion is visible in every layout. Only show progress when the downloads button is hidden.
 fn announce_downloads(state: &mut AppState, polled: &mut crate::browser::Polled, tx: &mut Tx) {
-    use crate::toast::Toast;
     use elaris_core::downloads::Notice;
 
     let listed = state.browser.downloads_owner();
@@ -563,15 +562,7 @@ fn announce_downloads(state: &mut AppState, polled: &mut crate::browser::Polled,
             started.push(filename);
             continue;
         }
-        state.toasts.show(
-            tx,
-            Toast {
-                download: Some((owner, id)),
-                ..Toast::new("Downloading")
-                    .icon(&crate::ui::icons::DOWNLOAD)
-                    .detail(filename)
-            },
-        );
+        state.toasts.show_progress(tx, owner, id, filename);
     }
     if let Some(message) = started_message(&started) {
         tx.announce(message, elaris_ui::LiveRegion::Polite);
@@ -1120,6 +1111,8 @@ mod tests {
     #[test]
     fn a_page_notice_gets_its_turn_before_a_simultaneous_completion() {
         let mut state = AppState::new(Some("example.com"));
+        state.settings.tab_layout = elaris_core::settings::TabLayout::Vertical;
+        state.sidebar.collapsed = true;
         let mut tx = Tx::default();
         let mut polled = crate::browser::Polled::default();
         let owner = state.browser.downloads_owner();
@@ -1133,10 +1126,15 @@ mod tests {
             Some(Notice::Completed)
         );
         polled.validation_message = Some("Enter a name".into());
+        polled.download_notices.insert(
+            DownloadId::next().unwrap(),
+            (owner, Notice::Started("other.pdf".into())),
+        );
         apply_page_updates(&mut state, &mut polled, &mut tx);
         announce_downloads(&mut state, &mut polled, &mut tx);
-        assert_eq!(state.toasts.shown.len(), 1);
-        assert!(state.toasts.shown[0].toast.download.is_none());
+        assert_eq!(state.toasts.shown.len(), 2);
+        assert_eq!(state.toasts.shown[0].toast.message, "Downloading");
+        assert_eq!(state.toasts.shown[1].toast.message, "Check this field");
         state.toasts.settle(f64::INFINITY);
         announce_downloads(&mut state, &mut polled, &mut tx);
         assert_eq!(state.toasts.shown[0].toast.download, Some((owner, id)));

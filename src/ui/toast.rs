@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
-//! The toast stack, over the window's bottom edge. Toasts slide up and pile behind the newest,
+//! The toast stack, over the window's bottom edge. Toasts slide up and pile behind the front card,
 //! peeking out above it. Hovering the stack spreads them into a column; leaving it gathers them
 //! back.
 
@@ -70,7 +70,7 @@ pub(crate) fn view(
             state.toasts.focus(focused, tx.clock());
             tx.animated();
         });
-    // Oldest first, so the newest draws on top.
+    // Draw the foreground card last, above any progress notices.
     for (index, shown) in toasts.shown.iter().enumerate() {
         let depth = count - 1 - index;
         // A toast whose tab has closed since turns into a plain notice.

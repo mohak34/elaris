@@ -8,7 +8,7 @@
 //! state.toasts.show(tx, Toast::new("Address copied").icon(&icons::COPY).detail(url));
 //! ```
 //!
-//! The newest toast shows last, at the bottom. A toast leaves once its time is up or when clicked.
+//! The foreground toast shows last, at the bottom. A toast leaves once its time is up or when clicked.
 //! One with an [`Toast::action`] stays up longer and shows a button that runs it.
 
 use std::time::Duration;
@@ -70,6 +70,13 @@ impl Toast {
         }
     }
 
+    fn download(message: &str, owner: ProfileId, id: DownloadId, filename: String) -> Self {
+        Self {
+            download: Some((owner, id)),
+            ..Self::new(message).icon(&icons::DOWNLOAD).detail(filename)
+        }
+    }
+
     /// A button after the message, such as Undo. Clicking it runs `run` and takes the toast away.
     pub(crate) fn action(
         mut self,
@@ -121,7 +128,7 @@ pub(crate) struct Shown {
     expires: Option<f64>,
 }
 
-/// The toasts on screen, oldest first.
+/// The toasts on screen, foreground card last.
 #[derive(Default)]
 pub(crate) struct Toasts {
     next_id: u64,
@@ -136,12 +143,37 @@ pub(crate) struct Toasts {
 }
 
 impl Toasts {
+    fn is_progress(&self, shown: &Shown) -> bool {
+        shown.toast.download.is_some() && Some(shown.id) != self.completion
+    }
+
     pub(crate) fn can_show_completion(&self) -> bool {
-        self.shown.len() < MAX_VISIBLE
-            && self.shown.iter().all(|shown| {
-                shown.toast.persistent
-                    || (shown.toast.download.is_some() && Some(shown.id) != self.completion)
-            })
+        let mut room = self.shown.len() < MAX_VISIBLE;
+        for shown in &self.shown {
+            if self.is_progress(shown) {
+                room = true;
+            } else if !shown.toast.persistent {
+                return false;
+            }
+        }
+        room
+    }
+
+    /// Progress may displace older progress, but never cover a page notice or restart a save.
+    pub(crate) fn show_progress(
+        &mut self,
+        tx: &mut Tx,
+        owner: ProfileId,
+        id: DownloadId,
+        filename: String,
+    ) {
+        let index = self
+            .shown
+            .iter()
+            .position(|shown| !shown.toast.persistent && !self.is_progress(shown))
+            .unwrap_or(self.shown.len());
+        let toast = Toast::download("Downloading", owner, id, filename);
+        self.insert(tx, toast, index);
     }
 
     pub(crate) fn show_completion(
@@ -152,12 +184,7 @@ impl Toasts {
         filename: String,
     ) {
         self.shown.retain(|s| s.toast.download != Some((owner, id)));
-        let toast = Toast {
-            download: Some((owner, id)),
-            ..Toast::new("Download complete")
-                .icon(&icons::DOWNLOAD)
-                .detail(filename)
-        };
+        let toast = Toast::download("Download complete", owner, id, filename);
         self.completion = Some(self.show_with_id(tx, toast));
     }
 
@@ -167,7 +194,6 @@ impl Toasts {
     }
 
     pub(crate) fn show_with_id(&mut self, tx: &mut Tx, toast: impl Into<Toast>) -> u64 {
-        let toast = toast.into();
         // A new card would cover the filename, even if the stack still has room.
         if let Some(id) = self.completion.take()
             && let Some(shown) = self.shown.pop_if(|shown| shown.id == id)
@@ -175,6 +201,10 @@ impl Toasts {
         {
             self.interrupted_download = shown.toast.download;
         }
+        self.insert(tx, toast.into(), self.shown.len())
+    }
+
+    fn insert(&mut self, tx: &mut Tx, toast: Toast, index: usize) -> u64 {
         let lifetime = if toast.action.is_some() {
             ACTION_LIFETIME
         } else {
@@ -185,11 +215,14 @@ impl Toasts {
             tx.clock() + lifetime
         });
         self.next_id += 1;
-        self.shown.push(Shown {
-            id: self.next_id,
-            toast,
-            expires,
-        });
+        self.shown.insert(
+            index,
+            Shown {
+                id: self.next_id,
+                toast,
+                expires,
+            },
+        );
         while self.shown.len() > MAX_VISIBLE {
             let oldest = self
                 .shown
@@ -309,6 +342,33 @@ mod tests {
         }
         assert_eq!(toasts.shown.len(), MAX_VISIBLE);
         assert_eq!(toasts.shown[0].toast.message, "toast 1");
+    }
+
+    #[test]
+    fn new_progress_leaves_the_current_completion_and_its_deadline_alone() {
+        let mut toasts = Toasts::default();
+        let mut tx = Tx::default();
+        let owner = ProfileId::DEFAULT;
+        let next = || DownloadId::next().unwrap();
+        toasts.show_completion(&mut tx, owner, next(), "first.zip".into());
+        let first = toasts.shown[0].id;
+        for _ in 0..=MAX_VISIBLE {
+            toasts.show_progress(&mut tx, owner, next(), "later.zip".into());
+            assert_eq!(toasts.shown.last().unwrap().id, first);
+            assert!(toasts.interrupted_download.is_none());
+            assert!(!toasts.can_show_completion());
+        }
+        assert!(toasts.settle(LIFETIME));
+        for _ in 0..MAX_VISIBLE {
+            toasts.show_progress(&mut tx, owner, next(), "later.zip".into());
+        }
+        assert!(toasts.can_show_completion());
+        toasts.show_completion(&mut tx, owner, next(), "second.zip".into());
+        assert_eq!(toasts.shown.len(), MAX_VISIBLE);
+        assert_eq!(
+            toasts.shown.last().unwrap().toast.detail.as_deref(),
+            Some("second.zip")
+        );
     }
 
     #[test]
