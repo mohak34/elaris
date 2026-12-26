@@ -700,8 +700,8 @@ impl AppState {
     }
 
     /// Deletes `profile` with `delete` unless a space, tab or favourite of any window uses it,
-    /// then drops it from every saved window. The check, the deletion and the save hold the
-    /// session lock, including dependencies skipped at startup. Refused while a tab moves
+    /// once the session file no longer names it either. The check, the save and the deletion hold
+    /// the session lock, including dependencies skipped at startup. Refused while a tab moves
     /// between windows.
     pub(super) fn delete_unused_profile(
         &self,
@@ -715,10 +715,6 @@ impl AppState {
         let mut windows = shared.sessions();
         if !self.session_persistence_blocked() {
             windows.store(self.window_id, self.session_snapshot());
-        }
-        let storage = self.session_storage();
-        if let Some(storage) = &storage {
-            storage.ensure_session_writable()?;
         }
         let mut users = ProfileUsers::of(windows.open(), profile);
         // A window that saves no session still opens tabs with the profiles of its spaces.
@@ -752,14 +748,14 @@ impl AppState {
         if let Some(message) = users.message() {
             return Err(message);
         }
-        delete()?;
-        windows.forget_profile(profile.raw());
-        if let Some(storage) = storage
-            && let Err(error) = storage.save_sessions_for_launch(&windows)
-        {
-            elaris_core::log::error!("storage", "cannot save window sessions: {error}");
+        let mut staged = windows.clone();
+        staged.forget_profile(profile.raw());
+        // A saved owner without its profile would keep the next launch from saving anything.
+        if let Some(storage) = self.session_storage() {
+            storage.commit_merged_session(&staged)?;
         }
-        Ok(())
+        *windows = staged;
+        delete()
     }
 }
 

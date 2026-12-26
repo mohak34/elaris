@@ -112,11 +112,13 @@ impl WindowSessions {
         self.replace([(id, Some(session))]);
     }
 
-    /// Drops `profile`'s tabs from every window.
+    /// Drops `profile`'s tabs from every window. Its spaces fall back to the default profile.
     pub fn forget_profile(&mut self, profile: u64) {
         for window in self.windows.values_mut().chain(&mut self.skipped) {
             if window.uses_profile(profile) {
-                Arc::make_mut(window).forget_profile(profile);
+                let window = Arc::make_mut(window);
+                window.forget_profile(profile);
+                window.replace_space_profile(profile);
             }
         }
     }

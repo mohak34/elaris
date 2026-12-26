@@ -2715,3 +2715,73 @@ fn quitting_waits_for_the_writes_of_every_open_profile() {
     crate::app::shut_down(&mut state, &mut Tx::default());
     assert!(saved.exists());
 }
+
+#[test]
+fn a_profile_is_deleted_only_once_no_saved_window_names_it() {
+    let root = tempfile::tempdir().unwrap();
+    let paths = elaris_core::paths::Paths::for_profile_root(root.path());
+    let host = crate::profiles::host(paths.clone()).unwrap();
+    let work = host.create("Work").unwrap();
+    let mut state = AppState::new(Some("https://home.example/"));
+    state.represent_profile(work.raw()).unwrap();
+    let tab = state
+        .browser
+        .open_tab_as("https://work.example/", work)
+        .unwrap();
+    state.persist_session();
+    let storage = state.session_storage().unwrap();
+    storage.flush_on_close().unwrap();
+    let on_disk = std::fs::read(&paths.session_file).unwrap();
+    state.browser.close_tab(tab);
+
+    // An existing directory prevents the worker from atomically replacing the session file.
+    std::fs::remove_file(&paths.session_file).unwrap();
+    std::fs::create_dir(&paths.session_file).unwrap();
+    state.delete_profile(work);
+    assert!(state.profile_error.is_some());
+    assert!(host.registry().get(work).is_ok());
+
+    std::fs::remove_dir(&paths.session_file).unwrap();
+    std::fs::write(&paths.session_file, on_disk).unwrap();
+    state.delete_profile(work);
+    assert_eq!(state.profile_error, None);
+    assert!(host.registry().get(work).is_err());
+    // Read with nothing flushed: the save came before the deletion.
+    let saved = elaris_session::read(&std::fs::read(&paths.session_file).unwrap()).unwrap();
+    assert!(
+        saved
+            .windows
+            .iter()
+            .all(|window| !window.uses_profile(work.raw()))
+    );
+    assert_eq!(saved_urls(&paths), ["https://home.example/"]);
+    crate::app::unregister_window(state.window_id);
+}
+
+/// A window saved before spaces, with every tab closed, still names its profile.
+#[test]
+fn deleting_a_profile_takes_it_out_of_an_empty_saved_window() {
+    let root = tempfile::tempdir().unwrap();
+    let paths = elaris_core::paths::Paths::for_profile_root(root.path());
+    let host = crate::profiles::host(paths.clone()).unwrap();
+    let work = host.create("Work").unwrap();
+    let mut state = AppState::new(Some("https://home.example/"));
+    let mut empty = Session::new(Vec::new(), 0);
+    empty.set_identity(elaris_session::SessionIdentity {
+        profile: work.raw(),
+        ..elaris_session::SessionIdentity::DEFAULT
+    });
+    assert!(empty.uses_profile(work.raw()));
+    state.session_shared().sessions().guard_skipped([empty]);
+    state.delete_profile(work);
+    assert_eq!(state.profile_error, None);
+    state.session_storage().unwrap().flush_on_close().unwrap();
+    let saved = elaris_session::read(&std::fs::read(&paths.session_file).unwrap()).unwrap();
+    assert!(
+        !saved
+            .skipped
+            .iter()
+            .any(|window| window.uses_profile(work.raw()))
+    );
+    crate::app::unregister_window(state.window_id);
+}
