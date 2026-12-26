@@ -245,6 +245,10 @@ fn four_selected_tabs_open_a_box_of_four_rows() {
         let places =
             |tabs: &Tabs| ['B', 'D', 'F', 'H', 'I', 'J'].map(|name| tabs.rect(&tabs.key(name)));
         let before = places(&tabs);
+        tabs.runtime.pointer_up(at[0], at[1]);
+        tabs.runtime.frame(1.0 / 60.0);
+        let badge = |element: &elaris_ui::ElementInfo| element.key.as_deref() == Some(BADGE);
+        assert!(!tabs.runtime.elements().iter().any(badge), "{pressed}");
         tabs.release(at);
         assert_eq!(tabs.order(), ["P", "BDFHACEGIJ"], "{pressed}");
         assert_eq!(places(&tabs), before, "{pressed}");
@@ -253,6 +257,30 @@ fn four_selected_tabs_open_a_box_of_four_rows() {
         tabs.press('B');
         tabs.hold_past('H');
         assert_eq!((tabs.find(BOX), tabs.find(BADGE)), (None, None));
+    }
+}
+
+/// Pinned icons and the strip open as many slots, so their other tabs stay put on release too.
+#[test]
+fn tiles_and_the_strip_make_room_before_the_drop() {
+    for horizontal in [false, true] {
+        let mut tabs = Tabs::new("PQR", "ABCDEFG", |state, _| {
+            if horizontal {
+                state.set_tab_layout(TabLayout::Horizontal);
+            } else {
+                state.set_pinned_tabs_grid(true);
+            }
+        });
+        tabs.select("BDEF");
+        let at = tabs.center(&tabs.key('P'));
+        tabs.press('D');
+        tabs.hold([at[0] - 8.0, at[1]]);
+        let places =
+            |tabs: &Tabs| ['P', 'Q', 'R', 'A', 'C', 'G'].map(|name| tabs.rect(&tabs.key(name)));
+        let before = places(&tabs);
+        tabs.release([at[0] - 8.0, at[1]]);
+        assert_eq!(tabs.order(), ["BDEFPQR", "ACG"]);
+        assert_eq!(places(&tabs), before, "horizontal {horizontal}");
     }
 }
 

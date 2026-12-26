@@ -3,7 +3,7 @@
 //! Floating drag visuals for tabs: the overlay layer that follows the pointer and settles into place.
 
 use elaris_ui::tok::type_;
-use elaris_ui::{El, Spring, el, icon, row, text};
+use elaris_ui::{El, Spring, Transition, el, icon, row, text};
 
 use super::icon::tab_icon;
 use crate::app::AppState;
@@ -205,6 +205,7 @@ fn count_badge(count: usize, visual: DragVisual, theme: &Theme) -> El {
         .radius(BADGE_HEIGHT / 2.0)
         .fill(theme.icon)
         .instant_changes()
+        .transition(Transition::none())
         .child(
             text(count.to_string())
                 .font(type_::LABEL)
