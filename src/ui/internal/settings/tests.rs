@@ -460,6 +460,28 @@ fn results_and_the_page_they_cover_each_start_at_their_top() {
 }
 
 #[test]
+fn shortcut_filter_keeps_whole_matching_groups_and_only_matching_titles() {
+    let mut state = settings_state(KEYBOARD_CATEGORY);
+    state.shortcut_filter.text = "  nAVigation  ".into();
+    let mut ui = runtime(state);
+    assert!(rect(&ui, "settings-section-Navigation").is_some());
+    assert!(rect(&ui, "shortcut-keys-reload").is_some());
+    assert!(rect(&ui, "shortcut-keys-reload_bypassing_cache").is_some());
+    assert!(rect(&ui, "settings-section-Page").is_none());
+
+    ui.update(|state, _| state.shortcut_filter.text = "without cache".into());
+    ui.frame(0.016);
+    assert!(rect(&ui, "settings-section-Navigation").is_some());
+    assert!(rect(&ui, "shortcut-keys-reload").is_none());
+    assert!(rect(&ui, "shortcut-keys-reload_bypassing_cache").is_some());
+
+    ui.update(|state, _| state.shortcut_filter.text = "zzzz-no-match".into());
+    ui.frame(0.016);
+    assert!(rect(&ui, "settings-section-Navigation").is_none());
+    assert!(rect(&ui, "settings-section-Results").is_some());
+}
+
+#[test]
 fn clearing_a_category_filter_leaves_the_other_filters_alone() {
     let mut state = settings_state(KEYBOARD_CATEGORY);
     state.site_filter.text = "example.com".into();
