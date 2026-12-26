@@ -99,13 +99,15 @@ impl AppState {
     }
 
     /// Shows the space a new tab of `profile` opens in: the one on screen, or with
-    /// `profile_tabs_in_own_space` the space of `profile` last on screen when there is one.
+    /// `profile_tabs_in_own_space` the space of `profile` last on screen when there is one. The
+    /// window follows that space's profile at once, whose settings then place the tab.
     fn show_space_for(&mut self, profile: ProfileId, tx: &mut elaris_ui::Tx) {
         if self.app_setting(|settings| settings.profile_tabs_in_own_space)
             && let Some(space) = self.browser.last_space_of(profile)
             && space != self.browser.active_space()
         {
             self.switch_space(space, tx);
+            self.follow_space_profile();
         }
     }
 

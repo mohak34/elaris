@@ -913,6 +913,54 @@ fn a_lone_window_of_another_profile_decides_on_the_spare_renderer_while_performa
     assert_eq!(sent(), [false]);
 }
 
+/// A tab sent to the space of its profile goes where that profile puts new tabs, whatever the
+/// profile the window leaves does.
+#[test]
+fn a_tab_sent_to_its_profiles_space_is_placed_by_that_profile() {
+    use elaris_core::settings::{NewTabPosition, TabLayout};
+    const URL: &str = "https://shop.example/";
+    for copied in [false, true] {
+        for (home, layout, first) in [
+            (NewTabPosition::Bottom, TabLayout::Vertical, true),
+            (NewTabPosition::Top, TabLayout::Horizontal, false),
+        ] {
+            let mut desk = Desk::new();
+            let (work, office) = (desk.work, desk.office);
+            desk.change_settings(ProfileId::DEFAULT, |own| own.new_tab_position = home);
+            desk.change_settings(work, |own| {
+                own.new_tab_position = NewTabPosition::Top;
+                own.tab_layout = layout;
+            });
+            desk.state.sync_shared_settings();
+            desk.state.set_profile_tabs_in_own_space(true);
+            let browser = &mut desk.state.browser;
+            let source = browser.open_tab(URL).unwrap();
+            let regular = TabSection::Regular;
+            for url in ["https://one.example/", "https://two.example/"] {
+                browser
+                    .restore_tab_into(url, "", true, regular, office, work)
+                    .unwrap();
+            }
+
+            let mut tx = Tx::default();
+            if copied {
+                desk.state.open_in_profile(source, work, URL, &mut tx);
+            } else {
+                desk.state.new_tab_in_profile(work, &mut tx);
+            }
+
+            assert_eq!(desk.state.window_profile(), work);
+            let opened = desk.state.browser.active_tab().unwrap();
+            assert_eq!((opened.space(), opened.profile()), (office, work));
+            let tabs = desk.state.browser.section_tabs(regular);
+            let tabs: Vec<_> = tabs.map(crate::tab::Tab::id).collect();
+            assert_eq!(tabs.len(), 3);
+            let place = if first { 0 } else { 2 };
+            assert_eq!(tabs[place], opened.id(), "{layout:?}, copied: {copied}");
+        }
+    }
+}
+
 /// A loaded tab of `profile` in the default profile's space, behind the others and unseen for
 /// twenty minutes: past the idle limit of Maximum, but not of Balanced.
 fn idle_tab(desk: &mut Desk, url: &str, profile: ProfileId, section: TabSection) -> TabId {
