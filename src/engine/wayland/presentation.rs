@@ -22,8 +22,9 @@ use super::Page;
 #[derive(Default)]
 pub(super) struct State {
     presentation: Option<(u32, WpPresentation)>,
-    // Winit's native display ID is the registry name. Each binding has its own proxy ID.
-    outputs: HashMap<u32, WlOutput>,
+    // Only the registry holds a strong reference. Feedback expires with this binding,
+    // even if a later monitor gets the same registry name.
+    outputs: HashMap<u32, Arc<WlOutput>>,
 }
 
 impl State {
@@ -59,7 +60,7 @@ impl State {
         if name != 0 {
             self.outputs
                 .entry(name)
-                .or_insert_with(|| registry.bind(name, version.min(3), queue, ()));
+                .or_insert_with(|| Arc::new(registry.bind(name, version.min(3), queue, ())));
         }
     }
 }
@@ -82,7 +83,7 @@ impl Dispatch<WlRegistry, GlobalListContents> for State {
                 state.bind_output(registry, name, version, queue);
             }
             wl_registry::Event::GlobalRemove { name } => {
-                if let Some(output) = state.outputs.remove(&name) {
+                if let Some(output) = state.outputs.remove(&name).map(Arc::unwrap_or_clone) {
                     if output.version() >= 3 {
                         output.release();
                     } else {
@@ -132,9 +133,9 @@ pub(in crate::engine) struct Refresh {
 pub(super) enum Feedback {
     #[default]
     Idle,
-    Pending(Option<u32>),
+    Pending(Option<(u32, Weak<WlOutput>)>),
     Cancelled,
-    Ready(Refresh),
+    Ready(Refresh, Weak<WlOutput>),
 }
 
 impl Feedback {
@@ -163,11 +164,12 @@ impl Feedback {
     }
 
     pub(super) fn take(&mut self) -> Option<Refresh> {
-        let Self::Ready(refresh) = *self else {
+        let Self::Ready(refresh, binding) = self else {
             return None;
         };
+        let result = (binding.strong_count() != 0).then_some(*refresh);
         *self = Self::Idle;
-        Some(refresh)
+        result
     }
 
     fn event(&mut self, state: &State, event: Event) -> bool {
@@ -175,10 +177,12 @@ impl Feedback {
             Event::SyncOutput { output } => {
                 // One event per binding, including winit's. Only our own identifies the output.
                 if let Self::Pending(id) = self
-                    && let Some((&name, _)) =
-                        state.outputs.iter().find(|(_, proxy)| **proxy == output)
+                    && let Some((&name, binding)) = state
+                        .outputs
+                        .iter()
+                        .find(|(_, proxy)| proxy.as_ref() == &output)
                 {
-                    *id = Some(name);
+                    *id = Some((name, Arc::downgrade(binding)));
                 }
             }
             Event::Discarded => *self = Self::Idle,
@@ -191,20 +195,23 @@ impl Feedback {
                 ..
             } => {
                 let seconds = u64::from(tv_sec_hi) << 32 | u64::from(tv_sec_lo);
-                if let Self::Pending(Some(output)) = std::mem::take(self)
+                if let Self::Pending(Some((output, binding))) = std::mem::take(self)
                     && state.presentation.is_some()
-                    && state.outputs.contains_key(&output)
+                    && binding.strong_count() != 0
                     && matches!(flags, WEnum::Value(kind) if kind.contains(Kind::Vsync))
                     && refresh > 0
                     && tv_nsec < 1_000_000_000
                     && let Ok(time_ns) = i64::try_from(Duration::new(seconds, tv_nsec).as_nanos())
                     && time_ns > 0
                 {
-                    *self = Self::Ready(Refresh {
-                        output,
-                        time_ns,
-                        interval_ns: refresh,
-                    });
+                    *self = Self::Ready(
+                        Refresh {
+                            output,
+                            time_ns,
+                            interval_ns: refresh,
+                        },
+                        binding,
+                    );
                     return true;
                 }
             }
@@ -361,5 +368,15 @@ mod tests {
             assert_eq!(take(), None);
         }
         assert_eq!(wakes.load(Ordering::Relaxed), 2);
+
+        // Hot-unplug after presentation but before the engine drains the sample.
+        let id = request().unwrap();
+        send(id, EVT_SYNC_OUTPUT_OPCODE, &[first]);
+        send(id, EVT_PRESENTED_OPCODE, &valid);
+        assert_eq!(wakes.load(Ordering::Relaxed), 3);
+        state.outputs.remove(&73).unwrap().release();
+        state.bind_output(&registry, 73, 3, &handle);
+        assert_eq!(take(), None);
+        assert!(request().is_some());
     }
 }
