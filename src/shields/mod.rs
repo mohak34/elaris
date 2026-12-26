@@ -66,6 +66,7 @@ pub(crate) enum Job {
     Subscribe(String),
     Import(String, String),
     Remove(String),
+    Update(String),
     Refresh,
 }
 

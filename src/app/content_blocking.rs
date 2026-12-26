@@ -135,6 +135,12 @@ impl AppState {
         }
     }
 
+    pub(crate) fn update_custom_content_blocker_list(&mut self, identifier: String, tx: &mut Tx) {
+        if self.browser.private || !self.shared.shields.submit(Job::Update(identifier)) {
+            self.toasts.show(tx, "Could not update the filter list");
+        }
+    }
+
     pub(crate) fn poll_content_blocker_results(
         &mut self,
         polled: &crate::browser::Polled,

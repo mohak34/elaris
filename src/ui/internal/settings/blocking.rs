@@ -204,7 +204,17 @@ pub(super) fn custom_filters(cx: &mut PageContext) -> Option<El> {
                     state.remove_custom_content_blocker_list(identifier.clone(), tx)
                 })
                 .build(&cx.kit);
-            setting_with(cx, title, detail, remove)
+            let update = list.url.as_ref().map(|_| {
+                let identifier = list.identifier.clone();
+                Button::new("Update")
+                    .variant(ButtonVariant::Neutral)
+                    .on_press_tx(move |state: &mut AppState, tx| {
+                        state.update_custom_content_blocker_list(identifier.clone(), tx)
+                    })
+                    .build(&cx.kit)
+            });
+            let actions = row().gap(theme::GRID).child(update).child(remove);
+            setting_with(cx, title, detail, actions)
                 .key(format!("custom-filter-list-{}", list.identifier))
         })
         .chain([
