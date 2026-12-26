@@ -22,9 +22,40 @@ the intended Elaris behavior.
 `./elaris engine status` reports the source pin and the local build status. Release workflows record both the Elaris
 commit and exact Ladybird commit in `BUILD-INFO.txt`; keep that file with every release artifact.
 
+## Scheduled monitoring
+
+The [Advisory monitor](../.github/workflows/advisory-monitor.yml) runs only on `obliqueco/elaris` `main`.
+The security owner should enable Actions failure notifications, check for missed runs and triage failures
+privately. Use **Run workflow** on `main` for a full rerun. To reproduce from a clean `main` checkout
+with Python 3.11+ and Git, run `python3 -m tools.advisory_monitor` (add `--engine-only` for the shorter check).
+No engine build, submodule checkout or credentials are needed.
+
+- **Every six hours:** compare Ladybird's [published advisories](https://github.com/LadybirdBrowser/ladybird/security/advisories)
+  and official release tags with the `main` gitlink and the Ladybird commit in all three shipped `BUILD-INFO.txt`
+  files. Use the most recently published versioned beta or stable Elaris release, excluding drafts and canaries.
+  An untagged pin, conflicting build records or a new unmatched tag requires review.
+- **Daily:** also check [OSV](https://osv.dev/) (including RustSec) against the root, patched Ladybird and
+  content-blocker Cargo locks, the Linux `tough` client and Python TUF publication pins. Check the Sparkle SDK
+  against its published GitHub advisories and query OSV by upstream repository and version for
+  [mapped native ports](../tools/advisory_monitor.py), including patched vcpkg overrides and overlays.
+  Compare with Cargo package URLs and mapped native names in each platform's `.cdx.json` release inventory.
+  Only public package coordinates go to OSV. The job never uploads files, posts issues or changes a release.
+
+The summary reports counts and coverage gaps. A match, tag drift, unavailable feed or incomplete inventory
+fails the job. Legacy releases without inventories still get the build-record check; their dependency coverage
+remains **incomplete**. A shipped signal absent on `main` suggests a fix **pending release**. Verify the change
+and its inclusion in a published artifact before closing the record. For private triage, compare the source
+feeds with the tagged inventory and reproduce package queries using [OSV's batch API](https://google.github.io/osv.dev/post-v1-querybatch/).
+Keep identifiers and impact assessments out of public workflow logs.
+
+Numeric GitHub ranges are checked across the feed. Ambiguous ranges published or edited within seven days
+fail the check; the summary counts older ambiguous ranges for manual review. Review commit ranges, unmapped
+ports, vendored forks, backports and platform applicability by hand. A lockfile includes build and optional
+dependencies, and OSV's repository and tag coverage varies. A match alone cannot establish exposure.
+
 ## Review cadence and records
 
-- Check Ladybird's private security advisories and supported release branch at least weekly, alongside the existing
+- Review the monitor, supported release branch and any privately coordinated notices at least weekly, alongside the
   patch workflow. Review new upstream security fixes and changes touching WebContent IPC, process sandboxes, TLS,
   permissions, storage, local files, cookies, credentials, `vcpkg.json`, and `Cargo.lock`.
 - Once a month, compare the current pin with upstream master and the latest supported release branch. Record the
@@ -61,15 +92,14 @@ For each candidate pin:
 4. Record the tested Elaris commit, engine hash, platform, test commands, remaining limitations, and patch decision in
    the public-beta gate register. The release artifact's `BUILD-INFO.txt` must identify the same engine hash.
 
-## Emergency browser releases and manual installation
+## Emergency browser releases
 
-Elaris has no signed automatic updater yet. Until one is available, security fixes ship as a new version through the
-existing Release workflow and users install the release manually as described in [release.md](release.md). For a
-critical issue, cut a patch version from `main`, include the fixed Ladybird revision in `BUILD-INFO.txt`, run the
-targeted security suite and packaging smoke tests, and publish the signed/notarized macOS artifact with its checksum.
-The release notes must say which versions are affected, which version fixes the issue, and that users should update.
-Do not distribute Linux artifacts until the Linux runtime gate is passed; publish them only with the same tested pin
-and release notes.
+For a critical issue, cut a patch version from `main` through the [Release workflow](release.md). Verify the
+fixed Ladybird revision in every `BUILD-INFO.txt`, run the targeted security suite and packaging smoke tests,
+and complete the platform signing and publication checks. Name affected and fixed versions in the release notes
+and ask users to update.
 
-The current weekly workflow is a useful synchronization signal, but it is not a security review. A security owner must
-complete the cadence above before each beta candidate and after an upstream advisory.
+Follow [automatic update publication](update-publication.md) to verify the signed Sparkle appcast for macOS
+and TUF metadata for Linux AppImages on the applicable beta and stable channels. Check that each feed offers the
+intended artifact. For manual installs and recovery, use the [versioned release and verification steps](release.md#manual-updates-and-security-releases).
+The security owner reviews coverage before each beta candidate and after an upstream advisory.

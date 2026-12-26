@@ -1,0 +1,29 @@
+name: Advisory monitor
+
+on:
+  schedule:
+    - cron: "17 */6 * * *"
+    - cron: "37 4 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  monitor:
+    if: github.repository == 'obliqueco/elaris' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-26.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+      - name: Check published advisories and release tags
+        env:
+          SCHEDULE: ${{ github.event.schedule }}
+        run: |
+          if [[ "$SCHEDULE" == '17 */6 * * *' ]]; then
+            python3 -m tools.advisory_monitor --engine-only
+          else
+            python3 -m tools.advisory_monitor
+          fi
