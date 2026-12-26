@@ -87,7 +87,8 @@ pub(super) fn drop_placeholder(
 
 /// The boxes a dragged selection lands in, one at each of `rects` in the section. The slots they
 /// cover stay blank, as each slot moves there from its row's old place while the boxes open whole
-/// where they belong and move as one.
+/// where they belong and glide between places as one. Their place is an offset because a list's
+/// rows lay out at once, which would make a box placed by layout jump.
 pub(in crate::ui) fn drop_boxes(
     state: &AppState,
     section: TabSection,
@@ -105,8 +106,10 @@ pub(in crate::ui) fn drop_boxes(
         .enumerate()
         .map(move |(index, [x, y, w, h])| {
             el().key(format!("{section:?}-drop-box-{index}"))
-                .absolute(x, y)
+                .absolute(0.0, 0.0)
                 .size(w, h)
+                .offset(x, y)
+                .offset_motion(motion)
                 .radius(radius)
                 .fill(fill)
                 .opacity(opacity)

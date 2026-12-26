@@ -188,6 +188,16 @@ impl Tabs {
     }
 }
 
+/// Whether each of `boxes` lies on the slot beside it in `slots`, give or take rounding.
+fn cover(boxes: &[[f32; 4]], slots: &[[f32; 4]]) -> bool {
+    boxes.len() == slots.len()
+        && boxes
+            .iter()
+            .flatten()
+            .zip(slots.iter().flatten())
+            .all(|(a, b)| (a - b).abs() < 0.1)
+}
+
 fn command() -> Mods {
     Mods {
         cmd: true,
@@ -245,10 +255,11 @@ fn four_selected_tabs_open_four_boxes() {
 
         let boxes: Vec<_> = tabs.boxes().into_iter().map(|(rect, _)| rect).collect();
         let slots = ['A', 'C', 'E', 'G'].map(|name| tabs.rect(&tabs.key(name)));
-        assert_eq!(boxes, slots, "{pressed}");
+        assert!(cover(&boxes, &slots), "{pressed}: {boxes:?} {slots:?}");
         for pair in boxes.windows(2) {
             assert_eq!(pair[0][3], theme::ROW_HEIGHT);
-            assert_eq!(pair[1][1] - pair[0][1], theme::ROW_HEIGHT + theme::TAB_GAP);
+            let apart = pair[1][1] - pair[0][1];
+            assert!((apart - theme::ROW_HEIGHT - theme::TAB_GAP).abs() < 0.1);
         }
         let [card_x, card_y, card_w, card_h] = tabs.rect("tab-drag-visual");
         let [x, y, w, h] = tabs.rect(BADGE);
@@ -325,6 +336,62 @@ fn drop_boxes_move_as_one() {
     }
 }
 
+/// When the drop moves along a list, a selection's boxes glide there as a single tab's box does.
+/// Under Reduce Motion both go from one place to the next with nothing in between.
+#[test]
+fn drop_boxes_glide_like_a_single_tabs_box() {
+    for (horizontal, reduced, selected) in [false, true].into_iter().flat_map(|horizontal| {
+        [false, true].into_iter().flat_map(move |reduced| {
+            ["", "ACEG"].map(move |selected| (horizontal, reduced, selected))
+        })
+    }) {
+        let mut tabs = Tabs::new("P", "ABCDEFGH", |state, _| {
+            state.settings.reduce_motion = reduced;
+            if horizontal {
+                state.set_tab_layout(TabLayout::Horizontal);
+            }
+        });
+        tabs.select(selected);
+        let axis = usize::from(!horizontal);
+        let [end, start] = ['H', 'B'].map(|name| tabs.center(&tabs.key(name)));
+        let place = |tabs: &Tabs| {
+            if selected.is_empty() {
+                return tabs.rect(&tabs.key('G'));
+            }
+            let boxes = tabs.boxes();
+            assert_eq!(boxes.len(), 4);
+            for pair in boxes.windows(2) {
+                let apart = pair[1].0[axis] - pair[0].0[axis];
+                let pitch = pair[0].0[axis + 2] + theme::TAB_GAP;
+                assert!((apart - pitch).abs() < 0.1, "{boxes:?}");
+            }
+            boxes[0].0
+        };
+        tabs.press('G');
+        tabs.hold(end);
+        let from = place(&tabs);
+        let pitch = from[axis + 2] + theme::TAB_GAP;
+        let mut places = vec![from[axis]];
+        for _ in 0..60 {
+            tabs.drag_to(start);
+            places.push(place(&tabs)[axis]);
+        }
+
+        let case = format!("horizontal {horizontal}, reduced {reduced}, {selected:?}: {places:?}");
+        let travel = places[0] - places[60];
+        assert!(travel > 2.0 * pitch, "{case}");
+        let between = places.iter().any(|place| {
+            let rows = (places[0] - place) / pitch;
+            (rows - rows.round()).abs() > 0.05
+        });
+        assert_eq!(between, !reduced, "{case}");
+        if !reduced {
+            let jumps = |pair: &[f32]| (pair[0] - pair[1]).abs() > travel / 2.0;
+            assert!(!places.windows(2).any(jumps), "{case}");
+        }
+    }
+}
+
 /// Pinned icons and the strip open as many slots, so their other tabs stay put on release too.
 #[test]
 fn tiles_and_the_strip_make_room_before_the_drop() {
@@ -343,7 +410,8 @@ fn tiles_and_the_strip_make_room_before_the_drop() {
         let boxes: Vec<_> = tabs.boxes().into_iter().map(|(rect, _)| rect).collect();
         let peers = ['B', 'E', 'F'].map(|name| tabs.rect(&tabs.key(name)));
         assert_eq!(boxes.len(), 4, "horizontal {horizontal}");
-        assert_eq!([boxes[0], boxes[2], boxes[3]], peers);
+        let covered = [boxes[0], boxes[2], boxes[3]];
+        assert!(cover(&covered, &peers), "{covered:?} {peers:?}");
         let places =
             |tabs: &Tabs| ['P', 'Q', 'R', 'A', 'C', 'G'].map(|name| tabs.rect(&tabs.key(name)));
         let before = places(&tabs);
