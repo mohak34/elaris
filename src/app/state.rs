@@ -326,6 +326,7 @@ pub(crate) struct AppState {
     pub(super) default_download_directory: PathBuf,
     pub(super) download_directory_override: Option<PathBuf>,
     pub(crate) configuration_issue: Option<String>,
+    pub(crate) configuration_save_issue: Option<std::sync::Arc<str>>,
     /// Whether Elaris is the default web browser, as last read from the system.
     pub(crate) default_browser: Option<bool>,
     /// Why the last request to become the default browser failed, until the next request.

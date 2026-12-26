@@ -49,7 +49,7 @@ pub(crate) struct Storage {
     commands: Sender<Command>,
     metrics: Arc<QueueMetrics>,
     history: HistoryHandle,
-    config_events: Arc<Mutex<Vec<ConfigEvent>>>,
+    config: Arc<Mutex<ConfigState>>,
     browsing_data_size: Arc<Mutex<Option<u64>>>,
     quit_cleanup_marker: std::path::PathBuf,
     previous_quit_cleanup_incomplete: bool,
@@ -72,10 +72,17 @@ pub(crate) struct LoadedPassport {
     pub(crate) created: bool,
 }
 
-pub(crate) enum ConfigEvent {
-    Saved(Result<(), String>),
-    /// Boxed because the loaded settings dwarf the other variant.
-    Reloaded(Result<Box<ConfigLoad>, String>),
+#[derive(Default)]
+pub(super) struct ConfigState {
+    pub(super) reloads: Vec<Result<ConfigLoad, String>>,
+    pub(super) save_issue: Option<Arc<str>>,
+    pub(super) pending_gpc_writes: usize,
+    requested_gpc: bool,
+}
+
+pub(crate) struct ConfigUpdates {
+    pub(crate) reloads: Vec<Result<ConfigLoad, String>>,
+    pub(crate) save_issue: Option<Arc<str>>,
 }
 
 impl Storage {
@@ -133,8 +140,8 @@ impl Storage {
         });
         let shared = Arc::new(SharedHistory::default());
         let worker_shared = Arc::clone(&shared);
-        let config_events = Arc::new(Mutex::new(Vec::new()));
-        let worker_config_events = Arc::clone(&config_events);
+        let config = Arc::new(Mutex::new(ConfigState::default()));
+        let worker_config = Arc::clone(&config);
         let browsing_data_size = Arc::new(Mutex::new(None));
         let worker_browsing_data_size = Arc::clone(&browsing_data_size);
         let browsing_data_measurement_pending = Arc::new(AtomicBool::new(false));
@@ -160,7 +167,7 @@ impl Storage {
                         bookmarks_save_error: worker_bookmarks_save_error,
                         session_writable: worker_session_writable,
                     },
-                    worker_config_events,
+                    worker_config,
                     worker_metrics,
                     worker_browsing_data_size,
                     worker_browsing_data_measurement_pending,
@@ -184,7 +191,7 @@ impl Storage {
                 metrics,
                 shared,
             },
-            config_events,
+            config,
             browsing_data_size,
             quit_cleanup_marker,
             previous_quit_cleanup_incomplete,
@@ -301,9 +308,27 @@ impl Storage {
     }
 
     pub(crate) fn save_setting(&self, change: SettingsChange) -> Result<(), String> {
+        // Hold the lock through enqueue so even a fast completion observes the pending write.
+        let request = match change {
+            SettingsChange::GlobalPrivacyControl(enabled) => Some((
+                self.config.lock().expect("configuration lock poisoned"),
+                enabled,
+            )),
+            _ => None,
+        };
         self.metrics
             .enqueue(&self.commands, Command::SaveSetting(change))
-            .map_err(|_| "configuration storage worker has stopped".to_owned())
+            .map_err(|_| "configuration storage worker has stopped".to_owned())?;
+        if let Some((mut config, enabled)) = request {
+            config.pending_gpc_writes += 1;
+            config.requested_gpc = enabled;
+        }
+        Ok(())
+    }
+
+    pub(crate) fn pending_gpc(&self) -> Option<bool> {
+        let config = self.config.lock().expect("configuration lock poisoned");
+        (config.pending_gpc_writes > 0).then_some(config.requested_gpc)
     }
 
     pub(crate) fn save_permission(
@@ -339,13 +364,13 @@ impl Storage {
             .map_err(|_| "configuration storage worker has stopped".to_owned())
     }
 
-    pub(crate) fn take_config_events(&self) -> Vec<ConfigEvent> {
-        std::mem::take(
-            &mut *self
-                .config_events
-                .lock()
-                .expect("configuration event lock poisoned"),
-        )
+    /// One window applies each reload to shared settings. Every window sees the last save result.
+    pub(crate) fn take_config_updates(&self) -> ConfigUpdates {
+        let mut config = self.config.lock().expect("configuration lock poisoned");
+        ConfigUpdates {
+            reloads: std::mem::take(&mut config.reloads),
+            save_issue: config.save_issue.clone(),
+        }
     }
 
     /// Requests an asynchronous size measurement of the web profile and browsing history.

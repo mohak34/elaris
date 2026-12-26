@@ -320,6 +320,7 @@ impl AppState {
             default_download_directory,
             download_directory_override,
             configuration_issue,
+            configuration_save_issue: None,
             default_browser: None,
             default_browser_error: None,
             default_browser_work: elaris_ui::Latest::default(),

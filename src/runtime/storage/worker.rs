@@ -25,7 +25,7 @@ use super::history_titles::HistoryTitles;
 use super::queue::QueueMetrics;
 use super::session;
 use super::session_saves::{SessionSaves, Snapshot};
-use super::store::{ConfigEvent, StartupData, load_passport};
+use super::store::{ConfigState, StartupData, load_passport};
 
 pub(super) static WORKERS: Mutex<Vec<Worker>> = Mutex::new(Vec::new());
 static REGISTER_EXIT: Once = Once::new();
@@ -138,7 +138,7 @@ pub(super) fn run_worker(
     receiver: mpsc::Receiver<Command>,
     shared: Arc<SharedHistory>,
     files: ProfileFiles,
-    config_events: Arc<Mutex<Vec<ConfigEvent>>>,
+    config: Arc<Mutex<ConfigState>>,
     metrics: Arc<QueueMetrics>,
     browsing_data_size: Arc<Mutex<Option<u64>>>,
     browsing_data_measurement_pending: Arc<AtomicBool>,
@@ -413,16 +413,17 @@ pub(super) fn run_worker(
             }
             Command::SaveSetting(change) => {
                 let result = config::write_change(&config_file, &change);
-                if result.is_ok()
-                    && let SettingsChange::GlobalPrivacyControl(enabled) = change
-                    && let Some(choice) = &global_privacy_control
-                {
-                    choice.store(enabled, Ordering::Relaxed);
+                let mut state = config.lock().expect("configuration lock poisoned");
+                if let SettingsChange::GlobalPrivacyControl(enabled) = change {
+                    state.pending_gpc_writes -= 1;
+                    if result.is_ok()
+                        && let Some(choice) = &global_privacy_control
+                    {
+                        choice.store(enabled, Ordering::Relaxed);
+                    }
                 }
-                config_events
-                    .lock()
-                    .expect("configuration event lock poisoned")
-                    .push(ConfigEvent::Saved(result));
+                state.save_issue = result.err().map(Into::into);
+                drop(state);
                 notify(&shared);
             }
             Command::SaveBookmarks(encoded, finished) => {
@@ -498,32 +499,33 @@ pub(super) fn run_worker(
             }
             Command::SaveAutoplay(origin, policy) => {
                 let result = config::write_autoplay(&config_file, &origin, policy);
-                config_events
+                config
                     .lock()
-                    .expect("configuration event lock poisoned")
-                    .push(ConfigEvent::Saved(result));
+                    .expect("configuration lock poisoned")
+                    .save_issue = result.err().map(Into::into);
                 notify(&shared);
             }
             Command::SavePermission(origin, kind, state) => {
                 let result = config::write_permission(&config_file, &origin, kind, state);
-                config_events
+                config
                     .lock()
-                    .expect("configuration event lock poisoned")
-                    .push(ConfigEvent::Saved(result));
+                    .expect("configuration lock poisoned")
+                    .save_issue = result.err().map(Into::into);
                 notify(&shared);
             }
             Command::ReloadConfig(reset) => {
                 let result = reset
                     .map_or(Ok(()), |scope| config::reset_settings(&config_file, scope))
-                    .and_then(|()| config::load_or_create(&config_file))
-                    .map(Box::new);
+                    .and_then(|()| config::load_or_create(&config_file));
                 if let (Ok(load), Some(choice)) = (&result, &global_privacy_control) {
                     choice.store(load.settings.global_privacy_control, Ordering::Relaxed);
                 }
-                config_events
-                    .lock()
-                    .expect("configuration event lock poisoned")
-                    .push(ConfigEvent::Reloaded(result));
+                let mut state = config.lock().expect("configuration lock poisoned");
+                if result.is_ok() {
+                    state.save_issue = None;
+                }
+                state.reloads.push(result);
+                drop(state);
                 notify(&shared);
             }
             Command::StartupApplied => startup_downloads = Arc::default(),
