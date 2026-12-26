@@ -1014,7 +1014,10 @@ fn a_split_too_wide_for_a_space_stays_where_it_is() {
         Err(Error::SplitTooWide(2))
     ));
     assert!(browser.splits().copied().eq(before));
-    assert!(tabs.iter().all(|tab| browser.tab(*tab).unwrap().space() == work));
+    assert!(
+        tabs.iter()
+            .all(|tab| browser.tab(*tab).unwrap().space() == work)
+    );
     assert_eq!(browser.active_tab().map(Tab::id), Some(tabs[0]));
 }
 
