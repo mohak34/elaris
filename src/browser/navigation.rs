@@ -386,13 +386,31 @@ impl Browser {
         self.reload_page(id, ViewCommand::ReloadBypassingCache);
     }
 
+    /// A sleeping background tab may wait indefinitely for its next layout. Keep one reload,
+    /// preserving an explicit cache clear or hard reload across repeated clicks.
+    fn defer_reload(queue: &mut Vec<Command>, reload: Command) {
+        use Command::{ClearCacheAndReload, View};
+        use ViewCommand::{Reload, ReloadBypassingCache};
+
+        match (queue.last(), &reload) {
+            (Some(ClearCacheAndReload(_)), _) | (Some(View(_, ReloadBypassingCache)), View(..)) => {
+                return;
+            }
+            (Some(View(_, Reload | ReloadBypassingCache)), _) => {
+                queue.pop();
+            }
+            _ => {}
+        }
+        queue.push(reload);
+    }
+
     /// Clears this tab's session cache before reloading without cached resources.
     pub(crate) fn reload_clearing_cache(&mut self, id: TabId) {
         if self.tab(id).is_some_and(|tab| !tab.is_internal()) {
             self.invalidate_find(id);
             let command = Command::ClearCacheAndReload(id);
             if let Some(queue) = self.deferred_navigation(id) {
-                queue.push(command);
+                Self::defer_reload(queue, command);
             } else if let Some(engine) = self.tab_engine(id) {
                 engine.send(command);
             }
@@ -427,7 +445,11 @@ impl Browser {
     fn reload_page(&mut self, id: TabId, command: ViewCommand) {
         if self.tab(id).is_some_and(|tab| !tab.is_internal()) {
             self.invalidate_find(id);
-            self.send_navigation(id, command);
+            if let Some(queue) = self.deferred_navigation(id) {
+                Self::defer_reload(queue, Command::View(id, command));
+                return;
+            }
+            self.send(id, command);
             // Show the stop mark and loading bar at once rather than waiting for the engine to
             // report the load.
             if self.engine.is_some()

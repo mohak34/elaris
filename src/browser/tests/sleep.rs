@@ -256,6 +256,35 @@ fn history_commands_wait_for_a_retained_or_restored_view() {
 }
 
 #[test]
+fn repeated_reloads_of_a_sleeping_tab_wait_for_one_hard_reload_on_wake() {
+    let (mut browser, fake) = ready();
+    browser.open_tab("active.example").unwrap();
+    let id = browser.open_tab("background.example").unwrap();
+    browser.poll();
+    assert!(browser.sleep_tab(id, true, false));
+    answer(&mut browser, &fake, id, true);
+    sent(&fake);
+    for _ in 0..8 {
+        browser.reload(id);
+        browser.reload_bypassing_cache(id);
+    }
+    browser.reload(id);
+    browser.poll();
+    let tab = browser.tab(id).unwrap();
+    assert!(tab.asleep && !tab.loading);
+    assert_eq!(tab.engine.after_sleep.len(), 1);
+    assert!(navigation(&fake, id).is_empty());
+    browser.activate_tab(id);
+    assert_eq!(
+        navigation(&fake, id),
+        [
+            view(id, ViewCommand::Restore("https://background.example".into())),
+            view(id, ViewCommand::ReloadBypassingCache),
+        ]
+    );
+}
+
+#[test]
 fn a_tab_ladybird_keeps_loaded_stays_awake_and_counts_as_just_seen() {
     let (mut browser, fake) = ready();
     browser.open_tab("example.com").unwrap();
