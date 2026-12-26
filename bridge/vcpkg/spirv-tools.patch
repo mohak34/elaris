@@ -9,17 +9,21 @@
  vcpkg_from_github(
      OUT_SOURCE_PATH SOURCE_PATH
      REPO KhronosGroup/SPIRV-Tools
-@@ -7,4 +12,5 @@
+@@ -7,6 +12,7 @@
          cmake-config-dir.diff
          spirv-tools-shared.diff
          fix-tool-deps.diff
 +        "${folding_patch}"
  )
+ 
+ vcpkg_find_acquire_program(PYTHON3)
 --- a/spirv-tools/vcpkg.json
 +++ b/spirv-tools/vcpkg.json
-@@ -2,4 +2,5 @@
+@@ -1,6 +1,7 @@
+ {
    "name": "spirv-tools",
    "version": "1.4.363.0",
 +  "port-version": 1,
    "description": "API and commands for processing SPIR-V modules",
    "homepage": "https://github.com/KhronosGroup/SPIRV-Tools",
+   "license": "Apache-2.0",
