@@ -215,8 +215,10 @@ impl Browser {
         if let Some(engine) = &self.engine
             && let Some(tab) = self.page(id)
         {
-            if command.invalidates_preview() {
-                tab.surface.request_preview_invalidation();
+            if command.invalidates_preview()
+                && let Some(surface) = tab.surface.current()
+            {
+                surface.request_preview_invalidation();
             }
             engine.send(Command::View(id, command));
         }

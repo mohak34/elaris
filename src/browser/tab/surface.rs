@@ -56,6 +56,34 @@ mod tests {
     }
 
     #[test]
+    fn reloading_background_tabs_invalidates_only_existing_surfaces() {
+        let mut browser = Browser::default();
+        let first = browser.open_tab("first.example").unwrap();
+        let second = browser.restore_tab("later.example", "Later", true).unwrap();
+        let (engine, _fake) = Engine::fake();
+        browser.connect(engine);
+        browser.reload(second);
+        assert!(browser.tab(second).unwrap().surface.current().is_none());
+
+        browser.activate_tab(second);
+        browser.activate_tab(first);
+        let surface = browser.tab(second).unwrap().surface.clone();
+        let pixels = Arc::new(elaris_ui::Pixels::default());
+        let thumbnail = Thumbnail {
+            source: surface.preview_source.clone(),
+            revision: surface.preview_source.revision(),
+            pixels: Arc::downgrade(&pixels),
+        };
+        assert!(thumbnail.get(&surface).is_some());
+        browser.reload(second);
+        assert!(thumbnail.get(&surface).is_none());
+
+        browser.tab_mut(second).unwrap().close_view(true);
+        browser.reload_bypassing_cache(second);
+        assert!(browser.tab(second).unwrap().surface.current().is_none());
+    }
+
+    #[test]
     fn deferred_and_sleeping_tabs_keep_no_frame_handles_until_shown() {
         let mut browser = Browser::default();
         let first = browser.open_tab("first.example").unwrap();
