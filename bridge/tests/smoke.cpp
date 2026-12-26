@@ -23,6 +23,7 @@ struct FindResult {
 struct Events {
     unsigned navigation{};
     unsigned committed_navigation{};
+    std::string committed_url;
     unsigned new_tabs{};
     uint64_t mini_link{};
     uint64_t mini_popup{};
@@ -133,6 +134,7 @@ static void on_event(void* context, ElarisLadybirdEvent const* event) {
         break;
     case ELARIS_LADYBIRD_NAVIGATION_COMMITTED:
         ++events.committed_navigation;
+        events.committed_url = event->text;
         break;
     case ELARIS_LADYBIRD_TITLE:
         ++events.title;
@@ -719,6 +721,32 @@ static bool sleep_and_wake(ElarisLadybird* bridge, EventsByView& events) {
     // Its state was used up, so there is nothing more to restore, and forgetting it again does nothing.
     passed = passed && elaris_ladybird_restore_discarded(view) == 0;
     elaris_ladybird_forget_discarded(id);
+
+    // Reactivation can queue a new address in the very same batch as the restore.
+    tab.discarded = -1;
+    passed = passed && pump_until(bridge, [&] { return tab.loading_finished > 0; }) &&
+             check(elaris_ladybird_set_visible(view, 0), "hide restored view") &&
+             check(elaris_ladybird_discard(view, 1, 0), "sleep restored view") &&
+             pump_until(bridge, [&] { return tab.discarded == 1; });
+    elaris_ladybird_destroy_view(view);
+    if (!passed)
+        return false;
+    view = nullptr;
+    tab = {};
+    constexpr auto third = "data:text/html,third";
+    constexpr auto both = ELARIS_LADYBIRD_HISTORY_BACK | ELARIS_LADYBIRD_HISTORY_FORWARD;
+    passed = check(elaris_ladybird_create_view(bridge, id, &view), "wake and navigate") &&
+             check(elaris_ladybird_resize(view, 400, 300, 1), "resize before navigation") &&
+             elaris_ladybird_restore_discarded(view) == 1 &&
+             check(elaris_ladybird_load(view, third), "navigate during restore") &&
+             pump_until(bridge, [&] { return tab.committed_url == third; }) &&
+             check(elaris_ladybird_traverse_history(view, -1), "back to restored page") &&
+             pump_until(bridge, [&] {
+                 return tab.committed_url.find("Second") != std::string::npos && tab.last_title == "Second" &&
+                        tab.history == both;
+             });
+    if (!passed)
+        std::cerr << "a navigation during wake should commit and preserve both earlier entries\n";
     elaris_ladybird_destroy_view(view);
     return passed;
 }

@@ -250,8 +250,7 @@ impl Browser {
                     ViewCommand::Load(url)
                 });
             }
-            // Restore installs history and sessionStorage synchronously on the engine thread.
-            // When sleep was declined, the original view is already ready for these commands.
+            // The bridge holds a new load until Ladybird finishes reconstructing the restored page.
             if tab.engine.pending_load.is_none() && !tab.engine.after_sleep.is_empty() {
                 for command in std::mem::take(&mut tab.engine.after_sleep) {
                     if let Command::View(_, view) = &command {

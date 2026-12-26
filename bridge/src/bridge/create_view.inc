@@ -205,6 +205,7 @@ static int32_t create_view(ElarisLadybird* bridge, uint64_t view_id, WebView::Br
             finish_authentication(*handle);
     };
     handle->view->on_before_browser_initiated_navigation = [handle] {
+        handle->load_after_restore.clear();
         ++*handle->snapshot_generation;
         cancel_authentication(*handle);
         finish_page_dialog(*handle, false);
@@ -287,6 +288,8 @@ static int32_t create_view(ElarisLadybird* bridge, uint64_t view_id, WebView::Br
             emit(handle, ELARIS_LADYBIRD_LOAD_ERROR, "This page could not be loaded.");
     };
     handle->view->on_web_content_crashed = [handle](auto) {
+        handle->restoring_history = false;
+        handle->load_after_restore.clear();
         forget_media_session(*handle);
         cancel_authentication(*handle);
         if (std::exchange(handle->page_covered, false))
