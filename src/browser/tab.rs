@@ -161,7 +161,7 @@ pub(crate) struct Tab {
     pub(crate) private_site_force_dark: SiteForceDark,
     pub(crate) external_url: Option<elaris::engine_api::ExternalUrl>,
     /// The step of a site's passkey ceremony that waits for the user.
-    pub(crate) passkey: Option<crate::passkey::PasskeyState>,
+    pub(crate) passkey: Option<Box<crate::passkey::PasskeyState>>,
     /// Accessibility reports not yet applied; the browser applies them with the page zoom.
     pub(crate) accessibility_events: Vec<elaris::engine_api::AccessibilityEvent>,
     pub(crate) accessibility: crate::page_accessibility::PageAccessibility,
@@ -262,7 +262,7 @@ pub(crate) struct Applied {
 
 pub(crate) struct PageDialog {
     pub(crate) request: elaris::engine_api::PageDialog,
-    pub(crate) response: elaris_ui::TextEdit,
+    pub(crate) response: Box<elaris_ui::TextEdit>,
 }
 
 pub(crate) struct AuthenticationDialog {
@@ -828,7 +828,7 @@ impl Tab {
             TabUpdate::PageCover(covered) => self.page_covered = covered,
             TabUpdate::PageDialog(dialog) => {
                 self.page_dialog = dialog.map(|request| {
-                    let mut response = elaris_ui::TextEdit::default();
+                    let mut response = Box::<elaris_ui::TextEdit>::default();
                     response.replace_text(request.default_text.clone());
                     PageDialog { request, response }
                 });

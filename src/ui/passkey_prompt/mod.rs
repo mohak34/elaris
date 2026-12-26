@@ -430,7 +430,7 @@ impl<'a> Step<'a> {
 }
 
 fn passkey_mut(state: &mut AppState, tab: TabId) -> Option<&mut PasskeyState> {
-    state.browser.page_mut(tab)?.passkey.as_mut()
+    state.browser.page_mut(tab)?.passkey.as_deref_mut()
 }
 
 fn submit_pin(state: &mut AppState, tx: &mut Tx, tab: TabId) {
