@@ -412,23 +412,24 @@ fn a_navigation_ends_the_menu_of_the_page_it_leaves() {
     // The press was on the page that left, whether its menu arrives after the commit, in the
     // same poll or later, or just before it.
     let (mut runtime, fake, tab) = window(false);
-    let orders: [fn(Update, Update) -> Vec<Vec<Update>>; 3] = [
-        |commit, menu| vec![vec![commit], vec![menu]],
-        |commit, menu| vec![vec![commit, menu]],
-        |commit, menu| vec![vec![menu, commit]],
-    ];
-    for order in orders {
+    for order in ["menu later", "commit first", "menu first"] {
         let press = right_click(&mut runtime, &fake);
         let menu = PageMenu {
             press,
             ..link(TARGET)
         };
+        let menu = Update::ContextMenu(tab, menu);
         let commit = committed(tab, "https://next.example/");
-        for updates in order(commit, Update::ContextMenu(tab, menu)) {
+        let polls = match order {
+            "menu later" => vec![vec![commit], vec![menu]],
+            "commit first" => vec![vec![commit, menu]],
+            _ => vec![vec![menu, commit]],
+        };
+        for updates in polls {
             poll(&mut runtime, &fake, updates);
         }
-        assert!(!runtime.state.page_menu.open());
-        assert!(!copies(&mut runtime, tab));
+        assert!(!runtime.state.page_menu.open(), "{order}");
+        assert!(!copies(&mut runtime, tab), "{order}");
     }
 
     // Another tab's page is no part of it.
