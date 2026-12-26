@@ -281,7 +281,7 @@ pub(super) fn view(
             .is_empty();
     let private = state.browser.private;
     let pin_spot = shows_pin_spot(state);
-    let pinned_emptied = sections::pinned_only_holds_press(state);
+    let pinned_emptied = sections::pinned_emptied(state);
     // The spot stands in for the section without its divider, so the list does not shift again
     // as a dragged tab reaches it.
     let pinned_divider = has_pinned && !pin_spot && !pinned_emptied;

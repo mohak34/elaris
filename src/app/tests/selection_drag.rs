@@ -450,16 +450,22 @@ fn every_pinned_tab_can_leave_together() {
     }
 }
 
-/// The emptied section keeps no gap or divider for the press it holds, so the drop moves no row.
+/// The emptied section keeps no gap or divider, whether or not it holds the press, so the drop
+/// moves no row.
 #[test]
 fn the_list_keeps_no_room_for_pins_that_all_leave() {
     let mut shifts = Vec::new();
     for grid in [false, true] {
         for favourite in [false, true] {
             for bottom in [false, true] {
-                for regular in ["ABCD", ""] {
+                for (regular, selected, pressed) in [
+                    ("ABCD", "PQR", 'Q'),
+                    ("", "PQR", 'Q'),
+                    ("ABCD", "PQRB", 'B'),
+                ] {
                     let case = format!(
-                        "grid {grid}, favourite {favourite}, bottom {bottom}, regular {regular:?}"
+                        "grid {grid}, favourite {favourite}, bottom {bottom}, regular {regular:?}, \
+                         {pressed} of {selected}"
                     );
                     let mut tabs = Tabs::new("PQR", &format!("{regular}F"), |state, id| {
                         state.set_pinned_tabs_grid(grid);
@@ -476,25 +482,29 @@ fn the_list_keeps_no_room_for_pins_that_all_leave() {
                         }
                         state.activate(id('R'));
                     });
+                    let stay = regular.replace(|name: char| selected.contains(name), "");
                     let places = |tabs: &Tabs| -> Vec<_> {
-                        let rects = regular.chars().map(|name| tabs.rect(&tabs.key(name)));
+                        let rects = stay.chars().map(|name| tabs.rect(&tabs.key(name)));
                         rects.collect()
                     };
-                    tabs.select("PQR");
-                    tabs.press('Q');
+                    tabs.select(selected);
+                    tabs.press(pressed);
                     let blank = [100.0, 600.0];
                     tabs.hold(blank);
                     let held = places(&tabs);
                     let boxes: Vec<_> = tabs.boxes().into_iter().map(|(rect, _)| rect).collect();
-                    assert_eq!(boxes.len(), 3, "{case}");
+                    assert_eq!(boxes.len(), selected.len(), "{case}");
 
                     tabs.runtime.pointer_up(blank[0], blank[1]);
                     tabs.runtime.frame(1.0 / 60.0);
                     let first = places(&tabs);
                     settle(&mut tabs.runtime);
-                    let order = format!("{regular}PQR");
+                    let order = format!("{stay}{selected}");
                     assert_eq!(tabs.order(), ["", order.as_str()], "{case}");
-                    let slots = ['P', 'Q', 'R'].map(|name| tabs.rect(&tabs.key(name)));
+                    let slots: Vec<_> = selected
+                        .chars()
+                        .map(|name| tabs.rect(&tabs.key(name)))
+                        .collect();
                     if !cover(&first, &held)
                         || !cover(&places(&tabs), &held)
                         || !cover(&boxes, &slots)
