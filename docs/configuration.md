@@ -513,7 +513,8 @@ in Peek. Escape closes the preview without replacing the original tab.
 | `move_pane_right` | `mod+alt+shift+]` |
 | `move_pane_left` | `mod+alt+shift+[` |
 
-Menus and the shortcut hints in Elaris's own menus follow the keymap after Reload config.toml.
+Menus and the shortcut hints in Elaris's own menus follow the keymap after Reload config.toml. Each
+profile has its own `[keybindings]`, and the profile shown in the focused window decides which apply.
 
 ## Editing bookmarks
 

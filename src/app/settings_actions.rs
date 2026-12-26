@@ -1190,9 +1190,10 @@ impl super::AppState {
             self.browser.set_download_directory(download_directory);
         }
         let mut issues = load.issues;
-        issues.extend(crate::shortcuts::apply_keybindings(
+        issues.extend(crate::shortcuts::keybinding_issues(
             &self.settings.keybindings,
         ));
+        self.follow_keybindings();
         self.configuration_issue = (!issues.is_empty()).then(|| issues.join("\n"));
     }
 

@@ -148,16 +148,11 @@ impl AppState {
         };
         let (settings, shared_settings_revision) = shared.settings(settings);
         let sidebar = SidebarState::remembered(&settings);
-        let keybinding_issues = crate::shortcuts::apply_keybindings(&settings.keybindings);
-        if !keybinding_issues.is_empty() {
-            configuration_issue = Some(
-                configuration_issue
-                    .into_iter()
-                    .chain(keybinding_issues)
-                    .collect::<Vec<_>>()
-                    .join("\n"),
-            );
-        }
+        let issues: Vec<_> = configuration_issue
+            .into_iter()
+            .chain(crate::shortcuts::keybinding_issues(&settings.keybindings))
+            .collect();
+        configuration_issue = (!issues.is_empty()).then(|| issues.join("\n"));
         let launch_link = start
             .filter(|_| restore && !settings.link_routes.is_empty())
             .and_then(super::mini::web_address);
@@ -446,6 +441,7 @@ impl AppState {
         } else if let Some(session) = initial_session {
             seed_window_session(&state.session_shared(), state.window_id, session);
         }
+        state.follow_keybindings();
         super::registry::note_window_profile(state.window_id, state.engine_owner().profile);
         state
     }

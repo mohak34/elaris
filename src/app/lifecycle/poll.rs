@@ -266,6 +266,7 @@ pub(crate) fn poll(state: &mut AppState, clock: f64, tx: &mut Tx) -> bool {
     let configuration_changed = update_configuration(state, &polled, tx);
     let browsing_data_changed = update_browsing_data_size(state, clock, tx);
     let shared_settings_changed = state.sync_shared_settings() | state.sync_separate_favourites();
+    state.follow_keybindings();
     #[cfg(target_os = "linux")]
     {
         use elaris_ui::WindowBackdrop;

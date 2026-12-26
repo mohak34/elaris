@@ -7,7 +7,9 @@ use crate::profiles::Profiles;
 use crate::storage::Paths;
 use crate::tab::TabSection;
 use elaris_core::context::ProfileId;
+use elaris_core::keybindings::Chord;
 use elaris_core::settings::Settings;
+use elaris_ui::Mods;
 use std::sync::Arc;
 
 /// Two profiles, and a window on a space of the default one that also has a space of the other.
@@ -186,5 +188,76 @@ fn extra_windows_restore_by_the_app_wide_startup_choice() {
         assert!(sections.contains(&TabSection::Pinned));
         assert_eq!(sections.len(), tabs, "{app:?}");
         crate::app::unregister_window(window.window_id);
+    }
+}
+
+fn press_h(state: &mut AppState) {
+    let event = KeyEvent {
+        key: Key::Command('h'),
+        mods: Mods {
+            cmd: true,
+            ..Mods::default()
+        },
+    };
+    assert!(crate::shortcuts::on_key(state, &event, &mut Tx::default()));
+}
+
+fn urls(state: &AppState) -> Vec<&str> {
+    state
+        .browser
+        .tabs()
+        .iter()
+        .map(|tab| tab.url.as_str())
+        .collect()
+}
+
+#[test]
+fn each_window_answers_to_the_shortcuts_of_the_profile_it_shows() {
+    const HISTORY: &str = "elaris://history";
+    let mut desk = Desk::new();
+    desk.change_settings(desk.work, |settings| {
+        settings
+            .keybindings
+            .insert("duplicate_tab".into(), vec![Chord::new('h', false, false)]);
+    });
+    let mut tx = Tx::default();
+    let mut other = AppState::new_window();
+    crate::app::on_window_focus(&mut desk.state, true, &mut tx);
+    desk.show(desk.office);
+    desk.state
+        .browser
+        .open_tab("https://work.example/")
+        .unwrap();
+
+    press_h(&mut desk.state);
+    let work_tabs = |state: &AppState| {
+        let urls = urls(state).into_iter();
+        urls.filter(|url| *url == "https://work.example/").count()
+    };
+    assert_eq!(work_tabs(&desk.state), 2);
+    assert!(!urls(&desk.state).contains(&HISTORY));
+
+    // Windows that open or move to another profile behind it leave its keys alone.
+    let built = AppState::new_window();
+    other.follow_keybindings();
+    press_h(&mut desk.state);
+    assert_eq!(work_tabs(&desk.state), 3);
+
+    crate::app::on_window_focus(&mut desk.state, false, &mut tx);
+    crate::app::on_window_focus(&mut other, true, &mut tx);
+    press_h(&mut other);
+    assert!(urls(&other).contains(&HISTORY));
+    desk.state.follow_keybindings();
+    assert!(crate::shortcuts::installed().is_empty());
+
+    // Back in the first window, its own keys return, and leave again with the space.
+    crate::app::on_window_focus(&mut other, false, &mut tx);
+    crate::app::on_window_focus(&mut desk.state, true, &mut tx);
+    assert!(crate::shortcuts::installed().contains_key("duplicate_tab"));
+    desk.show(desk.personal);
+    press_h(&mut desk.state);
+    assert!(urls(&desk.state).contains(&HISTORY));
+    for window in [built.window_id, other.window_id] {
+        crate::app::unregister_window(window);
     }
 }

@@ -387,6 +387,7 @@ pub(crate) fn on_window_focus(state: &mut AppState, focused: bool, tx: &mut Tx) 
     #[cfg(target_os = "macos")]
     crate::platform::macos::menu::set_active_window(state.window_id, focused);
     state.browser.set_window_focus(focused);
+    state.follow_keybindings();
     state.poll_idle(tx);
     if !focused {
         #[cfg(elaris_ui = "macos")]

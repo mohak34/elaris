@@ -34,7 +34,42 @@ pub(crate) fn chord_of(event: &KeyEvent) -> Option<Chord> {
 }
 
 pub(crate) fn shortcut(event: &KeyEvent) -> Option<Shortcut> {
-    elaris_commands::shortcut(command_chord(event)?)
+    let chord = command_chord(event)?;
+    #[cfg(test)]
+    if let Some(shortcut) = installed_override(chord) {
+        return Some(shortcut);
+    }
+    elaris_commands::shortcut(chord)
+}
+
+/// The keymap of the process, and the window whose shortcuts it holds.
+struct Installed {
+    window: Option<u64>,
+    overrides: KeyBindings,
+}
+
+thread_local! {
+    static INSTALLED: std::cell::RefCell<Installed> = const {
+        std::cell::RefCell::new(Installed {
+            window: None,
+            overrides: KeyBindings::new(),
+        })
+    };
+}
+
+#[cfg(test)]
+pub(crate) fn installed() -> KeyBindings {
+    INSTALLED.with_borrow(|installed| installed.overrides.clone())
+}
+
+#[cfg(test)]
+fn installed_override(chord: Chord) -> Option<Shortcut> {
+    let installed = installed();
+    let (name, _) = installed
+        .iter()
+        .find(|(_, chords)| chords.contains(&chord))?;
+    let mut actions = settings_list().iter().map(|(_, shortcut, _)| *shortcut);
+    actions.find(|shortcut| shortcut.name() == Some(name))
 }
 
 pub(crate) fn extension_shortcut(browser: &Browser, event: &KeyEvent, tx: &Tx) -> bool {
@@ -115,23 +150,39 @@ pub(crate) fn extension_shortcut(browser: &Browser, event: &KeyEvent, tx: &Tx) -
     true
 }
 
-/// Makes `overrides` the process's keymap and updates the menu bar's key equivalents. Returns
-/// a message for each override that could not be used.
-pub(crate) fn apply_keybindings(overrides: &KeyBindings) -> Vec<String> {
-    // Parallel browser tests share the process keymap and must leave defaults installed.
-    if cfg!(test) {
-        return conflicts(overrides)
-            .into_iter()
-            .map(|issue| issue.message)
-            .collect();
+/// A message for each override that cannot be used.
+pub(crate) fn keybinding_issues(overrides: &KeyBindings) -> Vec<String> {
+    let issues = conflicts(overrides).into_iter();
+    issues.map(|issue| issue.message).collect()
+}
+
+/// Makes `overrides` the process's keymap and updates the menu bar's key equivalents, for the
+/// focused window or the one whose shortcuts the keymap already holds. Windows can show different
+/// profiles, each with its own shortcuts, and keys go to the focused one.
+pub(crate) fn follow_keybindings(window: u64, focused: bool, overrides: &KeyBindings) {
+    let changed = INSTALLED.with_borrow_mut(|installed| {
+        if !focused && installed.window.is_some_and(|holder| holder != window) {
+            return false;
+        }
+        installed.window = Some(window);
+        let changed = installed.overrides != *overrides;
+        if changed {
+            installed.overrides.clone_from(overrides);
+        }
+        changed
+    });
+    // Parallel tests share the process keymap and must leave the defaults installed.
+    if !changed || cfg!(test) {
+        return;
     }
-    let issues = elaris_commands::install(overrides);
+    elaris_commands::install(overrides);
     #[cfg(target_os = "macos")]
     crate::platform::macos::menu::apply_key_equivalents();
-    issues
 }
+
 /// Rune's hook for keys nothing focused took: runs the shortcut the key is, if any.
 pub(crate) fn on_key(state: &mut AppState, event: &KeyEvent, tx: &mut Tx) -> bool {
+    state.claim_keybindings();
     if let Some(setup) = &state.setup {
         use crate::app::onboarding::Step::*;
         if event.key == Key::Tab && !(event.mods.cmd || event.mods.ctrl || event.mods.alt) {
