@@ -5,6 +5,7 @@ import re
 import subprocess
 import sys
 import tempfile
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Optional
@@ -91,7 +92,8 @@ def refresh_patch(patch: Path) -> None:
 
 
 def check_all(ref: Optional[str] = None) -> list:
-    return [check_patch(patch, ref) for patch in sorted(PATCH_DIR.glob("*.patch"))]
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        return list(pool.map(lambda patch: check_patch(patch, ref), sorted(PATCH_DIR.glob("*.patch"))))
 
 
 def report(results: list, revision: str) -> bool:
