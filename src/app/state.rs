@@ -441,6 +441,7 @@ pub(crate) struct AppState {
     /// How many times a sidebar menu has opened. The keyboard opens a row's menu at the same place
     /// every time, so only this tells two of them apart.
     pub(super) context_menu_openings: u64,
+    pub(crate) native_menus: crate::ui::components::menu::NativeMenus,
     /// The folder the open sidebar menu is for.
     pub(super) context_folder: Option<FolderId>,
     /// The sidebar menu is the New Tab button's list of profiles.

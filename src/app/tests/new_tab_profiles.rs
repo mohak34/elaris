@@ -547,16 +547,10 @@ fn a_native_tab_menu_answers_only_for_itself() {
         "https://second.example/",
         ProfileId::DEFAULT,
     );
-    let queue = |runtime: &mut Runtime<AppState>| {
-        queued_native(|| {
-            runtime.update(|_, _| {});
-            runtime.frame(1.0);
-        })
-    };
     for newer in [first, second] {
         for answer in [Some("Work"), None] {
             open_tab_menu(&mut runtime, first);
-            let stale = queue(&mut runtime);
+            let stale = queued_native(&mut runtime);
             runtime.update(|state, _| state.dismiss_context_menu());
             open_tab_menu(&mut runtime, newer);
             let tabs = runtime.state.browser.tabs().len();
@@ -565,7 +559,7 @@ fn a_native_tab_menu_answers_only_for_itself() {
             assert_eq!(open, Some(newer), "{answer:?}");
             assert_eq!(runtime.state.browser.tabs().len(), tabs);
 
-            let current = queue(&mut runtime);
+            let current = queued_native(&mut runtime);
             runtime.update(|state, tx| current.answer(state, answer, tx));
             assert!(runtime.state.context_menu().is_none());
             let opened = runtime.state.browser.tabs().len() - tabs;
@@ -575,6 +569,57 @@ fn a_native_tab_menu_answers_only_for_itself() {
             }
         }
     }
+}
+
+/// Every window draws and polls on one thread, and their menus can be at the same opening count.
+#[test]
+fn each_window_shows_and_answers_its_own_native_menu() {
+    use crate::ui::components::menu::{native_row, with_native};
+    let poll = |runtime: &mut Runtime<AppState>| {
+        runtime.update(|state, tx| {
+            crate::app::poll(state, 0.0, tx);
+        });
+    };
+    let tabs = |runtime: &Runtime<AppState>| runtime.state.browser.tabs().len();
+    let (mut first, _) = window();
+    let (mut second, _) = window();
+    let [first_tab, second_tab] = [&mut first, &mut second].map(|runtime| {
+        open_page(
+            &mut runtime.state,
+            "https://site.example/",
+            ProfileId::DEFAULT,
+        )
+    });
+
+    with_native(|| {
+        // The first window has queued its menu. The second has opened one that it has yet to draw.
+        open_tab_menu(&mut first, first_tab);
+        second.update(|state, tx| {
+            state.open_context_menu(Some(second_tab), PointerPress { x: 120.0, y: 160.0 });
+            crate::app::poll(state, 0.0, tx);
+        });
+        let opening = first.state.context_menu_opening();
+        assert!(opening.is_some());
+        assert_eq!(second.state.context_menu_opening(), opening);
+        assert!(second.popup_menu().is_none());
+        poll(&mut first);
+        assert!(first.popup_menu().is_some());
+
+        // A menu on screen in one window does not hold up the other's.
+        second.frame(1.0);
+        poll(&mut second);
+        assert!(second.popup_menu().is_some());
+    });
+
+    second.resolve_popup(None).unwrap();
+    assert!(second.state.context_menu().is_none());
+    assert!(first.state.context_menu().is_some());
+    let before = [tabs(&first), tabs(&second)];
+    let menu = first.popup_menu().expect("the first menu still shows");
+    let row = native_row(menu, "Duplicate").unwrap().to_owned();
+    first.resolve_popup(Some(&row)).unwrap();
+    assert!(first.state.context_menu().is_none());
+    assert_eq!([tabs(&first), tabs(&second)], [before[0] + 1, before[1]]);
 }
 
 /// A native menu stays up while its tab loads another page or closes.

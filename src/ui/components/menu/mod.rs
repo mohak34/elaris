@@ -37,9 +37,9 @@ pub(crate) use dropdown::Dropdown;
 pub(crate) use highlight::poll as poll_highlight;
 pub(crate) use item::MenuItem;
 pub(crate) use layout::layout_presets;
+pub(crate) use native::{NativeMenus, enabled as native_menus, present as present_native};
 #[cfg(test)]
-pub(crate) use native::queued as queued_native;
-pub(crate) use native::{enabled as native_menus, present as present_native};
+pub(crate) use native::{forced as with_native, queued as queued_native, row_id as native_row};
 pub(crate) use popover::Popover;
 #[cfg(test)]
 pub(crate) use submenu::open_titled as open_submenu;
@@ -305,7 +305,8 @@ impl Menu {
     pub(crate) fn build(mut self, state: &AppState, theme: &Theme, layer: &mut Vec<El>) -> El {
         if let (Some(current), true, Some(at)) = (self.native.take(), native::enabled(), self.at) {
             if self.open {
-                native::request(&self.entries, at, self.close.take(), current);
+                let menus = &state.native_menus;
+                native::request(menus, &self.entries, at, self.close.take(), current);
             }
             return self.trigger.take().unwrap_or_else(el);
         }

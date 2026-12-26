@@ -331,12 +331,6 @@ fn a_native_page_menu_answers_only_for_itself() {
     let services = host.services(elaris_core::context::ProfileId::DEFAULT);
     let _lease = services.unwrap().lease();
     let (mut runtime, fake, tab) = window(false);
-    let queue = |runtime: &mut Runtime<AppState>| {
-        queued_native(|| {
-            runtime.update(|_, _| {});
-            runtime.frame(1.0);
-        })
-    };
     let opens = |fake: &FakeEngine, request| {
         fake.commands.try_iter().any(|command| {
             command
@@ -352,7 +346,7 @@ fn a_native_page_menu_answers_only_for_itself() {
 
     for answer in [Some("Open Link in New Tab"), Some("New Container…"), None] {
         open_menu(&mut runtime, &fake, tab, link("https://target.example/a"));
-        let stale = queue(&mut runtime);
+        let stale = queued_native(&mut runtime);
         runtime.update(|state, _| state.dismiss_page_menu());
         runtime.frame(1.0);
         let newer = PageMenu {
@@ -370,7 +364,7 @@ fn a_native_page_menu_answers_only_for_itself() {
         assert_eq!(state.toasts.shown.is_empty(), answer.is_none());
 
         // The newer menu still answers for itself.
-        let current = queue(&mut runtime);
+        let current = queued_native(&mut runtime);
         runtime.update(|state, tx| current.answer(state, answer, tx));
         assert_eq!(opens(&fake, 8), answer == Some("Open Link in New Tab"));
         let state = &mut runtime.state;
