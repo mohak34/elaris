@@ -1,0 +1,98 @@
+// SPDX-License-Identifier: GPL-3.0-only
+
+//! Settings, shortcuts and startup choices in windows that show spaces of more than one profile.
+
+use super::*;
+use crate::profiles::Profiles;
+use crate::storage::Paths;
+use elaris_core::context::ProfileId;
+use elaris_core::settings::Settings;
+use std::sync::Arc;
+
+/// Two profiles, and a window on a space of the default one that also has a space of the other.
+struct Desk {
+    root: tempfile::TempDir,
+    host: Arc<Profiles>,
+    state: AppState,
+    work: ProfileId,
+    personal: elaris_session::spaces::SpaceId,
+    office: elaris_session::spaces::SpaceId,
+}
+
+impl Desk {
+    fn new() -> Self {
+        let root = tempfile::tempdir().unwrap();
+        let host = crate::profiles::host(Paths::for_profile_root(root.path())).unwrap();
+        let work = host.create("Work").unwrap();
+        let mut state = AppState::new(None);
+        state.represent_profile(work.raw()).unwrap();
+        let personal = state.browser.active_space();
+        let office = state
+            .browser
+            .create_space("Office", None, None, work)
+            .unwrap();
+        state.switch_space(personal, &mut Tx::default());
+        state.follow_space_profile();
+        assert_eq!(state.window_profile(), ProfileId::DEFAULT);
+        Self {
+            root,
+            host,
+            state,
+            work,
+            personal,
+            office,
+        }
+    }
+
+    fn show(&mut self, space: elaris_session::spaces::SpaceId) {
+        self.state.switch_space(space, &mut Tx::default());
+        self.state.follow_space_profile();
+    }
+
+    fn settings(&self, profile: ProfileId) -> Settings {
+        let services = self.host.services(profile).unwrap();
+        services.shared().settings(Settings::default()).0
+    }
+
+    /// What `profile`'s configuration file says once every change is written.
+    fn config(&self, profile: ProfileId) -> String {
+        let services = self.host.services(profile).unwrap();
+        services.storage().flush_on_close().unwrap();
+        std::fs::read_to_string(&services.paths().config_file).unwrap_or_default()
+    }
+}
+
+impl Drop for Desk {
+    fn drop(&mut self) {
+        crate::app::unregister_window(self.state.window_id);
+    }
+}
+
+fn undo_last_toast(state: &mut AppState) {
+    let toast = state.toasts.shown.last().unwrap().id;
+    crate::toast::Toasts::run_action(state, toast, &mut Tx::default());
+}
+
+#[test]
+fn undoing_a_removed_link_rule_restores_it_to_the_profile_it_came_from() {
+    let mut desk = Desk::new();
+    let rules = [
+        ("reports.invalid".to_owned(), "Office".to_owned()),
+        ("*".to_owned(), String::new()),
+    ];
+    desk.state.settings.link_routes = rules.to_vec();
+    desk.state.persist_routes();
+    desk.state
+        .remove_route("reports.invalid", &mut Tx::default());
+    desk.show(desk.office);
+
+    undo_last_toast(&mut desk.state);
+
+    assert!(desk.state.settings.link_routes.is_empty());
+    assert!(desk.settings(desk.work).link_routes.is_empty());
+    assert_eq!(desk.settings(ProfileId::DEFAULT).link_routes, rules);
+    assert!(!desk.config(desk.work).contains("reports.invalid"));
+    assert!(desk.config(ProfileId::DEFAULT).contains("reports.invalid"));
+    desk.show(desk.personal);
+    assert_eq!(desk.state.settings.link_routes, rules);
+}

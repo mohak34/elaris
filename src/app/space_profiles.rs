@@ -490,19 +490,31 @@ impl AppState {
         origin: String,
         zoom: Option<u16>,
     ) {
+        self.change_profile_settings(profile, |settings| {
+            match zoom {
+                Some(zoom) => settings.site_zoom.insert(origin.clone(), zoom),
+                None => settings.site_zoom.remove(&origin),
+            };
+            Some(SettingsChange::SiteZoom(origin, zoom))
+        });
+    }
+
+    /// Changes and saves the settings of `profile`, a profile not on screen. `change` returns what
+    /// to save, or None to leave them alone. Does nothing for a profile that is not open here.
+    pub(super) fn change_profile_settings(
+        &mut self,
+        profile: ProfileId,
+        change: impl FnOnce(&mut Settings) -> Option<SettingsChange>,
+    ) {
         let Some(services) = self.represented.get(&profile).cloned() else {
             return;
         };
         let (mut settings, _) = preferences(&services);
-        match zoom {
-            Some(zoom) => settings.site_zoom.insert(origin.clone(), zoom),
-            None => settings.site_zoom.remove(&origin),
+        let Some(change) = change(&mut settings) else {
+            return;
         };
         services.shared().publish_settings(&settings);
-        if let Err(error) = services
-            .storage()
-            .save_setting(SettingsChange::SiteZoom(origin, zoom))
-        {
+        if let Err(error) = services.storage().save_setting(change) {
             self.configuration_issue = Some(error);
         }
     }

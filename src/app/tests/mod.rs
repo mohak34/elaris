@@ -92,6 +92,7 @@ mod screen_costs;
 mod scroll_copies;
 mod session;
 mod settings;
+mod settings_isolation;
 mod settings_shots;
 mod shot_diff;
 mod sidebar;
