@@ -5,6 +5,7 @@ import json
 import os
 import subprocess
 import tempfile
+import textwrap
 import unittest
 from pathlib import Path
 from unittest.mock import patch
@@ -197,6 +198,43 @@ class LinuxReleaseTests(unittest.TestCase):
         with patch.dict(os.environ, GITHUB_REF="refs/tags/v1.0.0-alpha.1"):
             self.stage_release("1.0.0-alpha.1")
             release_assets(self.root, "1.0.0-alpha.1")
+
+    def test_macos_signing_handoff_checks_the_original_inventory(self):
+        self.stage_release()
+        workflow = (sbom.ROOT / ".github/workflows/release.yml").read_text()
+        runner = self.root / "runner"
+        (runner / "signing-input").mkdir(parents=True)
+        env = dict(os.environ, RUNNER_TEMP=str(runner), ELARIS_VERSION=VERSION)
+
+        def run(step, cwd, *, check=True):
+            body = workflow.split(f"      - name: {step}\n")[1].split("\n      - ", 1)[0]
+            script = body.split("run: ", 1)[1].removeprefix("|\n")
+            return subprocess.run(["bash", "-eo", "pipefail", "-c", textwrap.dedent(script)],
+                                  cwd=cwd, env=env, capture_output=True, text=True, check=check)
+
+        (self.root / "build/Elaris.app").mkdir(parents=True)
+        (self.root / "build/signing-entitlements").mkdir()
+        (self.root / "macos").rename(self.root / "dist")
+        source = next((self.root / "dist").glob("*.cdx.json"))
+        source.with_name(source.name.replace(".cdx.json", ".BUILD-INFO.txt")).rename(self.root / "build/BUILD-INFO.txt")
+        run("Archive the app and its release entitlements for the signing job", self.root)
+        archive = runner / "elaris-macos-signing-input.tar"
+        archive.rename(runner / "signing-input" / archive.name)
+        signing = self.root / "signing"
+        signing.mkdir()
+        (signing / "tools").symlink_to(sbom.ROOT / "tools")
+        run("Restore the assembled app and release entitlements", signing)
+        inventory = signing / "build" / source.name
+        self.assertTrue(inventory.is_file(), "missing inventory in signing handoff")
+        run("Prepare release metadata", signing)
+        self.assertEqual(inventory.read_bytes(), source.read_bytes())
+        inventory.write_text("changed")
+        rejected = run("Prepare release metadata", signing, check=False)
+        self.assertNotEqual(rejected.returncode, 0)
+        self.assertIn("Inventory checksum mismatch", rejected.stderr)
+        inventory.unlink()
+        inventory.symlink_to(source)
+        self.assertNotEqual(run("Prepare release metadata", signing, check=False).returncode, 0)
 
     def test_rejects_wrong_linux_checksum(self):
         self.stage_release()

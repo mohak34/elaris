@@ -75,41 +75,29 @@ def check_inventory(bom: dict, target: str, version: str, commit: str, pin: str)
         raise ValueError("Missing Sparkle framework in public macOS inventory")
 
 
-def release_assets(directory: Path, version: str) -> list[Path]:
-    if not re.fullmatch(r"[A-Za-z0-9._-]+", version):
-        raise ValueError("Invalid release version")
-
-    dmg = directory / "macos" / f"Elaris-{version}-macos-arm64.dmg"
-    # Notarization and the DMG checksum are checked by the macOS verifier.
-    files = [dmg, dmg.with_suffix(".dmg.sha256")]
-    targets = {"macos-arm64": dmg.with_suffix("")}
-    linux_packages = []
-    suffixes = [".tar.gz", ".AppImage"]
-    if not re.fullmatch(r"canary-\d{8}-[0-9a-f]{7}", version):
-        suffixes.extend((".deb", ".rpm"))
-    for arch in LINUX_ARCHES:
-        stem = directory / "linux" / f"Elaris-{version}-linux-{arch}"
-        targets[f"linux-{arch}"] = stem
-        for suffix in suffixes:
-            package = stem.with_name(stem.name + suffix)
-            checksum = package.with_name(package.name + ".sha256")
-            linux_packages.append((package, checksum))
-            files.extend((package, checksum))
-
-    for stem in targets.values():
-        files.extend(stem.with_name(stem.name + suffix) for suffix in (".BUILD-INFO.txt", ".cdx.json"))
+def require_files(*files: Path) -> None:
     for path in files:
         if path.is_symlink() or not path.is_file() or not path.stat().st_size:
             raise ValueError(f"Missing, empty, or invalid release file: {path}")
 
+
+def verify_inventories(directory: Path, version: str, *, signing_input: bool = False) -> list[Path]:
+    if not re.fullmatch(r"[A-Za-z0-9._-]+", version):
+        raise ValueError("Invalid release version")
     commit, pin = subprocess.check_output(
         ["git", "rev-parse", "HEAD", "HEAD:vendor/ladybird"], cwd=Path(__file__).resolve().parents[1], text=True,
     ).splitlines()
     if os.environ.get("GITHUB_SHA", commit) != commit:
         raise ValueError("Checkout does not match release commit")
-    for target, stem in targets.items():
-        info = stem.with_name(stem.name + ".BUILD-INFO.txt")
-        inventory = stem.with_name(stem.name + ".cdx.json")
+    targets = {"macos-arm64": directory if signing_input else directory / "macos"}
+    if not signing_input:
+        targets.update({f"linux-{arch}": directory / "linux" for arch in LINUX_ARCHES})
+    files = []
+    for target, folder in targets.items():
+        stem = f"Elaris-{version}-{target}"
+        info = folder / ("BUILD-INFO.txt" if signing_input else f"{stem}.BUILD-INFO.txt")
+        inventory = folder / f"{stem}.cdx.json"
+        require_files(info, inventory)
         data = inventory.read_bytes()
         digest = hashlib.sha256(data).hexdigest()
         lines = info.read_text().splitlines()
@@ -125,7 +113,28 @@ def release_assets(directory: Path, version: str) -> list[Path]:
             check_inventory(json.loads(data), target, version, commit, pin)
         except (KeyError, TypeError) as error:
             raise ValueError(f"Malformed inventory: {inventory}") from error
+        files.extend((info, inventory))
+    return files
 
+
+def release_assets(directory: Path, version: str) -> list[Path]:
+    inventories = verify_inventories(directory, version)
+    dmg = directory / "macos" / f"Elaris-{version}-macos-arm64.dmg"
+    # Notarization and the DMG checksum are checked by the macOS verifier.
+    files = [dmg, dmg.with_suffix(".dmg.sha256")]
+    linux_packages = []
+    suffixes = [".tar.gz", ".AppImage"]
+    if not re.fullmatch(r"canary-\d{8}-[0-9a-f]{7}", version):
+        suffixes.extend((".deb", ".rpm"))
+    for arch in LINUX_ARCHES:
+        stem = directory / "linux" / f"Elaris-{version}-linux-{arch}"
+        for suffix in suffixes:
+            package = stem.with_name(stem.name + suffix)
+            checksum = package.with_name(package.name + ".sha256")
+            linux_packages.append((package, checksum))
+            files.extend((package, checksum))
+
+    require_files(*files)
     for package, checksum in linux_packages:
         digest, separator, filename = checksum.read_text().rstrip("\n").partition("  ")
         if not separator or filename != package.name or not re.fullmatch(r"[0-9a-f]{64}", digest):
@@ -136,16 +145,20 @@ def release_assets(directory: Path, version: str) -> list[Path]:
                 actual.update(block)
         if actual.hexdigest() != digest:
             raise ValueError(f"Checksum mismatch: {package}")
-    return files
+    return files + inventories
 
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("directory", type=Path)
     parser.add_argument("version")
+    parser.add_argument("--macos-signing-input", action="store_true", help="check only the pre-signing handoff")
     args = parser.parse_args()
     try:
-        print(*release_assets(args.directory, args.version), sep="\n")
+        if args.macos_signing_input:
+            verify_inventories(args.directory, args.version, signing_input=True)
+        else:
+            print(*release_assets(args.directory, args.version), sep="\n")
     except (OSError, ValueError, subprocess.CalledProcessError) as error:
         print(f"Release asset validation failed: {error}", file=sys.stderr)
         return 1

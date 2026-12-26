@@ -166,8 +166,6 @@ jobs:
   macos:
     name: macOS bundle (Apple Silicon)
     needs: [verify, engine]
-    outputs:
-      inventory-id: ${{ steps.inventory.outputs.artifact-id }}
     runs-on: macos-26
     timeout-minutes: 300
     env:
@@ -335,8 +333,8 @@ jobs:
           ENGINE_KEY: ${{ needs.engine.outputs.key }}
         run: python3 -m tools.release_inventory "$ENGINE_KEY" >> build/BUILD-INFO.txt
 
-      - name: Upload macOS software bill of materials
-        id: inventory
+      - name: Upload unsigned macOS software bill of materials
+        if: needs.verify.outputs.release_route == 'unsigned-test'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: Elaris-${{ env.ELARIS_VERSION }}-macos-arm64.cdx.json
@@ -344,7 +342,7 @@ jobs:
           archive: false
           overwrite: true
           if-no-files-found: error
-          retention-days: 14
+          retention-days: 3
 
       - name: Package an unsigned test image
         if: needs.verify.outputs.release_route == 'unsigned-test'
@@ -393,7 +391,10 @@ jobs:
 
       - name: Archive the app and its release entitlements for the signing job
         if: contains(fromJSON('["canary", "tag", "signed-test"]'), needs.verify.outputs.release_route)
-        run: tar -cf "$RUNNER_TEMP/elaris-macos-signing-input.tar" -C build Elaris.app signing-entitlements BUILD-INFO.txt
+        run: |
+          tar -cf "$RUNNER_TEMP/elaris-macos-signing-input.tar" \
+            -C build Elaris.app signing-entitlements BUILD-INFO.txt \
+            -C "$PWD/dist" "Elaris-${ELARIS_VERSION}-macos-arm64.cdx.json"
 
       - name: Upload the short-lived signing input
         if: contains(fromJSON('["canary", "tag", "signed-test"]'), needs.verify.outputs.release_route)
@@ -417,7 +418,7 @@ jobs:
         ${{ steps.signed-mac-dmg.outputs.artifact-id }},
         ${{ steps.signed-mac-checksum.outputs.artifact-id }},
         ${{ steps.signed-mac-build-info.outputs.artifact-id }},
-        ${{ needs.macos.outputs.inventory-id }},
+        ${{ steps.signed-mac-inventory.outputs.artifact-id }},
         ${{ steps.mac-signing-info.outputs.artifact-id }}
     env:
       ELARIS_VERSION: ${{ needs.verify.outputs.version }}
@@ -437,7 +438,10 @@ jobs:
           tar -xf "$RUNNER_TEMP/signing-input/elaris-macos-signing-input.tar" -C build
 
       - name: Prepare release metadata
-        run: mkdir -p dist && cp build/BUILD-INFO.txt dist/BUILD-INFO.txt
+        run: |
+          python3 tools/release_assets.py build "$ELARIS_VERSION" --macos-signing-input
+          mkdir -p dist
+          cp build/BUILD-INFO.txt dist/BUILD-INFO.txt
 
       - name: Install DMG packaging tool
         run: brew install create-dmg
@@ -487,6 +491,17 @@ jobs:
         with:
           name: Elaris-${{ env.ELARIS_VERSION }}-macos-arm64.BUILD-INFO.txt
           path: dist/Elaris-${{ env.ELARIS_VERSION }}-macos-arm64.BUILD-INFO.txt
+          archive: false
+          overwrite: true
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: Upload signed macOS bundle's software bill of materials
+        id: signed-mac-inventory
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: Elaris-${{ env.ELARIS_VERSION }}-macos-arm64.cdx.json
+          path: build/Elaris-${{ env.ELARIS_VERSION }}-macos-arm64.cdx.json
           archive: false
           overwrite: true
           if-no-files-found: error

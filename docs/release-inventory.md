@@ -3,6 +3,9 @@
 Each tag and rolling canary carries one CycloneDX 1.6 JSON file per target:
 `Elaris-<version>-<target>.cdx.json`, for `macos-arm64`, `linux-x86_64` and `linux-aarch64`.
 All installers for one target share the same browser bundle inventory. Manual builds expose it as an Actions artifact.
+For signed macOS builds, the inventory travels with the app in the one-day signing archive. The signing job
+checks it against build info before signing and uploads the same file with the signed package for 14 days.
+Unsigned macOS test artifacts are kept for three days.
 
 Download the inventory and matching `BUILD-INFO.txt` into one directory. From that directory, for example:
 
