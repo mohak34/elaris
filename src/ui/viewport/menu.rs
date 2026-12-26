@@ -385,8 +385,10 @@ pub(crate) fn view(state: &AppState, theme: &Theme, layer: &mut Vec<El>) {
             menu = menu.separator();
             menu = link_destinations(menu, state, id, request, &url);
         }
-        // Private windows keep nothing on disk they weren't asked to.
-        if !state.browser.private {
+        // Private windows keep nothing on disk they weren't asked to, and only web addresses
+        // download.
+        let can_save = !state.browser.private && elaris_core::downloads::web(&url);
+        if can_save {
             let save_url = url.clone();
             let profile = tab.site();
             if !info.image && opens_elsewhere(&url) {
@@ -418,7 +420,7 @@ pub(crate) fn view(state: &AppState, theme: &Theme, layer: &mut Vec<El>) {
             );
         }
         if info.copyable_image {
-            if !state.browser.private || !info.image {
+            if can_save || !info.image {
                 menu = menu.separator();
             }
             menu = menu.item(
@@ -428,7 +430,7 @@ pub(crate) fn view(state: &AppState, theme: &Theme, layer: &mut Vec<El>) {
                 .icon(&icons::COPY),
             );
         }
-        if !info.copyable_image && !state.browser.private {
+        if !info.copyable_image && can_save {
             menu = menu.separator();
         }
         let (label, address) = if info.image {

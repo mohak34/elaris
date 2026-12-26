@@ -6,7 +6,7 @@ use std::collections::HashMap;
 use std::rc::Rc;
 
 use super::columns::{Columns, REGULAR};
-use super::folders::{Entry, Strip, chip, folder_slot, holder};
+use super::folders::{self, Entry, Strip, chip, folder_slot, holder};
 use super::key;
 use super::widths::{CAPSULE_GAP, CAPSULE_INSET, Joined, joined, unit_width};
 use crate::app::AppState;
@@ -15,11 +15,12 @@ use crate::ui::components::controls::{current_row_title, row_button_titled};
 use crate::ui::components::hover_highlight;
 use crate::ui::components::rule::HAIRLINE;
 use crate::ui::components::surface;
-use crate::ui::sidebar::drag::PreviewItem;
+use crate::ui::sidebar::drag::{PreviewItem, RowKind};
 use crate::ui::sidebar::hover;
 use crate::ui::sidebar::tabs::{
-    Speaker, activate_pressed, close_pressed, dim_if_asleep, end_button, open_tab_menu,
-    spoken_label, tab_drag_handler, tab_icon, with_audio, with_owner_badge, with_owner_mark,
+    Speaker, activate_pressed, clear_at_once, close_pressed, dim_if_asleep, drop_boxes, end_button,
+    line_key, open_tab_menu, outgoing_slot, slot_shows_box, spoken_label, tab_drag_handler,
+    tab_icon, with_audio, with_owner_badge, with_owner_mark,
 };
 use crate::ui::split_tabs::{self, SplitItem, Unit, units};
 use crate::ui::tab_name;
@@ -40,16 +41,23 @@ pub(super) fn divider(section: TabSection, theme: &Theme) -> El {
     .a11y_hidden()
 }
 
-/// One section of the strip. The regular tabs lay out from `strip`, with their folders.
+/// The section at `index` of those the strip shows, with their items. The regular tabs lay out from
+/// `strip`, with their folders.
 pub(super) fn section_view(
     state: &AppState,
-    section: TabSection,
-    items: &[PreviewItem],
+    sections: &[(TabSection, Vec<PreviewItem>)],
+    index: usize,
     strip: &Strip,
     widths: &HashMap<TabId, f32>,
     columns: Option<&Rc<Columns>>,
     theme: &Theme,
 ) -> El {
+    let (section, items) = &sections[index];
+    let section = *section;
+    let pinned_shows = sections
+        .iter()
+        .any(|(section, _)| *section == TabSection::Pinned);
+    let roomless = section == TabSection::Pinned && strip.only_holds_press();
     let mut group = row()
         .key(match section {
             TabSection::Favourite => "horizontal-favourites",
@@ -57,24 +65,26 @@ pub(super) fn section_view(
             TabSection::Regular => REGULAR,
         })
         .h(theme::HORIZONTAL_TAB_HEIGHT)
-        .min_w(theme::HORIZONTAL_EMPTY_SECTION)
-        .pr(if section != TabSection::Regular {
-            theme::TAB_GAP
-        } else {
+        .min_w(if roomless {
             0.0
+        } else {
+            theme::HORIZONTAL_EMPTY_SECTION
+        })
+        .pr(if section == TabSection::Regular || roomless {
+            0.0
+        } else {
+            theme::TAB_GAP
         })
         .gap(theme::TAB_GAP)
-        .on_layout_tx(move |state: &mut AppState, rect, tx| {
+        .on_layout_tx(move |state: &mut AppState, mut rect, tx| {
+            // Without room it still takes the tabs back, at the edge they left.
+            if roomless {
+                rect[2] = theme::HORIZONTAL_EMPTY_SECTION;
+            }
             state.tab_drag.set_section_rect(section, rect);
-            // The Pinned section leaves the strip with its last tab; Regular then lays out again.
-            if section == TabSection::Regular
-                && state.browser.section_root(TabSection::Pinned).is_empty()
-                && !state
-                    .browser
-                    .shown_tabs()
-                    .iter()
-                    .any(|tab| tab.section() == TabSection::Pinned)
-            {
+            // The Pinned section leaves the strip with its last tab, or while a drag holds them
+            // all elsewhere; Regular then lays out again.
+            if section == TabSection::Regular && !pinned_shows {
                 state.tab_drag.forget_section_rect(TabSection::Pinned);
             }
             tx.live_only();
@@ -86,7 +96,7 @@ pub(super) fn section_view(
     {
         return columns.mount(group, theme, motion);
     }
-    if items.is_empty() && strip.lines.is_empty() && state.tab_drag.has_preview() {
+    if items.is_empty() && strip.lines.is_empty() && !roomless && state.tab_drag.has_preview() {
         group = group.child(
             el().size(theme::HORIZONTAL_EMPTY_SECTION / 2.0, theme::CLOSE_BUTTON)
                 .radius(theme::HORIZONTAL_TAB_RADIUS)
@@ -96,6 +106,19 @@ pub(super) fn section_view(
     }
     if section != TabSection::Favourite {
         let count = strip.lines.len();
+        group = group
+            .children(landing_boxes(
+                state,
+                section,
+                folders::spans(state, strip, widths),
+                theme,
+            ))
+            .children(strip.outgoing.map(|tab| {
+                let kind = RowKind::Item(PreviewItem::SourceSlot(tab));
+                el().key(line_key(state, section, kind, None, "strip-"))
+                    .absolute(0.0, 0.0)
+                    .child(outgoing_slot(state, tab, section))
+            }));
         let dragged_folder = state.tab_drag.dragged_folder();
         for (index, line) in strip.lines.iter().enumerate() {
             let element = match line.entry {
@@ -136,6 +159,23 @@ pub(super) fn section_view(
         return group;
     }
     let units = units(state, section, items);
+    let mut x = 0.0;
+    let mut spans = Vec::new();
+    for unit in &units {
+        let width = unit_width(state, section, unit, widths);
+        if let Unit::Item(item) = unit {
+            spans.push((*item, [x, width]));
+        }
+        x += width + theme::TAB_GAP;
+    }
+    group = group
+        .children(landing_boxes(state, section, spans, theme))
+        .children(
+            state
+                .tab_drag
+                .gathered_away(section)
+                .map(|tab| outgoing_slot(state, tab, section)),
+        );
     for (index, unit) in units.iter().enumerate() {
         let width = unit_width(state, section, unit, widths);
         let element = match unit {
@@ -156,6 +196,31 @@ pub(super) fn section_view(
     group
 }
 
+/// How strongly the strip's drop boxes show.
+const BOX_OPACITY: f32 = 0.38;
+
+/// The boxes a dragged selection lands in, from where each of the section's items starts and how
+/// wide it is.
+fn landing_boxes(
+    state: &AppState,
+    section: TabSection,
+    spans: Vec<(PreviewItem, [f32; 2])>,
+    theme: &Theme,
+) -> impl Iterator<Item = El> {
+    let rects = spans
+        .into_iter()
+        .filter(|(item, _)| matches!(item, PreviewItem::DropSlot(..) | PreviewItem::PeerSlot(_)))
+        .map(|(_, [x, width])| [x, 0.0, width, theme::HORIZONTAL_TAB_HEIGHT]);
+    drop_boxes(
+        state,
+        section,
+        rects,
+        theme::HORIZONTAL_TAB_RADIUS,
+        BOX_OPACITY,
+        theme,
+    )
+}
+
 fn item_view(
     state: &AppState,
     section: TabSection,
@@ -165,6 +230,7 @@ fn item_view(
 ) -> Option<El> {
     Some(match item {
         PreviewItem::Tab(id) => tab_view(state, state.browser.tab(id)?, width, theme),
+        PreviewItem::PeerSlot(id) => clear_at_once(state, el().key(key(id)).a11y_hidden()),
         PreviewItem::SourceSlot(id) => held_slot(state, el().key(key(id)), id),
         PreviewItem::DropSlot(id, same_section) => {
             let slot = el()
@@ -175,16 +241,23 @@ fn item_view(
                 })
                 .radius(theme::HORIZONTAL_TAB_RADIUS)
                 .fill(theme.tab_drop_indicator)
-                .opacity(0.38)
+                .opacity(if slot_shows_box(state) {
+                    BOX_OPACITY
+                } else {
+                    0.0
+                })
                 .on_layout_tx(move |state: &mut AppState, rect, tx| {
                     state.tab_drag.record_placeholder(section, rect);
                     tx.live_only();
                 });
-            if same_section {
-                held_slot(state, slot, id)
-            } else {
-                slot
-            }
+            clear_at_once(
+                state,
+                if same_section {
+                    held_slot(state, slot, id)
+                } else {
+                    slot
+                },
+            )
         }
     })
 }

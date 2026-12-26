@@ -859,6 +859,11 @@ pub(super) fn copy_link(state: &AppState, url: &str, theme: &Theme, reduced: boo
         theme,
         !morph,
     );
+    let glyph = if morph && !copied {
+        glyph.enter_delay(theme::COPY_LINK_RETURN_DELAY)
+    } else {
+        glyph
+    };
     let url = url.to_owned();
     crate::ui::components::hover_highlight::attach(
         elaris_ui::el()

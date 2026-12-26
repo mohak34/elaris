@@ -230,7 +230,7 @@ pub(crate) fn confirm_glyph(
         .transition(if reduced {
             Transition::none()
         } else {
-            Transition::asymmetric(Transition::draw(), theme::glyph_morph(false))
+            Transition::draw().springs(theme::CONFIRM_TICK_DRAW)
         })
     } else {
         icon(glyph, size)

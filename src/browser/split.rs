@@ -726,6 +726,23 @@ impl Browser {
             .map_or_else(|| vec![id], |split| split.tabs().collect())
     }
 
+    /// The rows that `rows` make once their tabs all sit in one place: a split they hold every tab
+    /// of is one row, where its first tab is.
+    pub(crate) fn joined_rows(&self, rows: &[Vec<TabId>]) -> Vec<Vec<TabId>> {
+        let mut joined: Vec<Vec<TabId>> = Vec::new();
+        for row in rows {
+            if joined.iter().any(|other| other.contains(&row[0])) {
+                continue;
+            }
+            let split = self.split_members(row[0]);
+            let whole = split
+                .iter()
+                .all(|tab| rows.iter().any(|row| row.contains(tab)));
+            joined.push(if whole { split } else { row.clone() });
+        }
+        joined
+    }
+
     /// Whether `card`, the tabs a drag of `id` carries, still move as one: `id` alone, or the
     /// split `id` is in, pane for pane in the card's order. A config reload lowering the pane
     /// limit can break a split up, and a pane drop can reorder it.

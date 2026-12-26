@@ -16,10 +16,7 @@ use crate::ui::theme;
 use super::entry::Entry;
 #[cfg(elaris_ui = "linux")]
 use super::row::described;
-#[cfg(any(
-    elaris_ui = "macos",
-    all(elaris_ui = "linux", not(target_os = "windows"))
-))]
+#[cfg(elaris_ui = "macos")]
 use super::row::preference;
 use super::row::setting;
 use super::section;
@@ -31,13 +28,6 @@ const DOCK_TAG: Entry = Entry::new(
     "Marks test versions of Elaris with DEV or ALPHA.",
 )
 .keywords(&["dock", "icon", "badge", "dev", "alpha"]);
-#[cfg(all(elaris_ui = "linux", not(target_os = "windows")))]
-const RUNE_COMPOSITOR: Entry = Entry::new(
-    "draw-pages-in-rune",
-    "Draw pages in Rune",
-    "Use Rune's GPU drawing path instead of a separate Wayland page layer. Applies immediately.",
-)
-.keywords(&["wayland", "gpu", "compositor", "rendering"]);
 #[cfg(elaris_ui = "linux")]
 const WINDOW_FRAME: Entry = Entry::new(
     "window-frame",
@@ -67,8 +57,6 @@ const RESET: Entry = Entry::new(
 pub(super) const ENTRIES: &[&Entry] = &[
     #[cfg(elaris_ui = "macos")]
     &DOCK_TAG,
-    #[cfg(all(elaris_ui = "linux", not(target_os = "windows")))]
-    &RUNE_COMPOSITOR,
     #[cfg(elaris_ui = "linux")]
     &WINDOW_FRAME,
     &CONFIG_FILE,
@@ -130,16 +118,7 @@ fn window_frame(cx: &mut PageContext) -> El {
     section(
         "Window",
         cx.theme,
-        [
-            #[cfg(not(target_os = "windows"))]
-            preference(
-                cx,
-                &RUNE_COMPOSITOR,
-                |s| s.settings.rune_compositor,
-                AppState::set_rune_compositor,
-            ),
-            described(cx, &WINDOW_FRAME, &description, select),
-        ],
+        [described(cx, &WINDOW_FRAME, &description, select)],
     )
 }
 

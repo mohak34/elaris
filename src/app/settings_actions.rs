@@ -378,15 +378,6 @@ impl super::AppState {
         self.restart_notice = next != running;
     }
 
-    /// Draws Linux page frames in Rune's window GPU path instead of a Wayland layer.
-    #[cfg(all(elaris_ui = "linux", not(target_os = "windows")))]
-    pub(crate) fn set_rune_compositor(&mut self, enabled: bool) {
-        if self.settings.rune_compositor != enabled {
-            self.settings.rune_compositor = enabled;
-            self.save_setting(SettingsChange::RuneCompositor(enabled));
-        }
-    }
-
     pub(crate) fn set_pinned_close(&mut self, behaviour: PinnedClose) {
         if self.settings.pinned_close != behaviour {
             self.forget_close_prompt();

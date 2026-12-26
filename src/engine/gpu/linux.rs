@@ -12,7 +12,6 @@ mod tests;
 pub(in crate::engine) struct Feedback {
     pub completed: u64,
     pub host_failed: bool,
-    pub rune_failed: bool,
     pub buffer_ready: Option<bool>,
     #[cfg(feature = "ladybird-bridge")]
     pub refresh: Option<wayland::Refresh>,
@@ -40,8 +39,6 @@ impl GpuSurface {
             self.set_hosted(false);
         }
         let completed = linux.completion.completed();
-        let rune_failed = linux.rune_failed.load(Ordering::Acquire)
-            && linux.rune_failed.swap(false, Ordering::AcqRel);
         let page = linux.page.get().and_then(Option::as_ref);
         let buffer_ready = page.and_then(|page| {
             let pending = *linux
@@ -53,7 +50,6 @@ impl GpuSurface {
         Feedback {
             completed,
             host_failed,
-            rune_failed,
             buffer_ready,
             #[cfg(feature = "ladybird-bridge")]
             refresh: page.and_then(|page| page.take_refresh()),
@@ -62,7 +58,7 @@ impl GpuSurface {
 
     /// Whether a subsurface shows the frames now, so a frame Rune could not import hides nothing.
     /// Until the compositor makes its first buffer, Rune shows the page.
-    #[cfg(any(test, feature = "ladybird-bridge"))]
+    #[cfg(feature = "ladybird-bridge")]
     pub(in crate::engine) fn subsurface_shown(&self) -> bool {
         if !wayland::available() {
             return false;

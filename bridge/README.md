@@ -222,6 +222,13 @@ cargo audit -f bridge/content-blocker/Cargo.lock
 Recheck both when updating Ladybird. Remove the patch and its staging block once the upstream
 lockfile includes the fixed versions of `serde_json`, `url` and `curve25519-dalek` (via `dtls`).
 
+The [compact tile surfaces patch](patches/compact-tile-surfaces.patch) builds `compositor_core`
+from a staged Rust workspace, linking unchanged crates back to the pin. Partial tiles use the
+smallest power-of-two surface that fits the painted area, its offset within the cell and the
+sampling border. This keeps tiles ready for scrolling without allocating a full surface for
+each narrow edge. Remove the patch and compositor staging when Ladybird sizes partial tiles
+to their contents and accounts for their actual size in the spare pool.
+
 `./elaris engine build` applies the [native dependencies patch](patches/native-dependencies.patch)
 to temporary copies of Ladybird's build scripts, manifests and ports. It updates FreeType,
 HarfBuzz, libdwarf, libvpx, D-Bus on Linux and Sparkle on macOS. Running `Meta/ladybird.py deps`

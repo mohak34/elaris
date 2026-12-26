@@ -902,7 +902,7 @@ pub struct Settings {
     /// Show the sidebar feedback button. Dismissing it only hides it until the next launch.
     pub show_feedback_bar: bool,
     pub window_decorations: WindowDecorations,
-    /// Draw Linux page frames in Rune instead of a Wayland layer.
+    /// Legacy setting retained for config compatibility; Linux no longer draws page frames in Rune.
     pub rune_compositor: bool,
     /// Whether development and alpha builds show their channel tag on the macOS Dock icon.
     pub show_dock_tag: bool,
