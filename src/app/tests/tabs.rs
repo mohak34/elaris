@@ -493,6 +493,55 @@ fn a_dragged_group_lands_in_order_where_it_was_dropped() {
 }
 
 #[test]
+fn a_group_moves_to_favourites_whole_or_not_at_all() {
+    use elaris_core::context::ProfileId;
+
+    let mut state = AppState::new(Some("home.example"));
+    let work = crate::profiles::other_profile_id();
+    state.browser.add_profile(work, None);
+    let home_tab = state.browser.active_tab().unwrap().id();
+    let work_tab = state.browser.open_tab_as("work.example", work).unwrap();
+    let pair = [home_tab, work_tab];
+    state.activate(home_tab);
+    state.place_split_tab(work_tab, 1);
+    let folder = state.browser.create_folder(&pair, "Both").unwrap();
+    let layout = |state: &AppState| {
+        let tabs: Vec<_> = state
+            .browser
+            .tabs()
+            .iter()
+            .map(|tab| (tab.id(), tab.section(), tab.folder()))
+            .collect();
+        (tabs, state.browser.visible_tabs())
+    };
+    let before = layout(&state);
+    assert_eq!(before.0[0], (home_tab, TabSection::Regular, Some(folder)));
+
+    // No space shows Work's favourites, so neither tab may leave.
+    for tabs in [pair, [work_tab, home_tab]] {
+        state
+            .commit_tab_move_group(&tabs, TabSection::Favourite, 0, None, None)
+            .unwrap_err();
+        assert_eq!(layout(&state), before);
+    }
+
+    state
+        .browser
+        .create_space("Office", None, None, work)
+        .unwrap();
+    state
+        .commit_tab_move_group(&pair, TabSection::Favourite, 0, None, None)
+        .unwrap();
+    for (tab, profile) in [(home_tab, ProfileId::DEFAULT), (work_tab, work)] {
+        let tab = state.browser.tab(tab).unwrap();
+        assert_eq!(
+            (tab.section(), tab.profile()),
+            (TabSection::Favourite, profile)
+        );
+    }
+}
+
+#[test]
 fn an_engine_restart_while_a_page_decides_on_leaving_keeps_the_tab() {
     use crate::engine::{Command, Engine};
 

@@ -1144,6 +1144,9 @@ impl super::AppState {
             self.persist_session_if_changed();
             return Ok(());
         }
+        for &tab in &moving {
+            self.browser.check_section(tab, section)?;
+        }
         // `target_index` counts the section without the moving tabs, so the first goes in before
         // the tab that the index names, or at the end, and each next one after the one before it.
         let before = self

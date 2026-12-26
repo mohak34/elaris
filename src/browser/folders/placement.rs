@@ -147,6 +147,20 @@ impl Browser {
         folders
     }
 
+    /// Whether tab `id` may move to `section`, and why not.
+    pub(crate) fn check_section(&self, id: TabId, section: TabSection) -> Result<(), Error> {
+        let tab = self.tab(id).ok_or(Error::NoSuchTab(id))?;
+        if self.private && section != TabSection::Regular {
+            return Err(Error::PrivateSection);
+        }
+        if section == TabSection::Favourite && self.last_space_of(tab.profile()).is_none() {
+            return Err(Error::Address(
+                "Favourites need a space with this tab's profile",
+            ));
+        }
+        Ok(())
+    }
+
     /// Moves a tab to `index` among `section`'s other tabs, in `folder`, without touching its
     /// page or active state. The position moves to the nearest one inside `folder`, or the
     /// nearest outside every subfolder. A folder in another section, or any folder among
@@ -158,21 +172,7 @@ impl Browser {
         index: usize,
         folder: Option<FolderId>,
     ) -> Result<(), Error> {
-        if self.tab(id).is_none() {
-            return Err(Error::NoSuchTab(id));
-        }
-        if self.private && section != TabSection::Regular {
-            return Err(Error::PrivateSection);
-        }
-        if section == TabSection::Favourite
-            && self
-                .last_space_of(self.tab(id).ok_or(Error::NoSuchTab(id))?.profile())
-                .is_none()
-        {
-            return Err(Error::Address(
-                "Favourites need a space with this tab's profile",
-            ));
-        }
+        self.check_section(id, section)?;
         let others = self
             .section_tabs(section)
             .filter(|tab| tab.id() != id)
