@@ -109,7 +109,7 @@ pub(in crate::ui) fn tab_drag_handler(
             // reordered under it, drops nothing.
             let stale = state.tab_drag.is_dragging()
                 && (!state.browser.carries(id, state.tab_drag.card_members())
-                    || state.dragged_rows_changed());
+                    || state.tab_drag.rows_changed(&state.browser));
             let cancelled = drag.cancelled() || stale;
             let active = !cancelled && state.tab_drag.is_dragging();
             if active && (!grouped || !alone) {

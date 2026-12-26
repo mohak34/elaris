@@ -668,6 +668,74 @@ fn a_selection_whose_split_breaks_up_mid_drag_stays_put() {
     }
 }
 
+/// Drags A, B and D by `held` while the split of A and B changes under them.
+fn a_changed_split_ends_the_drag(held: char) {
+    for joins in [true, false] {
+        for polled in [false, true] {
+            let case = format!("{held} held, joins {joins}, polled {polled}");
+            let mut tabs = Tabs::new("P", "ABCDEFG", |state, id| {
+                state.browser.split_view_limit = 3;
+                state.browser.place_split(id('B'), 1);
+            });
+            tabs.select("ABD");
+            tabs.press(held);
+            let at = tabs.hold_past('G');
+            let [a, c] = ['A', 'C'].map(|name| tabs.id(name));
+            let browser = &mut tabs.runtime.state.browser;
+            if joins {
+                browser.split_to_edge(c, false);
+                assert_eq!(browser.split_members(a).len(), 3);
+            } else {
+                browser.swap_split_of(a);
+            }
+            let order = tabs.order();
+            if polled {
+                tabs.runtime.poll = Some(crate::app::poll);
+                tabs.runtime.frame(1.0 / 60.0);
+                assert!(!tabs.runtime.state.tab_drag.is_dragging(), "{case}");
+                assert_eq!(tabs.boxes().len(), 0, "{case}");
+            }
+            tabs.release(at);
+            assert_eq!(tabs.order(), order, "{case}");
+            assert!(tabs.selects("ABD"), "{case}");
+        }
+    }
+}
+
+#[test]
+fn a_drag_ends_as_the_held_split_changes() {
+    a_changed_split_ends_the_drag('A');
+}
+
+#[test]
+fn a_drag_ends_as_another_selected_split_changes() {
+    a_changed_split_ends_the_drag('D');
+}
+
+/// One pane of a scattered split drags alone, whatever other splits do meanwhile.
+#[test]
+fn a_drag_goes_on_past_changes_to_splits_it_does_not_move_whole() {
+    let mut tabs = Tabs::new("PA", "BCDEFG", |state, id| {
+        state.browser.place_split(id('A'), 1);
+        state.browser.park_split();
+        state.activate(id('E'));
+        state.browser.place_split(id('F'), 1);
+    });
+    tabs.runtime.poll = Some(crate::app::poll);
+    tabs.select("BD");
+    tabs.press('D');
+    tabs.hold_past('G');
+    let e = tabs.id('E');
+    tabs.runtime.state.browser.swap_split_of(e);
+    tabs.drop_past('G');
+    assert_eq!(tabs.section(TabSection::Pinned), "PA");
+    assert!(tabs.section(TabSection::Regular).ends_with("GBD"));
+    assert_eq!(
+        tabs.runtime.state.browser.split_members(tabs.id('A')).len(),
+        2
+    );
+}
+
 /// The emptied Pinned section that keeps the press lies between the favourites and the regular
 /// tabs, which a divider still parts.
 #[test]

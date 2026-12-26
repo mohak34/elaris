@@ -517,12 +517,17 @@ impl TabDragState {
         }
     }
 
-    /// The rows the dragged selection fills where it lands. Empty for any other drag.
-    pub(crate) fn selection_rows(&self) -> &[Vec<TabId>] {
-        match &self.gesture {
-            Some(Gesture::Dragging(dragging)) => &dragging.pressed.rows,
-            _ => &[],
-        }
+    /// Whether a split changed under the dragged selection, so its rows no longer stand for what a
+    /// drop leaves: one it moves whole has other panes or another order, or it now moves one whole
+    /// that it did not before.
+    pub(crate) fn rows_changed(&self, browser: &crate::browser::Browser) -> bool {
+        let Some(Gesture::Dragging(Dragging { pressed, .. })) = &self.gesture else {
+            return false;
+        };
+        pressed.rows.iter().any(|row| {
+            let split = browser.split_members(row[0]);
+            split != *row && (row.len() > 1 || split.iter().all(|tab| pressed.moving.contains(tab)))
+        })
     }
 
     /// Whether the slots the list opens show the drop box, rather than a lit folder header alone

@@ -612,7 +612,7 @@ fn update_find_selection(state: &mut AppState, polled: &crate::browser::Polled) 
 
 fn update_tab_drag(state: &mut AppState, clock: f64, tx: &mut Tx) -> bool {
     let mut changed = state.tab_drag.cancel_missing_settle(&state.browser);
-    if state.dragged_rows_changed() {
+    if state.tab_drag.rows_changed(&state.browser) {
         changed |= state.tab_drag.cancel();
         tx.animated();
         tx.motion(crate::ui::TAB_REORDER_MOTION);
