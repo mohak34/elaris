@@ -78,6 +78,14 @@ fn wake(wake_handle: &Wake) {
     }
 }
 
+/// Recheck every view when the shared Wayland buffer queue fails between frames.
+#[cfg(target_os = "linux")]
+pub(super) fn wake_running() {
+    if let Some(running) = RUNNING.lock().unwrap_or_else(|e| e.into_inner()).as_ref() {
+        wake(&running.wake);
+    }
+}
+
 fn request_shutdown(commands: &Sender<Command>, wake_handle: &Wake) {
     if commands.send(Command::Shutdown).is_ok() {
         wake(wake_handle);

@@ -19,13 +19,15 @@
 
 use std::collections::HashMap;
 use std::ffi::c_void;
-use std::os::fd::{AsFd, OwnedFd};
+use std::io::ErrorKind;
+use std::os::fd::{AsFd, AsRawFd, OwnedFd};
 use std::ptr::NonNull;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, PoisonError, Weak};
 use std::time::{Duration, Instant};
 
 use elaris_ui::native_surface::linux::WaylandSurface;
-use wayland_backend::client::Backend;
+use wayland_backend::client::{Backend, WaylandError};
 use wayland_client::globals::registry_queue_init;
 use wayland_client::protocol::wl_buffer::{self, WlBuffer};
 use wayland_client::protocol::wl_compositor::WlCompositor;
@@ -33,7 +35,7 @@ use wayland_client::protocol::wl_output::WlOutput;
 use wayland_client::protocol::wl_registry::WlRegistry;
 use wayland_client::protocol::wl_subcompositor::WlSubcompositor;
 use wayland_client::protocol::wl_surface::WlSurface;
-use wayland_client::{Connection, Dispatch, Proxy, QueueHandle};
+use wayland_client::{Connection, Dispatch, DispatchError, EventQueue, Proxy, QueueHandle};
 use wayland_protocols::wp::linux_dmabuf::zv1::client::zwp_linux_buffer_params_v1::{
     self, ZwpLinuxBufferParamsV1,
 };
@@ -63,6 +65,8 @@ const KEPT_BUFFERS: usize = 32;
 struct Presenter {
     conn: Connection,
     queue: QueueHandle<State>,
+    // Keep cached wl_buffer proxies alive even if their dispatch thread exits.
+    buffer_conn: Connection,
     buffer_queue: QueueHandle<BufferEvents>,
     compositor: WlCompositor,
     viewporter: WpViewporter,
@@ -71,6 +75,7 @@ struct Presenter {
 }
 
 static PRESENTER: OnceLock<Option<Presenter>> = OnceLock::new();
+static BUFFER_FAILED: AtomicBool = AtomicBool::new(false);
 
 thread_local! {
     // Shared by every window. Rune unregisters the callbacks before closing the display.
@@ -119,6 +124,42 @@ unsafe fn page_connections(display: NonNull<c_void>) -> (Connection, Connection)
     (connection(), connection())
 }
 
+/// A full send buffer must not stop us reading releases. Wait for either direction until
+/// the flush succeeds, then go back to waiting only for input.
+fn dispatch_buffers(queue: &mut EventQueue<BufferEvents>) -> Result<(), DispatchError> {
+    queue.dispatch_pending(&mut BufferEvents)?;
+    let events = match queue.flush() {
+        Ok(()) => libc::POLLIN,
+        Err(WaylandError::Io(e)) if e.kind() == ErrorKind::WouldBlock => {
+            libc::POLLIN | libc::POLLOUT
+        }
+        Err(error) => return Err(error.into()),
+    };
+    let Some(read) = queue.prepare_read() else {
+        return Ok(());
+    };
+    let mut fd = libc::pollfd {
+        fd: read.connection_fd().as_raw_fd(),
+        events,
+        revents: 0,
+    };
+    // SAFETY: `fd` is one writable pollfd and the read guard keeps its socket alive.
+    while unsafe { libc::poll(&mut fd, 1, -1) } < 0 {
+        let error = std::io::Error::last_os_error();
+        if error.kind() != ErrorKind::Interrupted {
+            return Err(WaylandError::Io(error).into());
+        }
+    }
+    if fd.revents != libc::POLLOUT {
+        match read.read() {
+            Ok(_) => {}
+            Err(WaylandError::Io(e)) if e.kind() == ErrorKind::WouldBlock => {}
+            Err(error) => return Err(error.into()),
+        }
+    }
+    Ok(())
+}
+
 /// Starts showing page frames on `display`, the windows' `wl_display`. Only the first call does
 /// anything; without the protocols it needs, frames go through Rune as before.
 ///
@@ -162,7 +203,17 @@ unsafe fn start(display: NonNull<c_void>) {
         };
         std::thread::Builder::new()
             .name("elaris-wayland".to_owned())
-            .spawn(move || while buffer_events.blocking_dispatch(&mut BufferEvents).is_ok() {})
+            .spawn(move || {
+                let error = loop {
+                    if let Err(error) = dispatch_buffers(&mut buffer_events) {
+                        break error;
+                    }
+                };
+                BUFFER_FAILED.store(true, Ordering::Release);
+                elaris_core::log::warn!("engine", "Wayland buffer events: {error}");
+                #[cfg(feature = "ladybird-bridge")]
+                super::thread::wake_running();
+            })
             .ok()?;
         let pending = conn.clone();
         let watch = elaris_ui::watch_display_queue(
@@ -177,6 +228,7 @@ unsafe fn start(display: NonNull<c_void>) {
         Some(Presenter {
             conn,
             queue: handle,
+            buffer_conn: buffers,
             buffer_queue,
             compositor,
             viewporter,
@@ -200,7 +252,7 @@ pub(crate) fn start_for(window: &elaris_ui::WindowHandle) {
 
 /// Whether page frames can show in subsurfaces.
 pub(crate) fn available() -> bool {
-    PRESENTER.get().is_some_and(Option::is_some)
+    PRESENTER.get().is_some_and(Option::is_some) && !BUFFER_FAILED.load(Ordering::Acquire)
 }
 
 /// A dmabuf's buffer, made once for the backing store it belongs to.
@@ -221,7 +273,7 @@ impl Drop for Buffer {
         if let Made::Ready(buffer) = self.made.get_mut().unwrap_or_else(PoisonError::into_inner) {
             buffer.destroy();
             if let Some(presenter) = PRESENTER.get().and_then(Option::as_ref) {
-                let _ = presenter.conn.flush();
+                let _ = presenter.buffer_conn.flush();
             }
         }
     }
@@ -393,7 +445,7 @@ impl Page {
 
 /// A tab's surface for its frames, with the buffers made for its backing stores.
 pub(super) struct PageSurface {
-    failed: std::sync::atomic::AtomicBool,
+    failed: AtomicBool,
     surface: WlSurface,
     viewport: WpViewport,
     buffers: Mutex<HashMap<BufferKey, Arc<Buffer>>>,
@@ -429,7 +481,7 @@ impl PageSurface {
         surface.set_input_region(Some(&region));
         region.destroy();
         Some(Arc::new_cyclic(|surface_ref| Self {
-            failed: std::sync::atomic::AtomicBool::new(false),
+            failed: AtomicBool::new(false),
             surface,
             viewport,
             buffers: Mutex::default(),
@@ -465,7 +517,7 @@ impl PageSurface {
             .backdrop(|| *BACKDROP.lock().unwrap_or_else(PoisonError::into_inner))
             .on_failure(move || {
                 if let Some(this) = failed.upgrade()
-                    && !this.failed.swap(true, std::sync::atomic::Ordering::AcqRel)
+                    && !this.failed.swap(true, Ordering::AcqRel)
                 {
                     (this.page.wake)();
                 }
@@ -474,7 +526,7 @@ impl PageSurface {
     }
 
     pub(super) fn failed(&self) -> bool {
-        self.failed.load(std::sync::atomic::Ordering::Acquire)
+        self.failed.load(Ordering::Acquire) || BUFFER_FAILED.load(Ordering::Acquire)
     }
 
     /// Attaches `frame` and commits it.
@@ -515,7 +567,7 @@ impl PageSurface {
                     format,
                     zwp_linux_buffer_params_v1::Flags::empty(),
                 );
-                let _ = presenter.conn.flush();
+                let _ = presenter.buffer_conn.flush();
                 buffers.insert(frame.key, buffer);
                 return Presented::Pending;
             }
@@ -655,6 +707,9 @@ impl PageSurface {
     }
 
     fn resize_held(&self, held: &mut Held) {
+        if self.failed() {
+            return;
+        }
         if let Some(current) = held.current.take() {
             // A continuously mapped dmabuf stays locked by Hyprland. After a detach its
             // release may be queued, so consume that release before starting a new read.
@@ -862,8 +917,45 @@ ignore_events!(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::io::{ErrorKind, Read};
+    use std::io::{Read, Write};
     use std::os::unix::net::UnixStream;
+
+    #[test]
+    fn buffer_worker_reads_while_flush_is_backpressured_then_retries() {
+        let (mut client, mut server) = UnixStream::pair().unwrap();
+        client.set_nonblocking(true).unwrap();
+        let connection = Connection::from_socket(client.try_clone().unwrap()).unwrap();
+        let mut queue = connection.new_event_queue::<BufferEvents>();
+        let registry = connection.display().get_registry(&queue.handle(), ());
+        // Fill the outbound socket while leaving a get_registry request in libwayland.
+        let mut filled = 0;
+        loop {
+            match client.write(&[0; 4096]) {
+                Ok(n) => filled += n,
+                Err(e) if e.kind() == ErrorKind::WouldBlock => break,
+                Err(e) => panic!("{e}"),
+            }
+        }
+        assert!(matches!(
+            queue.flush(),
+            Err(WaylandError::Io(e)) if e.kind() == ErrorKind::WouldBlock
+        ));
+        let send = |mut peer: &UnixStream| {
+            for word in [registry.id().protocol_id(), (12 << 16) | 1, 42] {
+                peer.write_all(&word.to_ne_bytes()).unwrap();
+            }
+        };
+        send(&server);
+        dispatch_buffers(&mut queue).unwrap();
+        assert_eq!(queue.dispatch_pending(&mut BufferEvents).unwrap(), 1);
+        server.read_exact(&mut vec![0; filled]).unwrap();
+        send(&server);
+        dispatch_buffers(&mut queue).unwrap();
+        server.set_nonblocking(true).unwrap();
+        server.read_exact(&mut [0; 12]).unwrap();
+        drop(server);
+        assert!(dispatch_buffers(&mut queue).is_err());
+    }
 
     struct Replay {
         surface: Arc<PageSurface>,
@@ -903,7 +995,7 @@ mod tests {
             let wakes = Arc::new(std::sync::atomic::AtomicUsize::new(0));
             let counted = wakes.clone();
             let surface = Arc::new_cyclic(|surface_ref| PageSurface {
-                failed: std::sync::atomic::AtomicBool::new(false),
+                failed: AtomicBool::new(false),
                 surface: wl_surface,
                 viewport,
                 buffers: Mutex::default(),
