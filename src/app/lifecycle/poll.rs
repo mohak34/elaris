@@ -273,8 +273,9 @@ pub(crate) fn poll(state: &mut AppState, clock: f64, tx: &mut Tx) -> bool {
     if folders_opened {
         tx.animated();
     }
-    let tab_drag_changed = update_tab_drag(state, clock, tx);
+    // A reload can break up a split, which the drag then has to see before the view builds.
     let configuration_changed = update_configuration(state, &polled, tx);
+    let tab_drag_changed = update_tab_drag(state, clock, tx);
     let shows_privacy = |tab: &Tab| {
         tab.internal.as_ref().is_some_and(|route| {
             route.page() == Some(InternalPage::Settings)
@@ -614,6 +615,11 @@ fn update_find_selection(state: &mut AppState, polled: &crate::browser::Polled) 
 
 fn update_tab_drag(state: &mut AppState, clock: f64, tx: &mut Tx) -> bool {
     let mut changed = state.tab_drag.cancel_missing_settle(&state.browser);
+    if state.tab_drag.rows_changed(&state.browser) {
+        changed |= state.tab_drag.cancel();
+        tx.animated();
+        tx.motion(crate::ui::TAB_REORDER_MOTION);
+    }
     if state.tab_drag.is_dragging() {
         match state.tab_drag.refresh_target(state.browser.shown_tabs()) {
             crate::ui::TabDragMoveResult::PreviewChanged => {

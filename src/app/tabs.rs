@@ -6,7 +6,7 @@ use std::time::{Duration, Instant};
 use elaris_ui::{PointerPress, Tx};
 
 use super::{RECENTLY_CLOSED_LIMIT, RecentlyClosedTab};
-use crate::browser::{Browser, split::Split};
+use crate::browser::{Browser, folders::LineKind, split::Split};
 use crate::omnibox;
 use crate::shortcuts::Shortcut;
 use crate::tab::{FolderId, Tab, TabId, TabSection};
@@ -148,6 +148,40 @@ impl super::AppState {
 
     pub(crate) fn tab_selected(&self, tab: TabId) -> bool {
         self.tab_selection.contains(&tab)
+    }
+
+    /// The selected rows that drag along with the row holding `held`, each with its tabs, in
+    /// displayed order. Rows hidden in closed folders stay there. None unless that row is one of several
+    /// selected.
+    pub(crate) fn dragged_selection(&self, held: &[TabId]) -> Vec<Vec<TabId>> {
+        let mut rows: Vec<Vec<TabId>> = Vec::new();
+        if self.tab_selection.len() < 2 {
+            return Vec::new();
+        }
+        let hidden: HashSet<TabId> = [TabSection::Pinned, TabSection::Regular]
+            .into_iter()
+            .flat_map(|section| self.browser.outline(section))
+            .filter_map(|line| match line.kind {
+                LineKind::Tab(id) if line.hidden => Some(id),
+                _ => None,
+            })
+            .collect();
+        for tab in self.browser.shown_tabs() {
+            let id = tab.id();
+            if rows.iter().flatten().any(|moving| *moving == id) {
+                continue;
+            }
+            let row =
+                crate::ui::split_tabs::members(self, tab.section(), id).unwrap_or_else(|| vec![id]);
+            let shows = row.iter().any(|id| !hidden.contains(id));
+            if shows && row.iter().any(|id| self.tab_selected(*id)) {
+                rows.push(row);
+            }
+        }
+        if rows.len() < 2 || !rows.iter().any(|row| row == held) {
+            return Vec::new();
+        }
+        rows
     }
 
     /// The selected tabs in tab order, when there are at least two and the split view fits them.
@@ -1072,8 +1106,21 @@ impl super::AppState {
                 }
             }
         }
+        self.commit_exact_tab_move(&moving, section, target_index, folder, slot)
+    }
+
+    /// [`Self::commit_tab_move_group`] for just `moving`, in that order: a dragged selection
+    /// already lists every tab that moves, and leaves the split partners it doesn't list.
+    pub(crate) fn commit_exact_tab_move(
+        &mut self,
+        moving: &[TabId],
+        section: TabSection,
+        target_index: usize,
+        folder: Option<FolderId>,
+        slot: Option<usize>,
+    ) -> Result<(), crate::browser::Error> {
         if let Some(slot) = slot {
-            self.browser.place_tabs_at(&moving, section, folder, slot)?;
+            self.browser.place_tabs_at(moving, section, folder, slot)?;
             self.persist_session_if_changed();
             return Ok(());
         }
@@ -1086,7 +1133,7 @@ impl super::AppState {
             .filter(|id| !moving.contains(id))
             .nth(target_index);
         let mut previous = None;
-        for tab in moving {
+        for &tab in moving {
             let others: Vec<TabId> = self
                 .browser
                 .section_tabs(section)

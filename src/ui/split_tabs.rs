@@ -43,6 +43,12 @@ impl SplitItem {
         }
     }
 
+    /// The item `panes` make, wherever they are.
+    pub(crate) fn of(state: &AppState, panes: Vec<TabId>) -> Self {
+        let active = state.browser.active_tab().map(Tab::id);
+        Self::from_panes(active, &recent_places(state), panes)
+    }
+
     pub(crate) fn key(&self) -> String {
         group_key(self.panes[0])
     }
@@ -52,6 +58,12 @@ impl SplitItem {
 pub(crate) enum Unit {
     Item(PreviewItem),
     Split(SplitItem),
+}
+
+/// How long ago each tab was used, counted in tabs.
+fn recent_places(state: &AppState) -> std::collections::HashMap<TabId, usize> {
+    let recent = state.browser.recent_tabs().into_iter().enumerate();
+    recent.map(|(index, id)| (id, index)).collect()
 }
 
 /// Joins each split whose tabs all show in `section`, in one folder or none, into one unit, where
@@ -95,13 +107,7 @@ pub(crate) fn units(state: &AppState, section: TabSection, items: &[PreviewItem]
         groups.push(Some(panes));
     }
     let active = state.browser.active_tab().map(Tab::id);
-    let recent: HashMap<_, _> = state
-        .browser
-        .recent_tabs()
-        .into_iter()
-        .enumerate()
-        .map(|(index, id)| (id, index))
-        .collect();
+    let recent = recent_places(state);
     let mut units = Vec::new();
     for item in items.iter().copied() {
         if let PreviewItem::Tab(id) = item
