@@ -1,7 +1,12 @@
 # SPDX-License-Identifier: GPL-3.0-only
 
+import hashlib
+import io
 import json
+import os
+import sys
 import unittest
+from contextlib import redirect_stderr, redirect_stdout
 from datetime import datetime, timezone
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -11,6 +16,35 @@ from tools import advisory_monitor as monitor
 
 OLD = "a" * 40
 NEW = "b" * 40
+COMMIT = "c" * 40
+NOTICE = "RUSTSEC-0000-0000"
+
+
+def component(name: str, version: str, source: str) -> dict:
+    return {"type": "library", "name": name, "version": version,
+            "properties": [{"name": "elaris:source", "value": source}]}
+
+
+def inventory(target: str) -> dict:
+    components = [
+        component("Ladybird", NEW, "engine"),
+        dict(component("tough", "0.24.0", "cargo:crates.io"), purl="pkg:cargo/tough@0.24.0"),
+        component("curl", "8.24.0", "vcpkg"),
+        component("adblock", "1.0.0", "cargo:path"),
+        component("naga", "1.0.0", "cargo:path"),
+        component("wgpu-hal", "1.0.0", "cargo:path"),
+        component("elaris-core", "1.0.0", "cargo:path"),
+    ]
+    if target == "macos-arm64":
+        components.append(component("Sparkle", "2.11.1", "framework"))
+    return {
+        "bomFormat": "CycloneDX", "specVersion": "1.6", "version": 1,
+        "metadata": {
+            "component": {"type": "application", "name": "Elaris", "version": "1.0.0-beta.2"},
+            "properties": [{"name": "elaris:target", "value": target}, {"name": "elaris:commit", "value": COMMIT}],
+        },
+        "components": components,
+    }
 
 
 def advisory(expression: str) -> dict:
@@ -25,6 +59,8 @@ class MonitorTests(unittest.TestCase):
     def setUp(self) -> None:
         self.feed = [advisory(">= 2026.8.0, <= 2026.9.0")]
         self.shipped = OLD
+        self.boms = {}
+        self.checksum = None
         self.release = {"tag_name": "v1.0.0-beta.2", "published_at": "2026-12-01", "draft": False,
                         "assets": [{"name": f"Elaris-1.0.0-beta.2-{t}.BUILD-INFO.txt"} for t in monitor.TARGETS]}
         for name, options in (("fetch", {"side_effect": self.fetch}), ("main_pin", {"return_value": NEW})):
@@ -35,7 +71,16 @@ class MonitorTests(unittest.TestCase):
     def fetch(self, url: str) -> tuple[bytes, str]:
         if "releases/download/" in url:
             self.assertIn("/v1.0.0-beta.2/Elaris-1.0.0-beta.2-", url)
-            return f"Ladybird commit: {self.shipped}\n".encode(), ""
+            target, = [t for t in monitor.TARGETS if t in url]
+            platform = "macOS arm64" if target == "macos-arm64" else target.replace("linux-", "Linux ")
+            info = f"Elaris 1.0.0-beta.2 ({platform})\nElaris commit: {COMMIT}\nLadybird commit: {self.shipped}\n"
+            if target in self.boms:
+                data = json.dumps(self.boms[target]).encode()
+                if url.endswith(".cdx.json"):
+                    return data, ""
+                digest = self.checksum or hashlib.sha256(data).hexdigest()
+                info += f"SBOM SHA-256: {digest}  Elaris-1.0.0-beta.2-{target}.cdx.json\n"
+            return info.encode(), ""
         if "security-advisories?state=published" in url:
             return json.dumps(self.feed).encode(), ""
         if monitor.ELARIS in url:
@@ -72,11 +117,21 @@ class MonitorTests(unittest.TestCase):
         for self.feed in ([], [advisory("through commit 1234567")], [{}]):
             self.assertTrue(monitor.monitor(engine_only=True).failed)
 
+    def test_uncertain_range_keeps_confirmed_matches_and_pending_release(self) -> None:
+        self.feed.append(advisory("through commit 1234567"))
+        report = monitor.monitor(engine_only=True)
+        summary = "\n".join(report.lines)
+        self.assertTrue(report.failed)
+        self.assertIn("uncertain", summary)
+        self.assertIn("advisories, latest shipped: 1", summary)
+        self.assertIn("pending release", summary)
+
     def test_published_feed_follows_only_github_pagination(self) -> None:
         link = '<https://api.github.com/repositories/1/security-advisories?after=cursor>; rel="next"'
         pages = [(b"[{}]", link), (b"[{}]", "")]
-        with patch.object(monitor, "fetch", side_effect=pages):
-            self.assertEqual(len(monitor.github(monitor.LADYBIRD, "security-advisories?state=published")), 2)
+        for endpoint in ("security-advisories?state=published", "releases", "tags"):
+            with patch.object(monitor, "fetch", side_effect=pages):
+                self.assertEqual(len(monitor.github(monitor.LADYBIRD, endpoint)), 2)
         with patch.object(monitor, "fetch", return_value=(b"[{}]", link.replace("api.github.com", "example.org"))):
             with self.assertRaises(ValueError):
                 monitor.github(monitor.LADYBIRD, "security-advisories?state=published")
@@ -92,16 +147,108 @@ class MonitorTests(unittest.TestCase):
         packages = {name for _, name, _ in query.call_args.args[0]}
         self.assertTrue({"tough", "engine", "adblock", "tuf", "securesystemslib", monitor.SPARKLE_URL} <= packages)
 
-    def test_cyclonedx_needs_native_cargo_and_platform_updater(self) -> None:
-        components = [{"name": "tough", "version": "0.24.0", "purl": "pkg:cargo/tough@0.24.0"},
-                      {"name": "curl", "version": "8.24.0#0"}]
-        body = json.dumps({"bomFormat": "CycloneDX", "components": components}).encode()
-        self.assertEqual(monitor.inventory(body, "linux-x86_64"),
-                         {("crates.io", "tough", "0.24.0"), monitor.native("curl", "8.24.0")})
-        with self.assertRaises(ValueError):
-            monitor.inventory(body, "macos-arm64")
-        with self.assertRaises(ValueError):
-            monitor.inventory(b'{"bomFormat":"CycloneDX","components":[]}', "linux-aarch64")
+    def supply_inventories(self) -> None:
+        self.shipped = NEW
+        for target in monitor.TARGETS:
+            self.release["assets"].append({"name": f"Elaris-1.0.0-beta.2-{target}.cdx.json"})
+            self.boms[target] = inventory(target)
+        for mock in (
+            patch.object(monitor, "patched", return_value='[[package]]\nname="engine"\nversion="1"\nsource="registry"'),
+            patch.object(monitor, "native_packages", return_value={monitor.native("sparkle", "2.11.1")}),
+        ):
+            mock.start()
+            self.addCleanup(mock.stop)
+
+    def test_shipped_inventory_must_match_build_record_and_release(self) -> None:
+        self.supply_inventories()
+        target = "linux-x86_64"
+        with patch.object(monitor, "osv", return_value={}):
+            self.assertFalse(monitor.monitor(False).failed)
+            for case in ("target", "commit", "app", "version", "spec", "engine", "metadata", "checksum", "updater"):
+                with self.subTest(case=case):
+                    bom = inventory(target)
+                    self.boms[target] = bom
+                    self.checksum = None
+                    if case == "target":
+                        self.boms[target] = inventory("linux-aarch64")
+                    elif case == "commit":
+                        bom["metadata"]["properties"][1]["value"] = OLD
+                    elif case == "app":
+                        bom["metadata"]["component"]["name"] = "Other"
+                    elif case == "version":
+                        bom["metadata"]["component"]["version"] = "0.9.0"
+                    elif case == "spec":
+                        bom["specVersion"] = "1.5"
+                    elif case == "engine":
+                        bom["components"][0]["version"] = OLD
+                    elif case == "metadata":
+                        del bom["metadata"]
+                    elif case == "checksum":
+                        self.checksum = "0" * 64
+                    else:
+                        del bom["components"][1]
+                    self.assertTrue(monitor.monitor(False).failed)
+
+    def test_shipped_path_crates_are_marked_as_upstream_matches(self) -> None:
+        self.supply_inventories()
+        path = ("cargo:path", "adblock", "1.0.0")
+        with patch.object(monitor, "osv", return_value={path: {"GHSA-example"}}) as query:
+            report = monitor.monitor(False)
+        self.assertIn("upstream matches for vendored crates: 1", "\n".join(report.lines))
+        self.assertIn("OSV, latest shipped: 1 signal", "\n".join(report.lines))
+        packages = query.call_args.args[0]
+        for name in ("adblock", "naga", "wgpu-hal"):
+            self.assertIn(("cargo:path", name, "1.0.0"), packages)
+        self.assertFalse(any(p[1] == "elaris-core" for p in packages))
+        with patch.object(monitor, "fetch", return_value=(b'{"results":[{}]}', "")) as request:
+            monitor.osv({path})
+        self.assertEqual(json.loads(request.call_args.args[1])["queries"][0]["package"],
+                         {"name": "adblock", "ecosystem": "crates.io"})
+
+    def test_identifiers_are_local_only(self) -> None:
+        self.feed[0]["ghsa_id"] = "GHSA-test-1234"
+        output = io.StringIO()
+        with redirect_stdout(output):
+            report = monitor.monitor(True)
+            self.assertNotIn("GHSA-test-1234", output.getvalue() + "\n".join(report.lines))
+            monitor.monitor(True, details=True)
+            self.assertIn("GHSA-test-1234", output.getvalue())
+        with (patch.dict(os.environ, GITHUB_ACTIONS="true"), patch.object(sys, "argv", ["monitor", "--details"]),
+              redirect_stderr(io.StringIO()), self.assertRaises(SystemExit)):
+            monitor.main()
+
+    def test_only_verified_unmaintained_records_are_nonblocking(self) -> None:
+        self.supply_inventories()
+        package = ("crates.io", "tough", "0.24.0")
+        entry = {"package": {"name": "tough", "ecosystem": "crates.io"},
+                 "database_specific": {"informational": "unmaintained"}}
+        detail = {"id": NOTICE, "affected": [entry]}
+        unavailable = False
+
+        def fetch(url: str) -> tuple[bytes, str]:
+            if url == f"https://api.osv.dev/v1/vulns/{NOTICE}":
+                if unavailable:
+                    raise OSError("fixture")
+                return json.dumps(detail).encode(), ""
+            return self.fetch(url)
+
+        with patch.object(monitor, "fetch", side_effect=fetch), patch.object(monitor, "osv") as query:
+            query.return_value = {package: {NOTICE}}
+            report = monitor.monitor(False)
+            self.assertFalse(report.failed)
+            self.assertIn("maintenance notices: 1", "\n".join(report.lines))
+            query.return_value = {package: {NOTICE, "GHSA-other"}}
+            self.assertTrue(monitor.monitor(False).failed)
+            query.return_value = {package: {NOTICE}}
+            for affected in ([], [dict(entry, package={"name": "other"})], [entry, dict(entry, database_specific={})]):
+                detail["affected"] = affected
+                self.assertTrue(monitor.monitor(False).failed)
+            unavailable = True
+            detail["affected"] = [entry]
+            report = monitor.monitor(False)
+            self.assertTrue(report.failed)
+            self.assertIn("RustSec details: incomplete", "\n".join(report.lines))
+            self.assertIn("OSV, latest shipped: 1 signal", "\n".join(report.lines))
 
     def test_patch_changes_only_the_temporary_lockfile(self) -> None:
         lock = b'[[package]]\nname = "example"\nversion = "1"\nsource = "registry"\n'

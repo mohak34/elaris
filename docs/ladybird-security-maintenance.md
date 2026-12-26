@@ -33,30 +33,36 @@ No engine build, submodule checkout or credentials are needed.
 - **Every six hours:** compare Ladybird's [published advisories](https://github.com/LadybirdBrowser/ladybird/security/advisories)
   and official release tags with the `main` gitlink and the Ladybird commit in all three shipped `BUILD-INFO.txt`
   files. Use the most recently published versioned beta or stable Elaris release, excluding drafts and canaries.
-  An untagged pin, conflicting build records or a new unmatched tag requires review.
+  An untagged pin, conflicting build records or a new unmatched tag requires review. The monitor follows up to
+  ten pages per GitHub feed and fails if another page remains or a link leaves the GitHub API host.
 - **Daily:** also check [OSV](https://osv.dev/) (including RustSec) against the root, patched Ladybird and
   content-blocker Cargo locks, the Linux `tough` client and Python TUF publication pins. Check the Sparkle SDK
   against its published GitHub advisories and query OSV by upstream repository and version for
   [mapped native ports](../tools/advisory_monitor.py), including patched vcpkg overrides and overlays.
-  Compare with Cargo package URLs and mapped native names in each platform's `.cdx.json` release inventory.
-  Only public package coordinates go to OSV. The job never uploads files, posts issues or changes a release.
+  Compare with each platform's `.cdx.json` release inventory. Only public package coordinates and advisory
+  IDs go to OSV. The job never uploads files, posts issues or changes a release.
 
-The summary reports counts and coverage gaps. A match, tag drift, unavailable feed or incomplete inventory
-fails the job. Legacy releases without inventories still get the build-record check; their dependency coverage
-remains **incomplete**. A shipped signal absent on `main` suggests a fix **pending release**. Verify the change
-and its inclusion in a published artifact before closing the record. For private triage, compare the source
-feeds with the tagged inventory and reproduce package queries using [OSV's batch API](https://google.github.io/osv.dev/post-v1-querybatch/).
-Keep identifiers and impact assessments out of public workflow logs.
+Before counting shipped packages, the monitor checks each CycloneDX 1.6 inventory's filename and SHA-256
+against the matching `BUILD-INFO.txt`, then checks the target, Elaris identity, tag version, commit and Ladybird
+revision. The checks establish consistency with the build records. Missing or mismatched inventories fail the run and are
+excluded from the comparison. Legacy releases still get the build-record check; their dependency coverage
+remains **incomplete**. Vendored Cargo path dependencies use the same upstream crate names and versions in
+both scans. Check any upstream match against the local patches before deciding whether it applies.
 
-Numeric GitHub ranges are checked across the feed. Ambiguous ranges published or edited within seven days
-fail the check; the summary counts older ambiguous ranges for manual review. Review commit ranges, unmapped
-ports, vendored forks, backports and platform applicability by hand. OSV's repository and tag coverage varies.
+The public summary reports counts and coverage gaps. For private triage run
+`python3 -m tools.advisory_monitor --details` outside CI to see matching identifiers and package versions.
+Keep that output private. A shipped signal absent on `main` suggests a fix **pending release**. Verify the
+change and its inclusion in a published artifact before closing the record.
 
-OSV counts include informational notices. Read the original record before assigning severity. Track a
-[RustSec unmaintained notice](https://github.com/RustSec/advisory-db/blob/main/CONTRIBUTING.md#unmaintained-advisories)
-as maintenance work; it alone does not establish a vulnerability or warrant an emergency release. Trace
-transitive dependencies through every parent and check which optional features each platform ships. Assess
-security advisories and soundness reports separately for impact on those builds, even for the same crate.
+Tag drift, unavailable feeds and advisory matches require review and fail the job. An ambiguous GitHub range
+published or edited within seven days also fails the check, while numeric matches remain visible. Review older
+ambiguous ranges, unmapped ports and backports by hand. OSV's repository and tag coverage varies.
+
+The exception is a verified [RustSec unmaintained notice](https://github.com/RustSec/advisory-db/blob/main/CONTRIBUTING.md#unmaintained-advisories).
+The monitor counts it separately as nonblocking maintenance only when the OSV record matches the crate and
+all affected entries explicitly say `unmaintained`. Other matches, mixed records and failed lookups still
+require review. Trace transitive dependencies through every parent and check which optional features each
+platform ships. Assess security advisories and soundness reports separately, even for the same crate.
 
 ## Review cadence and records
 

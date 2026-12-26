@@ -4,15 +4,17 @@
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import operator
 import os
 import re
 import subprocess
 import tempfile
-from http.client import HTTPException, HTTPMessage, HTTPResponse
 from collections.abc import Callable
+from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
+from http.client import HTTPException, HTTPMessage, HTTPResponse
 from pathlib import Path
 from typing import TypeVar
 from urllib.request import HTTPRedirectHandler, Request, build_opener
@@ -24,10 +26,10 @@ LADYBIRD = "LadybirdBrowser/ladybird"
 ELARIS = "obliqueco/elaris"
 SPARKLE = "sparkle-project/Sparkle"
 SPARKLE_URL = f"https://github.com/{SPARKLE}.git"
-TARGETS = ("macos-arm64", "linux-x86_64", "linux-aarch64")
+TARGETS = {"macos-arm64": "macOS arm64", "linux-x86_64": "Linux x86_64", "linux-aarch64": "Linux aarch64"}
 SHA = r"[0-9a-f]{40}"
 VERSION = r"[0-9]+\.[0-9]+\.[0-9]+"
-Package = tuple[str, str, str]  # OSV ecosystem, package name, version
+Package = tuple[str, str, str]  # Source, package name, version
 T = TypeVar("T")
 
 # OSV's GIT ecosystem uses upstream repository URLs, not vcpkg port names.
@@ -69,7 +71,7 @@ def github(repo: str, endpoint: str) -> list[dict]:
         if not isinstance(page, list):
             raise ValueError("Missing GitHub feed")
         rows.extend(page)
-        if 'rel="next"' not in links or endpoint in ("tags", "releases"):
+        if 'rel="next"' not in links:
             return rows
         match = re.search(r'<(https://api\.github\.com/[^>]+)>; rel="next"', links)
         if not match:
@@ -94,14 +96,28 @@ def asset(release: dict, target: str, suffix: str) -> bytes:
     return fetch(f"https://github.com/{ELARIS}/releases/download/{tag}/{name}")[0]
 
 
-def shipped_pin(release: dict) -> str:
-    pins = set()
-    for target in TARGETS:
+@dataclass
+class Build:
+    version: str
+    commit: str
+    pin: str
+    records: dict[str, str]
+
+
+def shipped_build(release: dict) -> Build:
+    version = release["tag_name"][1:]
+    revisions = set()
+    records = {}
+    for target, platform in TARGETS.items():
         info = asset(release, target, "BUILD-INFO.txt").decode()
+        if info.splitlines()[0] != f"Elaris {version} ({platform})":
+            raise ValueError("Unexpected build identity")
+        commit, = re.findall(rf"^Elaris commit: ({SHA})$", info, re.M)
         pin, = re.findall(rf"^Ladybird commit: ({SHA})$", info, re.M)
-        pins.add(pin)
-    pin, = pins
-    return pin
+        revisions.add((commit, pin))
+        records[target] = info
+    (commit, pin), = revisions
+    return Build(version, commit, pin, records)
 
 
 def main_pin() -> str:
@@ -142,11 +158,11 @@ def advisories(repo: str) -> list[dict]:
     return [row for row in rows if not row["withdrawn_at"]]
 
 
-def signals(rows: list[dict], version: str) -> tuple[set[str], int]:
+def signals(rows: list[dict], version: str) -> tuple[set[str], int, int]:
     if not re.fullmatch(VERSION, version):
         raise ValueError("Unknown release version")
     result = set()
-    uncertain = 0
+    uncertain = older = 0
     since = datetime.now(timezone.utc) - timedelta(days=7)
     for row in rows:
         recent = max(datetime.fromisoformat(row[key].replace("Z", "+00:00"))
@@ -156,11 +172,15 @@ def signals(rows: list[dict], version: str) -> tuple[set[str], int]:
             match = affected(version, expression or "")
             if match is None:
                 if recent:
-                    raise ValueError("Uncertain range")
-                uncertain += 1
+                    uncertain += 1
+                else:
+                    older += 1
             if match:
-                result.add(row["ghsa_id"])
-    return result, uncertain
+                identifier = row["ghsa_id"]
+                if not isinstance(identifier, str) or not identifier:
+                    raise ValueError("Missing advisory ID")
+                result.add(identifier)
+    return result, uncertain, older
 
 
 def patched(repo: str, revision: str, path: str, patch: Path) -> str:
@@ -180,10 +200,14 @@ def patched(repo: str, revision: str, path: str, patch: Path) -> str:
         return file.read_text()
 
 
+def vendored_crates() -> set[str]:
+    return set(tomllib.loads((ROOT / "Cargo.toml").read_text())["patch"]["crates-io"]) | {"adblock"}
+
+
 def cargo(text: str, required: str | None = None) -> set[Package]:
-    vendored = tomllib.loads((ROOT / "Cargo.toml").read_text())["patch"]["crates-io"]
-    packages = {("crates.io", p["name"], p["version"]) for p in tomllib.loads(text)["package"]
-                if p.get("source") or p["name"] in vendored or p["name"] == "adblock"}
+    vendored = vendored_crates()
+    packages = {("crates.io" if p.get("source") else "cargo:path", p["name"], p["version"])
+                for p in tomllib.loads(text)["package"] if p.get("source") or p["name"] in vendored}
     if not packages or (required and not any(p[1] == required for p in packages)):
         raise ValueError("Incomplete lockfile")
     return packages
@@ -217,19 +241,43 @@ def tuf_packages() -> set[Package]:
     return {("PyPI", name, version) for name, version in pins}
 
 
-def inventory(body: bytes, target: str) -> set[Package]:
+def property_value(item: dict, name: str) -> str:
+    value, = [p["value"] for p in item["properties"] if p["name"] == f"elaris:{name}"]
+    return value
+
+
+def inventory(body: bytes, target: str, build: Build) -> set[Package]:
+    filename = f"Elaris-{build.version}-{target}.cdx.json"
+    checksum, = [line for line in build.records[target].splitlines() if line.startswith("SBOM SHA-256:")]
+    if checksum != f"SBOM SHA-256: {hashlib.sha256(body).hexdigest()}  {filename}":
+        raise ValueError("Inventory checksum mismatch")
     bom = json.loads(body)
-    if bom["bomFormat"] != "CycloneDX":
-        raise ValueError("Unknown inventory")
+    metadata = bom["metadata"]
+    app = metadata["component"]
+    if (bom["bomFormat"] != "CycloneDX" or bom["specVersion"] != "1.6"
+            or app["type"] != "application" or app["name"] != "Elaris" or app["version"] != build.version
+            or property_value(metadata, "target") != target or property_value(metadata, "commit") != build.commit):
+        raise ValueError("Inventory does not match this build")
+    vendored = vendored_crates()
+    engines = []
     packages = set()
     for item in bom["components"]:
         name, version = item["name"], item["version"]
         if not isinstance(name, str) or not name or not isinstance(version, str) or not version:
             raise ValueError("Incomplete component")
-        if item.get("purl", "").startswith("pkg:cargo/"):
+        source = property_value(item, "source")
+        if name == "Ladybird" or source == "engine":
+            engines.append((item["type"], name, version, source))
+        elif source == "cargo:crates.io":
             packages.add(("crates.io", name, version))
-        elif name.lower() in NATIVE:
-            packages.add(native(name.lower(), version))
+        elif source == "cargo:path" and name in vendored:
+            packages.add(("cargo:path", name, version))
+        elif source == "framework" and name == "Sparkle" and target == "macos-arm64":
+            packages.add(native("sparkle", version))
+        elif source == "vcpkg" and name in NATIVE and name != "sparkle":
+            packages.add(native(name, version))
+    if engines != [("library", "Ladybird", build.pin, "engine")]:
+        raise ValueError("Unknown Ladybird build")
     crates = {name for eco, name, _ in packages if eco == "crates.io"}
     ports = {name for eco, name, _ in packages if eco == "GIT"}
     if not crates or not ports - {SPARKLE_URL}:
@@ -251,7 +299,8 @@ def osv(packages: set[Package]) -> dict[Package, set[str]]:
                 raise ValueError("Invalid version")
             if eco != "GIT" and not re.fullmatch(r"[a-zA-Z0-9_-]{1,128}", name):
                 raise ValueError("Invalid package")
-        queries = [{"package": {"ecosystem": eco, "name": name}, "version": version}
+        queries = [{"package": {"ecosystem": "crates.io" if eco == "cargo:path" else eco, "name": name},
+                    "version": version}
                    for eco, name, version in batch]
         body, _ = fetch("https://api.osv.dev/v1/querybatch", json.dumps({"queries": queries}).encode())
         results = json.loads(body)["results"]
@@ -264,15 +313,34 @@ def osv(packages: set[Package]) -> dict[Package, set[str]]:
             if not isinstance(vulns, list):
                 raise ValueError("Invalid OSV result")
             if vulns:
-                hits[package] = {v["id"] for v in vulns}
+                ids = {v["id"] for v in vulns}
+                if not all(isinstance(identifier, str) and identifier for identifier in ids):
+                    raise ValueError("Missing OSV ID")
+                hits[package] = ids
     return hits
+
+
+def unmaintained(identifier: str) -> set[str]:
+    """Only downgrade a RustSec record if every entry explicitly describes unmaintained crates."""
+    body, _ = fetch(f"https://api.osv.dev/v1/vulns/{identifier}")
+    detail = json.loads(body)
+    if detail["id"] != identifier or detail.get("withdrawn") or not detail["affected"]:
+        raise ValueError("Unverified advisory")
+    names = set()
+    for entry in detail["affected"]:
+        if (entry["package"]["ecosystem"] != "crates.io"
+                or entry.get("database_specific", {}).get("informational") != "unmaintained"):
+            return set()
+        names.add(entry["package"]["name"])
+    return names
 
 
 class Report:
     """Only fixed labels and counts reach public logs, including when parsing fails."""
 
-    def __init__(self) -> None:
+    def __init__(self, details: bool = False) -> None:
         self.lines: list[str] = []
+        self.details = details
         self.failed = False
 
     def check(self, label: str, read: Callable[[], T]) -> T | None:
@@ -286,7 +354,7 @@ class Report:
 
     def compare(self, label: str, matches: dict[str, set[str]], *, complete: bool = True) -> None:
         for scope, found in matches.items():
-            self.lines.append(f"- {label}, {scope}: {len(found)} signals")
+            self.lines.append(f"- {label}, {scope}: {len(found)} signal{'s' if len(found) != 1 else ''}")
             self.failed |= bool(found)
         if complete and "main" in matches and matches.get("latest shipped", set()) - matches["main"]:
             self.lines.append(f"- {label}: shipped signal absent on main; verify possible fix pending release")
@@ -296,17 +364,47 @@ class Report:
         if rows is None:
             return
         matches = {}
-        uncertain = 0
+        uncertain = older = 0
         for scope, version in versions.items():
             found = self.check(f"{repo} range, {scope}", lambda: signals(rows, version))
             if found is not None:
-                matches[scope], uncertain = found
+                matches[scope], uncertain, older = found
+                if self.details:
+                    for identifier in sorted(matches[scope]):
+                        if re.fullmatch(r"GHSA-[a-z0-9-]+", identifier):
+                            print(repo, scope, identifier)
         if uncertain:
-            self.lines.append(f"- {repo}: older ranges for manual review: {uncertain}")
+            self.lines.append(f"- {repo}: {uncertain} recent ranges uncertain")
+            self.failed = True
+        if older:
+            self.lines.append(f"- {repo}: older ranges for manual review: {older}")
         self.compare(f"{repo} advisories", matches)
 
+    def osv_signals(self, scopes: dict[str, set[Package]], hits: dict[Package, set[str]], complete: bool) -> None:
+        rustsec = {i for p, ids in hits.items() if p[0] in ("crates.io", "cargo:path")
+                   for i in ids if re.fullmatch(r"RUSTSEC-[0-9]{4}-[0-9]{4,}", i)}
+        notices = {i: self.check("RustSec details", lambda: unmaintained(i)) or set() for i in sorted(rustsec)}
+        matches = {}
+        for scope, packages in scopes.items():
+            if not packages:
+                continue
+            blocking, maintenance, patched = set(), set(), set()
+            for package in sorted(packages & hits.keys()):
+                source, name, version = package
+                for identifier in sorted(hits[package]):
+                    notice = source in ("crates.io", "cargo:path") and name in notices.get(identifier, set())
+                    (maintenance if notice else blocking).add(identifier)
+                    if source == "cargo:path":
+                        patched.add(identifier)
+                    if self.details and re.fullmatch(r"[a-zA-Z0-9._-]{1,128}", identifier):
+                        print(scope, source, name, version, identifier, "maintenance" if notice else "review")
+            self.lines.append(f"- OSV, {scope}: {len(packages)} package versions checked; "
+                              f"maintenance notices: {len(maintenance)}; upstream matches for vendored crates: {len(patched)}")
+            matches[scope] = blocking
+        self.compare("OSV", matches, complete=complete)
 
-def dependencies(report: Report, pin: str | None, release: dict | None) -> None:
+
+def dependencies(report: Report, pin: str | None, release: dict | None, build: Build | None) -> None:
     check = report.check
     root = check("Root lock", lambda: cargo((ROOT / "Cargo.lock").read_text(), "tough"))
     blocker_lock = ROOT / "bridge/content-blocker/Cargo.lock"
@@ -320,9 +418,10 @@ def dependencies(report: Report, pin: str | None, release: dict | None) -> None:
     sources = (root, engine, blocker, ports, publisher)
     main = set().union(*(s for s in sources if s))
     shipped: set[Package] = set()
-    if release:
+    if release and build:
         for target in TARGETS:
-            packages = check(f"Shipped {target} inventory", lambda: inventory(asset(release, target, "cdx.json"), target))
+            packages = check(f"Shipped {target} inventory",
+                             lambda: inventory(asset(release, target, "cdx.json"), target, build))
             shipped.update(packages or set())
 
     scopes = {"main": main, "latest shipped": shipped}
@@ -330,27 +429,21 @@ def dependencies(report: Report, pin: str | None, release: dict | None) -> None:
                if name == SPARKLE_URL}
     report.github_signals(SPARKLE, sparkle)
     hits = check("OSV (including RustSec)", lambda: osv(main | shipped))
-    if hits is None:
-        return
-    matches = {}
-    for scope, packages in scopes.items():
-        if packages:
-            report.lines.append(f"- OSV, {scope}: {len(packages)} distinct package versions checked")
-            matches[scope] = {item for p in packages for item in hits.get(p, set())}
-    report.compare("OSV", matches, complete=all(sources))
+    if hits is not None:
+        report.osv_signals(scopes, hits, complete=all(sources))
 
 
-def monitor(engine_only: bool) -> Report:
-    report = Report()
+def monitor(engine_only: bool, details: bool = False) -> Report:
+    report = Report(details)
     check = report.check
     release = check("Latest Elaris release", latest_release)
     pin = check("Main pin", main_pin)
-    shipped = check("Shipped build records", lambda: shipped_pin(release)) if release else None
+    build = check("Shipped build records", lambda: shipped_build(release)) if release else None
     tags = check("Ladybird tags and releases", engine_versions)
     versions = {}
     if tags:
         latest = max(tags.values(), key=numeric)
-        for scope, commit in (("main", pin), ("latest shipped", shipped)):
+        for scope, commit in (("main", pin), ("latest shipped", build.pin if build else None)):
             if commit:
                 version = check(f"Official tag, {scope}", lambda: tags[commit])
                 if version:
@@ -358,14 +451,18 @@ def monitor(engine_only: bool) -> Report:
         report.compare("Ladybird tag drift", {s: {"behind"} if v != latest else set() for s, v in versions.items()})
     report.github_signals(LADYBIRD, versions)
     if not engine_only:
-        dependencies(report, pin, release)
+        dependencies(report, pin, release, build)
     return report
 
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--engine-only", action="store_true")
-    report = monitor(parser.parse_args().engine_only)
+    parser.add_argument("--details", action="store_true", help="Print identifiers for private local triage")
+    args = parser.parse_args()
+    if args.details and any(key in os.environ for key in ("CI", "GITHUB_ACTIONS", "GITHUB_STEP_SUMMARY")):
+        parser.error("Detailed output is available only outside CI")
+    report = monitor(args.engine_only, args.details)
     summary = "\n".join(["## Advisory monitoring", *report.lines,
                          "Review signals and coverage gaps privately. See docs/ladybird-security-maintenance.md."])
     print(summary)
