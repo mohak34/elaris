@@ -193,10 +193,15 @@ impl Browser {
             let profile = self.profile_by_raw(owners[index])?;
             let container =
                 elaris_core::context::ContainerId::from_raw(session.tab_container(index)?)?;
-            let owner = (spaces[index], self.site(profile, container)?);
+            let kept = kept_favourites.get(&index).copied();
+            let space = kept.filter(|space| self.spaces.contains(*space));
+            let owner = (
+                space.unwrap_or(spaces[index]),
+                self.site(profile, container)?,
+            );
             let home = restore_home.contains(&profile);
             let mut tab = self.saved_page(saved, deferred, section, owner, home)?;
-            tab.set_favourite_space(kept_favourites.get(&index).copied());
+            tab.set_favourite_space(kept);
             let id = tab.id();
             self.tabs.push(tab);
             Some(id)

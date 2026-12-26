@@ -402,3 +402,50 @@ fn a_restored_split_waits_parked_while_it_holds_a_hidden_favourite() {
         "https://work.example"
     );
 }
+
+#[test]
+fn settings_kept_as_a_favourite_in_each_space_all_come_back() {
+    const SETTINGS: &str = "elaris://settings";
+    let session = |state: &AppState| {
+        let json = serde_json::to_string(&state.session_snapshot()).unwrap();
+        serde_json::from_str::<Session>(&json).unwrap()
+    };
+    let mut state = AppState::new(None);
+    let home = state.browser.active_space();
+    let default = elaris_core::context::ProfileId::DEFAULT;
+    let second = state
+        .browser
+        .create_space("Second", None, None, default)
+        .unwrap();
+    state.browser.set_separate_favourites(true);
+    // The later of these comes first in the list.
+    for space in [second, home] {
+        state.browser.focus_space(space);
+        let tab = state.browser.open_tab(SETTINGS).unwrap();
+        state
+            .browser
+            .move_tab_to(tab, TabSection::Favourite, 0)
+            .unwrap();
+    }
+    let saved = session(&state);
+    assert_eq!(saved.tabs.len(), 2);
+    let restore = |saved: &Session, separate: bool| {
+        let mut restored = AppState::new(None);
+        restored.browser.set_separate_favourites(separate);
+        restored.restore_session(saved);
+        restored
+    };
+    let mut restored = restore(&saved, true);
+    for space in [home, second] {
+        restored.browser.focus_space(space);
+        let shown = restored.browser.section_tabs(TabSection::Favourite);
+        assert_eq!(shown.count(), 1, "{space:?}");
+    }
+    assert_eq!(session(&restored).tabs.len(), 2);
+
+    // Two that would show together are still one page.
+    assert_eq!(restore(&saved, false).browser.tabs().len(), 1);
+    let mut same_space = saved;
+    same_space.set_favourite_spaces(|_| Some(home));
+    assert_eq!(restore(&same_space, true).browser.tabs().len(), 1);
+}
