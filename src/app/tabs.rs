@@ -1209,6 +1209,45 @@ impl super::AppState {
         Ok(())
     }
 
+    /// After `tabs` moved to a section: when one is now a favourite that only other spaces show,
+    /// ends the move's animation, which has nowhere to land, and offers to go there.
+    pub(crate) fn announce_hidden_favourite(&mut self, tabs: &[TabId], tx: &mut Tx) {
+        let hidden = tabs
+            .iter()
+            .filter_map(|id| self.browser.tab(*id))
+            .find(|tab| tab.section() == TabSection::Favourite && !self.browser.shows(tab));
+        let Some((tab, home)) = hidden.and_then(|tab| {
+            let home = self.browser.home_space(tab)?;
+            Some((tab.id(), self.browser.spaces().get(home)?))
+        }) else {
+            return;
+        };
+        let toast = crate::toast::Toast::new(format!("Added to Favourites in {}", home.name))
+            .icon(&crate::ui::icons::STAR)
+            .action("Show", move |state: &mut Self, tx| {
+                let home = state
+                    .browser
+                    .tab(tab)
+                    .and_then(|tab| state.browser.home_space(tab));
+                let Some(home) = home else {
+                    state.toasts.show(tx, "That tab is no longer available");
+                    return;
+                };
+                state.switch_space(home, tx);
+                state.activate(tab);
+                tx.focus(focus_key(&state.browser), false);
+            });
+        self.tab_drag.cancel();
+        self.toasts.show(tx, toast);
+    }
+
+    /// Ends the animation of a tab move that failed and says why.
+    pub(crate) fn tab_move_failed(&mut self, error: &crate::browser::Error, tx: &mut Tx) {
+        elaris_core::log::warn!("browser", "cannot move the tab: {error}");
+        self.tab_drag.cancel();
+        self.toasts.show(tx, error.to_string());
+    }
+
     pub(crate) fn move_tab_to_section_animated(
         &mut self,
         tab: TabId,
@@ -1218,6 +1257,14 @@ impl super::AppState {
         let Some(source_section) = self.browser.tab(tab).map(Tab::section) else {
             return;
         };
+        let partners = self.split_partners(tab, section);
+        if let Err(error) = std::iter::once(&tab)
+            .chain(&partners)
+            .try_for_each(|id| self.browser.check_section(*id, section))
+        {
+            self.tab_move_failed(&error, tx);
+            return;
+        }
         let target_index = self
             .browser
             .section_tabs(section)
@@ -1235,7 +1282,7 @@ impl super::AppState {
                     if state
                         .browser
                         .tab(tab)
-                        .is_some_and(|item| item.section() == section)
+                        .is_some_and(|item| item.section() == section && state.browser.shows(item))
                         && let Some(from) = drawn.map(|(rect, _)| rect).or(from)
                     {
                         state
@@ -1247,13 +1294,11 @@ impl super::AppState {
                 self.tab_drag.transition(tab, source_section, section, from);
             }
         }
-        let partners = self.split_partners(tab, section);
         if let Err(error) = self.browser.move_tab_to(tab, section, target_index) {
-            self.tab_drag.cancel();
-            elaris_core::log::warn!("browser", "cannot move the tab: {error}");
+            self.tab_move_failed(&error, tx);
             return;
         }
-        for (offset, partner) in partners.into_iter().enumerate() {
+        for (offset, partner) in partners.iter().copied().enumerate() {
             if let Some(from) = self.tab_drag.tab_rect(partner) {
                 self.tab_drag
                     .transition(partner, source_section, section, from);
@@ -1267,6 +1312,8 @@ impl super::AppState {
                 elaris_core::log::warn!("browser", "cannot move a split partner tab: {error}");
             }
         }
+        let moved: Vec<_> = std::iter::once(tab).chain(partners).collect();
+        self.announce_hidden_favourite(&moved, tx);
         self.persist_session_if_changed();
         tx.animated();
         tx.motion(crate::ui::TAB_REORDER_MOTION);

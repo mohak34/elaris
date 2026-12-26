@@ -153,11 +153,11 @@ pub(in crate::ui) fn tab_drag_handler(
                     drop.target.folder,
                     drop.target.slot,
                 ) {
-                    Ok(()) => haptics::play(Haptic::Tap),
-                    Err(error) => {
-                        elaris_core::log::warn!("browser", "tab drop failed: {error}");
-                        state.tab_drag.cancel();
+                    Ok(()) => {
+                        haptics::play(Haptic::Tap);
+                        state.announce_hidden_favourite(&drop.tabs, tx);
                     }
+                    Err(error) => state.tab_move_failed(&error, tx),
                 }
             }
             if was_dragging {

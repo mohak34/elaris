@@ -559,3 +559,90 @@ fn a_closed_window_that_blocks_a_container_deletion_can_be_reopened() {
         crate::app::unregister_window(window.window_id);
     }
 }
+
+#[test]
+fn a_favourite_shown_in_another_space_says_where_it_went() {
+    for separate in [false, true] {
+        let root = tempfile::tempdir().unwrap();
+        let host = crate::profiles::host(Paths::for_profile_root(root.path())).unwrap();
+        let home = ProfileId::DEFAULT;
+        let work = host.create("Work").unwrap();
+        let mail = host
+            .services(home)
+            .unwrap()
+            .lease()
+            .create_container("Mail", "blue")
+            .unwrap();
+        let mut state = AppState::new(Some("https://home.example/"));
+        state.represent_profile(work.raw()).unwrap();
+        let (engine, fake) = Engine::fake();
+        state.browser.connect(engine);
+        state.browser.set_separate_favourites(separate);
+        let personal = state.browser.active_space();
+        let mut tx = Tx::default();
+        let office = state
+            .browser
+            .create_space("Office", None, None, work)
+            .unwrap();
+        state.switch_space(office, &mut tx);
+        state.follow_space_profile();
+        state.open_in_container(home, mail, MAIL, &mut tx);
+        let tab = state.browser.active_tab().unwrap().id();
+        let below = state
+            .browser
+            .open_tab_as("https://work.example/", work)
+            .unwrap();
+        let mut runtime = elaris_ui::Runtime::new(
+            state,
+            crate::ui::view,
+            (1040.0, 760.0),
+            elaris_ui::Env::new(false, 1.0),
+        );
+        super::settle(&mut runtime);
+        assert!(runtime.state.tab_drag.tab_rect(tab).is_some());
+        fake.commands.try_iter().for_each(drop);
+
+        runtime
+            .update(|state, tx| state.move_tab_to_section_animated(tab, TabSection::Favourite, tx));
+        assert!(runtime.state.tab_drag.visual().is_none());
+        for _ in 0..60 {
+            runtime.frame(1.0 / 60.0);
+        }
+        let covered = runtime
+            .elements()
+            .iter()
+            .any(|element| element.key.as_deref() == Some("tab-drag-visual"));
+        assert!(!covered, "no card is left over the next tab");
+        let state = &runtime.state;
+        assert_eq!(state.browser.active_space(), office);
+        assert_eq!(state.browser.active_tab().map(Tab::id), Some(below));
+        assert_eq!(state.toasts.shown.len(), 1);
+        let name = &state.browser.spaces().get(personal).unwrap().name;
+        assert_eq!(
+            state.toasts.shown[0].toast.message,
+            format!("Added to Favourites in {name}")
+        );
+        let page = state.browser.tab(tab).unwrap();
+        assert_eq!((page.profile(), page.container_id()), (home, mail));
+        assert_eq!(page.favourite_space(), separate.then_some(personal));
+
+        let toast = state.toasts.shown[0].id;
+        runtime.update(|state, tx| crate::toast::Toasts::run_action(state, toast, tx));
+        runtime.frame(1.0 / 60.0);
+        let state = &runtime.state;
+        assert_eq!(state.browser.active_space(), personal);
+        assert_eq!(state.browser.active_tab().map(Tab::id), Some(tab));
+        assert_eq!(
+            state.browser.tab_engine(tab).unwrap().context(),
+            ContextKey::Persistent(home, mail)
+        );
+        assert!(
+            !fake.commands.try_iter().any(|command| matches!(
+                command,
+                Command::Open(page, ..) | Command::Close(page) if page == tab
+            )),
+            "the page keeps running"
+        );
+        crate::app::unregister_window(runtime.state.window_id);
+    }
+}
