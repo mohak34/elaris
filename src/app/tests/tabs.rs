@@ -565,15 +565,18 @@ fn an_engine_restart_while_a_page_decides_on_leaving_keeps_the_tab() {
     assert!(state.closing_tabs.is_empty());
 }
 
-/// Clicks tab `tab`'s sidebar row with `mods` held.
+/// Clicks `tab` in the tab bar, down the side or along the top, with `mods` held.
 fn click_tab(runtime: &mut elaris_ui::Runtime<AppState>, tab: TabId, mods: Mods) {
     use elaris_ui::PhysicalInput;
 
-    let key = format!("tab-{}", tab.raw());
+    let keys = [
+        format!("tab-{}", tab.raw()),
+        crate::ui::horizontal_tabs::key(tab),
+    ];
     let [x, y, w, h] = runtime
         .elements()
         .into_iter()
-        .find(|node| !node.exiting && node.key.as_deref() == Some(key.as_str()))
+        .find(|node| !node.exiting && node.key.as_ref().is_some_and(|key| keys.contains(key)))
         .unwrap()
         .rect;
     let [x, y] = [x + w / 2.0, y + h / 2.0];
@@ -706,6 +709,71 @@ fn a_shift_range_crosses_sections_and_skips_tabs_in_closed_folders() {
     for tab in [tabs[0], tabs[1], tabs[4], tabs[5]] {
         assert!(selected.contains(&tab));
     }
+}
+
+#[test]
+fn a_shift_range_follows_the_rows_on_screen_around_a_split() {
+    for horizontal in [false, true] {
+        let (mut state, tabs) = six_tabs();
+        if horizontal {
+            state.set_tab_layout(elaris_core::settings::TabLayout::Horizontal);
+        }
+        // The split's row holds tabs 0 and 2, above tab 1.
+        state.activate(tabs[0]);
+        state.place_split_tab(tabs[2], 1);
+        let mut runtime = sidebar_window(state);
+        click_tab(&mut runtime, tabs[1], Mods::default());
+        click_tab(&mut runtime, tabs[3], shift());
+        assert_eq!(selected(&runtime.state), [tabs[1], tabs[3]]);
+
+        click_tab(&mut runtime, tabs[4], shift());
+        assert_eq!(
+            selected(&runtime.state),
+            [tabs[1], tabs[3], tabs[4]],
+            "the range keeps its start"
+        );
+        click_tab(&mut runtime, tabs[2], shift());
+        assert_eq!(selected(&runtime.state), [tabs[1], tabs[2]]);
+
+        click_tab(&mut runtime, tabs[5], command());
+        click_tab(
+            &mut runtime,
+            tabs[4],
+            Mods {
+                shift: true,
+                ..command()
+            },
+        );
+        assert_eq!(
+            selected(&runtime.state),
+            [tabs[1], tabs[2], tabs[4], tabs[5]]
+        );
+    }
+}
+
+#[test]
+fn a_shift_range_takes_a_split_that_peeks_out_of_a_closed_folder() {
+    let (mut state, tabs) = six_tabs();
+    state.activate(tabs[1]);
+    state.place_split_tab(tabs[3], 1);
+    let folder = state
+        .browser
+        .create_folder(&[tabs[1], tabs[2], tabs[3]], "Later")
+        .unwrap();
+    state.browser.set_folder_collapsed(folder, true);
+    state.activate(tabs[1]);
+    let mut runtime = sidebar_window(state);
+    click_tab(&mut runtime, tabs[0], Mods::default());
+    let key = |tab: TabId| format!("tab-{}", tab.raw());
+    let peeking = runtime
+        .elements()
+        .iter()
+        .any(|node| !node.exiting && node.key.as_deref() == Some(key(tabs[3]).as_str()));
+    click_tab(&mut runtime, tabs[4], shift());
+    let selected = selected(&runtime.state);
+    assert!(!selected.contains(&tabs[2]), "a hidden tab stays out");
+    assert_eq!(selected.contains(&tabs[1]), peeking);
+    assert_eq!(selected.contains(&tabs[3]), peeking);
 }
 
 /// Picks `label` from the context menu of tab `tab`'s sidebar row.

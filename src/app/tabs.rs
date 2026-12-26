@@ -162,21 +162,7 @@ impl super::AppState {
     /// Selects the tabs in view from the last one picked, or else the active tab, to `tab`, in
     /// place of the selection or, with `extend`, on top of it.
     fn select_tabs_to(&mut self, tab: TabId, extend: bool) {
-        let hidden: HashSet<_> = [TabSection::Pinned, TabSection::Regular]
-            .into_iter()
-            .flat_map(|section| self.folder_outline(section))
-            .filter(|line| line.hidden)
-            .filter_map(|line| match line.kind {
-                LineKind::Tab(id) => Some(id),
-                LineKind::Header(_) => None,
-            })
-            .collect();
-        let tabs: Vec<_> = self
-            .browser
-            .space_tabs()
-            .map(Tab::id)
-            .filter(|id| !hidden.contains(id))
-            .collect();
+        let tabs = self.tabs_in_view();
         let place = |id: TabId| tabs.iter().position(|other| *other == id);
         let active = self.browser.active_tab().map(Tab::id);
         let end = place(tab);
@@ -201,6 +187,38 @@ impl super::AppState {
         self.tab_selection
             .extend(range.iter().copied().filter(|id| *id != tabs[start]));
         self.tab_selection.push(tabs[start]);
+    }
+
+    /// The tabs in the order the tab bar draws them: a split's tabs together where its first row
+    /// is, and none that a closed folder hides.
+    fn tabs_in_view(&self) -> Vec<TabId> {
+        let mut view = Vec::new();
+        for section in [
+            TabSection::Favourite,
+            TabSection::Pinned,
+            TabSection::Regular,
+        ] {
+            let hidden: HashSet<_> = self
+                .folder_outline(section)
+                .into_iter()
+                .filter(|line| line.hidden)
+                .filter_map(|line| match line.kind {
+                    LineKind::Tab(id) => Some(id),
+                    LineKind::Header(_) => None,
+                })
+                .collect();
+            let shown: Vec<_> = self.browser.section_tabs(section).map(Tab::id).collect();
+            for &tab in shown.iter().filter(|tab| !hidden.contains(tab)) {
+                let panes = crate::ui::split_tabs::members(self, section, tab)
+                    .filter(|panes| panes.iter().all(|pane| shown.contains(pane)));
+                match panes {
+                    Some(panes) if view.contains(&panes[0]) => {}
+                    Some(panes) => view.extend(panes),
+                    None => view.push(tab),
+                }
+            }
+        }
+        view
     }
 
     pub(crate) fn tab_selected(&self, tab: TabId) -> bool {
