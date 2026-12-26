@@ -109,8 +109,8 @@ last row leads out. A dragged folder that would pass the fifth level goes up unt
 hidden in a closed folder still count toward the drop index.
 
 Dragging any one of several selected rows moves the whole selection, in the order the lists show it.
-Every row stays where it is while the held row's card follows the pointer. A line marks where the
-selection would land, or the folder row under the pointer lights up. Release moves it at once. A
+It looks like dragging the held row alone: its card follows the pointer and a box opens where it
+would land, while the other selected rows stay in the list. On release they gather around it. A
 selection stays within its window's tab lists: Escape, or a release over the page or outside the
 window, leaves it where it was.
 

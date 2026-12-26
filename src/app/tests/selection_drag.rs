@@ -3,7 +3,7 @@
 use elaris_ui::{Env, Mods, PhysicalInput, Runtime};
 
 use super::*;
-use crate::ui::{horizontal_tabs, theme};
+use crate::ui::horizontal_tabs;
 use elaris_core::settings::TabLayout;
 
 /// A window with a tab for each letter of `pinned`, then of `regular`, showing the first regular
@@ -71,11 +71,6 @@ impl Tabs {
             && names.chars().all(|name| selection.contains(&self.id(name)))
     }
 
-    /// Where the line marking the drop shows, if it does.
-    fn line(&self) -> Option<[f32; 4]> {
-        self.find("tab-drop-line")
-    }
-
     fn horizontal(&self) -> bool {
         self.runtime.state.settings.tab_layout == TabLayout::Horizontal
     }
@@ -106,24 +101,15 @@ impl Tabs {
         [x + w / 2.0, y + h / 2.0]
     }
 
-    /// How far down each row's middle is. A pressed row shrinks around it, so it stays put.
-    fn middles(&self, names: &str) -> Vec<f32> {
-        names
-            .chars()
-            .map(|name| self.center(&self.key(name))[1])
-            .collect()
-    }
-
-    fn assert_middles(&self, names: &str, expected: &[f32], case: &str) {
-        let middles = self.middles(names);
-        assert!(
-            middles.len() == expected.len()
-                && middles
-                    .iter()
-                    .zip(expected)
-                    .all(|(now, was)| (now - was).abs() < 0.1),
-            "{case}: rows {names} are at {middles:?}, not {expected:?}"
-        );
+    /// `names` in the order the list shows them. The box a drop lands in stands for the held tab.
+    fn shown(&self, names: &str) -> String {
+        let axis = usize::from(!self.horizontal());
+        let mut shown: Vec<char> = names.chars().collect();
+        shown.sort_by(|a, b| {
+            let along = |name: &char| self.center(&self.key(*name))[axis];
+            along(a).total_cmp(&along(b))
+        });
+        shown.into_iter().collect()
     }
 
     fn click(&mut self, name: char, mods: Mods) {
@@ -201,35 +187,32 @@ fn command() -> Mods {
 const PAGE: [f32; 2] = [480.0, 400.0];
 
 #[test]
-fn separately_selected_tabs_gather_in_order_where_the_line_shows() {
-    for pressed in ['A', 'C', 'E'] {
+fn separately_selected_tabs_gather_in_order_where_the_box_opens() {
+    let cases = [
+        // The held tab, the row it is dragged past, the list then, and the order after the drop.
+        ('A', 'F', "BCDEFAG", "BDFACEG"),
+        ('C', 'F', "ABDEFCG", "BDFACEG"),
+        ('E', 'F', "ABCDFEG", "BDFACEG"),
+        ('A', 'C', "BCADEFG", "BACEDFG"),
+        ('E', 'C', "ABCEDFG", "BACEDFG"),
+    ];
+    for (pressed, past, open, order) in cases {
+        let case = format!("{pressed} past {past}");
         let mut tabs = Tabs::new("P", "ABCDEFG", |_, _| {});
         tabs.click('C', command());
         tabs.click('E', command());
         assert!(tabs.selects("ACE"));
-        let rows = tabs.middles("ABCDEFG");
 
         tabs.press(pressed);
-        let [x, y] = tabs.center(&tabs.key('F'));
-        for step in [-8.0, 8.0] {
-            tabs.drag_to([x, y + step]);
-            tabs.assert_middles("ABCDEFG", &rows, &format!("pressed {pressed}"));
-            assert_eq!(tabs.order(), ["P", "ABCDEFG"], "pressed {pressed}");
-            let next = if step < 0.0 { 'F' } else { 'G' };
-            let [_, line, _, h] = tabs.line().expect("a line marks the drop");
-            let gap = tabs.rect(&tabs.key(next))[1] - theme::TAB_GAP / 2.0;
-            assert!(
-                (line + h / 2.0 - gap).abs() < 0.6,
-                "pressed {pressed}: the line is at {line}, not {gap}"
-            );
-        }
+        let at = tabs.hold_past(past);
+        assert_eq!(tabs.shown("ABCDEFG"), open, "{case}");
+        assert_eq!(tabs.order(), ["P", "ABCDEFG"], "{case}");
+        assert!(tabs.find("tab-drag-visual").is_some(), "{case}");
 
-        tabs.runtime.pointer_up(x, y + 8.0);
-        tabs.runtime.frame(1.0 / 60.0);
-        assert_eq!(tabs.order(), ["P", "BDFACEG"], "pressed {pressed}");
-        tabs.assert_middles("BDFACEG", &rows, "dropped at once");
-        assert_eq!(tabs.line(), None);
-        assert_eq!(tabs.find("tab-drag-visual"), None);
+        tabs.release(at);
+        assert_eq!(tabs.order(), ["P", order], "{case}");
+        assert_eq!(tabs.shown("ABCDEFG"), order, "{case}");
+        assert_eq!(tabs.find("tab-drag-visual"), None, "{case}");
     }
 }
 
@@ -288,8 +271,6 @@ fn a_selection_dropped_on_a_favourite_or_a_pinned_tile_keeps_its_order() {
     let at = tabs.center(&format!("favourite-{}", tabs.id('F').raw()));
     tabs.press('B');
     tabs.drag_to(at);
-    let [_, _, w, h] = tabs.line().expect("a line marks the drop");
-    assert!(w < h, "the line stands beside the tile");
     tabs.release(at);
     let favourites = tabs.section(TabSection::Favourite);
     assert!(
@@ -325,8 +306,7 @@ fn a_selection_drops_into_a_folder_whole() {
     }
 }
 
-/// However the pointer gets there, a folder's row lights up and takes the drop where it shows, with
-/// no line next to it.
+/// However the pointer gets there, a folder's row lights up and takes the drop where it shows.
 #[test]
 fn a_selection_drops_on_a_folder_row_where_it_shows() {
     let cases = [
@@ -366,7 +346,7 @@ fn a_selection_drops_on_a_folder_row_where_it_shows() {
             }
 
             tabs.hold([x, to]);
-            let places = |tabs: &Tabs| [tabs.rect(&row)[1], tabs.middles("F")[0]];
+            let places = |tabs: &Tabs| [tabs.rect(&row)[1], tabs.center(&tabs.key('F'))[1]];
             let shown = places(&tabs);
             for _ in 0..30 {
                 tabs.drag_to([x, to]);
@@ -378,7 +358,6 @@ fn a_selection_drops_on_a_folder_row_where_it_shows() {
                     "{case}: the rows moved from {shown:?} to {now:?} under a still pointer"
                 );
             }
-            assert_eq!(tabs.line().is_none(), on_row == Some(0.5), "{case}");
 
             tabs.release([x, to]);
             assert_eq!(tabs.order(), ["P", order], "{case}");
@@ -402,9 +381,7 @@ fn the_strip_drags_a_selection_together() {
     tabs.select("ABC");
     tabs.press('B');
     let at = tabs.hold_past('D');
-    let [x, _, w, h] = tabs.line().expect("a line marks the drop");
-    let [left, _, width, _] = tabs.rect(&tabs.key('D'));
-    assert!(w < h && x >= left + width, "the line stands after D");
+    assert_eq!(tabs.shown("ABCD"), "ACDB");
     tabs.release(at);
     assert_eq!(tabs.order(), ["P", "DABC"]);
 }
@@ -414,12 +391,9 @@ fn a_selection_released_over_the_page_or_escaped_stays_put_and_drags_again() {
     let mut tabs = Tabs::new("P", "ABCD", |_, _| {});
     tabs.select("ABC");
     tabs.press('A');
-    tabs.drag_to(PAGE);
-    assert_eq!(tabs.line(), None);
     tabs.hold_past('P');
-    assert!(tabs.line().is_some());
-    tabs.drag_to(PAGE);
-    assert_eq!(tabs.line(), None);
+    tabs.hold(PAGE);
+    assert_eq!(tabs.shown("ABCD"), "ABCD");
     tabs.release(PAGE);
     assert_eq!(tabs.order(), ["P", "ABCD"]);
     assert!(tabs.selects("ABC"));
@@ -446,15 +420,11 @@ fn a_selection_released_on_new_tab_after_a_valid_target_stays_put() {
     tabs.select("AC");
     tabs.press('C');
     tabs.hold_past('D');
-    assert!(tabs.line().is_some());
-    let shown = tabs.middles("BD");
+    assert_eq!(tabs.shown("ABCD"), "ABDC");
 
     let at = tabs.center("new-tab");
-    for _ in 0..30 {
-        tabs.drag_to(at);
-    }
-    assert_eq!(tabs.line(), None);
-    tabs.assert_middles("BD", &shown, "over New Tab");
+    tabs.hold(at);
+    assert_eq!(tabs.shown("ABCD"), "ABCD");
 
     tabs.release(at);
     assert_eq!(tabs.order(), ["PQ", "ABCD"]);
@@ -483,7 +453,6 @@ fn a_click_or_a_drag_outside_the_selection_concerns_one_tab() {
     tabs.press('D');
     let at = tabs.hold_past('P');
     assert!(tabs.runtime.state.tab_drag.selection().is_empty());
-    assert_eq!(tabs.line(), None);
     tabs.release(at);
     assert_eq!(tabs.order(), ["PD", "ABC"]);
 
