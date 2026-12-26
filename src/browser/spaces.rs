@@ -75,9 +75,16 @@ impl Browser {
     /// Puts the flat list back in order after the active space changed. Within a space and
     /// section the order is the sidebar's, which a stable sort keeps.
     fn resort(&mut self) {
-        let mut tabs = std::mem::take(&mut self.tabs);
-        tabs.sort_by_key(|tab| self.order_key(tab.section(), tab.space()));
-        self.tabs = tabs;
+        let mut order: Vec<_> = self
+            .tabs
+            .iter()
+            .map(|tab| {
+                let key = self.order_key(tab.section(), tab.space());
+                (key, tab.id(), tab.folder())
+            })
+            .collect();
+        order.sort_by_key(|(key, ..)| *key);
+        self.apply_tab_order(order.into_iter().map(|(_, id, folder)| (id, folder)));
     }
 
     /// Brings `id`'s roots on screen and parks the active space's, with no tab chosen.
@@ -231,12 +238,12 @@ impl Browser {
         let neighbour = was_shown
             .then(|| self.neighbour_outside_split(id, |tab| tab.in_space(self.active_space)))
             .flatten();
-        let at = self.tabs.iter().position(|tab| tab.id() == id).unwrap_or(0);
-        let mut tab = self.tabs.remove(at);
+        let at = self.tab_slot(id).unwrap_or(0);
+        let mut tab = self.take_from_order(at);
         tab.set_space(space);
         tab.set_folder(None);
         let end = self.block_end(section, space);
-        self.tabs.insert(end, tab);
+        self.insert_in_order(end, tab);
         self.relayout();
         self.bump_tab_membership_revision();
         self.mark_session_changed();

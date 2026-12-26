@@ -177,12 +177,13 @@ pub(crate) struct AppState {
     pub(super) shared_permissions_revision: u64,
     /// The last measured size of the persistent web profile and browsing history.
     pub(crate) browsing_data_size_bytes: Option<u64>,
+    /// The last value observed on the privacy page, shared across profile boundaries.
+    pub(super) displayed_gpc: Option<bool>,
     /// When the active privacy settings page should request another size measurement.
     pub(super) browsing_data_refresh_at: f64,
     /// Why the last submitted query could not be opened, until the next is.
     pub(crate) address_error: Option<String>,
     pub(crate) browser: Browser,
-    pub(super) load_progress_before: Vec<crate::tab::LoadProgress>,
     /// Whether the downloads panel is open.
     pub(crate) downloads_open: bool,
     pub(crate) feedback: super::feedback::Feedback,
@@ -325,6 +326,7 @@ pub(crate) struct AppState {
     pub(super) default_download_directory: PathBuf,
     pub(super) download_directory_override: Option<PathBuf>,
     pub(crate) configuration_issue: Option<String>,
+    pub(crate) configuration_save_issue: Option<std::sync::Arc<str>>,
     /// Whether Elaris is the default web browser, as last read from the system.
     pub(crate) default_browser: Option<bool>,
     /// Why the last request to become the default browser failed, until the next request.

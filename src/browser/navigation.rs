@@ -7,7 +7,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 use super::Browser;
 use super::Error;
-use crate::engine::{Command, Surface, TabUpdate, ViewCommand};
+use crate::engine::{Command, TabUpdate, ViewCommand};
 use crate::tab::{Tab, TabId, Trail};
 use elaris_core::address::url_for_address;
 use elaris_core::permissions::PermissionStore;
@@ -31,11 +31,8 @@ impl Browser {
         }
         self.invalidate_find(id);
         let setup = self.view_setup();
-        let tab = self
-            .tabs
-            .iter_mut()
-            .find(|tab| tab.id() == id)
-            .ok_or(Error::NoSuchTab(id))?;
+        let slot = self.tab_slot(id).ok_or(Error::NoSuchTab(id))?;
+        let tab = &mut self.tabs[slot];
         let open_view = tab.is_internal();
         if open_view {
             tab.extension_prompt = None;
@@ -43,7 +40,7 @@ impl Browser {
             tab.internal = None;
             tab.leave_for_web();
             tab.title.clear();
-            tab.surface = Surface::default();
+            tab.surface = Default::default();
             tab.engine = Default::default();
             tab.committed_url.clear();
             if let Some(engine) = &self.engine {

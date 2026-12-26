@@ -153,10 +153,11 @@ unsafe extern "C" {
         modifiers: *const u64,
         count: usize,
     );
-    pub(super) fn elaris_ladybird_create_with_session(
+    pub(super) fn elaris_ladybird_create_with_options(
         resource_dir: *const c_char,
         profile_dir: *const c_char,
         restore_session_cookies: i32,
+        global_privacy_control: i32,
         callback: Option<EventCallback>,
         context: *mut c_void,
         out_bridge: *mut *mut RawBridge,

@@ -2,7 +2,9 @@
 
 //! Two-row browser chrome using the shared browser, tab actions and drag gesture.
 
+mod columns;
 mod folders;
+mod overflow;
 mod tab;
 mod toolbar;
 mod widths;
@@ -15,14 +17,16 @@ use super::theme::{self, Theme};
 use crate::app::AppState;
 use crate::tab::{TabId, TabSection};
 use crate::ui::toolbar::{self as areas, Bar};
+pub(in crate::ui) use columns::reveal_key;
 use elaris_core::settings::{ToolbarArea, ToolbarItem};
 pub(in crate::ui) use tab::{active_tab, icon_only};
 use tab::{divider, section_view};
-use toolbar::{navigation, navigation_contents, new_tab_button, overflow_menu};
+use toolbar::{navigation, navigation_contents, new_tab_button};
 pub(in crate::ui) use widths::full_tab;
 use widths::{fixed_width, joined, regular_widths, unit_width};
 
 pub(crate) const SCROLL: &str = "horizontal-tabs-scroll";
+const CONTENT: &str = "horizontal-tab-sections";
 
 pub(crate) fn tab_bar_visible(state: &AppState) -> bool {
     !state.browser.shown_tabs().is_empty() || state.settings.show_tab_strip_when_empty
@@ -113,7 +117,6 @@ pub(super) fn view(
     overlays: &mut Vec<El>,
     reduced: bool,
 ) -> El {
-    let motion = theme::spatial_motion(reduced, theme::TAB_REORDER_MOTION);
     #[cfg(elaris_ui = "macos")]
     let inset = cx.titlebar_inset();
     #[cfg(not(any(elaris_ui = "macos", elaris_ui = "linux")))]
@@ -377,15 +380,20 @@ pub(super) fn view(
         .collect();
     let minimum = measure(&fixed);
     let overflow = minimum > viewport_width + 0.5;
+    let columns = if overflow && !cx.system_screen_reader() {
+        columns::Columns::new(state, &regular)
+    } else {
+        None
+    };
     let reserve = if overflow {
-        theme::ICON_BUTTON + theme::NAV_GAP + theme::ROW_HEIGHT
+        overflow::button_width(state.browser.shown_tabs().len()) + theme::NAV_GAP
     } else {
         0.0
     };
     let widths = regular_widths(state, &joined, &hidden, viewport_width - reserve - minimum);
     let content_width = measure(&widths);
     let mut content = row()
-        .key("horizontal-tab-sections")
+        .key(CONTENT)
         .pl(leading_edge)
         .pr(edge)
         .role("tablist")
@@ -402,11 +410,14 @@ pub(super) fn view(
             items,
             strip_for(*section),
             &widths,
-            motion,
+            columns.as_ref(),
             theme,
         ));
     }
     let scroll = state.tab_drag.scroll_live();
+    let (overflow_button, update_badge) = overflow
+        .then(|| overflow::view(state, cx, theme, overlays, &hidden, columns.as_deref()))
+        .unzip();
     let mut new_tab = new_tab_button(theme);
     if state.connected_tabs() && !overflow {
         let inset = (theme::HORIZONTAL_STRIP_HEIGHT - theme::ICON_BUTTON) / 2.0;
@@ -431,6 +442,9 @@ pub(super) fn view(
                     } else {
                         [0.0; 2]
                     });
+                    if let Some(update) = &update_badge {
+                        update(position);
+                    }
                 })
                 .clip_soft(0.0)
                 .on_layout_tx(move |state: &mut AppState, rect, tx| {
@@ -446,10 +460,8 @@ pub(super) fn view(
                 })
                 .child(content),
         )
-        .child(new_tab);
-    if overflow {
-        strip = strip.child(overflow_menu(state, cx, theme, overlays, &hidden));
-    }
+        .child(new_tab)
+        .children(overflow_button);
     strip = strip.child(
         el().key("horizontal-window-drag")
             .grow(1.0)

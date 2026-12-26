@@ -40,6 +40,31 @@ fn a_ladybird_override_cannot_hide_existing_secondary_storage() {
 }
 
 #[test]
+fn only_the_default_profile_sets_global_privacy_control() {
+    let dir = tempfile::tempdir().unwrap();
+    let profiles = host_in(dir.path());
+    let default = profiles.services(ProfileId::DEFAULT).unwrap();
+    let id = profiles.registry().create("Other").unwrap();
+    let other = profiles.services(id).unwrap();
+    let save = |profile: &ProfileServices, enabled| {
+        profile
+            .storage()
+            .save_setting(elaris_core::settings::SettingsChange::GlobalPrivacyControl(
+                enabled,
+            ))
+            .unwrap();
+        profile.storage().flush_on_close().unwrap();
+    };
+    save(&other, false);
+    assert!(default.global_privacy_control());
+    assert!(other.global_privacy_control());
+    save(&default, false);
+    save(&other, true);
+    assert!(!default.global_privacy_control());
+    assert!(!other.global_privacy_control());
+}
+
+#[test]
 fn profiles_hold_their_own_settings_permissions_and_downloads() {
     let dir = tempfile::tempdir().unwrap();
     let profiles = host_in(dir.path());
@@ -289,6 +314,47 @@ fn close_with_queued_session(
     assert_eq!(Arc::strong_count(&services), 1);
     drop(services);
     (resume, worker)
+}
+
+#[test]
+fn quit_cleanup_waits_for_the_closed_profiles_queued_saves() {
+    use elaris_core::settings::BrowsingDataKind;
+
+    let dir = tempfile::tempdir().unwrap();
+    let profiles = host_in(dir.path());
+    let work = profiles.create("Work").unwrap();
+    let services = profiles.services(work).unwrap();
+    let selected = QuitSelection::from([BrowsingDataKind::History]);
+    services.shared().publish_settings(&Settings {
+        clear_on_quit: selected.clone(),
+        ..Settings::default()
+    });
+    let last = session_of("https://last.example/");
+    let (resume, worker) = close_with_queued_session(services, last.clone());
+    let (finished, result) = mpsc::channel();
+    std::thread::scope(|scope| {
+        scope.spawn(|| {
+            let mut cleared = Vec::new();
+            profiles.for_each_quit_cleanup(|profile, selection| {
+                assert_eq!(profile.storage().take_sessions(), Some(vec![last.clone()]));
+                cleared.push((profile.id(), selection.clone()));
+            });
+            finished.send(cleared).unwrap();
+        });
+        assert_eq!(
+            result.recv_timeout(Duration::from_millis(100)),
+            Err(mpsc::RecvTimeoutError::Timeout)
+        );
+        let saving = profiles.services(work).err().unwrap();
+        assert_eq!(saving.kind(), io::ErrorKind::WouldBlock);
+        profiles.services(ProfileId::DEFAULT).unwrap();
+        resume.send(()).unwrap();
+        assert_eq!(
+            result.recv_timeout(Duration::from_secs(10)).unwrap(),
+            [(work, selected)]
+        );
+    });
+    worker.join().unwrap();
 }
 
 #[test]

@@ -1419,7 +1419,7 @@ fn reset_restores_defaults_but_keeps_permissions_engines_and_custom_filters() {
          [permissions.\"https://example.com\"]\ncamera = \"allow\"\n",
     )
     .expect("write customised config");
-    reset_settings(&path).expect("reset settings");
+    reset_settings(&path, ResetScope::All).expect("reset settings");
     let loaded = load_or_create(&path).expect("load reset config");
     assert_eq!(loaded.settings.glass_style, GlassStyle::Frosted);
     assert_eq!(loaded.settings.search_engine, SearchEngine::Google);
@@ -1440,6 +1440,28 @@ fn reset_restores_defaults_but_keeps_permissions_engines_and_custom_filters() {
         PermissionState::Allow
     );
     fs::remove_file(path).expect("remove reset config");
+}
+
+#[test]
+fn global_privacy_control_defaults_on_and_preserves_an_opt_out() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("config.toml");
+    let settings = || load_or_create(&path).unwrap().settings;
+    assert!(parse("").unwrap().settings.global_privacy_control);
+    assert!(settings().global_privacy_control);
+    write_change(&path, &SettingsChange::GlobalPrivacyControl(false)).unwrap();
+    write_change(&path, &SettingsChange::ClearOnQuit(Default::default())).unwrap();
+    assert!(!settings().global_privacy_control);
+    reset_settings(&path, ResetScope::KeepGlobalPrivacyControl).unwrap();
+    assert!(!settings().global_privacy_control);
+    reset_settings(&path, ResetScope::All).unwrap();
+    assert!(settings().global_privacy_control);
+
+    let invalid =
+        parse("[privacy]\nglobal_privacy_control = 'false'\nclear_on_quit = ['cache']").unwrap();
+    assert!(!invalid.settings.global_privacy_control);
+    assert_eq!(invalid.issues.len(), 1);
+    assert_eq!(invalid.settings.clear_on_quit.len(), 1);
 }
 
 #[test]
@@ -1575,7 +1597,7 @@ fn malformed_and_future_config_are_not_overwritten_even_on_reset() {
         assert!(
             write_autoplay(&path, "https://example.test", Some(AutoplayPolicy::Allow)).is_err()
         );
-        assert!(reset_settings(&path).is_err());
+        assert!(reset_settings(&path, ResetScope::All).is_err());
         assert_eq!(fs::read_to_string(&path).unwrap(), original);
     }
     fs::remove_dir_all(directory).unwrap();

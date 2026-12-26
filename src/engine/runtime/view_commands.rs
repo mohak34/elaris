@@ -87,6 +87,10 @@ pub(super) fn apply_to_view(
         }
         ViewCommand::Extension(command) => web.extension(command),
         ViewCommand::ExtensionShortcut(key) => web.extension_command(&key),
+        ViewCommand::PopupLayout(size) => {
+            view.gate.confirm_popup_layout(size);
+            Ok(())
+        }
         ViewCommand::Reload => web.reload(),
         ViewCommand::ReloadBypassingCache => web.reload_bypassing_cache(),
         ViewCommand::ViewSource => web.view_source(),
@@ -103,6 +107,7 @@ pub(super) fn apply_to_view(
             scale,
         } => {
             view.gate.laid_out_at(scale);
+            view.gate.resize_popup([width as u32, height as u32]);
             view.timing.resized((width as u32, height as u32));
             web.resize(width, height, scale)
         }

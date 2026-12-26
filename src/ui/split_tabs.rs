@@ -246,18 +246,12 @@ pub(crate) fn folded_close(state: &AppState, tab: &Tab, theme: &Theme) -> Option
     let closable = section == TabSection::Regular
         || state.settings.pinned_close == elaris_core::settings::PinnedClose::Close;
     (closable && !(section == TabSection::Pinned && tab.left_pinned_page()))
-        .then(|| close_badge(state, tab.id(), theme))
+        .then(|| close_badge(tab.id(), theme))
 }
 
 /// A small close button on a folded pane's top corner; it shows when the pane is hovered.
-pub(crate) fn close_badge(state: &AppState, id: TabId, theme: &Theme) -> El {
+fn close_badge(id: TabId, theme: &Theme) -> El {
     let key = format!("close-{}", id.raw());
-    let hovered =
-        crate::ui::components::hover_highlight::hovered(state, &format!("tab-{}", id.raw()))
-            || crate::ui::components::hover_highlight::hovered(
-                state,
-                &crate::ui::horizontal_tabs::key(id),
-            );
     let size = theme::SPLIT_CLOSE_BADGE;
     let reach = -5.0;
     el().key(key)
@@ -270,11 +264,7 @@ pub(crate) fn close_badge(state: &AppState, id: TabId, theme: &Theme) -> El {
         .child(icon(&icons::CLOSE, 9.0).color(theme.text))
         .label("Close tab")
         .help("Close tab")
-        .scale(if hovered { 1.0 } else { 0.6 })
-        .scale_motion(theme::spatial_motion(
-            state.reduced_motion(),
-            theme::TAB_REORDER_MOTION,
-        ))
+        .group_scale(0.6, 1.0)
         .group_opacity(0.0, 1.0)
         .on_press_tx(move |state: &mut AppState, tx| close_pressed(state, id, tx))
 }

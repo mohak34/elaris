@@ -152,7 +152,54 @@ fn views_open_in_their_own_profiles_session_and_never_the_default() {
     session_processes(&mut runtime, &engine, &fake, &registry);
     session_restoration(&mut runtime, &engine, &fake);
     session_host_downloads(&mut runtime, &engine, &fake, &registry);
+    session_quit_cleanup(&mut runtime, &engine, &fake, &registry);
     runtime.close();
+}
+
+fn session_quit_cleanup(
+    runtime: &mut Runtime,
+    engine: &Engine,
+    fake: &crate::engine::FakeEngine,
+    registry: &ProfileRegistry,
+) {
+    let profiles = ["Quit X", "Quit Y"].map(|name| registry.create(name).unwrap());
+    let leases = profiles.map(|id| Arc::new(registry.acquire(id).unwrap()));
+    let handles = leases.each_ref().map(|lease| {
+        engine
+            .owned_by(Owner {
+                profile: lease.id(),
+                container: ContainerId::DEFAULT,
+                private: false,
+            })
+            .leased_by(Some(Arc::clone(lease)))
+    });
+    let stores = |runtime: &mut Runtime, handle: &Engine, value, seed| {
+        let tab = TabId::next();
+        open_tab(handle, tab);
+        assert!(deliver(runtime, fake).is_empty());
+        assert!(runtime.views[&tab].view.session_stores(value, seed));
+    };
+    stores(runtime, &handles[0], 1, true);
+    stores(runtime, &handles[1], 2, true);
+    let data = elaris::engine_api::BrowsingData {
+        site_data: true,
+        ..Default::default()
+    };
+    let first_request = runtime.next_clear_request;
+    runtime.clear_on_quit(Arc::clone(&leases[0]), data).unwrap();
+    assert!(runtime.views.is_empty());
+    stores(runtime, &handles[0], 0, false);
+    stores(runtime, &handles[1], 2, false);
+
+    runtime.events.borrow_mut().push((
+        0,
+        Event::BrowsingDataCleared {
+            request: first_request,
+            cleared: false,
+        },
+    ));
+    runtime.clear_on_quit(Arc::clone(&leases[1]), data).unwrap();
+    stores(runtime, &handles[1], 0, false);
 }
 
 /// Whether `key`'s native session is open in the runtime, and so holds its profile's lease.

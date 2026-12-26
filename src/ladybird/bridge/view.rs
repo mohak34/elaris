@@ -804,8 +804,8 @@ impl WebView {
         status_result(unsafe { elaris_ladybird_release_pointer_lock(self.raw.as_ptr()) })
     }
 
-    /// Sends one stage of a file drag from another app at a device-pixel point. `paths` are the
-    /// dragged files; the bridge needs them on the drag's start.
+    /// Sends one stage of a file drag from another app at a device-pixel point. `paths` are
+    /// counted on entry and opened only from the list supplied at the drop.
     pub fn file_drag_event(
         &mut self,
         stage: FileDragStage,
