@@ -36,6 +36,7 @@ impl Browser {
             engine.updates_matching(|| |id| self.owns_view(id), self.private)
         });
         let mut resize_popup = false;
+        let mut popup_layout = None;
         for update in updates {
             if let Update::ViewReset(id, epoch) = &update {
                 if let Some(tab) = self.tab_mut(*id)
@@ -271,6 +272,9 @@ impl Browser {
                         popup.preferred = preferred;
                         let was_ready = popup.ready;
                         popup.ready |= matches!(update, Update::ExtensionSize(..));
+                        if !popup.ready {
+                            popup_layout = Some((id, size));
+                        }
                         polled.changed |= popup.ready && (resize_popup || !was_ready);
                     }
                 }
@@ -396,6 +400,11 @@ impl Browser {
         }
         if resize_popup {
             self.sync_engine();
+        }
+        if let Some((id, size)) = popup_layout
+            && self.peek.as_ref().is_some_and(|peek| peek.page.id() == id)
+        {
+            self.send(id, ViewCommand::PopupLayout(size));
         }
         if let Some((revision, error)) = self
             .engine

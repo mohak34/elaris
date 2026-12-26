@@ -219,6 +219,7 @@ pub(crate) enum ViewCommand {
     },
     Extension(elaris::ladybird::ExtensionCommand),
     ExtensionShortcut(String),
+    PopupLayout([u32; 2]),
     Reload,
     ReloadBypassingCache,
     /// Opens the page's highlighted source in a new tab.

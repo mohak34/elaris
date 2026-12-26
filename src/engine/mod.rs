@@ -103,6 +103,7 @@ type Wake = Arc<OnceLock<Box<dyn Fn() + Send + Sync>>>;
 pub(crate) struct Surface {
     /// The latest frame. The engine thread replaces it; Rune draws it.
     pub(crate) pixels: Pixels,
+    pub(crate) extension_popup: bool,
     /// Where GPU frames go instead of `pixels`, on platforms that share them with Rune's GPU.
     #[cfg(any(test, target_os = "macos", target_os = "linux"))]
     pub(crate) gpu: Option<gpu::GpuSurface>,
@@ -119,6 +120,7 @@ impl Default for Surface {
     fn default() -> Self {
         Self {
             pixels: Pixels::default(),
+            extension_popup: false,
             #[cfg(any(test, target_os = "macos", target_os = "linux"))]
             gpu: gpu::enabled().then(gpu::GpuSurface::new),
             frames: Arc::default(),

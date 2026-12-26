@@ -2,6 +2,14 @@
 
 use super::{Event, FindResult, Runtime, TabId, TabUpdate, Update, perf, show_frame, thumbnails};
 
+fn queue_frame(painted: &mut Vec<(TabId, bool)>, tab: TabId, sample: bool) {
+    if let Some((_, queued)) = painted.iter_mut().find(|(id, _)| *id == tab) {
+        *queued = sample;
+    } else {
+        painted.push((tab, sample));
+    }
+}
+
 impl Runtime {
     /// Frees the surfaces Rune's GPU has finished with, and shows the frames that waited for one.
     #[cfg(any(target_os = "macos", target_os = "linux"))]
@@ -216,11 +224,14 @@ impl Runtime {
                     height,
                     ready,
                 } => {
-                    updates.push(if ready {
-                        Update::ExtensionSize(tab, [width, height])
+                    let size = [width, height];
+                    if ready && !view.gate.wait_for_popup_frame(size) {
+                        updates.push(Update::ExtensionSize(tab, size));
+                    } else if ready && view.gate.popup_laid_out() {
+                        queue_frame(&mut painted, tab, view.preview_committed);
                     } else {
-                        Update::ExtensionMeasure(tab, [width, height])
-                    });
+                        updates.push(Update::ExtensionMeasure(tab, size));
+                    }
                     continue;
                 }
                 Event::ExtensionPopup { request, name } => {
@@ -393,11 +404,7 @@ impl Runtime {
                     unreachable!("browser-level events are handled above")
                 }
                 Event::ReadyToPaint => {
-                    if let Some((_, sample)) = painted.iter_mut().find(|(id, _)| *id == tab) {
-                        *sample = view.preview_committed;
-                    } else {
-                        painted.push((tab, view.preview_committed));
-                    }
+                    queue_frame(&mut painted, tab, view.preview_committed);
                     continue;
                 }
             };
@@ -429,9 +436,12 @@ impl Runtime {
                 previous_size.is_some_and(|size| size != view.surface.pixels.size());
         }
         self.previews.refresh(&mut self.views, &mut updates);
-        // With the page's first frame in its new layout, so the window switches to both at once.
-        #[cfg(any(target_os = "macos", target_os = "linux"))]
         for (&tab, view) in &mut self.views {
+            if let Some(size) = view.gate.take_painted_popup() {
+                updates.push(Update::ExtensionSize(tab, size));
+            }
+            // With the page's first frame in its new layout, so the window switches to both at once.
+            #[cfg(any(target_os = "macos", target_os = "linux"))]
             if !view.gpu_waiting
                 && let Some(active) = view.laid_out.take()
             {

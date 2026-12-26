@@ -218,8 +218,8 @@ impl Runtime {
             tab,
             View {
                 view,
+                gate: FrameGate::new(surface.extension_popup),
                 surface,
-                gate: FrameGate::default(),
                 visible: true,
                 showing_fallback: false,
                 preview_revision,
