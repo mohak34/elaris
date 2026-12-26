@@ -463,20 +463,18 @@ mod tests {
         assert!(Https::is_under(&base.join("2.root.json").unwrap(), &base));
     }
 
-    async fn load_fixture(
-        root: &[u8],
+    fn fixture_loader<'a>(
+        root: &'a impl AsRef<[u8]>,
         repo: &Path,
         state: &Path,
-    ) -> tough::error::Result<Repository> {
+    ) -> RepositoryLoader<'a> {
         RepositoryLoader::new(
-            &root,
+            root,
             Url::from_directory_path(repo.join("metadata")).unwrap(),
             Url::from_directory_path(repo.join("targets")).unwrap(),
         )
         .datastore(state)
         .transport(tough::FilesystemTransport)
-        .load()
-        .await
     }
 
     #[test]
@@ -496,7 +494,7 @@ mod tests {
                     fs::copy(item.path(), path.join(item.file_name())).unwrap();
                 }
             }
-            let load = |root| load_fixture(root, repo.path(), state.path());
+            let load = |root| fixture_loader(root, repo.path(), state.path()).load();
             let older = "0.1.0-beta.1".parse().unwrap();
             let latest = "0.1.0".parse().unwrap();
             let verified = load(&root).await.unwrap();
@@ -606,7 +604,7 @@ mod tests {
         let load = || {
             let runtime = runtime().unwrap();
             let repo = runtime
-                .block_on(load_fixture(&root, &source, state.path()))
+                .block_on(fixture_loader(&root, &source, state.path()).load())
                 .unwrap();
             let (name, release) =
                 select(&repo, &older, Channel::Beta, std::env::consts::ARCH).unwrap();
