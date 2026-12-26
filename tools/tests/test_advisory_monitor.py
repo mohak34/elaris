@@ -205,6 +205,22 @@ class MonitorTests(unittest.TestCase):
         self.assertEqual(json.loads(request.call_args.args[1])["queries"][0]["package"],
                          {"name": "adblock", "ecosystem": "crates.io"})
 
+    def test_renamed_fork_keeps_its_origin_alongside_the_registry_copy(self) -> None:
+        lock = ('[[package]]\nname="rune-tiny-skia-path"\nversion="0.11.4"\n'
+                '[[package]]\nname="tiny-skia-path"\nversion="0.11.4"\nsource="registry"\n')
+        self.supply_inventories()
+        target = "linux-x86_64"
+        self.boms[target]["components"].extend([
+            component("rune-tiny-skia-path", "0.11.4", "cargo:path"),
+            component("tiny-skia-path", "0.11.4", "cargo:crates.io"),
+        ])
+        build = monitor.shipped_build(self.release)
+        shipped = monitor.inventory(json.dumps(self.boms[target]).encode(), target, build)
+        expected = {("cargo:path", "tiny-skia-path", "0.11.4"), ("crates.io", "tiny-skia-path", "0.11.4")}
+        for scope, packages in (("main", monitor.cargo(lock)), ("shipped", shipped)):
+            with self.subTest(scope=scope):
+                self.assertEqual({p for p in packages if p[1].endswith("tiny-skia-path")}, expected)
+
     def test_identifiers_are_local_only(self) -> None:
         self.feed[0]["ghsa_id"] = "GHSA-test-1234"
         output = io.StringIO()

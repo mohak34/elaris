@@ -49,6 +49,10 @@ excluded from the comparison. Legacy releases still get the build-record check; 
 remains **incomplete**. Vendored Cargo path dependencies use the same upstream crate names and versions in
 both scans. Check any upstream match against the local patches before deciding whether it applies.
 
+For a native overlay port, a version match alone cannot establish applicability. Compare the port's pinned
+Git `REF` and applied patches with the public upstream fix commits. Record the evidence before dismissing a
+match; keep it open for review if the comparison is inconclusive.
+
 The public summary reports counts and coverage gaps. For private triage run
 `python3 -m tools.advisory_monitor --details` outside CI to see matching identifiers and package versions.
 Keep that output private. A shipped signal absent on `main` suggests a fix **pending release**. Verify the

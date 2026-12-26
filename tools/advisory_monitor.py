@@ -200,14 +200,21 @@ def patched(repo: str, revision: str, path: str, patch: Path) -> str:
         return file.read_text()
 
 
-def vendored_crates() -> set[str]:
-    return set(tomllib.loads((ROOT / "Cargo.toml").read_text())["patch"]["crates-io"]) | {"adblock"}
+def vendored_crates() -> dict[str, str]:
+    """Map path dependencies to their upstream crates.io names for both inventory sources."""
+    patches = tomllib.loads((ROOT / "Cargo.toml").read_text())["patch"]["crates-io"]
+    return {name: name for name in patches} | {"adblock": "adblock", "rune-tiny-skia-path": "tiny-skia-path"}
 
 
 def cargo(text: str, required: str | None = None) -> set[Package]:
     vendored = vendored_crates()
-    packages = {("crates.io" if p.get("source") else "cargo:path", p["name"], p["version"])
-                for p in tomllib.loads(text)["package"] if p.get("source") or p["name"] in vendored}
+    packages = set()
+    for item in tomllib.loads(text)["package"]:
+        name, version = item["name"], item["version"]
+        if item.get("source"):
+            packages.add(("crates.io", name, version))
+        elif name in vendored:
+            packages.add(("cargo:path", vendored[name], version))
     if not packages or (required and not any(p[1] == required for p in packages)):
         raise ValueError("Incomplete lockfile")
     return packages
@@ -271,7 +278,7 @@ def inventory(body: bytes, target: str, build: Build) -> set[Package]:
         elif source == "cargo:crates.io":
             packages.add(("crates.io", name, version))
         elif source == "cargo:path" and name in vendored:
-            packages.add(("cargo:path", name, version))
+            packages.add(("cargo:path", vendored[name], version))
         elif source == "framework" and name == "Sparkle" and target == "macos-arm64":
             packages.add(native("sparkle", version))
         elif source == "vcpkg" and name in NATIVE and name != "sparkle":
