@@ -53,6 +53,7 @@ impl Browser {
         // Page events often arrive in bursts. A preceding event may have closed or
         // reordered tabs, so only reuse the position while the identity still matches.
         let mut last_index = 0;
+        let mut resize_popup = false;
         for update in updates {
             if let Update::ViewReset(id, epoch) = &update {
                 if let Some(tab) = self.tab_mut(*id)
@@ -291,10 +292,12 @@ impl Browser {
                         .filter(|p| p.page.id() == id)
                         .and_then(|p| p.extension.as_mut())
                     {
-                        popup.preferred = size.map(|n| n as f32);
+                        let preferred = size.map(|n| n as f32);
+                        resize_popup |= popup.preferred != preferred;
+                        popup.preferred = preferred;
+                        let was_ready = popup.ready;
                         popup.ready |= matches!(update, Update::ExtensionSize(..));
-                        self.sync_engine();
-                        polled.changed = true;
+                        polled.changed |= popup.ready && (resize_popup || !was_ready);
                     }
                 }
                 Update::SourceTab(source, request, activate) => {
@@ -416,6 +419,9 @@ impl Browser {
                 }
                 Update::ViewReset(..) => unreachable!("view reset barriers are handled above"),
             }
+        }
+        if resize_popup {
+            self.sync_engine();
         }
         if let Some((revision, error)) = self
             .engine

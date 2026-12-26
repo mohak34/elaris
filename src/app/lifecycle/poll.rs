@@ -558,7 +558,7 @@ fn update_peek(state: &mut AppState, previous: Option<TabId>, clock: f64, tx: &m
         .is_some_and(|peek| Some(peek.page.id()) != previous)
     {
         if state.browser.extension_popup().is_some() {
-            state.peek_presentation = Default::default();
+            state.peek_presentation.open_extension(clock);
         } else {
             state.peek_presentation.open(clock);
         }
