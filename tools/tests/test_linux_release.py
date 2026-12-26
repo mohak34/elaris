@@ -41,9 +41,12 @@ class LinuxReleaseTests(unittest.TestCase):
     def stage_release(self, version=VERSION, *, sparkle=False):
         def inventory(stem, target):
             rust = []
-            for name, lock in (("elaris-core", "elaris"), ("libweb_rust", "ladybird"),
-                               ("elaris_fetch_rust", "content-blocker")):
-                crate = sbom.library(name, "0.3.0", "cargo:path")
+            crates = [("serde", "1.0.230", "elaris"), ("webrtc-util", "0.17.5", "ladybird"),
+                      ("memmap2", "0.9.12", "content-blocker")]
+            if target.startswith("linux-"):
+                crates.append(("tough", "0.24.0", "elaris"))
+            for name, resolved, lock in crates:
+                crate = sbom.library(name, resolved, "cargo:crates.io", purl=f"pkg:cargo/{name}@{resolved}")
                 crate["properties"].append(sbom.prop("lock", lock))
                 rust.append(crate)
             port = sbom.library("zlib", "1.4", "vcpkg")
@@ -129,6 +132,7 @@ class LinuxReleaseTests(unittest.TestCase):
             "engine crates": lambda b: b["components"].pop(2),
             "blocker": lambda b: b["components"].pop(3),
             "missing lock": lambda b: b["components"][1]["properties"].pop(),
+            "wrong registry URL": lambda b: b["components"][1].update(purl="pkg:cargo/other@1.0"),
         }.items():
             with self.subTest(field=field):
                 bom = json.loads(original)
@@ -146,6 +150,41 @@ class LinuxReleaseTests(unittest.TestCase):
                 info.write_text(original.replace(revision, "f" * 40))
                 with self.assertRaises(ValueError):
                     release_assets(self.root, VERSION)
+
+    def test_registry_and_native_coverage(self):
+        self.stage_release()
+        path = next((self.root / "linux").glob("*.cdx.json"))
+        original = path.read_text()
+        for case in ("paths only", "missing tough", "path tough", "unmapped port"):
+            with self.subTest(case=case):
+                bom = json.loads(original)
+                components = bom["components"]
+                if case == "unmapped port":
+                    components[-1]["name"] = "unmapped"
+                elif case == "missing tough":
+                    bom["components"] = [c for c in components if c["name"] != "tough"]
+                else:
+                    for crate in components:
+                        if not crate.get("purl", "").startswith("pkg:cargo/"):
+                            continue
+                        if case == "paths only" or crate["name"] == "tough":
+                            del crate["purl"]
+                            crate["properties"][0] = sbom.prop("source", "cargo:path")
+                self.write_inventory(path, bom)
+                with self.assertRaises(ValueError):
+                    release_assets(self.root, VERSION)
+
+    def test_duplicate_or_conflicting_build_records_are_rejected(self):
+        self.stage_release()
+        info = next((self.root / "macos").glob("*.BUILD-INFO.txt"))
+        original = info.read_text()
+        for prefix in ("Elaris commit:", "Ladybird commit:", "SBOM SHA-256:"):
+            line = next(line for line in original.splitlines() if line.startswith(prefix))
+            for extra in (line, f"{prefix} {'f' * 40}"):
+                with self.subTest(extra=extra):
+                    info.write_text(original + extra + "\n")
+                    with self.assertRaises(ValueError):
+                        release_assets(self.root, VERSION)
 
     def test_only_public_tags_require_the_sparkle_framework(self):
         for version in ("0.3.0", "1.0.0-beta.1", "1.0.0"):

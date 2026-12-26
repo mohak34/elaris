@@ -10,6 +10,7 @@ import subprocess
 import sys
 from collections import defaultdict
 from pathlib import Path
+from urllib.parse import quote
 
 LINUX_ARCHES = ("x86_64", "aarch64")
 
@@ -33,30 +34,41 @@ def check_inventory(bom: dict, target: str, version: str, commit: str, pin: str)
             or identity["elaris:target"] != [target] or identity["elaris:commit"] != [commit]):
         raise ValueError(f"Inventory does not match release: {target}")
 
-    locks = set()
+    registry_locks = set()
     engines = []
-    has_ports = has_sparkle = False
+    ports = set()
+    has_tough = has_sparkle = False
     for component in bom["components"]:
         name, resolved = component["name"], component["version"]
         if component["type"] != "library" or not all(isinstance(s, str) and s.strip() for s in (name, resolved)):
             raise ValueError(f"Invalid inventory component: {target}")
         fields = properties(component)
         source, = fields["elaris:source"]
-        if source == "engine":
-            engines.append((name, resolved))
+        if source == "engine" or name == "Ladybird":
+            engines.append((name, resolved, source))
         elif source.startswith("cargo:") and source != "cargo:" and fields["elaris:lock"]:
-            locks.update(fields["elaris:lock"])
+            if source == "cargo:crates.io":
+                if component.get("purl") != f"pkg:cargo/{name}@{quote(resolved, safe='')}":
+                    raise ValueError(f"Invalid crates.io package URL: {name}")
+                registry_locks.update(fields["elaris:lock"])
+                if name == "tough" and "elaris" in fields["elaris:lock"]:
+                    has_tough = True
         elif source == "vcpkg":
             revision, = fields["elaris:port-version"]
             if not revision.isdecimal():
                 raise ValueError(f"Invalid vcpkg port revision: {name}")
-            has_ports = True
+            ports.add(name)
         elif source == "framework" and name == "Sparkle":
             has_sparkle = True
         elif source != "debian-source":
             raise ValueError(f"Unexpected or incomplete inventory source for {name}: {source}")
-    if engines != [("Ladybird", pin)] or not has_ports or locks != {"elaris", "ladybird", "content-blocker"}:
+    if engines != [("Ladybird", pin, "engine")] or registry_locks != {"elaris", "ladybird", "content-blocker"}:
         raise ValueError(f"Incomplete or stale dependency inventory: {target}")
+    # Both ports are direct dependencies on all three targets, with known upstream identities.
+    if not ports.intersection({"curl", "zlib"}):
+        raise ValueError(f"Missing curl or zlib in native inventory: {target}")
+    if target.startswith("linux-") and not has_tough:
+        raise ValueError(f"Missing crates.io TUF client in Linux inventory: {target}")
     # Only public tags configure the updater. Signed test builds also use a release version.
     public_tag = os.environ.get("GITHUB_REF") == f"refs/tags/v{version}" and "-alpha." not in version
     if target == "macos-arm64" and public_tag and not has_sparkle:
@@ -101,10 +113,13 @@ def release_assets(directory: Path, version: str) -> list[Path]:
         data = inventory.read_bytes()
         digest = hashlib.sha256(data).hexdigest()
         lines = info.read_text().splitlines()
-        if f"SBOM SHA-256: {digest}  {inventory.name}" not in lines:
+        checksums = [line for line in lines if line.startswith("SBOM SHA-256:")]
+        if checksums != [f"SBOM SHA-256: {digest}  {inventory.name}"]:
             raise ValueError(f"Inventory checksum mismatch: {inventory}")
         platform = "macOS arm64" if target == "macos-arm64" else f"Linux {target.removeprefix('linux-')}"
-        if lines[:3] != [f"Elaris {version} ({platform})", f"Elaris commit: {commit}", f"Ladybird commit: {pin}"]:
+        revisions = [line for line in lines if line.startswith(("Elaris commit:", "Ladybird commit:"))]
+        if (lines[0] != f"Elaris {version} ({platform})"
+                or revisions != [f"Elaris commit: {commit}", f"Ladybird commit: {pin}"]):
             raise ValueError(f"Build info does not match release: {info}")
         try:
             check_inventory(json.loads(data), target, version, commit, pin)

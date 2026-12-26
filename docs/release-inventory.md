@@ -10,10 +10,11 @@ Download the inventory and matching `BUILD-INFO.txt` into one directory. From th
 sed -n 's/^SBOM SHA-256: //p' Elaris-*-linux-x86_64.BUILD-INFO.txt | shasum -a 256 -c -
 ```
 
-Publication checks each filename and digest against build info, then compares the Elaris commit, Ladybird pin,
-release version and target with the release checkout and workflow. Each CycloneDX 1.6 inventory must identify
-Elaris as the application and include Ladybird, all three Cargo resolutions and target vcpkg ports. Public beta
-and stable macOS tags also require the bundled Sparkle framework. The checksum is not a signature.
+Publication requires one inventory checksum, one Elaris commit and one Ladybird pin in each build record.
+It checks the filename and digest, then matches the revisions, release version and target to the checkout and
+workflow. Each CycloneDX 1.6 inventory must identify Elaris and Ladybird, include crates.io packages from each
+of the three locks and list curl or zlib among the target ports. Linux also requires the `tough` updater client.
+Public beta and stable macOS tags require the bundled Sparkle framework. The checksum is not a signature.
 
 ## Coverage
 
