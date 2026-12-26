@@ -26,8 +26,11 @@ lengths, hashes, and role versions. The signed target name maps to an exact URL 
 `https://github.com/obliqueco/elaris/releases/download/vVERSION/ASSET`. The client does
 not use GitHub's mutable `latest` URL or the release API for trust. It follows only the HTTPS
 redirect to `release-assets.githubusercontent.com`. Sparkle verifies the signed appcast,
-Ed25519 artifact signature, Developer ID identity, and notarized DMG. The publisher derives the
-signing key's public half and requires it to match the selected appcast's configured public key;
+bundle identifier, Ed25519 artifact signature, Developer ID identity, and notarized DMG.
+The publisher accepts an older signed appcast without an identifier only to compare its
+build number before replacing it. Every new appcast must identify only `org.elarisbrowser.Elaris`.
+The publisher derives the signing key's public half and requires it to match the selected
+appcast's configured public key;
 it separately validates the DMG's embedded channel key and feed. GitHub Release API digests are
 an additional publication check, not the clients' trust root.
 
