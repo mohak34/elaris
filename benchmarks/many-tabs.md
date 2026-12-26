@@ -113,7 +113,9 @@ each tab for `--load-wait` seconds (default 8), returns to tab 1, waits one seco
 samples `hidden`. Finally it selects and closes tabs from the end and samples `closed` with
 one page left. Each phase samples at 0, 5, 15 and 30 seconds, recording actual elapsed time.
 Only the last tab visited was just hidden. The run fails if the saved session lacks the expected
-`Idle` titles or tab 1 is inactive. Titles establish navigation, not GPU presentation.
+`Idle` titles or tab 1 is inactive. GPU runs set `ELARIS_LOG=off,engine=info` and abort if
+Elaris reports a page crash, an out-of-memory kill, or an engine stop or restart. Titles
+establish navigation, not GPU presentation.
 
 Each JSON line covers the browser and its current descendants. Check `unavailable` first:
 missing permissions, exited helpers and unsupported counters can leave partial maps. Incomplete

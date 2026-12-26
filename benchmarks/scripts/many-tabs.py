@@ -194,6 +194,8 @@ class Run:
             "ELARIS_LADYBIRD_PROFILE_DIR": self.out / "ladybird",
             "LD_LIBRARY_PATH": self.args.library_path,
         }
+        if self.args.gpu_retention:
+            env["ELARIS_LOG"] = "off,engine=info"
         exports = " ".join(
             f"{key}={shlex.quote(str(value))}" for key, value in env.items()
         )
@@ -364,6 +366,23 @@ class Run:
             raise MemoryError(f"MemAvailable fell to {free} MB")
         return free
 
+    def check_engine(self) -> None:
+        # Session titles can survive a page crash, OOM kill or engine restart.
+        if not self.running():
+            raise RuntimeError("Elaris exited during GPU measurement")
+        with (self.out / "log").open("rb") as log:
+            for line in log:
+                if (
+                    b"engine: the page process of tab " in line
+                    or b"engine: the web engine stopped" in line
+                    or b"engine: restarting the web engine" in line
+                    or (
+                        b"engine: web engine ready" in line
+                        and b"after a restart" in line
+                    )
+                ):
+                    raise RuntimeError("Page or engine failed during GPU measurement")
+
     def wait(self, seconds):
         """Sleep `seconds`, checking memory at least once a second."""
         end = time.monotonic() + seconds
@@ -372,6 +391,8 @@ class Run:
             self.phases["lowest_available_mb"] = min(
                 self.check_memory(), self.phases.get("lowest_available_mb", 1 << 30)
             )
+            if self.args.gpu_retention:
+                self.check_engine()
 
     def processes(self):
         found = {}
@@ -513,6 +534,7 @@ class Run:
                     "roles": {pid: group(pid, self.pid) for pid in pids},
                     **gpu_retention.snapshot(pids),
                 }
+                self.check_engine()
                 print(json.dumps(row), file=output, flush=True)
                 if row["unavailable"]:
                     incomplete += 1

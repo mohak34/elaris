@@ -23,7 +23,9 @@ class LaunchTests(unittest.TestCase):
         harness = runpy.run_path(str(Path(__file__).with_name("many-tabs.py")))
         tmp = tempfile.TemporaryDirectory(prefix="launch test ")
         self.addCleanup(tmp.cleanup)
-        args = Namespace(out=tmp.name, binary="/bin/cat", library_path="")
+        args = Namespace(
+            out=tmp.name, binary="/bin/cat", library_path="", gpu_retention=True
+        )
         run = harness["Run"](args)
         children = []
 
@@ -59,6 +61,9 @@ class LaunchTests(unittest.TestCase):
             run.launch()
             child = children[0]
             self.assertEqual(run.pid, child.pid)
+            self.assertIn(
+                "ELARIS_LOG=off,engine=info", (run.out / "launch.sh").read_text()
+            )
             with patch.object(signal, "pidfd_send_signal") as send:
                 harness["kill_if_current"](run.pid, run.start_tick - 1)
                 send.assert_not_called()
@@ -212,6 +217,37 @@ class RetentionTests(unittest.TestCase):
         path.write_text(json.dumps(session))
         with self.assertRaisesRegex(RuntimeError, "expected 2 loaded"):
             run.retention_phase("hidden", 2, 2)
+
+    def test_engine_failure_invalidates_loaded_titles(self) -> None:
+        harness = runpy.run_path(str(Path(__file__).with_name("many-tabs.py")))
+        run = harness["Run"](
+            Namespace(out=self.proc, gpu_retention=True, memory_saver="off")
+        )
+        run.pid = os.getpid()
+        run.running = Mock(return_value=True)
+        run.wait = Mock()
+        run.write_profile(["idle#1", "idle#2"])
+        path = self.proc / "data/session.json"
+        session = json.loads(path.read_text())
+        for tab in session["windows"][0]["tabs"]:
+            tab["title"] = "Idle"
+        path.write_text(json.dumps(session))
+        log = self.proc / "log"
+        log.write_bytes(b"\xff\n[   0.012] INFO  engine: web engine ready in 12ms\n")
+        run.check_engine()
+        for message in (
+            "the page process of tab TabId(1) crashed",
+            "the page process of tab TabId(2) was ended for using too much memory",
+            "the web engine stopped (1 in a row, 3 restarts allowed): private",
+            "restarting the web engine in 1s",
+            "web engine ready in 12ms after a restart",
+        ):
+            with self.subTest(message=message):
+                log.write_text(f"private\n[   1.000] WARN  engine: {message}\n")
+                with self.assertRaisesRegex(RuntimeError, "engine") as error:
+                    run.retention_phase("hidden", 2, 2)
+                self.assertNotIn("private", str(error.exception))
+                self.assertEqual((self.proc / "gpu-retention.jsonl").read_text(), "")
 
 
 if __name__ == "__main__":
