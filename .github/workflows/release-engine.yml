@@ -157,7 +157,7 @@ jobs:
         if: runner.os == 'macOS' && steps.build.outcome == 'success'
         run: ctest --test-dir build/cpp-ladybird --output-on-failure --no-tests=error -R '^elaris_ladybird_(admission|smoke|engine_features|download_smoke)$'
 
-      - name: Export runtime files only
+      - name: Export runtime and resolved dependency records
         if: steps.build.outcome == 'success'
         env:
           KEY: ${{ steps.engine-key.outputs.key }}

@@ -3,6 +3,8 @@
 
 import argparse
 import hashlib
+import json
+import os
 import re
 import sys
 from pathlib import Path
@@ -16,23 +18,43 @@ def release_assets(directory: Path, version: str) -> list[Path]:
 
     dmg = directory / "macos" / f"Elaris-{version}-macos-arm64.dmg"
     # Notarization and the DMG checksum are checked by the macOS verifier.
-    files = [dmg, dmg.with_suffix(".dmg.sha256"), dmg.with_suffix(".BUILD-INFO.txt")]
+    files = [dmg, dmg.with_suffix(".dmg.sha256")]
+    targets = {"macos-arm64": dmg.with_suffix("")}
     linux_packages = []
     suffixes = [".tar.gz", ".AppImage"]
     if not re.fullmatch(r"canary-\d{8}-[0-9a-f]{7}", version):
         suffixes.extend((".deb", ".rpm"))
     for arch in LINUX_ARCHES:
         stem = directory / "linux" / f"Elaris-{version}-linux-{arch}"
-        files.append(stem.with_name(stem.name + ".BUILD-INFO.txt"))
+        targets[f"linux-{arch}"] = stem
         for suffix in suffixes:
             package = stem.with_name(stem.name + suffix)
             checksum = package.with_name(package.name + ".sha256")
             linux_packages.append((package, checksum))
             files.extend((package, checksum))
 
+    for stem in targets.values():
+        files.extend(stem.with_name(stem.name + suffix) for suffix in (".BUILD-INFO.txt", ".cdx.json"))
     for path in files:
         if path.is_symlink() or not path.is_file() or not path.stat().st_size:
             raise ValueError(f"Missing, empty, or invalid release file: {path}")
+
+    for target, stem in targets.items():
+        info = stem.with_name(stem.name + ".BUILD-INFO.txt")
+        inventory = stem.with_name(stem.name + ".cdx.json")
+        data = inventory.read_bytes()
+        digest = hashlib.sha256(data).hexdigest()
+        if f"SBOM SHA-256: {digest}  {inventory.name}" not in info.read_text().splitlines():
+            raise ValueError(f"Inventory checksum mismatch: {inventory}")
+        bom = json.loads(data)
+        metadata = bom.get("metadata", {})
+        properties = metadata.get("properties", [])
+        commit = os.environ.get("GITHUB_SHA")
+        if (bom.get("bomFormat") != "CycloneDX" or not bom.get("components")
+                or metadata.get("component", {}).get("version") != version
+                or {"name": "elaris:target", "value": target} not in properties
+                or (commit and {"name": "elaris:commit", "value": commit} not in properties)):
+            raise ValueError(f"Inventory does not match release: {inventory}")
 
     for package, checksum in linux_packages:
         digest, separator, filename = checksum.read_text().rstrip("\n").partition("  ")

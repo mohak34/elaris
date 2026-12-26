@@ -325,7 +325,7 @@ def _inventory(root: Path, *, exclude: frozenset[str] = frozenset()) -> dict[str
 def _check_layout(root: Path) -> None:
     helpers = HELPERS
     suffix = "so"
-    expected = {"native", "vcpkg", "helpers", "resources"}
+    expected = {"native", "vcpkg", "helpers", "resources", "dependencies"}
     if sys.platform == "darwin":
         helpers |= {"ladybird", "ladybird-reaper"}
         suffix = "dylib"
@@ -351,6 +351,11 @@ def _check_layout(root: Path) -> None:
     for name in ("resources", "vcpkg"):
         if not any(path.is_file() for path in (root / name).rglob("*")):
             raise ValueError(f"empty engine output: {name}")
+    inputs = root / "dependencies"
+    lists = list(inputs.glob(f"*_{vcpkg_triplet()}.list"))
+    if not lists or any(path.is_symlink() or not path.is_file() or not path.stat().st_size
+                        for path in [inputs / "Cargo.lock", inputs / "status", *lists]):
+        raise ValueError("missing engine dependency records")
 
 
 def _elf_or_macho(path: Path, *, local: bool = False) -> bool:
@@ -400,6 +405,13 @@ def export(engine_key: str) -> dict:
             _copy_libraries(source, target)
         else:
             shutil.copytree(source, target, symlinks=True)
+    # Preserve the build's resolutions under the output manifest, outside the runtime restored into the bundle.
+    inputs = CACHE / "dependencies"
+    inputs.mkdir()
+    shutil.copy2(CPP_BUILD_DIR / "elaris-rust-dependencies/compiled/Cargo.lock", inputs)
+    shutil.copy2(VCPKG_INSTALLED / "vcpkg/status", inputs)
+    for listing in (VCPKG_INSTALLED / "vcpkg/info").glob(f"*_{vcpkg_triplet()}.list"):
+        shutil.copy2(listing, inputs)
     if sys.platform == "darwin":
         target = CACHE / "entitlements"
         target.mkdir()

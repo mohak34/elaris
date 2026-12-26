@@ -1,6 +1,7 @@
 """Linux release packaging and publication safeguards."""
 
 import hashlib
+import json
 import os
 import subprocess
 import tempfile
@@ -27,12 +28,25 @@ class LinuxReleaseTests(unittest.TestCase):
         return path
 
     def stage_release(self, version=VERSION):
+        def inventory(stem, target):
+            bom = {
+                "bomFormat": "CycloneDX", "components": [{"type": "library", "name": "zlib", "version": "1.4"}],
+                "metadata": {"component": {"version": version}, "properties": [
+                    {"name": "elaris:target", "value": target},
+                    {"name": "elaris:commit", "value": os.environ.get("GITHUB_SHA", "a" * 40)},
+                ]},
+            }
+            path = self.write(stem + ".cdx.json", json.dumps(bom).encode())
+            digest = hashlib.sha256(path.read_bytes()).hexdigest()
+            self.write(stem + ".BUILD-INFO.txt", f"SBOM SHA-256: {digest}  {path.name}\n".encode())
+
         mac = f"macos/Elaris-{version}-macos-arm64"
-        for suffix in (".dmg", ".dmg.sha256", ".BUILD-INFO.txt"):
+        inventory(mac, "macos-arm64")
+        for suffix in (".dmg", ".dmg.sha256"):
             self.write(mac + suffix)
         for arch in ("x86_64", "aarch64"):
             linux = f"linux/Elaris-{version}-linux-{arch}"
-            self.write(linux + ".BUILD-INFO.txt")
+            inventory(linux, f"linux-{arch}")
             for suffix in (".tar.gz", ".AppImage", ".deb", ".rpm"):
                 package = self.write(linux + suffix, arch.encode())
                 digest = hashlib.sha256(package.read_bytes()).hexdigest()
@@ -42,11 +56,32 @@ class LinuxReleaseTests(unittest.TestCase):
         self.stage_release()
         self.write("macos/SIGNING-INFO.txt", b"internal signing marker")
         assets = release_assets(self.root, VERSION)
-        self.assertEqual(len(assets), 21)
+        self.assertEqual(len(assets), 24)
         self.assertNotIn("SIGNING-INFO.txt", {path.name for path in assets})
         arm = next(path for path in assets if path.name.endswith("-aarch64.AppImage"))
         arm.unlink()
         with self.assertRaisesRegex(ValueError, "Missing, empty, or invalid"):
+            release_assets(self.root, VERSION)
+
+    def test_missing_or_changed_inventory_blocks_publication(self):
+        self.stage_release()
+        inventories = [path for path in release_assets(self.root, VERSION) if path.name.endswith(".cdx.json")]
+        self.assertEqual(len(inventories), 3)
+        for path in inventories:
+            with self.subTest(path=path):
+                path.unlink()
+                with self.assertRaisesRegex(ValueError, "Missing"):
+                    release_assets(self.root, VERSION)
+                path.write_text("changed")
+                with self.assertRaisesRegex(ValueError, "Inventory checksum mismatch"):
+                    release_assets(self.root, VERSION)
+                self.stage_release()
+        path = inventories[0]
+        path.write_bytes(inventories[-1].read_bytes())
+        digest = hashlib.sha256(path.read_bytes()).hexdigest()
+        info = path.with_name(path.name.replace(".cdx.json", ".BUILD-INFO.txt"))
+        info.write_text(f"SBOM SHA-256: {digest}  {path.name}\n")
+        with self.assertRaisesRegex(ValueError, "does not match release"):
             release_assets(self.root, VERSION)
 
     def test_rejects_wrong_linux_checksum(self):
@@ -59,7 +94,7 @@ class LinuxReleaseTests(unittest.TestCase):
         version = "canary-20261221-abcdef0"
         self.stage_release(version)
         files = release_assets(self.root, version)
-        self.assertEqual(len(files), 13)
+        self.assertEqual(len(files), 16)
         self.assertFalse(any(path.suffix in (".deb", ".rpm") for path in files))
 
     def test_each_installer_requires_matching_bytes_for_both_architectures(self):

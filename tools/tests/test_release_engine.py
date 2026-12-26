@@ -68,6 +68,13 @@ class ExactReleaseEngine(unittest.TestCase):
         (dep / version).write_bytes(arch)
         (dep / f"libsupport.{suffix}").symlink_to(version)
         (dep / "development-only.a").write_bytes(b"not needed")
+        lock = native.CPP_BUILD_DIR / "elaris-rust-dependencies/compiled/Cargo.lock"
+        lock.parent.mkdir(parents=True)
+        lock.write_text("patched Rust lock")
+        records = native.VCPKG_INSTALLED / "vcpkg"
+        (records / "info").mkdir(parents=True)
+        (records / "status").write_text("installed ports")
+        (records / "info/support_1_triplet.list").write_text(f"triplet/lib/{version}\n")
 
     def remove_native_outputs(self):
         shutil.rmtree(native.CPP_BUILD_DIR)
@@ -83,11 +90,23 @@ class ExactReleaseEngine(unittest.TestCase):
                 exported = native.export(KEY)
                 self.remove_native_outputs()
                 self.assertEqual(native.restore(KEY), exported)
+                self.assertEqual((native.CACHE / "dependencies/Cargo.lock").read_text(), "patched Rust lock")
+                self.assertFalse((native.VCPKG_INSTALLED / "vcpkg/status").exists())
                 self.assertFalse((native.CPP_BUILD_DIR / "CMakeCache.txt").exists())
                 self.assertFalse((native.VCPKG_INSTALLED / "triplet/lib/development-only.a").exists())
                 suffix = "dylib" if platform == "darwin" else "so"
                 self.assertTrue((native.VCPKG_INSTALLED / "triplet/lib" / f"libsupport.{suffix}").is_symlink())
                 self.remove_native_outputs()
+
+    def test_missing_or_changed_dependency_records_prevent_reuse(self):
+        self.populate_native_outputs()
+        native.export(KEY)
+        (native.CACHE / "dependencies/status").write_text("stale")
+        with self.assertRaisesRegex(ValueError, "incomplete or changed"):
+            native.validate(KEY)
+        (native.VCPKG_INSTALLED / "vcpkg/info/support_1_triplet.list").unlink()
+        with self.assertRaisesRegex(ValueError, "missing engine dependency"):
+            native.export(KEY)
 
     def test_rejects_elf_from_the_other_linux_architecture(self):
         path = self.root / "elf"
@@ -436,6 +455,9 @@ class ExactReleaseEngine(unittest.TestCase):
         bridge_test = native.ROOT / "bridge/tests/smoke.cpp"
         bridge_test.parent.mkdir()
         bridge_test.write_text("bridge test")
+        blocker = native.ROOT / "bridge/content-blocker/Cargo.lock"
+        blocker.parent.mkdir()
+        blocker.write_text("blocker lock")
         signer = native.ROOT / "macos_sign.py"
         signer.write_text("Local signing")
 
@@ -452,7 +474,8 @@ class ExactReleaseEngine(unittest.TestCase):
                 self.assertNotIn("tools/elaris_cli", paths)
                 self.assertNotIn("tools/elaris_cli/macos_sign.py", paths)
                 self.assertIn("tools/elaris_cli/project.py", paths)
-                return "bridge.cpp\0bridge/README.md\0bridge/tests/smoke.cpp\0"
+                self.assertIn("bridge", paths)
+                return "bridge.cpp\0bridge/README.md\0bridge/tests/smoke.cpp\0bridge/content-blocker/Cargo.lock\0"
             return "toolchain identity"
 
         with patch.object(native.sys, "platform", "linux"), \
@@ -473,6 +496,9 @@ class ExactReleaseEngine(unittest.TestCase):
             readme.write_text("Updated bridge documentation")
             signer.write_text("Updated signing command")
             self.assertEqual(native.key(), original)
+            blocker.write_text("new blocker resolution")
+            self.assertNotEqual(native.key(artifact=True), original)
+            original = native.key()
             # Only the bridge workflows run the current tests on a hit. A release engine must be rebuilt and retested.
             reusable = native.key(bridge_tests=True)
             bridge_test.write_text("updated bridge test")

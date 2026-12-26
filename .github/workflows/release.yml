@@ -149,8 +149,10 @@ jobs:
           cargo fmt -- --check
           cargo clippy --all-targets --locked -- -D warnings
           cargo test --locked
-      - name: Test release engine cache routing and manifest validation
-        run: python3 -m unittest tools.tests.test_release_engine tools.tests.test_release_app
+      - name: Test release caches, inventory and asset validation
+        run: >-
+          python3 -m unittest tools.tests.test_release_engine tools.tests.test_release_app
+          tools.tests.test_release_inventory tools.tests.test_linux_release
       - name: Test macOS signing and publication safeguards
         run: python3 -m unittest discover -s tools/tests -p test_macos_signing.py
 
@@ -164,6 +166,8 @@ jobs:
   macos:
     name: macOS bundle (Apple Silicon)
     needs: [verify, engine]
+    outputs:
+      inventory-id: ${{ steps.inventory.outputs.artifact-id }}
     runs-on: macos-26
     timeout-minutes: 300
     env:
@@ -326,6 +330,22 @@ jobs:
             echo "Elaris executable: built with Cargo (exact cache unavailable)" >> build/BUILD-INFO.txt
           fi
 
+      - name: Inventory the macOS bundle
+        env:
+          ENGINE_KEY: ${{ needs.engine.outputs.key }}
+        run: python3 -m tools.release_inventory "$ENGINE_KEY" >> build/BUILD-INFO.txt
+
+      - name: Upload macOS software bill of materials
+        id: inventory
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: Elaris-${{ env.ELARIS_VERSION }}-macos-arm64.cdx.json
+          path: dist/Elaris-${{ env.ELARIS_VERSION }}-macos-arm64.cdx.json
+          archive: false
+          overwrite: true
+          if-no-files-found: error
+          retention-days: 14
+
       - name: Package an unsigned test image
         if: needs.verify.outputs.release_route == 'unsigned-test'
         run: |
@@ -397,6 +417,7 @@ jobs:
         ${{ steps.signed-mac-dmg.outputs.artifact-id }},
         ${{ steps.signed-mac-checksum.outputs.artifact-id }},
         ${{ steps.signed-mac-build-info.outputs.artifact-id }},
+        ${{ needs.macos.outputs.inventory-id }},
         ${{ steps.mac-signing-info.outputs.artifact-id }}
     env:
       ELARIS_VERSION: ${{ needs.verify.outputs.version }}

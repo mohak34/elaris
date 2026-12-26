@@ -43,6 +43,7 @@ jobs:
         ${{ steps.linux-appimage-checksum.outputs.artifact-id }},
         ${{ steps.linux-tarball.outputs.artifact-id }},
         ${{ steps.linux-tarball-checksum.outputs.artifact-id }},
+        ${{ steps.linux-inventory.outputs.artifact-id }},
         ${{ steps.linux-build-info.outputs.artifact-id }}
     env:
       ELARIS_VERSION: ${{ inputs.version || format('pr-{0}', github.event.pull_request.number) }}
@@ -190,6 +191,8 @@ jobs:
           key: ${{ steps.app-key.outputs.key }}
 
       - name: Package Linux archives and checksums
+        env:
+          ENGINE_KEY: ${{ needs.engine.outputs.key }}
         run: |
           version="$ELARIS_VERSION"
           mkdir -p dist
@@ -217,6 +220,7 @@ jobs:
           else
             echo "Elaris executable: built with Cargo (exact cache unavailable)" >> dist/BUILD-INFO.txt
           fi
+          python3 -m tools.release_inventory "$ENGINE_KEY" >> dist/BUILD-INFO.txt
           cp dist/BUILD-INFO.txt "dist/Elaris-${version}-linux-${ELARIS_LINUX_ARCH}.BUILD-INFO.txt"
           (cd dist && sha256sum "$(basename "$archive")" > "$(basename "$archive").sha256")
 
@@ -320,6 +324,18 @@ jobs:
         with:
           name: Elaris-${{ env.ELARIS_VERSION }}-linux-${{ env.ELARIS_LINUX_ARCH }}.tar.gz.sha256
           path: dist/Elaris-${{ env.ELARIS_VERSION }}-linux-${{ env.ELARIS_LINUX_ARCH }}.tar.gz.sha256
+          archive: false
+          overwrite: true
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: Upload Linux software bill of materials
+        id: linux-inventory
+        if: github.event_name != 'pull_request'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: Elaris-${{ env.ELARIS_VERSION }}-linux-${{ env.ELARIS_LINUX_ARCH }}.cdx.json
+          path: dist/Elaris-${{ env.ELARIS_VERSION }}-linux-${{ env.ELARIS_LINUX_ARCH }}.cdx.json
           archive: false
           overwrite: true
           if-no-files-found: error

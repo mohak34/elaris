@@ -17,6 +17,7 @@ import platform
 import re
 import subprocess
 import sys
+from collections.abc import Iterator
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -104,18 +105,23 @@ def bundled_library_names(triplet: str) -> set[str]:
     return set()
 
 
+def vcpkg_listings(info: Path, triplet: str) -> Iterator[tuple[str, str, set[str]]]:
+    """Read each target port's name, version and installed library filenames."""
+    suffix = f"_{triplet}.list"
+    for listing in sorted(info.glob(f"*{suffix}")):
+        stem = listing.name[: -len(suffix)]
+        package, _, version = stem.partition("_")
+        libraries = {line.rsplit("/", 1)[-1] for line in listing.read_text().splitlines()
+                     if not line.endswith("/") and "/lib/" in line}
+        yield package, version or stem, libraries
+
+
 def vcpkg_packages(triplet: str) -> dict[str, tuple[str, str]]:
     """Maps each library file name vcpkg installed for `triplet` to (package, version)."""
     owners: dict[str, tuple[str, str]] = {}
-    suffix = f"_{triplet}.list"
-    info = PLATFORMS[triplet]["info"]
-    for listing in sorted(info.glob(f"*{suffix}")) if info.is_dir() else []:
-        stem = listing.name[: -len(suffix)]
-        package, _, version = stem.partition("_")
-        for line in listing.read_text().splitlines():
-            if line.endswith("/") or "/lib/" not in line:
-                continue
-            owners.setdefault(line.rsplit("/", 1)[-1], (package, version or stem))
+    for package, version, libraries in vcpkg_listings(PLATFORMS[triplet]["info"], triplet):
+        for library in libraries:
+            owners.setdefault(library, (package, version))
     return owners
 
 
