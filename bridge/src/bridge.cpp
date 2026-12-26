@@ -26,6 +26,7 @@
 #endif
 #include <elaris_ladybird.h>
 
+#include "file_drag.h"
 #include "private_downloads.h"
 #if defined(AK_OS_MACOS)
 #include "resize_macos.h"

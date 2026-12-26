@@ -607,8 +607,8 @@ typedef enum {
 } ElarisLadybirdFileDragType;
 
 /* A file drag from another app, at device pixels from the view's top-left. paths holds the dragged local paths, each
- * ended by a NUL byte, as the file picker's reply does. Ladybird's drag protocol needs the files on START, so a DROP
- * or a MOVE that arrives without one starts the drag first. */
+ * ended by a NUL byte, as the file picker's reply does. START previews only the file count. DROP must supply the
+ * files the user dropped, whether or not a preview is still active. */
 int32_t elaris_ladybird_file_drag_event(ElarisLadybirdView* view, ElarisLadybirdFileDragType type, int32_t x, int32_t y,
                                         int32_t modifiers, const uint8_t* paths, size_t length);
 

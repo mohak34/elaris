@@ -52,9 +52,10 @@ The same test clicks a clipboard button in the popup and in an inline login pick
 that both form fields receive the selected fixture login through extension messaging.
 It also checks webpage `writeText()` and HTML `ClipboardItem` writes, form validation messages,
 and the screen wake-lock callbacks Ladybird uses for video. Elaris forwards text, HTML and PNG
-from focused, user-activated pages. The test drops a file through the UI's enter, move, leave,
-drop sequence and checks its contents, then drags text between elements within the page.
-After a leave, the bridge sends a fresh drag move before dropping so the page can accept it.
+from focused, user-activated pages. For a file drag, enter and move supply one empty, unnamed
+placeholder per path. Drop starts a fresh drag with only the files supplied at that point and
+sends a move so the page can accept it. The test checks the placeholders, dropping after a
+leave, changing files during a drag, and dragging text between elements within the page.
 Elaris forwards plain text from a focused, user-activated extension document only when Ladybird
 attributes the write to that extension's origin. The host treats these copies as sensitive, asks
 clipboard managers not to retain them and clears them after one minute if unchanged. Background
