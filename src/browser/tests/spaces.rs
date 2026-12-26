@@ -507,6 +507,10 @@ fn a_page_a_work_tab_opens_after_switching_away_lands_in_work() {
         work,
         "a background tab does not switch spaces"
     );
+    assert!(
+        browser.active_tab().is_none(),
+        "the empty space on screen stays empty"
+    );
 }
 
 /// A mini link with no window to open in falls back to this.

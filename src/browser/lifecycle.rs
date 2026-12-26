@@ -432,7 +432,7 @@ impl Browser {
         self.tabs.insert(index, tab);
         self.bump_tab_membership_revision();
         self.mark_session_changed();
-        if self.selection.active().is_none() {
+        if self.selection.active().is_none() && self.tab(id).is_some_and(|tab| self.shows(tab)) {
             self.set_active(id);
         }
         id
