@@ -72,12 +72,11 @@ impl ProfileShared {
             .unwrap_or_default()
     }
 
-    #[cfg(any(test, feature = "ladybird-bridge"))]
     pub(super) fn global_privacy_control(&self) -> bool {
         self.settings
             .get()
             .and_then(|settings| settings.read().ok())
-            .is_some_and(|settings| settings.global_privacy_control)
+            .is_none_or(|settings| settings.global_privacy_control)
     }
 
     #[cfg(target_os = "macos")]

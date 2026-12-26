@@ -97,8 +97,7 @@ pub(super) fn start_engine(state: &mut AppState) {
         elaris::ladybird::StartupOptions {
             restore_session_cookies: state.restored_session_tabs
                 && state.engine_owner().key() == elaris_core::context::ContextKey::DEFAULT,
-            global_privacy_control: crate::profiles::opened()
-                .is_some_and(crate::profiles::Profiles::global_privacy_control),
+            global_privacy_control: state.global_privacy_control(),
         },
     ) {
         Ok(engine) => {

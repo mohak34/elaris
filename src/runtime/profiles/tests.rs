@@ -46,15 +46,15 @@ fn only_the_default_profile_sets_global_privacy_control() {
     let default = profiles.services(ProfileId::DEFAULT).unwrap();
     let id = profiles.registry().create("Other").unwrap();
     let other = profiles.services(id).unwrap();
-    let enabled = Settings {
-        global_privacy_control: true,
+    let disabled = Settings {
+        global_privacy_control: false,
         ..Settings::default()
     };
-    other.shared().publish_settings(&enabled);
-    assert!(!profiles.global_privacy_control());
-    default.shared().publish_settings(&enabled);
-    other.shared().publish_settings(&Settings::default());
+    other.shared().publish_settings(&disabled);
     assert!(profiles.global_privacy_control());
+    default.shared().publish_settings(&disabled);
+    other.shared().publish_settings(&Settings::default());
+    assert!(!profiles.global_privacy_control());
 }
 
 #[test]
