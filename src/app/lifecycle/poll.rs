@@ -197,7 +197,6 @@ pub(crate) fn poll(state: &mut AppState, clock: f64, tx: &mut Tx) -> bool {
     if !polled.downloads_changed.is_empty() && state.downloads_open {
         crate::ui::reconcile_downloads_panel(state, tx);
     }
-    announce_downloads(state, &mut polled, tx);
     recover_from_crashes(state, &mut polled, tx);
     let shelf_settled = crate::ui::settle_downloads_shelf(state, clock, tx);
     state.poll_tab_close(&polled, tx);
@@ -281,6 +280,7 @@ pub(crate) fn poll(state: &mut AppState, clock: f64, tx: &mut Tx) -> bool {
     let browsing_data_changed =
         update_browsing_data_size(state, clock, tx, showing_privacy_settings);
     let shared_settings_changed = state.sync_shared_settings() | state.sync_separate_favourites();
+    announce_downloads(state, &mut polled, tx);
     state.follow_keybindings();
     let gpc = showing_privacy_settings.then(|| state.gpc_switch_value());
     let gpc_changed = std::mem::replace(&mut state.displayed_gpc, gpc) != gpc && gpc.is_some();
@@ -575,20 +575,12 @@ fn announce_downloads(state: &mut AppState, polled: &mut crate::browser::Polled,
     if let Some(message) = started_message(&started) {
         tx.announce(message, elaris_ui::LiveRegion::Polite);
     }
-    if tx.window_visible() {
-        while let Some((owner, id, filename)) = state.browser.take_download_completion() {
-            state.toasts.shown.retain(|s| s.toast.download != Some((owner, id)));
-            state.toasts.show(
-                tx,
-                Toast {
-                    download: Some((owner, id)),
-                    ..Toast::new("Download complete")
-                        .icon(&crate::ui::icons::DOWNLOAD)
-                        .detail(filename)
-                },
-            );
-            polled.changed = true;
-        }
+    if tx.window_visible()
+        && state.toasts.can_show_completion()
+        && let Some((owner, id, filename)) = state.browser.take_download_completion()
+    {
+        state.toasts.show_completion(tx, owner, id, filename);
+        polled.changed = true;
     }
 }
 
@@ -1041,7 +1033,9 @@ mod tests {
         let work = crate::profiles::other_profile_id();
         background.browser.add_profile(work, None);
         let list = std::sync::Arc::default();
-        background.browser.share_profile_downloads(work, std::sync::Arc::clone(&list));
+        background
+            .browser
+            .share_profile_downloads(work, std::sync::Arc::clone(&list));
         visible.browser.share_downloads(work, list);
         let id = DownloadId::next().unwrap();
         fake.updates
@@ -1115,6 +1109,44 @@ mod tests {
     }
 
     #[test]
+    fn a_burst_of_completions_waits_for_space_and_each_gets_a_turn() {
+        use crate::toast::{MAX_VISIBLE, Toast};
+
+        let mut state = AppState::new(Some("example.com"));
+        let mut tx = Tx::default();
+        let mut polled = crate::browser::Polled::default();
+        let owner = state.browser.downloads_owner();
+        let list = std::sync::Arc::default();
+        state
+            .browser
+            .share_downloads(owner, std::sync::Arc::clone(&list));
+        for _ in 0..MAX_VISIBLE {
+            state.toasts.show(&mut tx, Toast::new("Keep").persistent());
+        }
+        let ids: Vec<_> = (0..=MAX_VISIBLE)
+            .map(|_| DownloadId::next().unwrap())
+            .collect();
+        for &id in &ids {
+            assert_eq!(
+                list.lock().unwrap().apply(id, completed("x.pdf"), false),
+                Some(Notice::Completed)
+            );
+        }
+        announce_downloads(&mut state, &mut polled, &mut tx);
+        assert!(state.toasts.shown.iter().all(|s| s.toast.persistent));
+        let first = state.toasts.shown[0].id;
+        state.toasts.dismiss(first);
+        for id in ids {
+            announce_downloads(&mut state, &mut polled, &mut tx);
+            announce_downloads(&mut state, &mut polled, &mut tx);
+            assert_eq!(state.toasts.shown.len(), MAX_VISIBLE);
+            assert_eq!(state.toasts.shown.last().unwrap().toast.download, Some((owner, id)));
+            state.toasts.settle(f64::INFINITY);
+        }
+        assert_eq!(state.browser.take_download_completion(), None);
+    }
+
+    #[test]
     fn completion_replaces_progress_only_for_the_same_transfer() {
         let mut state = AppState::new(Some("example.com"));
         state.settings.tab_layout = elaris_core::settings::TabLayout::Vertical;
@@ -1131,7 +1163,9 @@ mod tests {
         }
         announce_downloads(&mut state, &mut polled, &mut tx);
         let list = std::sync::Arc::default();
-        state.browser.share_downloads(owner, std::sync::Arc::clone(&list));
+        state
+            .browser
+            .share_downloads(owner, std::sync::Arc::clone(&list));
         assert_eq!(
             list.lock().unwrap().apply(first, completed("file.zip"), false),
             Some(Notice::Completed)

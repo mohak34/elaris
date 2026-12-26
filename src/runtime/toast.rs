@@ -126,6 +126,8 @@ pub(crate) struct Shown {
 pub(crate) struct Toasts {
     next_id: u64,
     pub(crate) shown: Vec<Shown>,
+    /// Only the newest card is readable in a collapsed stack. Give each save its own turn.
+    completion: Option<u64>,
     /// The pointer is over the stack, which keeps its toasts up until it leaves.
     pub(crate) hovered: bool,
     /// Keyboard focus is on a toast, which spreads the stack and keeps it up, as hovering does.
@@ -133,6 +135,28 @@ pub(crate) struct Toasts {
 }
 
 impl Toasts {
+    pub(crate) fn can_show_completion(&self) -> bool {
+        self.shown.len() < MAX_VISIBLE
+            && !self.shown.iter().any(|shown| Some(shown.id) == self.completion)
+    }
+
+    pub(crate) fn show_completion(
+        &mut self,
+        tx: &mut Tx,
+        owner: ProfileId,
+        id: DownloadId,
+        filename: String,
+    ) {
+        self.shown.retain(|s| s.toast.download != Some((owner, id)));
+        let toast = Toast {
+            download: Some((owner, id)),
+            ..Toast::new("Download complete")
+                .icon(&icons::DOWNLOAD)
+                .detail(filename)
+        };
+        self.completion = Some(self.show_with_id(tx, toast));
+    }
+
     /// Shows `toast`, animating it in, and makes sure the window wakes to take it away.
     pub(crate) fn show(&mut self, tx: &mut Tx, toast: impl Into<Toast>) {
         self.show_with_id(tx, toast);
@@ -159,7 +183,11 @@ impl Toasts {
             let oldest = self
                 .shown
                 .iter()
-                .position(|shown| !shown.toast.persistent && shown.toast.action.is_none())
+                .position(|shown| {
+                    !shown.toast.persistent
+                        && shown.toast.action.is_none()
+                        && Some(shown.id) != self.completion
+                })
                 .or_else(|| self.shown.iter().position(|shown| !shown.toast.persistent))
                 .unwrap_or(0);
             self.shown.remove(oldest);
