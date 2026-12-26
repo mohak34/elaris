@@ -28,6 +28,7 @@ pub(super) fn apply_to_view(
         ViewCommand::Playback(action) => web.playback(action),
         ViewCommand::ExtensionMenuItem(item) => web.click_extension_menu_item(item),
         ViewCommand::SetMuted(muted) => web.set_muted(muted),
+        ViewCommand::SelectionColors { light, dark } => web.set_selection_colors(light, dark),
         ViewCommand::Find { query, request_id } => web.find(&query, request_id),
         ViewCommand::FindNext { request_id } => web.find_next(request_id),
         ViewCommand::FindPrevious { request_id } => web.find_previous(request_id),

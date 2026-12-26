@@ -849,7 +849,7 @@ int main(int argc, char** argv) {
             passed = false;
         }
         passed =
-            passed && check(elaris_ladybird_set_selection_colors(bridge, 0xffd0e4ff, 0x99307cff), "selection colours");
+            passed && check(elaris_ladybird_set_selection_colors(view, 0xffd0e4ff, 0x99307cff), "selection colours");
         passed = passed && check(elaris_ladybird_set_color_scheme(bridge, 1), "dark colour scheme") &&
                  check(elaris_ladybird_set_color_scheme(bridge, 0), "light colour scheme");
         auto* waker = elaris_ladybird_create_waker(bridge);

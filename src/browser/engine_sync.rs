@@ -21,7 +21,6 @@ impl Browser {
         }
         self.restart_unreported = true;
         self.window.applied_dark.set(None);
-        self.window.applied_selection.set(None);
         self.reopen_after_restart();
         true
     }

@@ -500,7 +500,7 @@ unsafe extern "C" {
     pub(super) fn elaris_ladybird_set_focus(view: *mut RawView, focused: i32) -> i32;
     pub(super) fn elaris_ladybird_set_color_scheme(bridge: *mut RawBridge, dark: i32) -> i32;
     pub(super) fn elaris_ladybird_set_selection_colors(
-        bridge: *mut RawBridge,
+        view: *mut RawView,
         light: u32,
         dark: u32,
     ) -> i32;

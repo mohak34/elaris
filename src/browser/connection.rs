@@ -77,6 +77,16 @@ impl Tab {
             None => Some(engine.clone()),
         }
     }
+
+    /// What gives this tab's open view its window's selection colours, unless it has them or the
+    /// window has yet to draw. The caller sends it: the tab counts the view as told.
+    pub(super) fn selection_colors_command(&self, colors: Option<[u32; 2]>) -> Option<Command> {
+        let [light, dark] = colors.filter(|_| self.engine.opened)?;
+        (self.engine.selection_colors.replace(colors) != colors).then_some(Command::View(
+            self.id(),
+            ViewCommand::SelectionColors { light, dark },
+        ))
+    }
 }
 
 impl Browser {

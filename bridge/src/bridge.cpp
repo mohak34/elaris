@@ -370,27 +370,51 @@ static thread_local std::string s_last_error;
 
 namespace {
 
-// Ladybird's bundled Serenity theme uses a rust-colored selection wash. Keep Elaris page
-// selections blue, with a lighter variant for dark pages.
-// The host sets these from its accent (elaris_ladybird_set_selection_colors).
-Gfx::Color s_light_selection_color{0xb3, 0xd7, 0xff};
-Gfx::Color s_dark_selection_color{0x60, 0xa5, 0xfa, 0x99};
-
 // Rune's image cache rejects any side over 8192 pixels, which Copy Image could not
 // copy, so the menu only keeps images it can actually put on the clipboard.
 
-void apply_selection_colors(Gfx::SystemTheme& theme) {
-    theme.color[(int)Gfx::ColorRole::Selection] = s_light_selection_color.value();
-    theme.color[(int)Gfx::ColorRole::LightSelection] = s_light_selection_color.value();
-    theme.color[(int)Gfx::ColorRole::DarkSelection] = s_dark_selection_color.value();
+// Ladybird's bundled Serenity theme uses a rust-colored selection wash. Keep Elaris page
+// selections blue, with a lighter variant for dark pages, until the host gives a view its
+// window's accent (elaris_ladybird_set_selection_colors).
+struct SelectionColors {
+    Gfx::Color light{0xb3, 0xd7, 0xff};
+    Gfx::Color dark{0x60, 0xa5, 0xfa, 0x99};
+
+    bool operator==(SelectionColors const&) const = default;
+};
+
+void apply_selection_colors(Gfx::SystemTheme& theme, SelectionColors colors) {
+    theme.color[(int)Gfx::ColorRole::Selection] = colors.light.value();
+    theme.color[(int)Gfx::ColorRole::LightSelection] = colors.light.value();
+    theme.color[(int)Gfx::ColorRole::DarkSelection] = colors.dark.value();
 }
 
-// Ladybird's default theme with Elaris's selection colours.
-ErrorOr<Core::AnonymousBuffer> load_page_theme() {
-    auto theme_path = AK::LexicalPath::join(WebView::s_ladybird_resource_root, "themes"sv, "Default.ini"sv);
-    auto theme = TRY(Gfx::load_system_theme(theme_path.string()));
-    apply_selection_colors(*theme.data<Gfx::SystemTheme>());
-    return theme;
+// The theme a new view starts with: Ladybird's default one with Elaris's selection colours, read from disk once.
+// Views and their pages share the buffer, so it never changes after it is made.
+ErrorOr<Core::AnonymousBuffer> default_page_theme() {
+    static Core::AnonymousBuffer s_theme;
+    if (!s_theme.is_valid()) {
+        auto theme_path = AK::LexicalPath::join(WebView::s_ladybird_resource_root, "themes"sv, "Default.ini"sv);
+        auto theme = TRY(Gfx::load_system_theme(theme_path.string()));
+        apply_selection_colors(*theme.data<Gfx::SystemTheme>(), {});
+        s_theme = AK::move(theme);
+    }
+    return s_theme;
+}
+
+// The default theme with these selection colours. The last one made is kept, as a window gives all its views the same.
+ErrorOr<Core::AnonymousBuffer> page_theme(SelectionColors colors) {
+    static SelectionColors s_colors;
+    static Core::AnonymousBuffer s_theme;
+    if (!s_theme.is_valid() || colors != s_colors) {
+        auto base = TRY(default_page_theme());
+        auto theme = TRY(Core::AnonymousBuffer::create_with_size(sizeof(Gfx::SystemTheme)));
+        *theme.data<Gfx::SystemTheme>() = *base.data<Gfx::SystemTheme>();
+        apply_selection_colors(*theme.data<Gfx::SystemTheme>(), colors);
+        s_theme = AK::move(theme);
+        s_colors = colors;
+    }
+    return s_theme;
 }
 
 } // namespace
@@ -505,23 +529,16 @@ extern "C" int32_t elaris_ladybird_set_color_scheme(ElarisLadybird* bridge, int3
     return succeed();
 }
 
-extern "C" int32_t elaris_ladybird_set_selection_colors(ElarisLadybird* bridge, uint32_t light, uint32_t dark) {
-    if (!bridge || !s_application)
-        return fail("Ladybird is not initialized");
-    if (!on_owner_thread(bridge))
+extern "C" int32_t elaris_ladybird_set_selection_colors(ElarisLadybirdView* view, uint32_t light, uint32_t dark) {
+    if (!view)
+        return fail("a view is required");
+    if (!on_owner_thread(view->bridge))
         return fail("selection colours must change on the initialization thread");
     // Gfx::Color's value is 0xAARRGGBB, which its from_bgra names by byte order in memory.
-    auto light_color = Gfx::Color::from_bgra(light);
-    auto dark_color = Gfx::Color::from_bgra(dark);
-    if (light_color == s_light_selection_color && dark_color == s_dark_selection_color)
-        return succeed();
-    s_light_selection_color = light_color;
-    s_dark_selection_color = dark_color;
-    auto theme = load_page_theme();
+    auto theme = page_theme({.light = Gfx::Color::from_bgra(light), .dark = Gfx::Color::from_bgra(dark)});
     if (theme.is_error())
-        return fail("could not load Ladybird's Default.ini theme");
-    for (auto* handle : bridge->views)
-        handle->view->update_system_theme(theme.value());
+        return fail("could not make the page theme");
+    view->view->set_page_theme(theme.release_value());
     return succeed();
 }
 

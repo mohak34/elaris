@@ -253,6 +253,16 @@ class ElarisWebView final : public WebView::HeadlessWebView {
         set_force_dark_settings(enabled, AK::move(overrides));
     }
 
+    // The theme of this view's pages: open ones now, and each one a later navigation starts.
+    void set_page_theme(Core::AnonymousBuffer theme) {
+        m_page_theme = AK::move(theme);
+        update_system_theme(m_page_theme);
+    }
+
+    Core::AnonymousBuffer system_theme() override {
+        return m_page_theme;
+    }
+
     // A page that starts after the display is set paces its frames to it, as Ladybird's Hub view does.
     void prepare_page_for_navigable(WebView::WebContentPage& page) override {
         HeadlessWebView::prepare_page_for_navigable(page);
@@ -288,6 +298,7 @@ class ElarisWebView final : public WebView::HeadlessWebView {
 #if defined(AK_OS_MACOS)
     std::shared_ptr<OwnerLink> m_resize_link = std::make_shared<OwnerLink>();
 #endif
+    Core::AnonymousBuffer m_page_theme;
     bool m_force_dark_chosen{};
     bool m_force_dark_enabled{};
     AK::HashMap<AK::String, bool> m_force_dark_overrides;
@@ -307,7 +318,7 @@ class ElarisWebView final : public WebView::HeadlessWebView {
     }
 
     ElarisWebView(Core::AnonymousBuffer theme, Web::DevicePixelSize size, WebView::BrowsingSession& session)
-        : HeadlessWebView(AK::move(theme), size, session) {}
+        : HeadlessWebView(theme, size, session), m_page_theme(AK::move(theme)) {}
 
 #if defined(AK_OS_LINUX)
     void release_backing_store(i32 bitmap_id) override {

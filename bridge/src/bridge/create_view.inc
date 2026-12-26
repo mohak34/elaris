@@ -11,7 +11,7 @@ static int32_t create_view(ElarisLadybird* bridge, uint64_t view_id, WebView::Br
         return fail("session has retired");
     if (bridge->clearing.contains(session.id()))
         return fail("session is clearing");
-    auto theme = load_page_theme();
+    auto theme = default_page_theme();
     if (theme.is_error())
         return fail("could not load Ladybird's Default.ini theme");
 
