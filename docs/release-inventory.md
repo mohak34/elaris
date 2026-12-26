@@ -7,7 +7,7 @@ All installers for one target share the same browser bundle inventory. Manual bu
 Download the inventory and matching `BUILD-INFO.txt` into one directory. From that directory, for example:
 
 ```sh
-grep '^SBOM SHA-256: ' Elaris-*-linux-x86_64.BUILD-INFO.txt | sed 's/^SBOM SHA-256: //' | shasum -a 256 -c -
+sed -n 's/^SBOM SHA-256: //p' Elaris-*-linux-x86_64.BUILD-INFO.txt | shasum -a 256 -c -
 ```
 
 Publication checks each filename and digest against build info, then compares the Elaris commit, Ladybird pin,
