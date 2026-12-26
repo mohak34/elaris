@@ -4,6 +4,7 @@
 
 #include <AK/TemporaryChange.h>
 
+#include <LibWebCommon/HTML/CrossProcessId.h>
 #include <LibWebView/MediaSessionCoordinator.h>
 
 #include "media_controls.h"
@@ -26,8 +27,9 @@ class MediaKeys {
         }
     };
 
-    void forget(u64 view_id) {
-        if (m_paused.has_value() && m_paused->source.view_id == view_id)
+    // A history traversal can commit without replacing the active document.
+    void forget(u64 view_id, Optional<Web::HTML::CrossProcessId> active_document = {}) {
+        if (m_paused.has_value() && m_paused->source.view_id == view_id && active_document != m_paused->document)
             m_paused.clear();
     }
 
@@ -55,21 +57,21 @@ class MediaKeys {
             target = Target{view_id, state->activation_counter, state->title, true};
     }
 
-    void handle(WebView::MediaSessionCoordinator& sessions, Optional<Target> const& target, MediaCommand command) {
-        if (!target.has_value() || (target->playing && command == MediaCommand::Play) ||
-            (!target->playing && command == MediaCommand::Pause))
+    void handle(WebView::MediaSessionCoordinator& sessions, Target const& target, Web::HTML::CrossProcessId document,
+                MediaCommand command) {
+        if ((target.playing && command == MediaCommand::Play) || (!target.playing && command == MediaCommand::Pause))
             return;
-        auto action = target->playing ? Action::Pause : Action::Play;
-        auto source = source_for_action(sessions, target->view_id, action);
+        auto action = target.playing ? Action::Pause : Action::Play;
+        auto source = source_for_action(sessions, target.view_id, action);
         if (action == Action::Pause) {
             if (!source.has_value())
                 return;
-            m_paused = Pause{*source, target->activation};
+            m_paused = Pause{*source, document, target.activation};
         } else {
             if (!m_paused.has_value())
                 return;
             auto paused = m_paused.release_value();
-            if (source != paused.source || target->activation != paused.activation)
+            if (source != paused.source || document != paused.document || target.activation != paused.activation)
                 return;
         }
         sessions.on_action(*source, action, {}, {}, {});
@@ -102,6 +104,7 @@ class MediaKeys {
     // Playback can still report Playing while the pause is in flight.
     struct Pause {
         WebView::MediaSessionSource source;
+        Web::HTML::CrossProcessId document;
         u64 activation;
         bool confirmed{};
     };

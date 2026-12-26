@@ -2,6 +2,8 @@
 
 #include "../src/media_keys.h"
 
+#include <LibWebCommon/HTML/CrossProcessId.h>
+
 #include <cstdio>
 
 int main() {
@@ -12,6 +14,7 @@ int main() {
     Elaris::MediaKeys keys;
     constexpr WebView::MediaSessionSource a{1, Web::PageId{1}};
     constexpr WebView::MediaSessionSource b{2, Web::PageId{2}};
+    constexpr Web::HTML::CrossProcessId document{1, 1};
     auto report = [&](auto source, Playback playback, u64 activation = 1) {
         WebView::NowPlayingState state;
         state.activation_counter = activation;
@@ -24,6 +27,10 @@ int main() {
         for (auto id : {a.view_id, b.view_id})
             keys.consider(sessions, selected, id, sessions.state_for_view(id));
         return selected;
+    };
+    auto press = [&](MediaCommand command) {
+        if (auto selected = target(); selected.has_value())
+            keys.handle(sessions, *selected, document, command);
     };
     unsigned actions = 0;
     auto expected = Action::Pause;
@@ -38,24 +45,24 @@ int main() {
     report(b, Playback::Paused);
     VERIFY(sessions.now_playing_state()->playback_state == Playback::Paused);
     VERIFY(keys.update_now_playing(target()));
-    keys.handle(sessions, target(), MediaCommand::Play);
+    press(MediaCommand::Play);
     VERIFY(actions == 0);
-    keys.handle(sessions, target(), MediaCommand::Toggle);
+    press(MediaCommand::Toggle);
     VERIFY(actions == 1);
     VERIFY(target()->playing);
     report(a, Playback::Paused);
     VERIFY(keys.update_now_playing(target()));
     VERIFY(!keys.update_now_playing(target()));
-    keys.handle(sessions, target(), MediaCommand::Pause);
+    press(MediaCommand::Pause);
     VERIFY(actions == 1);
     expected = Action::Play;
-    keys.handle(sessions, target(), MediaCommand::Toggle);
+    press(MediaCommand::Toggle);
     VERIFY(actions == 2);
     VERIFY(!target().has_value());
 
     report(a, Playback::Playing, 2);
     expected = Action::Pause;
-    keys.handle(sessions, target(), MediaCommand::Pause);
+    press(MediaCommand::Pause);
     report(a, Playback::Paused, 2);
     keys.forget(b.view_id);
     VERIFY(target().has_value());
@@ -63,18 +70,18 @@ int main() {
     VERIFY(!target().has_value());
 
     report(a, Playback::Playing, 3);
-    keys.handle(sessions, target(), MediaCommand::Pause);
+    press(MediaCommand::Pause);
     report(a, Playback::Paused, 4);
-    keys.handle(sessions, target(), MediaCommand::Play);
+    press(MediaCommand::Play);
     VERIFY(actions == 4);
 
     report(a, Playback::Playing, 5);
-    keys.handle(sessions, target(), MediaCommand::Toggle);
+    press(MediaCommand::Toggle);
     report(a, Playback::Paused, 5);
     report(b, Playback::Playing, 2);
     VERIFY(!target()->playing);
     expected = Action::Play;
-    keys.handle(sessions, target(), MediaCommand::Play);
+    press(MediaCommand::Play);
     VERIFY(actions == 6);
     VERIFY(target()->view_id == b.view_id);
     VERIFY(keys.update_now_playing(target()));
@@ -101,37 +108,54 @@ int main() {
     report(other, Playback::Paused, 6);
     report(a, Playback::Playing, 6);
     expected = Action::Pause;
-    keys.handle(sessions, target(), MediaCommand::Pause);
+    press(MediaCommand::Pause);
     report(a, Playback::Paused, 6);
     VERIFY(actions == 7);
     auto paused = target();
     VERIFY(paused.has_value() && !paused->playing);
     sessions.remove(a);
     expected = Action::Play;
-    keys.handle(sessions, paused, MediaCommand::Play);
+    keys.handle(sessions, *paused, document, MediaCommand::Play);
     VERIFY(actions == 7);
     VERIFY(!target().has_value());
 
     report(a, Playback::Playing, 6);
     expected = Action::Pause;
-    keys.handle(sessions, target(), MediaCommand::Pause);
+    press(MediaCommand::Pause);
     report(a, Playback::Paused, 6);
     sessions.remove(a);
     VERIFY(!target().has_value());
-    keys.handle(sessions, target(), MediaCommand::Toggle);
+    press(MediaCommand::Toggle);
     VERIFY(actions == 8);
 
     report(a, Playback::Playing, 7);
     auto unsupported = sessions.state_for_view(a.view_id).release_value();
     unsupported.supported_actions = {Action::Play};
     sessions.update(a, unsupported, {});
-    keys.handle(sessions, target(), MediaCommand::Pause);
+    press(MediaCommand::Pause);
     report(a, Playback::Paused, 7);
     VERIFY(!target().has_value());
     VERIFY(actions == 8);
     expected = Action::Play;
     sessions.handle_action_for_view(a.view_id, Action::Play);
     VERIFY(actions == 9);
+
+    report(a, Playback::Playing, 8);
+    expected = Action::Pause;
+    press(MediaCommand::Pause);
+    report(a, Playback::Paused, 8);
+    keys.forget(a.view_id, document);
+    expected = Action::Play;
+    press(MediaCommand::Play);
+    VERIFY(actions == 11);
+
+    report(a, Playback::Playing, 9);
+    expected = Action::Pause;
+    press(MediaCommand::Pause);
+    report(a, Playback::Paused, 9);
+    keys.forget(a.view_id, Web::HTML::CrossProcessId{2, 1});
+    VERIFY(!target().has_value());
+    std::puts("Media keys: kept the pause across same-document history and cleared it on replacement");
     std::puts("Media keys: rejected a different page with the same view and activation counter");
     std::puts("Media keys: paused and resumed A, ignored manual pauses and replacement sessions");
     std::puts("Now Playing: normalized a lone surrogate, preserved embedded NUL and skipped identical updates");

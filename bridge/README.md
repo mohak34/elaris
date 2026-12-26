@@ -80,8 +80,9 @@ The bridge still waits for those children to exit before releasing or clearing t
 ## macOS media keys
 
 Play/Pause targets the first playing view in creation order, even when another tab has focus.
-After a key pauses a session, Play or Toggle resumes that same session. Navigating away or
-closing the view clears the target. Ladybird dispatches the site's Media Session handlers
+After a key pauses a session, Play or Toggle resumes only that page's session. Same-document
+history traversal preserves the target. Replacing the document, closing the view or a renderer
+crash clears it. Ladybird dispatches the site's Media Session handlers
 when present. Its default action remembers which elements it paused in the active document.
 
 Ladybird's `ActiveMediaSessionTracker` admits audible media elements with a duration of at
