@@ -26,6 +26,8 @@ import sys
 import time
 from pathlib import Path
 
+import gpu_retention
+
 TICKS = os.sysconf("SC_CLK_TCK")
 RULE = "elaris-perf-hidden"
 
@@ -105,18 +107,6 @@ def differs(frame, other):
         1 for a, b in zip(frame, other) if max(abs(x - y) for x, y in zip(a, b)) > 40
     )
     return changed > len(other) // 200
-
-
-def memory(pid):
-    values = {}
-    try:
-        for line in Path(f"/proc/{pid}/smaps_rollup").read_text().splitlines():
-            key, _, rest = line.partition(":")
-            if key in ("Rss", "Pss"):
-                values[key.lower()] = int(rest.split()[0]) // 1024
-    except OSError:
-        return None
-    return values
 
 
 class Run:
@@ -395,7 +385,7 @@ class Run:
             if value >= 0.5
         }
 
-    def summarize(self, cpu, seconds, busy=None, sampled=0.0):
+    def summarize(self, cpu, seconds, busy, sampled=0.0):
         """Memory now, and each group's CPU: its peak second, and its average over the sampled
         part of the phase, `sampled` seconds in which it spent `busy` seconds of CPU."""
         by_second = {}
@@ -405,13 +395,13 @@ class Run:
                 by_second[name][second] += percent
         groups = {}
         for pid, name in self.processes().items():
-            usage = memory(pid)
-            if usage is None:
+            usage = gpu_retention.memory_kib(Path(f"/proc/{pid}"))
+            if "Rss" not in usage or "Pss" not in usage:
                 continue
             entry = groups.setdefault(name, {"count": 0, "rss_mb": 0, "pss_mb": 0})
             entry["count"] += 1
-            entry["rss_mb"] += usage["rss"]
-            entry["pss_mb"] += usage["pss"]
+            entry["rss_mb"] += usage["Rss"] // 1024
+            entry["pss_mb"] += usage["Pss"] // 1024
         for name, seconds_map in by_second.items():
             entry = groups.setdefault(name, {"count": 0, "rss_mb": 0, "pss_mb": 0})
             entry["cpu_avg"] = round(busy[name] / sampled * 100, 1)
@@ -441,12 +431,65 @@ class Run:
 
     # Phases
 
+    def retention_phase(self, phase: str, loaded: int, tabs: int) -> None:
+        assert self.pid is not None
+        start = time.monotonic()
+        counts = {"loaded_tabs": loaded, "hidden_tabs": loaded - 1}
+        incomplete = 0
+        with (self.out / "gpu-retention.jsonl").open("a") as output:
+            for second in (0, 5, 15, 30):
+                self.wait(start + second - time.monotonic())
+                session = json.loads((self.out / "data" / "session.json").read_text())
+                (window,) = session["windows"]
+                titles = [tab["title"] for tab in window["tabs"]]
+                if (
+                    len(titles) != tabs
+                    or titles.count("Idle") != loaded
+                    or titles[0] != "Idle"
+                    or window["active_tab"] != 0
+                    or window.get("blank")
+                ):
+                    raise RuntimeError(
+                        f"{phase}: expected {loaded} loaded idle tabs with tab 1 active"
+                    )
+                if not Path(f"/proc/{self.pid}").exists():
+                    raise RuntimeError(f"{phase}: Elaris exited")
+                pids = [self.pid, *descendants(self.pid)]
+                row = {
+                    "phase": phase,
+                    "seconds": round(time.monotonic() - start, 3),
+                    **counts,
+                    "roles": {pid: group(pid, self.pid) for pid in pids},
+                    **gpu_retention.snapshot(pids),
+                }
+                print(json.dumps(row), file=output, flush=True)
+                if row["unavailable"]:
+                    incomplete += 1
+        self.phases[phase] = {**counts, "samples_with_unavailable_counters": incomplete}
+
+    def retention(self, tabs: int) -> None:
+        self.retention_phase("baseline", 1, tabs)
+        for _ in range(tabs - 1):
+            self.next_tab()
+            self.wait(self.args.load_wait)
+        self.key("1", "CTRL")
+        self.wait(1)
+        self.retention_phase("hidden", tabs, tabs)
+        for _ in range(tabs - 1):
+            self.key("9", "CTRL")
+            self.wait(0.5)
+            self.key("w", "CTRL")
+            self.wait(0.5)
+        self.retention_phase("closed", 1, 1)
+
     def run(self, sites):
         args = self.args
         self.write_profile(sites)
         self.check_memory()
         self.launch()
         self.wait(args.load_wait)
+        if args.gpu_retention:
+            return self.retention(len(sites))
         # Tab 1 loads at launch. Load the rest except the last (video) tab, one at a time.
         self.phases["loaded_tabs"] = 1
         for _ in range(len(sites) - 2):
@@ -541,16 +584,19 @@ def main():
     parser.add_argument(
         "--out", required=True, help="empty directory for the profile and results"
     )
-    parser.add_argument("--sites", default=here.parent / "data" / "many-tabs-sites.txt")
+    source = parser.add_mutually_exclusive_group()
+    source.add_argument("--sites", default=here.parent / "data" / "many-tabs-sites.txt")
+    source.add_argument(
+        "--gpu-retention",
+        action="store_true",
+        help="measure loaded local idle tabs before and after hiding and closing them",
+    )
     parser.add_argument(
         "--tabs",
         type=int,
-        default=52,
-        help="tabs to open; the video page is always last",
+        help="tabs to open (default 52 including video, or 10 with --gpu-retention)",
     )
-    parser.add_argument(
-        "--memory-saver", choices=("off", "balanced", "maximum"), default="balanced"
-    )
+    parser.add_argument("--memory-saver", choices=("off", "balanced", "maximum"))
     parser.add_argument(
         "--min-available", type=int, default=2048, help="stop below this many MB"
     )
@@ -574,11 +620,22 @@ def main():
         for entry in args.library_path.split(":")
     )
 
-    lines = [line.strip() for line in Path(args.sites).read_text().splitlines()]
-    sites = [line for line in lines if line and not line.startswith("#")]
-    if not 3 <= args.tabs <= len(sites):
-        parser.error(f"--tabs must be between 3 and {len(sites)}")
-    sites = sites[: args.tabs - 1] + sites[-1:]
+    if args.gpu_retention:
+        if args.memory_saver not in (None, "off"):
+            parser.error("--gpu-retention requires Memory Saver off")
+        args.memory_saver = "off"
+        tabs = args.tabs if args.tabs is not None else 10
+        if tabs < 2:
+            parser.error("--gpu-retention needs at least two tabs")
+        sites = [(here.parent / "pages" / "idle.html").as_uri()] * tabs
+    else:
+        args.memory_saver = args.memory_saver or "balanced"
+        tabs = args.tabs if args.tabs is not None else 52
+        lines = [line.strip() for line in Path(args.sites).read_text().splitlines()]
+        sites = [line for line in lines if line and not line.startswith("#")]
+        if not 3 <= tabs <= len(sites):
+            parser.error(f"--tabs must be between 3 and {len(sites)}")
+        sites = sites[: tabs - 1] + sites[-1:]
     if Path(args.out).exists():
         parser.error(f"{args.out} already exists")
 
@@ -601,7 +658,7 @@ def main():
                     run.run(sites)
                 except MemoryError as error:
                     run.phases["stopped"] = str(error)
-                    run.phases["at_stop"] = run.summarize({}, 0)
+                    run.phases["at_stop"] = run.summarize({}, 0, {})
                     print(f"stopped: {error}", file=sys.stderr)
                 finally:
                     run.stop()

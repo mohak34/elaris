@@ -1,0 +1,101 @@
+# SPDX-License-Identifier: GPL-3.0-only
+
+import json
+import os
+import runpy
+import tempfile
+import unittest
+from argparse import Namespace
+from pathlib import Path
+from unittest.mock import Mock
+
+from gpu_retention import snapshot
+
+
+class RetentionTests(unittest.TestCase):
+    def setUp(self) -> None:
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.proc = Path(tmp.name)
+        for pid in (1, 2):
+            root = self.proc / str(pid)
+            (root / "fd").mkdir(parents=True)
+            (root / "fdinfo").mkdir()
+            (root / "smaps_rollup").write_text(f"Rss: 2000 kB\nPss: {700 + pid} kB\n")
+
+    def fd(self, pid: int, fd: int, target: str, info: str) -> None:
+        root = self.proc / str(pid)
+        (root / "fd" / str(fd)).symlink_to(target)
+        (root / "fdinfo" / str(fd)).write_text(info)
+
+    def test_shared_objects_and_device_local_client_ids(self) -> None:
+        drm = (
+            "drm-driver: amdgpu\ndrm-client-id: 13\ndrm-total-cycles-gfx: 543\n"
+            "drm-total-vram: 2 MiB\ndrm-shared-vram: 512\ndrm-resident-vram: 3 KiB\n"
+            "drm-memory-vram: 3 KiB\ndrm-memory-gtt: 0\n"
+        )
+        for pid in (1, 2):
+            self.fd(pid, 3, "/dmabuf:frame", "ino: 42\nsize: 4096\n")
+            self.fd(pid, 4, "/dev/dri/renderD128", drm + "drm-pdev: 0000:01:00.0\n")
+        self.fd(1, 5, "/dmabuf:", "ino: 43\nsize: 4096\n")
+        self.fd(2, 6, "/dev/dri/card2", drm + "drm-pdev: 0000:02:00.0\n")
+        self.fd(2, 7, "/memfd:unrelated", "ino: 44\nsize: 512\n")
+        row = snapshot([1, 2], self.proc)
+        self.assertEqual(row["unavailable"], [])
+        self.assertEqual(row["tree_pss_kib"], 1403)
+        self.assertEqual(row["dmabuf_bytes"], 8192)
+        self.assertEqual(
+            row["dmabuf_by_inode"][42], {"size_bytes": 4096, "pids": [1, 2]}
+        )
+        self.assertEqual(row["dmabuf_by_inode"][43]["pids"], [1])
+        self.assertEqual(len(row["drm_clients"]), 2)
+        client = row["drm_clients"]["0000:01:00.0/13"]
+        self.assertEqual(client["pids"], [1, 2])
+        self.assertEqual(
+            client["bytes"],
+            {
+                "drm-total-vram": 2 * 1024**2,
+                "drm-shared-vram": 512,
+                "drm-resident-vram": 3072,
+                "drm-resident-gtt": 0,
+            },
+        )
+
+    def test_partial_tree_and_missing_counters_do_not_report_zero(self) -> None:
+        self.fd(1, 3, "/dmabuf:", "ino: 42\nsize: 4096\n")
+        self.fd(2, 4, "/dmabuf:", "ino: 43\n")
+        self.fd(2, 5, "/dev/dri/card0", "drm-client-id: 8\n")
+        self.fd(2, 6, "/dev/dri/card1", "drm-resident-vram: 512\n")
+        row = snapshot([1, 2, 3], self.proc)
+        self.assertIsNone(row["tree_pss_kib"])
+        self.assertIsNone(row["dmabuf_bytes"])
+        self.assertEqual(row["dmabuf_by_inode"][42]["size_bytes"], 4096)
+        self.assertIsNone(row["drm_clients"]["global/8"]["bytes"])
+        self.assertIn("3: Pss", row["unavailable"])
+        self.assertIn("2: DRM client or memory on fd 6", row["unavailable"])
+        self.assertIn("2: DMA-BUF inode or size on fd 4", row["unavailable"])
+
+    def test_no_gpu_evidence_does_not_invalidate_measured_zero_pss(self) -> None:
+        (self.proc / "1/smaps_rollup").write_text("Pss: 0 kB\n")
+        row = snapshot([1], self.proc)
+        self.assertEqual(row["tree_pss_kib"], 0)
+        self.assertIsNone(row["dmabuf_bytes"])
+        self.assertIn("no DMA-BUF sizes observed", row["unavailable"])
+        self.assertIn("no DRM clients observed", row["unavailable"])
+
+    def test_unvisited_tabs_cannot_count_as_hidden(self) -> None:
+        run_type = runpy.run_path(str(Path(__file__).with_name("many-tabs.py")))["Run"]
+        run = run_type(Namespace(out=self.proc, memory_saver="off"))
+        run.pid = os.getpid()
+        run.wait = Mock()
+        run.write_profile(["file:///idle.html"] * 2)
+        path = self.proc / "data" / "session.json"
+        session = json.loads(path.read_text())
+        session["windows"][0]["tabs"][0]["title"] = "Idle"
+        path.write_text(json.dumps(session))
+        with self.assertRaisesRegex(RuntimeError, "expected 2 loaded"):
+            run.retention_phase("hidden", 2, 2)
+
+
+if __name__ == "__main__":
+    unittest.main()
