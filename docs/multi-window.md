@@ -24,6 +24,12 @@ are. Other tabs keep their addresses, pins, folders and positions, but start wit
 selected profile's cookies and storage and a fresh Back and Forward history. If a page asks
 to stay, the entire change is cancelled.
 
+**Move to Space** in a tab's menu, and its shortcuts, move the tab to the end of its section in
+that Space, still open and in its own profile. A split moves whole, with its layout, whichever
+of its tabs was picked, and so does every selected tab. Favourites stay. A split with more
+panes than that Space allows stays where it is, along with anything selected with it, and a
+message says why.
+
 A named container follows its opener, including into a new tab, a popup, Peek or a mini
 window. **Open in Container** opens a separate copy of the address in the selected
 session of the source profile. The New Tab menu can also select a different profile for one

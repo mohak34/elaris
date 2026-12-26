@@ -563,31 +563,41 @@ impl AppState {
         tx.motion(theme::SPACE_SETTLE);
     }
 
-    /// Moves a tab to `space`, as its menu or a shortcut asks, with the rest of the selection when
-    /// it is part of it. Favourites stay.
+    /// Moves a tab to `space`, as its menu or a shortcut asks, with its split and the rest of the
+    /// selection when a tab of that split is part of it. Favourites stay.
     pub(crate) fn move_tab_to_space(
         &mut self,
         tab: crate::tab::TabId,
         space: SpaceId,
         tx: &mut Tx,
     ) {
-        let selected = self.tab_selected(tab);
+        let selected = self
+            .browser
+            .split_members(tab)
+            .into_iter()
+            .any(|tab| self.tab_selected(tab));
         let tabs: Vec<_> = if selected {
             self.browser
                 .space_tabs()
                 .filter(|other| other.section() != TabSection::Favourite)
                 .map(Tab::id)
-                .filter(|id| self.tab_selected(*id))
+                .filter(|id| *id == tab || self.tab_selected(*id))
                 .collect()
         } else {
             vec![tab]
         };
-        if self.browser.move_tabs_to_space(&tabs, space) {
-            if selected {
-                self.tab_selection.clear();
+        match self.browser.move_tabs_to_space(&tabs, space) {
+            Ok(true) => {
+                if selected {
+                    self.tab_selection.clear();
+                }
+                tx.animated();
+                tx.motion(theme::TAB_REORDER_MOTION);
             }
-            tx.animated();
-            tx.motion(theme::TAB_REORDER_MOTION);
+            Ok(false) => {}
+            Err(error) => {
+                self.toasts.show(tx, error.to_string());
+            }
         }
     }
 }

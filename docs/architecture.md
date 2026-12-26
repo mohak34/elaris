@@ -403,7 +403,9 @@ Zen and Arc do: the current one, and parked ones put away when a new split start
 moves off screen. Showing any tab of a parked split brings the whole split back, parking the one it
 replaces, and the sidebar joins each pair into one row. A tab is in at most one split; splitting
 it again, or closing it, takes it out of its old split, which ends once one tab is left. Pinning or
-unpinning one tab of a split moves the split with it. Elaris UI springs the existing surface
+unpinning one tab of a split moves the split with it. So does moving one to another space, where the
+split waits put away with its panes and proportions. Its favourites stay behind, and a split wider
+than that space allows does not move. Elaris UI springs the existing surface
 into place during a sidebar drag and sends pane sizes to Ladybird when the drop commits. Divider
 drags update the committed sizes directly. With the blank-window startup preference,
 restored Favourites and pinned tabs remain in the sidebar without activating a page; regular tabs
