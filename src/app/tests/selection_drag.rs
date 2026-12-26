@@ -613,7 +613,8 @@ fn split_between(section: TabSection, arrange: impl FnOnce(&mut AppState)) -> Ta
 #[test]
 fn a_split_that_a_selection_brings_together_lands_in_one_box() {
     use TabSection::{Favourite, Pinned, Regular};
-    let layouts: [(&str, fn(&mut AppState)); 3] = [
+    type Arrange = fn(&mut AppState);
+    let layouts: [(&str, Arrange); 3] = [
         ("list", |_| {}),
         ("grid", |state| state.set_pinned_tabs_grid(true)),
         ("strip", |state| state.set_tab_layout(TabLayout::Horizontal)),
