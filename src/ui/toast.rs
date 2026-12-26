@@ -196,6 +196,10 @@ fn card(
         body = body.child(icon(&super::icons::CLOSE, theme::TOAST_ICON).color(theme.text_muted));
     }
     let interactive = target.is_some() || toast.persistent;
+    let label = match (toast.download, &toast.detail) {
+        (Some(_), Some(filename)) => format!("{}: {filename}", toast.message),
+        _ => toast.message.clone(),
+    };
     el().key(format!("toast-{id}"))
         .pin(Some(0.0), None, Some(0.0), Some(lift))
         .h(height)
@@ -213,7 +217,7 @@ fn card(
             theme.overlay_shadow,
         )
         .role(if interactive { "button" } else { "status" })
-        .label(toast.message.clone())
+        .label(label)
         .help(if target.is_some() {
             "Switch to tab"
         } else {

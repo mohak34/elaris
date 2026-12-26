@@ -13,6 +13,8 @@
 
 use std::time::Duration;
 
+use elaris_core::context::ProfileId;
+use elaris_core::downloads::DownloadId;
 use elaris_ui::{Icon, Tx};
 
 use crate::app::AppState;
@@ -32,6 +34,8 @@ pub(crate) struct Toast {
     pub(crate) message: String,
     pub(crate) icon: Option<&'static Icon>,
     pub(crate) detail: Option<String>,
+    /// Identifies a transfer so its completion replaces progress and its name stays in its profile.
+    pub(crate) download: Option<(ProfileId, DownloadId)>,
     pub(crate) switch_to: Option<TabId>,
     pub(crate) persistent: bool,
     pub(crate) action: Option<Action>,
@@ -52,6 +56,7 @@ impl Toast {
             message: message.into(),
             icon: None,
             detail: None,
+            download: None,
             persistent: false,
             action: None,
             switch_to: None,
