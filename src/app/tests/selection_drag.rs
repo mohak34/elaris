@@ -106,11 +106,24 @@ impl Tabs {
         [x + w / 2.0, y + h / 2.0]
     }
 
-    fn tops(&self, names: &str) -> Vec<f32> {
+    /// How far down each row's middle is. A pressed row shrinks around it, so it stays put.
+    fn middles(&self, names: &str) -> Vec<f32> {
         names
             .chars()
-            .map(|name| self.rect(&self.key(name))[1])
+            .map(|name| self.center(&self.key(name))[1])
             .collect()
+    }
+
+    fn assert_middles(&self, names: &str, expected: &[f32], case: &str) {
+        let middles = self.middles(names);
+        assert!(
+            middles.len() == expected.len()
+                && middles
+                    .iter()
+                    .zip(expected)
+                    .all(|(now, was)| (now - was).abs() < 0.1),
+            "{case}: rows {names} are at {middles:?}, not {expected:?}"
+        );
     }
 
     fn click(&mut self, name: char, mods: Mods) {
@@ -194,13 +207,13 @@ fn separately_selected_tabs_gather_in_order_where_the_line_shows() {
         tabs.click('C', command());
         tabs.click('E', command());
         assert!(tabs.selects("ACE"));
-        let rows = tabs.tops("ABCDEFG");
+        let rows = tabs.middles("ABCDEFG");
 
         tabs.press(pressed);
         let [x, y] = tabs.center(&tabs.key('F'));
         for step in [-8.0, 8.0] {
             tabs.drag_to([x, y + step]);
-            assert_eq!(tabs.tops("ABCDEFG"), rows, "pressed {pressed}");
+            tabs.assert_middles("ABCDEFG", &rows, &format!("pressed {pressed}"));
             assert_eq!(tabs.order(), ["P", "ABCDEFG"], "pressed {pressed}");
             let next = if step < 0.0 { 'F' } else { 'G' };
             let [_, line, _, h] = tabs.line().expect("a line marks the drop");
@@ -214,7 +227,7 @@ fn separately_selected_tabs_gather_in_order_where_the_line_shows() {
         tabs.runtime.pointer_up(x, y + 8.0);
         tabs.runtime.frame(1.0 / 60.0);
         assert_eq!(tabs.order(), ["P", "BDFACEG"], "pressed {pressed}");
-        assert_eq!(tabs.tops("BDFACEG"), rows, "the rows move at once");
+        tabs.assert_middles("BDFACEG", &rows, "dropped at once");
         assert_eq!(tabs.line(), None);
         assert_eq!(tabs.find("tab-drag-visual"), None);
     }
@@ -353,7 +366,7 @@ fn a_selection_drops_on_a_folder_row_where_it_shows() {
             }
 
             tabs.hold([x, to]);
-            let places = |tabs: &Tabs| [tabs.rect(&row)[1], tabs.tops("F")[0]];
+            let places = |tabs: &Tabs| [tabs.rect(&row)[1], tabs.middles("F")[0]];
             let shown = places(&tabs);
             for _ in 0..30 {
                 tabs.drag_to([x, to]);
@@ -434,14 +447,14 @@ fn a_selection_released_on_new_tab_after_a_valid_target_stays_put() {
     tabs.press('C');
     tabs.hold_past('D');
     assert!(tabs.line().is_some());
-    let shown = tabs.tops("BD");
+    let shown = tabs.middles("BD");
 
     let at = tabs.center("new-tab");
     for _ in 0..30 {
         tabs.drag_to(at);
     }
     assert_eq!(tabs.line(), None);
-    assert_eq!(tabs.tops("BD"), shown);
+    tabs.assert_middles("BD", &shown, "over New Tab");
 
     tabs.release(at);
     assert_eq!(tabs.order(), ["PQ", "ABCD"]);
