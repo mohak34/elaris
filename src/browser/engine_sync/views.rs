@@ -116,7 +116,7 @@ impl Browser {
             &mut self.hidden_sidebars,
         );
         for tab in self.tabs.iter_mut().chain(extra) {
-            if tab.is_internal() || tab.engine.closing_for_sleep {
+            if tab.is_internal() || tab.engine.closing_for_sleep.is_some() {
                 continue;
             }
             let named = tab.container().and_then(|_| tab.handle(&self.engines));
@@ -249,6 +249,17 @@ impl Browser {
                     tab.note_load(&url);
                     ViewCommand::Load(url)
                 });
+            }
+            // Restore installs history and sessionStorage synchronously on the engine thread.
+            // When sleep was declined, the original view is already ready for these commands.
+            if tab.engine.pending_load.is_none() && !tab.engine.after_sleep.is_empty() {
+                for command in std::mem::take(&mut tab.engine.after_sleep) {
+                    if let ViewCommand::Load(url) = &command {
+                        tab.note_load(url);
+                    }
+                    tab.surface.request_preview_invalidation();
+                    send(command);
+                }
             }
             let focused = !window.suspended && active && window.focused && window.viewport_focused;
             if tab.engine.focused != focused {

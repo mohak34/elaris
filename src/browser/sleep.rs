@@ -123,7 +123,7 @@ impl Browser {
             self.visible_tabs().contains(&Some(id)) || self.selection.active() == Some(id);
         let Some(tab) = self
             .tab_mut(id)
-            .filter(|tab| tab.engine.sleep_requested && !tab.engine.closing_for_sleep)
+            .filter(|tab| tab.engine.sleep_requested && tab.engine.closing_for_sleep.is_none())
         else {
             return;
         };
@@ -146,32 +146,29 @@ impl Browser {
         // A prompt can arrive after this window drained its events. Only the engine can commit
         // the sleep, and it must keep delivering events until then.
         if engine.try_send(Command::CloseForSleep(id)) {
-            tab.engine.closing_for_sleep = true;
+            tab.engine.closing_for_sleep = Some(tab.url.clone());
         } else {
             tab.engine.sleep_requested = false;
         }
     }
 
     pub(super) fn sleep_closed(&mut self, id: TabId, closed: bool) -> bool {
-        let Some(tab) = self.tab_mut(id).filter(|tab| tab.engine.closing_for_sleep) else {
+        let Some(tab) = self.tab_mut(id) else {
             return false;
         };
-        tab.engine.closing_for_sleep = false;
+        let Some(fallback) = tab.engine.closing_for_sleep.take() else {
+            return false;
+        };
         tab.engine.sleep_requested = false;
         tab.engine.force_sleep = false;
         if !closed {
             tab.last_seen = Instant::now();
             return false;
         }
-        // A navigation requested after CloseForSleep must load in place of the saved history.
-        let pending = tab.engine.pending_load.take();
-        tab.close_view(pending.is_none());
-        if let Some(url) = pending {
-            tab.engine.pending_load = Some(url);
-            if let Some(engine) = self.tab_engine(id) {
-                engine.send(Command::ForgetSleep(id));
-            }
-        }
+        let navigation = std::mem::take(&mut tab.engine.after_sleep);
+        tab.close_view(true);
+        tab.engine.pending_load = Some(fallback);
+        tab.engine.after_sleep = navigation;
         self.forget_view_keys(id);
         true
     }

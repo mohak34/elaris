@@ -55,12 +55,10 @@ impl Browser {
         tab.omnibox_navigation = None;
         tab.url.clone_from(&url);
         tab.error = None;
-        // A tab the engine has not laid out yet loads once it has.
-        if open_view
-            || self.engine.is_none()
-            || tab.engine.pending_load.is_some()
-            || tab.engine.closing_for_sleep
-        {
+        if tab.engine.closing_for_sleep.is_some() || tab.engine.restore {
+            tab.engine.after_sleep.push(ViewCommand::Load(url));
+        } else if open_view || self.engine.is_none() || tab.engine.pending_load.is_some() {
+            // A tab the engine has not laid out yet loads once it has.
             tab.engine.pending_load = Some(url);
         } else {
             tab.note_load(&url);

@@ -18,7 +18,7 @@ fn report_sleep(fake: &FakeEngine, id: TabId, kept: bool) {
 fn answer(browser: &mut Browser, fake: &FakeEngine, id: TabId, kept: bool) {
     report_sleep(fake, id, kept);
     browser.poll();
-    if browser.tab(id).unwrap().engine.closing_for_sleep {
+    if browser.tab(id).unwrap().engine.closing_for_sleep.is_some() {
         fake.updates
             .send(crate::engine::Update::SleepClosed(id, true))
             .unwrap();
@@ -177,7 +177,7 @@ fn a_save_requested_after_the_sleep_decision_keeps_the_original_view() {
 }
 
 #[test]
-fn a_navigation_while_sleep_closes_the_view_loads_in_the_reopened_view() {
+fn a_navigation_during_sleep_follows_restoration_of_the_original_page() {
     use crate::engine::Update;
 
     let (mut browser, fake) = ready();
@@ -197,8 +197,18 @@ fn a_navigation_while_sleep_closes_the_view_loads_in_the_reopened_view() {
     fake.updates.send(Update::SleepClosed(id, true)).unwrap();
     browser.poll();
     let commands = sent(&fake);
-    assert!(commands.contains(&Command::ForgetSleep(id)));
-    assert!(commands.contains(&view(id, ViewCommand::Load("https://new.example/".into()))));
+    assert!(!commands.contains(&Command::ForgetSleep(id)));
+    let navigation: Vec<_> = commands
+        .into_iter()
+        .filter(|cmd| matches!(cmd, Command::View(tab, c) if *tab == id && c.invalidates_preview()))
+        .collect();
+    assert_eq!(
+        navigation,
+        [
+            view(id, ViewCommand::Restore("https://background.example".into())),
+            view(id, ViewCommand::Load("https://new.example/".into())),
+        ]
+    );
     assert!(!browser.tab(id).unwrap().asleep);
 }
 
