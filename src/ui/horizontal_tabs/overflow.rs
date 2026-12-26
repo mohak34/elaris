@@ -4,6 +4,7 @@ use std::cell::Cell;
 use std::collections::HashMap;
 use std::rc::Rc;
 
+use elaris_ui::tok::{space, type_};
 use elaris_ui::{Align, Cx, El, LiveText, ScrollPos, Side, icon, row, text};
 
 use super::columns::{Columns, REGULAR};
@@ -21,6 +22,15 @@ struct Span {
     id: TabId,
     left: f32,
     right: f32,
+}
+
+fn count_width(tabs: usize) -> f32 {
+    let digits = tabs.max(1).ilog10() + 1;
+    space::S1 + (digits + 1) as f32 * space::S2
+}
+
+pub(super) fn button_width(tabs: usize) -> f32 {
+    theme::ICON_BUTTON + count_width(tabs).max(theme::ROW_HEIGHT)
 }
 
 fn hidden(spans: &[Span], offset: f32, width: f32) -> impl Iterator<Item = TabId> {
@@ -64,18 +74,19 @@ pub(super) fn view(
     let open = state.sidebar.overflow_menu_open;
     let badge = LiveText::new("");
     let trigger = icon_button_frame("tab-overflow", "Hidden tabs", theme::ICON_BUTTON, theme)
-        .w(theme::ICON_BUTTON + theme::ROW_HEIGHT)
+        .w(button_width(tabs.len()))
         .child(
             row()
                 .center_y()
                 .gap(theme::TAB_GAP)
                 .child(
-                    text(format!("+{}", tabs.len()))
+                    text("+0")
                         .key("tab-overflow-count")
+                        .w(count_width(tabs.len()))
                         .live_text(&badge)
                         .single_line()
                         .align(Align::End)
-                        .font(elaris_ui::tok::type_::LABEL)
+                        .font(type_::LABEL.features("'tnum' 1"))
                         .color(theme.text),
                 )
                 .child(icon(&icons::CHEVRON_DOWN, theme::ICON).color(theme.text_muted)),
@@ -102,9 +113,18 @@ pub(super) fn view(
             .unwrap_or_default();
         menu = populate(menu, state, theme, entries);
     }
+    let ordered = spans.is_sorted_by(|a, b| a.left <= b.left && a.right <= b.right);
     let count = Cell::new(0);
     let update = move |position: ScrollPos| {
-        let next = hidden(&spans, position.offset[0], position.viewport[0]).count();
+        let offset = position.offset[0];
+        let width = position.viewport[0];
+        let next = if ordered {
+            let first = spans.partition_point(|tab| tab.left < offset - 0.5);
+            let visible = spans[first..].partition_point(|tab| tab.right <= offset + width + 0.5);
+            spans.len() - visible
+        } else {
+            hidden(&spans, offset, width).count()
+        };
         if count.replace(next) != next {
             badge.set(if next == 0 {
                 String::new()

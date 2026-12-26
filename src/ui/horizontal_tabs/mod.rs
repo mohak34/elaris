@@ -386,7 +386,7 @@ pub(super) fn view(
         None
     };
     let reserve = if overflow {
-        theme::ICON_BUTTON + theme::NAV_GAP + theme::ROW_HEIGHT
+        overflow::button_width(state.browser.shown_tabs().len()) + theme::NAV_GAP
     } else {
         0.0
     };
