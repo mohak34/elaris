@@ -95,7 +95,7 @@ impl WebView {
     pub fn set_selection_colors(&self, light: u32, dark: u32) -> Result<(), String> {
         // SAFETY: The view is live and owned by this thread.
         status_result(unsafe {
-            elaris_ladybird_set_selection_colors(self.raw.as_ptr(), light, dark)
+            elaris_ladybird_set_view_selection_colors(self.raw.as_ptr(), light, dark)
         })
     }
 

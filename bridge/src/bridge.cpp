@@ -375,7 +375,7 @@ namespace {
 
 // Ladybird's bundled Serenity theme uses a rust-colored selection wash. Keep Elaris page
 // selections blue, with a lighter variant for dark pages, until the host gives a view its
-// window's accent (elaris_ladybird_set_selection_colors).
+// window's accent (elaris_ladybird_set_view_selection_colors).
 struct SelectionColors {
     Gfx::Color light{0xb3, 0xd7, 0xff};
     Gfx::Color dark{0x60, 0xa5, 0xfa, 0x99};
@@ -529,7 +529,7 @@ extern "C" int32_t elaris_ladybird_set_color_scheme(ElarisLadybird* bridge, int3
     return succeed();
 }
 
-extern "C" int32_t elaris_ladybird_set_selection_colors(ElarisLadybirdView* view, uint32_t light, uint32_t dark) {
+extern "C" int32_t elaris_ladybird_set_view_selection_colors(ElarisLadybirdView* view, uint32_t light, uint32_t dark) {
     if (!view)
         return fail("a view is required");
     if (!on_owner_thread(view->bridge))
