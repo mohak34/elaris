@@ -113,6 +113,34 @@ fn authentication_suggestions_and_extension_sidebars_name_their_controls() {
 }
 
 #[test]
+fn extensions_name_the_actions_on_each_surface() {
+    for (key, name) in [
+        (
+            "page-extensions",
+            "Allow Bitwarden Password Manager in private windows",
+        ),
+        ("page-extensions-list", "Review Focus Mode"),
+        ("page-extensions-filter", "Needs attention"),
+        ("page-extensions-discover", "Add uBlock Origin to Elaris"),
+        ("page-extensions-removal", "Remove extension?"),
+        (
+            "horizontal-extensions",
+            "Show details for Bitwarden Password Manager",
+        ),
+        ("extension-opening", "Opening Example extension…"),
+        ("extension-popup", "Example extension"),
+    ] {
+        let runtime = scene(super::settings_shots::fixture(key), (1080.0, 720.0));
+        assert_named(key, &runtime);
+        let mut found = false;
+        walk(&runtime.accessibility_json(), &mut |node| {
+            found |= node["name"] == name
+        });
+        assert!(found, "{key} did not expose {name}");
+    }
+}
+
+#[test]
 fn the_browser_window_names_every_control() {
     for size in [(1280.0, 800.0), (700.0, 640.0)] {
         let mut state = AppState::new(Some("example.com"));

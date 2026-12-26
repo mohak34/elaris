@@ -916,6 +916,63 @@ fn horizontal_extensions_group_address_pins_and_anchor_popups_to_the_launcher() 
 }
 
 #[test]
+fn extensions_menu_appears_as_one_surface_and_waits_for_current_actions() {
+    use crate::engine::{Engine, TabUpdate, Update};
+    let mut state = super::settings_shots::fixture("horizontal-extensions");
+    let tab = state.browser.active_tab().unwrap().id();
+    let (engine, fake) = Engine::fake();
+    state.browser.connect(engine);
+    state.browser.tab_mut(tab).unwrap().extensions = None;
+    state.open_dropdown = None;
+    let mut window = runtime(state, 1080.0);
+    click(
+        &mut window,
+        "toolbar-pinned-extension-bitwarden@example.com",
+    );
+    assert_eq!(window.state.browser.active_tab().unwrap().id(), tab);
+    let [x, y] = center(rect(&window, "manage-extensions"));
+    window.pointer_move(x, y);
+    window.pointer_down(x, y);
+    window.pointer_up(x, y);
+    window.frame(0.016);
+    let panel = "toolbar-extensions-menu";
+    let opacity = |window: &Runtime<AppState>, key: &str| {
+        window
+            .elements()
+            .iter()
+            .find(|el| el.key.as_deref() == Some(key))
+            .unwrap()
+            .opacity
+    };
+    assert!(opacity(&window, panel) < 1.0);
+    assert!(
+        window
+            .find("extensions-run-bitwarden@example.com")
+            .is_none()
+    );
+    for _ in 0..4 {
+        window.frame(0.016);
+    }
+    let middle = opacity(&window, panel);
+    assert!(middle > 0.0 && middle < 1.0);
+    assert_eq!(middle, opacity(&window, "extensions-manage"));
+    for _ in 0..5 {
+        window.frame(0.016);
+    }
+    assert_eq!(opacity(&window, panel), 1.0);
+    fake.updates
+        .send(Update::Tab(tab, TabUpdate::Extension(None)))
+        .unwrap();
+    window.frame(0.016);
+    assert!(
+        window
+            .find("extensions-run-bitwarden@example.com")
+            .is_some()
+    );
+    assert_eq!(opacity(&window, panel), 1.0);
+}
+
+#[test]
 fn many_tabs_and_extensions_leave_room_for_the_page_and_search() {
     for compact in [true, false] {
         let mut state = AppState::new(Some("one.example"));
