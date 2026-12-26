@@ -353,6 +353,44 @@ fn the_folder_picker_is_a_named_dialog_of_radio_groups() {
 }
 
 #[test]
+fn the_shared_settings_dialog_names_its_checkboxes_and_actions() {
+    use elaris_core::shared_settings::SettingsGroup;
+    let mut state = AppState::new(Some(InternalPage::Settings.address()));
+    let groups = SettingsGroup::ALL.into_iter();
+    state.sharing_editor = Some(groups.filter(|g| *g != SettingsGroup::Search).collect());
+    let runtime = scene(state, (1280.0, 800.0));
+    assert_named("shared settings", &runtime);
+    let tree = runtime.accessibility_json();
+    let dialogs = nodes(&tree, "dialog");
+    assert_eq!(dialogs.len(), 1, "{dialogs:?}");
+    assert_eq!(dialogs[0]["name"], "Shared settings");
+    let boxes: Vec<_> = nodes(dialogs[0], "check-box")
+        .into_iter()
+        .map(|node| (node["name"].as_str().unwrap(), has_state(node, "checked")))
+        .collect();
+    assert_eq!(
+        boxes,
+        [
+            ("Appearance", true),
+            ("Tabs & sidebar", true),
+            ("Search", false),
+            ("Performance", true),
+            ("Keyboard shortcuts", true),
+        ]
+    );
+    for (key, name) in [
+        ("shared-settings-all", "Select all"),
+        ("shared-settings-cancel", "Cancel"),
+        ("shared-settings-save", "Save"),
+    ] {
+        let button = key_of(dialogs[0], key);
+        assert_eq!(button["name"], name);
+        let role = button["role"].as_str().unwrap();
+        assert!(["button", "default-button"].contains(&role), "{button}");
+    }
+}
+
+#[test]
 fn the_window_has_landmarks_and_dimmed_navigation_keeps_its_role() {
     let mut runtime = window("example.com", (1280.0, 800.0));
     let tree = runtime.accessibility_json();

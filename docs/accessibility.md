@@ -73,7 +73,7 @@ accessibility tree is read back with `Runtime::accessibility_json`; it does not 
 
 | Capability | How it is held |
 | --- | --- |
-| Every interactive control in the window, omnibox, find bar, every settings category, the site container editor and menus, and the new tab, history and bookmarks pages has a non-empty accessible name; dialogs are named | Headless sweep, `src/app/tests/accessibility.rs` |
+| Every interactive control in the window, omnibox, find bar, every settings category, the site container editor and menus, the Shared settings dialog, and the new tab, history and bookmarks pages has a non-empty accessible name; dialogs are named | Headless sweep, `src/app/tests/accessibility.rs` |
 | Tabs are `tab`s in a named `tablist`, the active one is `selected`, with position in set; Back and Forward stay buttons (dimmed) when unavailable | Headless |
 | The sidebar is a `navigation` landmark and the header a `toolbar` | Headless |
 | Tab reaches the address launcher, new tab, the tab list, Downloads, Bookmarks, Settings, the page and the toolbar; the tab list is one stop and its per-row close buttons are not stops | Headless (full keyboard access on, as Linux and Windows always are) |
