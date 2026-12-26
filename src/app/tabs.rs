@@ -59,7 +59,8 @@ pub(super) struct ClosingTabs {
     checking: usize,
     cancelled: bool,
     started: Instant,
-    /// When the page being checked was asked whether it may unload.
+    /// When the page being checked was last left to decide whether it may unload: asked, or
+    /// given the user's answer to its prompt.
     pub(super) asked: Instant,
 }
 
@@ -902,6 +903,17 @@ impl super::AppState {
             self.retire_unused_profiles();
         }
         self.show_folder_closed_toasts(tx);
+    }
+
+    /// Gives the page in `tab` its full time again to act on the user's answer to its prompt.
+    /// With `stay` the close is off, whatever the page does next.
+    pub(crate) fn page_prompt_answered(&mut self, tab: TabId, stay: bool) {
+        for close in &mut self.closing_tabs {
+            if close.checking() == tab {
+                close.asked = Instant::now();
+                close.cancelled |= stay;
+            }
+        }
     }
 
     fn poll_close(&mut self, mut close: ClosingTabs, polled: &crate::browser::Polled, tx: &mut Tx) {

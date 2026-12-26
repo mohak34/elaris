@@ -163,10 +163,12 @@ fn answer(state: &mut AppState, id: TabId, request_id: u64, accepted: bool) {
     {
         return;
     }
-    let response = tab
-        .page_dialog
-        .take()
-        .and_then(|mut dialog| accepted.then(|| std::mem::take(&mut dialog.response.text)));
+    let Some(mut dialog) = tab.page_dialog.take() else {
+        return;
+    };
+    let stay = !accepted && dialog.request.kind == PageDialogKind::BeforeUnload;
+    let response = accepted.then(|| std::mem::take(&mut dialog.response.text));
+    state.page_prompt_answered(id, stay);
     state.browser.send(
         id,
         ViewCommand::ReplyToDialog {
