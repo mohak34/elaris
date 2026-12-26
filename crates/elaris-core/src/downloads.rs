@@ -122,7 +122,8 @@ pub enum Status {
 #[derive(Debug, PartialEq, Eq)]
 pub enum Notice {
     Started(String),
-    Completed(String),
+    /// Clears progress here. A window showing the profile claims the filename with `take_completion`.
+    Completed,
     Stopped,
 }
 
@@ -370,6 +371,7 @@ struct Mode {
     revision: u64,
     index_revision: u64,
     counts: std::sync::OnceLock<DownloadCounts>,
+    completions: std::collections::BTreeSet<DownloadId>,
 }
 
 /// One process-wide list. Windows retain only the last revision they observed.
@@ -469,6 +471,7 @@ impl DownloadList {
                 shifted[mode] |= removed[1 - mode];
             } else {
                 removed[mode] = true;
+                self.modes[mode].completions.remove(&item.id);
             }
             kept
         });
@@ -493,6 +496,19 @@ impl DownloadList {
         self.changed(private);
     }
 
+    /// The window applying the update can be showing a different profile. Keep completions with
+    /// the shared list until a window displaying this profile and privacy mode can show them.
+    pub fn take_completion(&mut self, private: bool) -> Option<(DownloadId, String)> {
+        while let Some(id) = self.modes[usize::from(private)].completions.pop_first() {
+            if let Some(item) = self.visible(private).rev().find(|item| item.id == id)
+                && item.status == Status::Completed
+            {
+                return Some((id, item.filename.clone()));
+            }
+        }
+        None
+    }
+
     /// Report transitions only to the window applying the update in the matching privacy mode.
     pub fn apply(&mut self, id: DownloadId, update: Update, private: bool) -> Option<Notice> {
         self.apply_in(id, update, private, crate::context::ContainerId::DEFAULT)
@@ -513,7 +529,8 @@ impl DownloadList {
             let notice = match next.status {
                 _ if item.private != private || next.private != private => None,
                 Status::Completed if item.status.is_active() => {
-                    Some(Notice::Completed(next.filename.clone()))
+                    self.modes[usize::from(private)].completions.insert(id);
+                    Some(Notice::Completed)
                 }
                 Status::Paused | Status::Failed | Status::Cancelled if item.status.is_running() => {
                     Some(Notice::Stopped)
@@ -547,7 +564,8 @@ impl DownloadList {
         let notice = match update.status {
             _ if update.private != private => None,
             Status::Completed if update.announced => {
-                Some(Notice::Completed(update.filename.clone()))
+                self.modes[usize::from(private)].completions.insert(id);
+                Some(Notice::Completed)
             }
             status if status.is_running() => Some(Notice::Started(update.filename.clone())),
             _ => None,

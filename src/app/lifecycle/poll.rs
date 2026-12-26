@@ -555,21 +555,18 @@ fn announce_downloads(state: &mut AppState, polled: &mut crate::browser::Polled,
         if !visible(owner) {
             continue;
         }
-        let (message, filename) = match notice {
-            Notice::Started(filename) if state.horizontal_tabs() || !state.sidebar.collapsed => {
-                // Visible toasts already announce the filename through their polite status label.
-                started.push(filename);
-                continue;
-            }
-            Notice::Started(filename) => ("Downloading", filename),
-            Notice::Completed(filename) => ("Download complete", filename),
-            Notice::Stopped => continue,
+        let Notice::Started(filename) = notice else {
+            continue;
         };
+        if state.horizontal_tabs() || !state.sidebar.collapsed {
+            started.push(filename);
+            continue;
+        }
         state.toasts.show(
             tx,
             Toast {
                 download: Some((owner, id)),
-                ..Toast::new(message)
+                ..Toast::new("Downloading")
                     .icon(&crate::ui::icons::DOWNLOAD)
                     .detail(filename)
             },
@@ -577,6 +574,21 @@ fn announce_downloads(state: &mut AppState, polled: &mut crate::browser::Polled,
     }
     if let Some(message) = started_message(&started) {
         tx.announce(message, elaris_ui::LiveRegion::Polite);
+    }
+    if tx.window_visible() {
+        while let Some((owner, id, filename)) = state.browser.take_download_completion() {
+            state.toasts.shown.retain(|s| s.toast.download != Some((owner, id)));
+            state.toasts.show(
+                tx,
+                Toast {
+                    download: Some((owner, id)),
+                    ..Toast::new("Download complete")
+                        .icon(&crate::ui::icons::DOWNLOAD)
+                        .detail(filename)
+                },
+            );
+            polled.changed = true;
+        }
     }
 }
 
@@ -982,7 +994,7 @@ mod tests {
             let elsewhere = crate::profiles::other_profile_id();
             polled.download_notices.insert(
                 DownloadId::next().unwrap(),
-                (elsewhere, Notice::Completed("payslip.pdf".into())),
+                (elsewhere, Notice::Started("payslip.pdf".into())),
             );
             announce_downloads(state, &mut polled, tx);
             assert!(state.toasts.shown.is_empty());
@@ -1001,6 +1013,54 @@ mod tests {
         );
     }
 
+    fn completed(filename: &str) -> elaris_core::downloads::Update {
+        elaris_core::downloads::Update {
+            filename: filename.into(),
+            source_url: "blob:ladybird/sample".into(),
+            destination: Some(filename.into()),
+            status: Status::Completed,
+            bytes_downloaded: 0,
+            total_bytes: None,
+            error: None,
+            private: false,
+            can_resume: false,
+            retrying: false,
+            announced: true,
+            native_id: 1,
+        }
+    }
+
+    #[test]
+    fn a_background_profile_update_leaves_completion_for_a_window_showing_it() {
+        use elaris_core::context::{ContainerId, ContextKey};
+
+        let mut background = AppState::new(Some("home.example"));
+        let mut visible = AppState::new(Some("work.example"));
+        let (engine, fake) = crate::engine::Engine::fake();
+        background.browser.connect(engine);
+        let work = crate::profiles::other_profile_id();
+        background.browser.add_profile(work, None);
+        let list = std::sync::Arc::default();
+        background.browser.share_profile_downloads(work, std::sync::Arc::clone(&list));
+        visible.browser.share_downloads(work, list);
+        let id = DownloadId::next().unwrap();
+        fake.updates
+            .send(crate::engine::Update::Download(
+                id,
+                completed("work.pdf"),
+                ContextKey::Persistent(work, ContainerId::DEFAULT),
+            ))
+            .unwrap();
+        let mut tx = Tx::default();
+        let mut polled = background.browser.poll();
+        assert!(polled.download_notices.contains_key(&id));
+        announce_downloads(&mut background, &mut polled, &mut tx);
+        assert!(background.toasts.shown.is_empty());
+        announce_downloads(&mut visible, &mut polled, &mut tx);
+        assert_eq!(visible.toasts.shown[0].toast.download, Some((work, id)));
+        assert_eq!(visible.browser.take_download_completion(), None);
+    }
+
     #[test]
     fn an_instant_pdf_download_has_one_completion_in_every_layout() {
         use elaris_core::settings::TabLayout::{Horizontal, Vertical};
@@ -1016,18 +1076,10 @@ mod tests {
                     .send(crate::engine::Update::Download(
                         id,
                         elaris_core::downloads::Update {
-                            filename: "sample (1).pdf".into(),
-                            source_url: "blob:ladybird/sample".into(),
-                            destination: Some("sample (1).pdf".into()),
                             status,
-                            bytes_downloaded: 0,
-                            total_bytes: None,
-                            error: None,
-                            private: false,
-                            can_resume: false,
-                            retrying: false,
                             announced: status == Status::Downloading,
                             native_id: id.get(),
+                            ..completed("sample (1).pdf")
                         },
                         elaris_core::context::ContextKey::DEFAULT,
                     ))
@@ -1078,9 +1130,12 @@ mod tests {
                 .insert(id, (owner, Notice::Started("file.zip".into())));
         }
         announce_downloads(&mut state, &mut polled, &mut tx);
-        polled
-            .download_notices
-            .insert(first, (owner, Notice::Completed("file.zip".into())));
+        let list = std::sync::Arc::default();
+        state.browser.share_downloads(owner, std::sync::Arc::clone(&list));
+        assert_eq!(
+            list.lock().unwrap().apply(first, completed("file.zip"), false),
+            Some(Notice::Completed)
+        );
         announce_downloads(&mut state, &mut polled, &mut tx);
         let shown = &state.toasts.shown;
         assert_eq!(shown.len(), 2);

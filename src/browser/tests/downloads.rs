@@ -514,7 +514,7 @@ fn a_transfer_reports_completion_once_even_after_resuming() {
         browser
             .download_list()
             .apply(id, update(DownloadStatus::Completed), browser.private),
-        Some(Notice::Completed("file.zip".into()))
+        Some(Notice::Completed)
     );
     assert_eq!(
         browser
@@ -523,6 +523,7 @@ fn a_transfer_reports_completion_once_even_after_resuming() {
         None
     );
     browser.remove_download(id).unwrap();
+    assert_eq!(browser.take_download_completion(), None);
     assert!(!browser.has_session_downloads());
 
     // A paused download a previous run restored only reveals the button after resuming.
@@ -541,7 +542,11 @@ fn a_transfer_reports_completion_once_even_after_resuming() {
     finished.filename = "file (1).zip".into();
     assert_eq!(
         browser.download_list().apply(restored, finished, false),
-        Some(Notice::Completed("file (1).zip".into()))
+        Some(Notice::Completed)
+    );
+    assert_eq!(
+        browser.download_list().take_completion(false),
+        Some((restored, "file (1).zip".into()))
     );
 
     let instant = downloads::DownloadId::next().unwrap();
@@ -549,7 +554,7 @@ fn a_transfer_reports_completion_once_even_after_resuming() {
     added.announced = true;
     assert_eq!(
         browser.download_list().apply(instant, added, false),
-        Some(Notice::Completed("file.zip".into()))
+        Some(Notice::Completed)
     );
 }
 
@@ -688,7 +693,7 @@ fn a_private_download_that_finishes_before_its_window_polls_still_appears() {
             .unwrap();
     }
     assert!(ordinary.poll().download_notices.is_empty());
-    let completed = Notice::Completed("private.zip".into());
+    let completed = Notice::Completed;
     assert_eq!(
         private.poll().download_notices.get(&id),
         Some(&(ProfileId::DEFAULT, completed))
@@ -696,6 +701,12 @@ fn a_private_download_that_finishes_before_its_window_polls_still_appears() {
     assert_eq!(private.downloads().len(), 1);
     assert_eq!(private.downloads()[0].status, DownloadStatus::Completed);
     assert!(second.poll().download_notices.is_empty());
+    assert_eq!(ordinary.take_download_completion(), None);
+    assert_eq!(
+        second.take_download_completion(),
+        Some((ProfileId::DEFAULT, id, "private.zip".into()))
+    );
+    assert_eq!(private.take_download_completion(), None);
     assert_eq!(second.downloads()[0].status, DownloadStatus::Completed);
 }
 

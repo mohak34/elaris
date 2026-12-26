@@ -101,6 +101,18 @@ impl Browser {
         std::mem::replace(&mut self.download_revision, current) != current
     }
 
+    pub(crate) fn take_download_completion(&self) -> Option<(ProfileId, DownloadId, String)> {
+        if let Some((id, filename)) = self.download_list().take_completion(self.private) {
+            return Some((self.downloads_owner, id, filename));
+        }
+        let owner = self.active_tab()?.profile();
+        if owner == self.downloads_owner || !self.profile_downloads.contains_key(&owner) {
+            return None;
+        }
+        let (id, filename) = self.downloads_of(owner).take_completion(self.private)?;
+        Some((owner, id, filename))
+    }
+
     pub(crate) fn active_download_count(&self) -> usize {
         self.download_list().counts(self.private).running
     }
