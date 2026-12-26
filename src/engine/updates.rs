@@ -48,6 +48,8 @@ pub(crate) enum Update {
     PointerLock(TabId, bool),
     CloseDecision(TabId, bool),
     FormPicker(TabId, Option<(u64, elaris::engine_api::FormPicker)>),
+    DownloadPrompt(TabId, u64, String),
+    DownloadPathRejected(TabId),
     /// Every download update names the context whose session the transfer runs in, which only that
     /// context's windows may receive.
     Download(DownloadId, DownloadUpdate, elaris_core::context::ContextKey),
@@ -262,6 +264,8 @@ pub(crate) fn update_tab(update: &Update) -> Option<TabId> {
         | Update::PointerLock(id, _)
         | Update::CloseDecision(id, _)
         | Update::FormPicker(id, _)
+        | Update::DownloadPrompt(id, ..)
+        | Update::DownloadPathRejected(id)
         | Update::Processes(id, _)
         | Update::EndProcessFailed(id, _)
         | Update::Extensions(id, _, ExtensionTarget::Visit(_), _) => Some(*id),

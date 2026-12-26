@@ -200,6 +200,91 @@ fn settings_updates_drive_search_download_and_startup_preferences() {
 }
 
 #[test]
+fn page_downloads_ask_one_at_a_time_and_keep_the_profile_folder() {
+    use crate::engine::{Command, Update, ViewCommand};
+
+    let (mut ui, fake) = page_undo::window();
+    ui.poll = Some(crate::app::poll);
+    let folder = PathBuf::from("/tmp/profile-downloads");
+    ui.update(|state, _| {
+        state.set_download_directory(DownloadDirectory::Custom(folder.clone()));
+        state.set_ask_download_location(true);
+    });
+    let tab = ui.state.browser.active_tab().unwrap().id();
+    for (request, name) in [(1, "../paper.pdf"), (2, "notes.txt")] {
+        fake.updates
+            .send(Update::DownloadPrompt(tab, request, name.into()))
+            .unwrap();
+    }
+    settle(&mut ui);
+    let (kind, options) = ui.file_dialog().unwrap();
+    assert_eq!(kind, elaris_ui::FileDialogKind::Save);
+    assert_eq!(options.file_name.as_deref(), Some("paper.pdf"));
+    assert_eq!(options.directory.as_ref(), Some(&folder));
+    let replies = || {
+        fake.commands
+            .try_iter()
+            .filter_map(|command| match command {
+                Command::View(
+                    tab,
+                    ViewCommand::ReplyToDownload {
+                        request_id,
+                        destination,
+                    },
+                ) => Some((tab, request_id, destination)),
+                _ => None,
+            })
+            .collect::<Vec<_>>()
+    };
+    assert!(replies().is_empty());
+    ui.resolve_file_dialog(None).unwrap();
+    settle(&mut ui);
+    assert_eq!(replies(), [(tab, 1, None)]);
+    assert_eq!(
+        ui.file_dialog().unwrap().1.file_name.as_deref(),
+        Some("notes.txt")
+    );
+    let file = PathBuf::from("/tmp/elsewhere/renamed.txt");
+    ui.resolve_file_dialog(Some(file.clone())).unwrap();
+    settle(&mut ui);
+    assert_eq!(replies(), [(tab, 2, Some(file))]);
+    assert!(ui.file_dialog().is_none());
+    assert_eq!(ui.state.download_directory(), folder);
+}
+
+#[test]
+fn a_private_save_dialog_cannot_answer_a_restarted_engine() {
+    use crate::engine::{Command, Engine, Update, ViewCommand};
+
+    let mut state = AppState::new_private_window_with_url("https://example.com/");
+    let tab = state.browser.active_tab().unwrap().id();
+    let (engine, fake) = Engine::fake();
+    state.browser.connect(engine);
+    let mut ui = elaris_ui::Runtime::new(
+        state,
+        crate::ui::view,
+        (960.0, 640.0),
+        elaris_ui::Env::new(false, 1.0),
+    );
+    ui.poll = Some(crate::app::poll);
+    fake.updates
+        .send(Update::DownloadPrompt(tab, 1, "private.pdf".into()))
+        .unwrap();
+    settle(&mut ui);
+    assert!(!ui.file_dialog().unwrap().1.add_to_recent);
+    ui.state.browser.engine().unwrap().fake_restart();
+    settle(&mut ui);
+    ui.resolve_file_dialog(Some("/tmp/private.pdf".into()))
+        .unwrap();
+    settle(&mut ui);
+    assert!(fake.commands.try_iter().all(|command| !matches!(
+        command,
+        Command::View(_, ViewCommand::ReplyToDownload { .. })
+    )));
+    crate::app::unregister_window(ui.state.window_id);
+}
+
+#[test]
 fn content_blocking_settings_keep_the_enabled_lists() {
     let mut state = AppState::new(Some("example.com"));
     assert!(state.settings.content_blocking.enabled);

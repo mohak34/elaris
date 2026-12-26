@@ -322,12 +322,21 @@ impl Browser {
 
     /// Starts a failed or cancelled download again from its address, in place of the old record.
     pub(crate) fn retry_download(&mut self, id: DownloadId) -> Result<DownloadId, Error> {
+        self.retry_download_to(id, None)
+    }
+
+    pub(crate) fn retry_download_to(
+        &mut self,
+        id: DownloadId,
+        destination: Option<std::path::PathBuf>,
+    ) -> Result<DownloadId, Error> {
         let download = self.download(id)?;
         if !download.can_retry() {
             return Err(Error::Download(downloads::Error::InvalidState));
         }
-        let request =
+        let mut request =
             DownloadRequest::new(download.source_url).suggested_filename(download.filename);
+        request.destination = destination;
         let site = self
             .site(self.downloads_owner, download.container)
             .ok_or(Error::Download(downloads::Error::EngineUnavailable))?;
@@ -365,7 +374,7 @@ impl Browser {
         }
     }
 
-    fn download(&self, id: DownloadId) -> Result<Download, Error> {
+    pub(crate) fn download(&self, id: DownloadId) -> Result<Download, Error> {
         self.download_list()
             .visible(self.private)
             .find(|download| download.id == id)

@@ -78,6 +78,7 @@ pub(crate) enum Command {
     SetDisplay(Vec<TabId>, elaris::engine_api::DisplayMetadata),
     /// Changes the native destination for subsequent downloads.
     SetDownloadDirectory(Option<std::path::PathBuf>),
+    SetDownloadPrompt(bool),
     SetSpareRenderer(bool),
     /// Replaces the autoplay default and its site exceptions.
     SetAutoplay(
@@ -192,6 +193,7 @@ pub(crate) enum SessionCommand {
     Action(DownloadId, DownloadAction),
     /// Where this session's later downloads are saved. None is the platform Downloads directory.
     Directory(Option<std::path::PathBuf>),
+    DownloadPrompt(bool),
     /// Force dark for this session's pages, with the saved host overrides.
     ForceDark(bool, Vec<(String, bool)>),
     /// This session's autoplay default and site exceptions.
@@ -353,6 +355,10 @@ pub(crate) enum ViewCommand {
     /// Allows a permission only while its site is in use; nothing is saved.
     AllowPermissionWhileVisiting {
         request_id: u64,
+    },
+    ReplyToDownload {
+        request_id: u64,
+        destination: Option<std::path::PathBuf>,
     },
     ReplyToDialog {
         request_id: u64,

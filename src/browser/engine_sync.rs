@@ -247,6 +247,14 @@ impl Browser {
                         self.bump_tabs_revision();
                     }
                 }
+                Update::DownloadPrompt(id, request, filename) => {
+                    polled.download_prompts.push((id, request, filename));
+                    polled.changed = true;
+                }
+                Update::DownloadPathRejected(_) => {
+                    polled.download_path_rejected = true;
+                    polled.changed = true;
+                }
                 Update::FormPicker(id, picker) => {
                     polled.form_pickers.push((id, picker));
                     polled.changed = true;

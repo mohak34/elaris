@@ -94,6 +94,7 @@ impl Command {
             | Self::DownloadAction(..)
             | Self::ForgetPrivateDownloads(_) => Scope::Transfer,
             Self::SetDownloadDirectory(_)
+            | Self::SetDownloadPrompt(_)
             | Self::SetAutoplay(..)
             | Self::SetForceDark(..)
             | Self::ClearBrowsingData(..)

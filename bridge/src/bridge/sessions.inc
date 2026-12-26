@@ -264,8 +264,11 @@ extern "C" int32_t elaris_ladybird_session_start_download_to(ElarisLadybird* bri
     URL::URL url{};
     if (!session || !out_download_id || !destination || !destination[0] || !http_url(input_url, url))
         return fail("invalid session download request");
-    *out_download_id = session->file_downloader().download_file(
-        WebView::IsPrivate::No, url, AK::LexicalPath{destination}, WebView::FileDownloader::MayReplaceDestination::Yes);
+    AK::LexicalPath path{destination};
+    auto replace = chosen_destination(path);
+    if (!replace.has_value())
+        return fail("the chosen download destination is unavailable");
+    *out_download_id = session->file_downloader().download_file(WebView::IsPrivate::No, url, AK::move(path), *replace);
     return succeed();
 }
 

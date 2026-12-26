@@ -31,6 +31,8 @@ pub(crate) struct Polled {
     pub(crate) clipboard_image: Option<elaris::engine_api::Favicon>,
     pub(crate) close_decisions: Vec<(TabId, bool)>,
     pub(crate) form_pickers: Vec<(TabId, Option<(u64, elaris::engine_api::FormPicker)>)>,
+    pub(crate) download_prompts: Vec<(TabId, u64, String)>,
+    pub(crate) download_path_rejected: bool,
     /// Page menus of the active tab, each naming the press it answers.
     pub(crate) menus: Vec<(TabId, elaris::engine_api::PageMenu)>,
     /// A visible tab showed a frame since the last poll, so it is likely animating.

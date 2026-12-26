@@ -283,6 +283,7 @@ struct ElarisLadybirdView {
     bool file_drag_started{};
     Web::DevicePixelPoint screen_origin{};
     std::deque<PendingPermission> permissions{};
+    std::map<uint64_t, WebView::BrowsingSession::DownloadPathReply> download_prompts{};
     ElarisLadybirdView* popup_source{};
     uint64_t popup_request{};
     bool popup_closed{};
@@ -635,6 +636,8 @@ extern "C" void elaris_ladybird_destroy_view(ElarisLadybirdView* handle) {
         elaris_ladybird_destroy_view(child);
     auto close = handle->popup_closed ? AK::Function<void()>{} : handle->view->prepare_for_close_without_prompting();
     views.erase(std::remove(views.begin(), views.end(), handle), views.end());
+    for (auto& pending : handle->download_prompts)
+        pending.second({}, false);
     forget_media_session(*handle);
     if (handle->extension_prompt) {
         if (handle->extension_prompt == ELARIS_EXTENSION_PERMISSION)

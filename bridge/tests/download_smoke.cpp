@@ -11,6 +11,7 @@
 #include <filesystem>
 #include <fstream>
 #include <iostream>
+#include <iterator>
 #include <map>
 #include <memory>
 #include <mutex>
@@ -58,6 +59,7 @@ struct Events {
     std::map<uint64_t, uint64_t> frames;
     std::map<uint64_t, uint64_t> callbacks;
     std::map<uint64_t, uint64_t> prompts;
+    std::map<uint64_t, std::pair<uint64_t, std::string>> download_prompts;
     std::map<uint64_t, uint64_t> authentication;
     std::map<uint64_t, uint64_t> dialogs;
     std::map<uint64_t, uint64_t> popups;
@@ -82,6 +84,8 @@ static void on_event(void* context, ElarisLadybirdEvent const* event) {
         events.dialogs[event->view_id] = event->request_id;
     if (event->kind == ELARIS_LADYBIRD_PERMISSION_PROMPT)
         events.prompts[event->view_id] = event->request_id;
+    if (event->kind == ELARIS_LADYBIRD_DOWNLOAD_PROMPT)
+        events.download_prompts[event->view_id] = {event->request_id, event->text};
     if (event->kind == ELARIS_LADYBIRD_TITLE) {
         events.titles[event->view_id] = event->text ? event->text : "";
         return;
@@ -217,6 +221,31 @@ static bool click_link(ElarisLadybirdView* link_view) {
     click.type = ELARIS_LADYBIRD_MOUSE_UP;
     click.buttons = 0;
     return passed && check(elaris_ladybird_mouse_event(link_view, &click), "release link");
+}
+
+static bool prompted_link(ElarisLadybird* bridge, ElarisLadybirdView* view, Events& events,
+                          std::filesystem::path const& destination, std::string const& name,
+                          std::string const& expected) {
+    auto before = events.downloads.size();
+    events.download_prompts.erase(98);
+    if (!click_link(view) || !pump_until(bridge, [&] { return events.download_prompts.contains(98); }))
+        return false;
+    auto [request, suggested] = events.download_prompts.at(98);
+    if (!request || suggested != name || events.downloads.size() != before) {
+        std::cerr << "unexpected Save prompt or download started before approval: " << suggested << '\n';
+        return false;
+    }
+    if (!check(elaris_ladybird_reply_to_download(view, request, destination.c_str()), "choose path") ||
+        !pump_until(bridge, [&] {
+            return std::any_of(events.downloads.begin(), events.downloads.end(), [&](auto const& entry) {
+                return entry.second.destination == destination.string() &&
+                       entry.second.status == ELARIS_LADYBIRD_DOWNLOAD_COMPLETED;
+            });
+        }))
+        return false;
+    std::ifstream file(destination, std::ios::binary);
+    std::string saved((std::istreambuf_iterator<char>(file)), {});
+    return saved == expected && events.downloads.size() == before + 1;
 }
 
 #include "download_smoke/persistent_session.inc"
@@ -529,6 +558,17 @@ int main(int argc, char** argv) {
     if (passed && events.downloads[link_download_id].filename != "link-suggested.txt") {
         std::cerr << "download attribute filename did not reach the download observer\n";
         passed = false;
+    }
+    if (passed) {
+        elaris_ladybird_set_download_prompt(link_view, 1);
+        auto chosen = root / "renamed.txt";
+        std::ofstream(chosen) << "replace this file";
+        passed = prompted_link(bridge, link_view, events, chosen, "link-suggested.txt", std::string(65536, 'x'));
+        auto frames = events.frames[98];
+        passed = passed && check(elaris_ladybird_load(link_view, fixture.url("/blob-page").c_str()), "load blob") &&
+                 pump_until(bridge, [&] { return events.titles[98] == "Blob ready" && events.frames[98] > frames; }) &&
+                 prompted_link(bridge, link_view, events, root / "renamed.pdf", "viewer.pdf", "%PDF-1.7\nfixture");
+        elaris_ladybird_set_download_prompt(link_view, 0);
     }
     if (link_view)
         elaris_ladybird_destroy_view(link_view);
