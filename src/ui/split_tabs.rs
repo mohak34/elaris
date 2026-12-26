@@ -313,15 +313,7 @@ pub(crate) fn badged_icon(
     theme: &Theme,
 ) -> El {
     let icon = tab_icon(state, tab, active, size, theme);
-    let mut icon = with_owner_mark(state, tab, icon, size, theme);
-    if let Some(info) = tab.container() {
-        let offset = -elaris_ui::tok::space::S1;
-        icon = el().size(size, size).child(icon).child(
-            crate::ui::profiles::container_dot(info)
-                .absolute(offset, offset)
-                .inert(),
-        );
-    }
+    let icon = with_owner_mark(state, tab, icon, size, theme);
     if tab.section() == TabSection::Pinned && tab.left_pinned_page() {
         el().size(size, size).child(icon).child(back_badge(
             state,

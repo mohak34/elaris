@@ -28,7 +28,7 @@ use super::permission_prompt;
 use super::theme::{self, Theme};
 use crate::app::{self, AppState};
 use crate::platform::haptics::{self, Haptic};
-use crate::ui::components::controls::{CommandHint, row_button};
+use crate::ui::components::controls::{CommandHint, row_button_titled, row_title};
 use crate::ui::components::frosted::Frosted;
 use elaris_core::settings::{AddressBarPosition, ToolbarArea};
 
@@ -740,7 +740,20 @@ fn search_field(
     let label = address
         .map(crate::omnibox::compact_address)
         .unwrap_or("Search or type a URL".into());
-    let launcher = row_button(
+    let container = super::omnibox::container_chip(state, theme);
+    let mut title = row_title(
+        &label,
+        if address.is_some() {
+            theme.text
+        } else {
+            theme.text_muted
+        },
+    );
+    if container.is_some() {
+        // The address takes only the room the chip leaves, so it truncates first.
+        title = title.w(0.0);
+    }
+    let launcher = row_button_titled(
         "omnibox-launcher",
         address.is_none().then(|| {
             icon(&icons::SEARCH, theme::ICON)
@@ -748,11 +761,7 @@ fn search_field(
                 .color(theme.text_muted)
         }),
         &label,
-        if address.is_some() {
-            theme.text
-        } else {
-            theme.text_muted
-        },
+        title,
         theme,
     )
     .token_motion(if reduced {
@@ -781,13 +790,15 @@ fn search_field(
                 reduced,
             )
         }));
-    let launcher = launcher.children(address_actions(
-        state,
-        theme,
-        reduced,
-        pointer_on_sidebar(state),
-        star,
-    ));
+    let launcher = launcher
+        .children(address_actions(
+            state,
+            theme,
+            reduced,
+            pointer_on_sidebar(state),
+            star,
+        ))
+        .children(container);
 
     if !native_address_glass {
         return launcher;

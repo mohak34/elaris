@@ -719,3 +719,140 @@ fn the_address_field_ends_with_its_tabs_container() {
         crate::app::unregister_window(window.state.window_id);
     }
 }
+
+#[test]
+fn only_the_address_field_shows_a_tabs_container() {
+    use crate::ui::theme;
+    use elaris_core::settings::{AddressBarPosition, TabLayout};
+    const TITLE: &str = "Quarterly";
+    const HOST: &str = "inbox.accounts.mail.example.test";
+    type Setup = fn(&mut AppState);
+    type Window = elaris_ui::Runtime<AppState>;
+    let layouts: [Setup; 4] = [
+        |state| state.set_tab_layout(TabLayout::Horizontal),
+        |state| state.set_address_bar(AddressBarPosition::Sidebar),
+        |state| state.set_address_bar(AddressBarPosition::Toolbar),
+        |state| state.set_address_bar(AddressBarPosition::CompactToolbar),
+    ];
+    let find = |window: &Window, key: &str| {
+        window
+            .elements()
+            .into_iter()
+            .find(|element| !element.exiting && element.key.as_deref() == Some(key))
+    };
+    let inside = |outer: [f32; 4], inner: [f32; 4]| {
+        inner[0] >= outer[0] - 0.5
+            && inner[1] >= outer[1] - 0.5
+            && inner[0] + inner[2] <= outer[0] + outer[2] + 0.5
+            && inner[1] + inner[3] <= outer[1] + outer[3] + 0.5
+    };
+    // The container's name and dot show once each, in the chip of a contained active tab.
+    let assert_marks = |window: &Window, case: &str| {
+        let dot = theme::accent_color(elaris_core::appearance::AccentColor::Pink);
+        let marks: Vec<_> = window
+            .elements()
+            .into_iter()
+            .filter(|element| {
+                !element.exiting
+                    && (element.text.as_deref() == Some("Mail")
+                        || element.fill == dot && element.rect[2] <= theme::ICON)
+            })
+            .map(|element| element.rect)
+            .collect();
+        let chip = find(window, "address-container").map(|chip| chip.rect);
+        let contained = window.state.browser.active_tab().unwrap().container();
+        assert_eq!(chip.is_some(), contained.is_some(), "{case}");
+        assert_eq!(marks.len(), if chip.is_some() { 2 } else { 0 }, "{case}");
+        assert!(
+            marks.iter().all(|mark| inside(chip.unwrap(), *mark)),
+            "{case}"
+        );
+    };
+    for (layout, setup) in layouts.into_iter().enumerate() {
+        let root = tempfile::tempdir().unwrap();
+        let host = crate::profiles::host(Paths::for_profile_root(root.path())).unwrap();
+        let home = ProfileId::DEFAULT;
+        let lease = host.services(home).unwrap().lease();
+        let mail = lease.create_container("Mail", "pink").unwrap();
+        let mut state = AppState::new(Some(MAIL));
+        setup(&mut state);
+        let ordinary = state.browser.active_tab().unwrap().id();
+        state.open_in_container(home, mail, MAIL, &mut Tx::default());
+        let contained = state.browser.active_tab().unwrap().id();
+        for id in [ordinary, contained] {
+            state.browser.tab_mut(id).unwrap().title = TITLE.into();
+        }
+        state.open_in_container(home, mail, &format!("https://{HOST}/"), &mut Tx::default());
+        let shown = state.browser.active_tab().unwrap().id();
+        state.browser.tab_mut(shown).unwrap().title = "Shown".into();
+        let mut window = Window::new(
+            state,
+            crate::ui::view,
+            (1040.0, 760.0),
+            elaris_ui::Env::new(true, 1.0),
+        );
+        super::settle(&mut window);
+        assert_marks(&window, &format!("layout {layout}, regular"));
+
+        let prefix = if layout == 0 { "horizontal-tab" } else { "tab" };
+        // The tab's width, and its title's place and width in it.
+        let look = |id: TabId| {
+            let tab = find(&window, &format!("{prefix}-{}", id.raw())).unwrap();
+            let title = window
+                .elements()
+                .into_iter()
+                .find(|element| {
+                    element.text.as_deref() == Some(TITLE) && inside(tab.rect, element.rect)
+                })
+                .unwrap()
+                .rect;
+            (
+                tab.label.unwrap(),
+                [tab.rect[2], title[0] - tab.rect[0], title[2]],
+            )
+        };
+        let (name, room) = look(contained);
+        assert_eq!(name, format!("Mail container, {TITLE}"));
+        let plain = look(ordinary).1;
+        for (room, plain) in room.into_iter().zip(plain) {
+            assert!((room - plain).abs() < 0.5, "layout {layout}");
+        }
+
+        if layout == 1 {
+            let chip = find(&window, "address-container").unwrap();
+            assert_eq!(chip.label.as_deref(), Some("Mail container"));
+            window.update(|state, _| state.sidebar.pointer_inside = true);
+            super::settle(&mut window);
+            assert_eq!(find(&window, "address-container").unwrap().rect, chip.rect);
+            let field = find(&window, "omnibox-launcher").unwrap().rect;
+            let inset = field[0] + field[2] - chip.rect[0] - chip.rect[2];
+            assert!((inset - theme::NAV_GAP).abs() < 0.5, "{inset}");
+            let actions = find(&window, "omnibox-buttons").unwrap().rect;
+            assert!(actions[0] + actions[2] <= chip.rect[0]);
+            let address = window
+                .elements()
+                .into_iter()
+                .find(|element| element.text.as_deref() == Some(HOST))
+                .unwrap()
+                .rect;
+            assert!(address[2] > 0.0 && address[0] + address[2] <= actions[0]);
+        }
+
+        for section in [
+            TabSection::Pinned,
+            TabSection::Favourite,
+            TabSection::Regular,
+        ] {
+            window.update(|state, _| state.browser.move_tab_to(contained, section, 0).unwrap());
+            super::settle(&mut window);
+            assert_marks(&window, &format!("layout {layout}, {section:?}"));
+        }
+        window.update(|state, _| state.place_split_tab(contained, 1));
+        super::settle(&mut window);
+        assert_marks(&window, &format!("layout {layout}, split"));
+        window.update(|state, _| state.activate(ordinary));
+        super::settle(&mut window);
+        assert_marks(&window, &format!("layout {layout}, split at rest"));
+        crate::app::unregister_window(window.state.window_id);
+    }
+}

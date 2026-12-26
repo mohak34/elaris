@@ -29,13 +29,18 @@ pub(super) fn container_dot(info: &ContainerInfo) -> El {
         .a11y_hidden()
 }
 
-pub(super) fn container_label(info: &ContainerInfo, theme: &Theme) -> El {
+/// The container's dot and name on a faint fill, for the end of the address field.
+pub(super) fn container_chip(info: &ContainerInfo, theme: &Theme) -> El {
     row()
         .center_y()
         .gap(space::S1)
+        .h(CHIP_HEIGHT)
+        .px(CHIP_PADDING)
         .min_w(0.0)
-        .max_w(theme::ICON_BUTTON * 3.0)
+        .max_w(theme::ICON_BUTTON * 3.0 + 2.0 * CHIP_PADDING)
         .shrink()
+        .radius(CHIP_RADIUS)
+        .fill(theme.text.alpha(CHIP_FILL_ALPHA))
         .label(format!("{} container", info.name))
         .help(format!("{} container", info.name))
         .child(container_dot(info))
@@ -47,27 +52,6 @@ pub(super) fn container_label(info: &ContainerInfo, theme: &Theme) -> El {
                 .truncate()
                 .min_w(0.0),
         )
-}
-
-/// [`container_label`] on a faint fill, for the end of the address field.
-pub(super) fn container_chip(info: &ContainerInfo, theme: &Theme) -> El {
-    container_label(info, theme)
-        .h(CHIP_HEIGHT)
-        .px(CHIP_PADDING)
-        .max_w(theme::ICON_BUTTON * 3.0 + 2.0 * CHIP_PADDING)
-        .radius(CHIP_RADIUS)
-        .fill(theme.text.alpha(CHIP_FILL_ALPHA))
-}
-
-pub(super) fn container_title(info: Option<&ContainerInfo>, title: El, theme: &Theme) -> El {
-    let Some(info) = info else { return title };
-    row()
-        .grow(1.0)
-        .min_w(0.0)
-        .center_y()
-        .gap(space::S2)
-        .child(container_label(info, theme))
-        .child(title.w(0.0).grow(1.0).min_w(0.0))
 }
 
 pub(super) fn container_menu(

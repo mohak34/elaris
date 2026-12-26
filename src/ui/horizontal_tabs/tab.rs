@@ -278,11 +278,7 @@ fn split_view(
             let title = if tab_name::renaming(state, id) {
                 tab_name::field(state, id, theme)
             } else {
-                crate::ui::profiles::container_title(
-                    tab.container(),
-                    current_row_title(tab.label(), active, color),
-                    theme,
-                )
+                current_row_title(tab.label(), active, color)
             };
             let title = title
                 .opacity(if folded { 0.0 } else { 1.0 })
@@ -427,11 +423,7 @@ fn tab_view(state: &AppState, tab: &Tab, width: f32, theme: &Theme) -> El {
         let title = if tab_name::renaming(state, id) {
             tab_name::field(state, id, theme)
         } else {
-            crate::ui::profiles::container_title(
-                tab.container(),
-                current_row_title(label, active, color),
-                theme,
-            )
+            current_row_title(label, active, color)
         };
         row_button_titled(
             &key(id),

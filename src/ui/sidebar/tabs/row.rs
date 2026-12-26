@@ -410,7 +410,6 @@ pub(super) struct TabLook<'a> {
     pub(super) active: bool,
     label: Cow<'a, str>,
     title: &'a str,
-    container: Option<&'a elaris_core::profiles::ContainerInfo>,
     mark: Mark<'a>,
     pub(super) speaker: Option<Speaker>,
     asleep: bool,
@@ -435,7 +434,6 @@ impl<'a> TabLook<'a> {
             active,
             label: spoken(owner, tab),
             title: tab.sidebar_title(),
-            container: tab.container(),
             mark: Mark::of(state, tab),
             speaker: Speaker::of(tab),
             asleep: looks_asleep(tab),
@@ -485,11 +483,7 @@ impl<'a> TabLook<'a> {
         } else {
             theme.text_muted
         };
-        crate::ui::profiles::container_title(
-            self.container,
-            current_row_title(self.title, self.active, color),
-            theme,
-        )
+        current_row_title(self.title, self.active, color)
     }
 
     /// The buttons at the end of the row, and at rest the badge of an owner that is not its

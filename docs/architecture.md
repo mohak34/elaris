@@ -303,9 +303,9 @@ by profile and keeps the container ID for retries.
 
 Container 1 is the ordinary session. Named IDs are allocated inside the profile’s
 `containers` registry with the same lock, ownership marker, recovery and deletion
-fence used for profiles. A name or colour never selects a directory. The name leads
-the title so it remains distinguishable when a long page title is clipped or two
-containers share a colour. Compact tiles retain the accessible name.
+fence used for profiles. A name or colour never selects a directory. The
+address field shows the active tab’s container; tabs carry it only in their
+accessible name.
 
 1. Elaris UI calls `app::poll`. The browser sends changed viewport, focus, visibility and first-load
    state to the engine without waiting for a reply.

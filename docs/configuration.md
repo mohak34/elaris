@@ -99,7 +99,8 @@ stay in place. Choose **Default** to open a copy outside a named container. On a
 focused tab, Shift+F10 opens the same menu; use the arrow keys and Enter to choose.
 The New Tab menu also lists containers.
 
-The name and colour identify the account before the page title. A new tab opened
+The name and colour appear at the end of the address field while the tab is active;
+the tab itself looks like any other. A new tab opened
 from a named tab inherits its container. Choosing a profile explicitly starts in
 that profile’s default container. Spaces organise tabs; moving one keeps its sign-in.
 Changing a Space’s profile leaves tabs in a named container open with their own

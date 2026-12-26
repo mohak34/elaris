@@ -250,7 +250,7 @@ pub(in crate::ui) fn address_bar(
 }
 
 /// The active tab's container, at the field's trailing end.
-fn container_chip(state: &AppState, theme: &Theme) -> Option<El> {
+pub(in crate::ui) fn container_chip(state: &AppState, theme: &Theme) -> Option<El> {
     let info = state.browser.active_tab()?.container()?;
     Some(crate::ui::profiles::container_chip(info, theme).key(CONTAINER_CHIP))
 }
