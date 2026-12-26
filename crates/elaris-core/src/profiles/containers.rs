@@ -50,16 +50,20 @@ impl ProfileLease {
             .map_or(ContainerId::DEFAULT, |info| info.id)
     }
 
-    pub fn containers(&self) -> io::Result<Vec<ContainerInfo>> {
+    fn container_records(&self) -> io::Result<Vec<ProfileInfo>> {
         if !self.native_base.join("containers").try_exists()? {
             return Ok(Vec::new());
         }
-        self.container_registry()?
-            .list()?
+        let mut records = self.container_registry()?.list()?;
+        records.retain(|record| {
+            record.id != ProfileId::DEFAULT && record.state == ProfileState::Active
+        });
+        Ok(records)
+    }
+
+    pub fn containers(&self) -> io::Result<Vec<ContainerInfo>> {
+        self.container_records()?
             .into_iter()
-            .filter(|record| {
-                record.id != ProfileId::DEFAULT && record.state == ProfileState::Active
-            })
             .map(ContainerInfo::read)
             .collect()
     }
@@ -76,11 +80,15 @@ impl ProfileLease {
         ContainerId::from_raw(id.raw()).ok_or_else(|| invalid("invalid container"))
     }
 
-    pub fn container_leases(&self) -> io::Result<Vec<Self>> {
-        self.containers()?
-            .into_iter()
-            .map(|info| self.in_container(info.id))
-            .collect()
+    /// A lease on each container, or why that one cannot be opened. Fails only when the containers
+    /// cannot be listed.
+    pub fn container_leases(&self) -> io::Result<Vec<io::Result<Self>>> {
+        let open = |record: ProfileInfo| {
+            let id = ContainerId::from_raw(record.id.raw())
+                .ok_or_else(|| invalid("invalid container"))?;
+            self.in_container(id)
+        };
+        Ok(self.container_records()?.into_iter().map(open).collect())
     }
 
     /// Both leases must outlive the last page, queued request and native session.

@@ -195,31 +195,7 @@ impl super::AppState {
             }
 
             let mut failures = unread;
-            let mut engine_data = Vec::new();
-            for profile in &profiles {
-                let Some((scope, data)) = profile.engine_data() else {
-                    continue;
-                };
-                engine_data.push((scope, data));
-                let Some(lease) = &profile.lease else {
-                    continue;
-                };
-                match lease.container_leases() {
-                    Ok(leases) => {
-                        for lease in leases {
-                            let key = ContextKey::Persistent(profile.profile, lease.container_id());
-                            engine_data.push((
-                                Some(SessionScope {
-                                    key,
-                                    lease: Arc::new(lease),
-                                }),
-                                data,
-                            ));
-                        }
-                    }
-                    Err(error) => failures.push(format!("could not clear containers: {error}")),
-                }
-            }
+            let engine_data = quit_engine_data(&profiles, &mut failures);
             if !engine_data.is_empty()
                 && let Err(error) = Engine::clear_on_quit(engine_data)
             {
@@ -356,11 +332,13 @@ impl super::AppState {
                 match lease.container_leases() {
                     Ok(leases) => {
                         for lease in leases {
-                            let answer = self.browser.clear_browsing_data(
-                                since,
-                                dialog.engine,
-                                Some(&Arc::new(lease)),
-                            );
+                            let answer = lease.ok().and_then(|lease| {
+                                self.browser.clear_browsing_data(
+                                    since,
+                                    dialog.engine,
+                                    Some(&Arc::new(lease)),
+                                )
+                            });
                             self.await_clear(tx, profile, ENGINE_DATA_NOT_CLEARED, answer);
                         }
                     }
@@ -478,6 +456,47 @@ impl QuitCleanup {
     }
 }
 
+/// The engine data to clear at quit in each profile's own session and in those of its containers.
+/// A container that cannot be opened joins `failures`.
+fn quit_engine_data(
+    profiles: &[QuitCleanup],
+    failures: &mut Vec<String>,
+) -> Vec<(Option<SessionScope>, BrowsingData)> {
+    let mut engine_data = Vec::new();
+    for profile in profiles {
+        let Some((scope, data)) = profile.engine_data() else {
+            continue;
+        };
+        engine_data.push((scope, data));
+        let Some(lease) = &profile.lease else {
+            continue;
+        };
+        match lease.container_leases() {
+            Ok(leases) => {
+                for lease in leases {
+                    let lease = match lease {
+                        Ok(lease) => lease,
+                        Err(error) => {
+                            failures.push(format!("could not clear a container: {error}"));
+                            continue;
+                        }
+                    };
+                    let key = ContextKey::Persistent(profile.profile, lease.container_id());
+                    engine_data.push((
+                        Some(SessionScope {
+                            key,
+                            lease: Arc::new(lease),
+                        }),
+                        data,
+                    ));
+                }
+            }
+            Err(error) => failures.push(format!("could not clear containers: {error}")),
+        }
+    }
+    engine_data
+}
+
 /// Clears each profile's saved history and download records that its own settings ask for.
 /// The errors, one per profile that failed.
 fn clear_profiles_on_quit(profiles: &[QuitCleanup]) -> Vec<String> {
@@ -505,6 +524,40 @@ fn unix_micros(time: SystemTime) -> i64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn quitting_clears_healthy_containers_beside_a_damaged_one() {
+        use elaris_core::paths::Paths;
+        let root = tempfile::tempdir().unwrap();
+        let host = crate::profiles::Profiles::open(Paths::for_profile_root(root.path())).unwrap();
+        let services = host.services(ProfileId::DEFAULT).unwrap();
+        let lease = services.lease();
+        let [damaged, healthy] =
+            ["Clients", "Mail"].map(|name| lease.create_container(name, "blue").unwrap());
+        crate::app::tests::damage_container(&lease, damaged);
+        let mut failures = Vec::new();
+        let engine_data = quit_engine_data(
+            &[QuitCleanup {
+                profile: ProfileId::DEFAULT,
+                selected: BTreeSet::from([BrowsingDataKind::SiteData]),
+                storage: Arc::clone(services.storage()),
+                lease: Some(Arc::clone(&lease)),
+            }],
+            &mut failures,
+        );
+        let cleared: Vec<_> = engine_data
+            .iter()
+            .map(|(scope, _)| scope.as_ref().map(|scope| scope.key))
+            .collect();
+        assert_eq!(
+            cleared,
+            [
+                None,
+                Some(ContextKey::Persistent(ProfileId::DEFAULT, healthy))
+            ]
+        );
+        assert_eq!(failures.len(), 1, "{failures:?}");
+    }
 
     #[test]
     fn quitting_clears_each_profiles_history_only_when_its_own_settings_ask() {

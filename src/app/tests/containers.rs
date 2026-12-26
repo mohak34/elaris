@@ -478,3 +478,31 @@ fn moving_selected_tabs_to_a_space_of_another_profile_keeps_their_owners() {
     assert_eq!(browser.active_tab().map(Tab::id), Some(favourite));
     crate::app::unregister_window(runtime.state.window_id);
 }
+
+#[test]
+fn clearing_data_reaches_healthy_containers_beside_a_damaged_one() {
+    let root = tempfile::tempdir().unwrap();
+    let host = crate::profiles::host(Paths::for_profile_root(root.path())).unwrap();
+    let profile = ProfileId::DEFAULT;
+    let lease = host.services(profile).unwrap().lease();
+    let [damaged, healthy] =
+        ["Clients", "Mail"].map(|name| lease.create_container(name, "blue").unwrap());
+    super::damage_container(&lease, damaged);
+    let mut state = AppState::new(Some(MAIL));
+    let (engine, fake) = Engine::fake();
+    state.browser.connect(engine);
+    state.open_clear_data();
+    state.update_clear_data(|dialog| dialog.engine.site_data = true);
+    state.confirm_clear_data(&mut Tx::default());
+    let cleared: Vec<_> = fake
+        .commands
+        .try_iter()
+        .filter_map(|command| match command {
+            Command::InSession(scope, SessionCommand::ClearBrowsingData(..)) => Some(scope.key),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(cleared, [ContextKey::Persistent(profile, healthy)]);
+    assert!(state.clear_data_failure().is_some());
+    crate::app::unregister_window(state.window_id);
+}
