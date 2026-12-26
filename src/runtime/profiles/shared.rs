@@ -31,6 +31,10 @@ pub(crate) struct ProfileShared {
     downloads: Arc<Mutex<elaris_core::downloads::DownloadList>>,
     sessions: Mutex<elaris_session::WindowSessions>,
     pub(crate) history_cleared: RwLock<std::collections::HashMap<u64, std::time::Instant>>,
+    /// Whether this launch restores pages that need the default profile's saved session cookies.
+    /// Any of its windows may be the one that starts the engine.
+    #[cfg(any(test, feature = "ladybird-bridge"))]
+    pub(crate) launch_restores_cookies: AtomicBool,
     bookmarks: OnceLock<SharedBookmarks>,
     passport: OnceLock<SharedPassport>,
 }

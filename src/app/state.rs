@@ -387,7 +387,7 @@ pub(crate) struct AppState {
     pub(super) last_saved_session: Option<Session>,
     /// The profiles whose saved web pages this window restored, which need the session cookies
     /// they were left with.
-    #[cfg(feature = "ladybird-bridge")]
+    #[cfg(any(test, feature = "ladybird-bridge"))]
     pub(super) restored_session_profiles:
         std::collections::HashSet<(ProfileId, elaris_core::context::ContainerId)>,
     pub(super) restored_windows: Vec<Session>,

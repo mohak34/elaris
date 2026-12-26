@@ -122,7 +122,7 @@ impl super::AppState {
         let restored = self
             .browser
             .restore_session_tabs(session, Restore::All, &restore_home);
-        #[cfg(feature = "ladybird-bridge")]
+        #[cfg(any(test, feature = "ladybird-bridge"))]
         {
             let opened: std::collections::HashSet<_> = restored.iter().flatten().collect();
             let web_tabs = self
@@ -163,10 +163,20 @@ impl super::AppState {
     }
 
     /// Whether the default profile gets back its saved session cookies as the engine starts: when
-    /// this window, or one still waiting to reopen beside it, restores pages of that profile. The
-    /// engine's own session opens once for all of them.
-    #[cfg(feature = "ladybird-bridge")]
+    /// this window or the launch restores pages of that profile. The engine's own session opens
+    /// once for every window, whichever one starts it.
+    #[cfg(any(test, feature = "ladybird-bridge"))]
     pub(super) fn restores_default_cookies(&self) -> bool {
+        self.session_shared()
+            .launch_restores_cookies
+            .load(std::sync::atomic::Ordering::Relaxed)
+            || self.restores_own_default_cookies()
+    }
+
+    /// Whether this window, or one still waiting to reopen beside it, restores pages of the
+    /// default profile.
+    #[cfg(any(test, feature = "ladybird-bridge"))]
+    pub(super) fn restores_own_default_cookies(&self) -> bool {
         use elaris_core::context::ProfileId;
         if self.restored_session_profiles.contains(&(
             ProfileId::DEFAULT,

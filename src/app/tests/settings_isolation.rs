@@ -261,3 +261,72 @@ fn each_window_answers_to_the_shortcuts_of_the_profile_it_shows() {
         crate::app::unregister_window(window);
     }
 }
+
+/// Any window of a launch may be the one that starts the engine, which happens after the others
+/// have been taken from the first.
+#[test]
+fn every_window_of_a_launch_agrees_on_the_default_profiles_session_cookies() {
+    let mut desk = Desk::new();
+    let work = desk.work;
+    let mut save = |profile: ProfileId, url: &str| {
+        let space = if profile == work {
+            desk.office
+        } else {
+            desk.personal
+        };
+        let state = &mut desk.state;
+        state.switch_space(space, &mut Tx::default());
+        let tab = state
+            .browser
+            .restore_tab_into(url, "", true, TabSection::Regular, space, profile)
+            .unwrap();
+        let session = state.session_snapshot();
+        state.browser.close_tab(tab);
+        session
+    };
+    let office = save(work, "https://work.example/");
+    let home = save(ProfileId::DEFAULT, "https://home.example/");
+    let paths = Paths::for_profile_root(desk.root.path());
+    let root = std::mem::replace(&mut desk.root, tempfile::tempdir().unwrap());
+    drop(desk);
+    for (windows, mode, start, expected) in [
+        (vec![&office, &home], "restore", None, true),
+        (vec![&home, &office], "restore", None, true),
+        (vec![&office], "restore", None, false),
+        (vec![&office, &home], "blank", None, false),
+        (
+            vec![&office, &home],
+            "restore",
+            Some("https://link.example/"),
+            false,
+        ),
+    ] {
+        let windows: Vec<_> = windows.into_iter().cloned().collect();
+        std::fs::write(
+            &paths.session_file,
+            elaris_session::encode(&windows, true).unwrap(),
+        )
+        .unwrap();
+        std::fs::write(
+            &paths.config_file,
+            format!("[startup]\nmode = \"{mode}\"\n"),
+        )
+        .unwrap();
+        let host = crate::profiles::host(paths.clone()).unwrap();
+        let opened = AppState::launch(host.services(ProfileId::DEFAULT).unwrap(), start);
+        // One the user opens before the engine is up asks for the same.
+        let extra = AppState::new_window();
+        for window in opened.iter().chain([&extra]) {
+            assert_eq!(
+                window.restores_default_cookies(),
+                expected,
+                "{mode} {start:?} {:?}",
+                urls(window)
+            );
+        }
+        for window in opened.into_iter().chain([extra]) {
+            crate::app::unregister_window(window.window_id);
+        }
+    }
+    drop(root);
+}

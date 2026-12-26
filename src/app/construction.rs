@@ -342,7 +342,7 @@ impl AppState {
             #[cfg(feature = "ladybird-bridge")]
             storage_error: _storage_error,
             last_saved_session: initial_session.clone(),
-            #[cfg(feature = "ladybird-bridge")]
+            #[cfg(any(test, feature = "ladybird-bridge"))]
             restored_session_profiles: Default::default(),
             restored_windows,
             recoverable_windows,
@@ -440,6 +440,14 @@ impl AppState {
             }
         } else if let Some(session) = initial_session {
             seed_window_session(&state.session_shared(), state.window_id, session);
+        }
+        #[cfg(any(test, feature = "ladybird-bridge"))]
+        if restore {
+            let restores = state.restores_own_default_cookies();
+            state
+                .session_shared()
+                .launch_restores_cookies
+                .store(restores, Ordering::Relaxed);
         }
         state.follow_keybindings();
         super::registry::note_window_profile(state.window_id, state.engine_owner().profile);

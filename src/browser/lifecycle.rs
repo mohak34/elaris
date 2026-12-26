@@ -23,7 +23,7 @@ fn restored_home(tab: &SessionTab, section: TabSection, restore_home: bool) -> O
 
 /// Whether restoring all of `session` opens a web page of `profile`, whose settings say whether
 /// its pinned tabs open on their pinned page.
-#[cfg(feature = "ladybird-bridge")]
+#[cfg(any(test, feature = "ladybird-bridge"))]
 pub(crate) fn restores_web_page(session: &Session, profile: ProfileId, restore_home: bool) -> bool {
     let owners = session.tab_owners();
     let mut found = false;
