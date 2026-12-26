@@ -149,6 +149,11 @@ fn main() {
 }
 
 fn finish_shutdown() {
+    if let Some(profiles) = profiles::opened() {
+        app::clear_browsing_data_on_quit(profiles);
+    }
+    #[cfg(feature = "ladybird-bridge")]
+    engine::finish_at_exit();
     startup_perf::write_report();
     #[cfg(all(target_os = "linux", feature = "linux-updates"))]
     app::linux_updates::finish();

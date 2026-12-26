@@ -246,7 +246,7 @@ impl Runtime {
         lease: Arc<ProfileLease>,
         data: elaris::engine_api::BrowsingData,
     ) -> Result<(), String> {
-        const REQUEST: u64 = 1; // Manual clears use request zero.
+        let request = self.clear_request_id();
         self.views.clear();
         self.ladybird.suspend_downloads()?;
         let close_deadline = Instant::now() + CLOSE_GRACE;
@@ -255,19 +255,20 @@ impl Runtime {
         }
         let key = ContextKey::Persistent(lease.id(), elaris_core::context::ContainerId::DEFAULT);
         if key == ContextKey::DEFAULT {
-            self.ladybird.clear_browsing_data(None, data, REQUEST)?;
+            self.ladybird.clear_browsing_data(None, data, request)?;
         } else {
             self.bind(key, Some(lease))?;
-            self.ladybird.clear_context_data(key, None, data, REQUEST)?;
+            self.ladybird.clear_context_data(key, None, data, request)?;
         }
         let deadline = Instant::now() + Duration::from_secs(4);
         loop {
             let events = std::mem::take(&mut *self.events.borrow_mut());
             for (_, event) in events {
                 if let Event::BrowsingDataCleared {
-                    request: REQUEST,
+                    request: completed,
                     cleared,
                 } = event
+                    && completed == request
                 {
                     return if cleared {
                         Ok(())

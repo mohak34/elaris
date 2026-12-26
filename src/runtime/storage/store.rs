@@ -28,7 +28,11 @@ use super::worker::WORKERS;
 use super::worker::{ClearTarget, Command, ProfileFiles, register_worker, run_worker};
 use elaris_session::Session;
 
-const STORAGE_FLUSH_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(30);
+pub(crate) const STORAGE_FLUSH_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(30);
+
+fn quit_cleanup_marker(paths: &Paths) -> std::path::PathBuf {
+    paths.application_dir.join("quit-cleanup-pending")
+}
 
 pub(crate) struct Storage {
     #[cfg(test)]
@@ -45,7 +49,7 @@ pub(crate) struct Storage {
     commands: Sender<Command>,
     metrics: Arc<QueueMetrics>,
     history: HistoryHandle,
-    config_events: Arc<Mutex<Vec<ConfigEvent>>>,
+    config: Arc<Mutex<ConfigState>>,
     browsing_data_size: Arc<Mutex<Option<u64>>>,
     quit_cleanup_marker: std::path::PathBuf,
     previous_quit_cleanup_incomplete: bool,
@@ -68,32 +72,50 @@ pub(crate) struct LoadedPassport {
     pub(crate) created: bool,
 }
 
-pub(crate) enum ConfigEvent {
-    Saved(Result<(), String>),
-    /// Boxed because the loaded settings dwarf the other variant.
-    Reloaded(Result<Box<ConfigLoad>, String>),
+#[derive(Default)]
+pub(super) struct ConfigState {
+    pub(super) reloads: Vec<Result<ConfigLoad, String>>,
+    pub(super) save_issue: Option<Arc<str>>,
+    pub(super) pending_gpc_writes: usize,
+    requested_gpc: bool,
+}
+
+pub(crate) struct ConfigUpdates {
+    pub(crate) reloads: Vec<Result<ConfigLoad, String>>,
+    pub(crate) save_issue: Option<Arc<str>>,
 }
 
 impl Storage {
     #[cfg(test)]
     pub(crate) fn open(paths: Paths) -> io::Result<Self> {
-        Self::open_holding(paths, ())
+        Self::open_holding(paths, (), None)
     }
 
     /// Opens storage whose worker keeps `held` until every queued write has finished, which can be
     /// after this handle drops.
-    pub(crate) fn open_holding(paths: Paths, held: impl Send + 'static) -> io::Result<Self> {
+    pub(crate) fn open_holding(
+        paths: Paths,
+        held: impl Send + 'static,
+        global_privacy_control: Option<Arc<AtomicBool>>,
+    ) -> io::Result<Self> {
         crate::startup_perf::measure_once("profile_directory_initialization", || {
             paths.create_directories()?;
             elaris_core::context::adopt_storage(&paths, |path, bytes| {
                 session::create_private_atomic(path, bytes, "layout")
             })
         })?;
-        let config_load = Some(crate::startup_perf::measure_once(
-            "configuration_load",
-            || config::load_or_create(&paths.config_file),
-        ));
-        let quit_cleanup_marker = paths.application_dir.join("quit-cleanup-pending");
+        let config_load = crate::startup_perf::measure_once("configuration_load", || {
+            config::load_or_create(&paths.config_file)
+        });
+        if let Some(choice) = &global_privacy_control {
+            choice.store(
+                config_load
+                    .as_ref()
+                    .is_ok_and(|load| load.settings.global_privacy_control),
+                Ordering::Relaxed,
+            );
+        }
+        let quit_cleanup_marker = quit_cleanup_marker(&paths);
         let previous_quit_cleanup_incomplete = quit_cleanup_marker.exists();
         let (session, session_writable) =
             match crate::startup_perf::measure_once("session_deserialization", || {
@@ -118,8 +140,8 @@ impl Storage {
         });
         let shared = Arc::new(SharedHistory::default());
         let worker_shared = Arc::clone(&shared);
-        let config_events = Arc::new(Mutex::new(Vec::new()));
-        let worker_config_events = Arc::clone(&config_events);
+        let config = Arc::new(Mutex::new(ConfigState::default()));
+        let worker_config = Arc::clone(&config);
         let browsing_data_size = Arc::new(Mutex::new(None));
         let worker_browsing_data_size = Arc::clone(&browsing_data_size);
         let browsing_data_measurement_pending = Arc::new(AtomicBool::new(false));
@@ -140,11 +162,12 @@ impl Storage {
                     worker_shared,
                     ProfileFiles {
                         paths: worker_paths,
+                        global_privacy_control,
                         startup_data: worker_startup_data,
                         bookmarks_save_error: worker_bookmarks_save_error,
                         session_writable: worker_session_writable,
                     },
-                    worker_config_events,
+                    worker_config,
                     worker_metrics,
                     worker_browsing_data_size,
                     worker_browsing_data_measurement_pending,
@@ -160,7 +183,7 @@ impl Storage {
             startup_data_applied: AtomicBool::new(false),
             bookmarks_path: paths.bookmarks_file,
             bookmarks_save_error,
-            config_load: Mutex::new(config_load),
+            config_load: Mutex::new(Some(config_load)),
             commands: commands.clone(),
             metrics: Arc::clone(&metrics),
             history: HistoryHandle {
@@ -168,7 +191,7 @@ impl Storage {
                 metrics,
                 shared,
             },
-            config_events,
+            config,
             browsing_data_size,
             quit_cleanup_marker,
             previous_quit_cleanup_incomplete,
@@ -285,9 +308,27 @@ impl Storage {
     }
 
     pub(crate) fn save_setting(&self, change: SettingsChange) -> Result<(), String> {
+        // Hold the lock through enqueue so even a fast completion observes the pending write.
+        let request = match change {
+            SettingsChange::GlobalPrivacyControl(enabled) => Some((
+                self.config.lock().expect("configuration lock poisoned"),
+                enabled,
+            )),
+            _ => None,
+        };
         self.metrics
             .enqueue(&self.commands, Command::SaveSetting(change))
-            .map_err(|_| "configuration storage worker has stopped".to_owned())
+            .map_err(|_| "configuration storage worker has stopped".to_owned())?;
+        if let Some((mut config, enabled)) = request {
+            config.pending_gpc_writes += 1;
+            config.requested_gpc = enabled;
+        }
+        Ok(())
+    }
+
+    pub(crate) fn pending_gpc(&self) -> Option<bool> {
+        let config = self.config.lock().expect("configuration lock poisoned");
+        (config.pending_gpc_writes > 0).then_some(config.requested_gpc)
     }
 
     pub(crate) fn save_permission(
@@ -313,17 +354,23 @@ impl Storage {
 
     pub(crate) fn reload_configuration(&self) -> Result<(), String> {
         self.metrics
-            .enqueue(&self.commands, Command::ReloadConfig)
+            .enqueue(&self.commands, Command::ReloadConfig(None))
             .map_err(|_| "configuration storage worker has stopped".to_owned())
     }
 
-    pub(crate) fn take_config_events(&self) -> Vec<ConfigEvent> {
-        std::mem::take(
-            &mut *self
-                .config_events
-                .lock()
-                .expect("configuration event lock poisoned"),
-        )
+    pub(crate) fn reset_settings(&self, scope: config::ResetScope) -> Result<(), String> {
+        self.metrics
+            .enqueue(&self.commands, Command::ReloadConfig(Some(scope)))
+            .map_err(|_| "configuration storage worker has stopped".to_owned())
+    }
+
+    /// One window applies each reload to shared settings. Every window sees the last save result.
+    pub(crate) fn take_config_updates(&self) -> ConfigUpdates {
+        let mut config = self.config.lock().expect("configuration lock poisoned");
+        ConfigUpdates {
+            reloads: std::mem::take(&mut config.reloads),
+            save_issue: config.save_issue.clone(),
+        }
     }
 
     /// Requests an asynchronous size measurement of the web profile and browsing history.
@@ -453,6 +500,10 @@ impl Storage {
 
     pub(crate) fn mark_quit_cleanup_pending(&self) -> io::Result<()> {
         session::write_private_atomic(&self.quit_cleanup_marker, b"pending\n", "quit cleanup")
+    }
+
+    pub(crate) fn mark_missed_quit_cleanup(paths: &Paths) -> io::Result<()> {
+        session::write_private_atomic(&quit_cleanup_marker(paths), b"pending\n", "quit cleanup")
     }
 
     pub(crate) fn mark_quit_cleanup_complete(&self) -> io::Result<()> {

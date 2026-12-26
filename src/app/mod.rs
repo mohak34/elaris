@@ -59,7 +59,7 @@ use std::path::PathBuf;
 use window_sessions::{remove_window_session, save_closed_final_session, store_window_session};
 
 mod clear_data;
-pub(crate) use clear_data::{ClearDataDialog, ClearRange};
+pub(crate) use clear_data::{ClearDataDialog, ClearRange, clear_browsing_data_on_quit};
 mod content_blocking;
 mod shields;
 pub(crate) use content_blocking::Dialog as ContentBlockingDialog;

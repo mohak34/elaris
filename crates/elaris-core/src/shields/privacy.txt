@@ -1,5 +1,6 @@
 ||fpjscdn.net^$third-party
 ||fpjs.io^$third-party
+||fptls.com^$xhr,third-party
 ||fingerprintjs.com^$third-party
 ||openfpcdn.io^$third-party
 ||cdn.jsdelivr.net/npm/@fingerprintjs/fingerprintjs^$script,third-party
@@ -14,6 +15,12 @@
 ||cdn.jsdelivr.net/npm/@thumbmarkjs/thumbmarkjs^$script,third-party
 ||unpkg.com/@thumbmarkjs/thumbmarkjs^$script,third-party
 ||esm.sh/@thumbmarkjs/thumbmarkjs^$script,third-party
+||api.thumbmarkjs.com/thumbmark^$xhr,third-party
+||api.thumbmarkjs.com/log^$xhr,ping,third-party
+||experimental.thumbmarkjs.com^$xhr,third-party
+||collect.thumbmarkjs.com/beacon^$xhr,ping,third-party
+||cdn.jsdelivr.net/npm/get-browser-fingerprint^$script,third-party
+||unpkg.com/get-browser-fingerprint^$script,third-party
 ||cdn.jsdelivr.net/npm/clientjs^$script,third-party
 ||unpkg.com/clientjs^$script,third-party
 ||esm.sh/clientjs^$script,third-party

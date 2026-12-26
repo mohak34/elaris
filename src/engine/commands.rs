@@ -130,6 +130,7 @@ pub(crate) enum Command {
         elaris::ladybird::ExtensionManagement,
     ),
     /// Closes every view and stops the engine.
+    #[cfg(any(test, feature = "ladybird-bridge"))]
     Shutdown,
 }
 

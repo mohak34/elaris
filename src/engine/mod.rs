@@ -25,6 +25,8 @@ mod owner;
 mod runtime;
 #[cfg(feature = "ladybird-bridge")]
 mod thread;
+#[cfg(feature = "ladybird-bridge")]
+pub(crate) use thread::finish_at_exit;
 #[cfg(any(test, feature = "ladybird-bridge"))]
 mod thumbnails;
 mod updates;
@@ -44,7 +46,7 @@ use std::cell::Cell;
 use std::collections::{HashMap, VecDeque};
 use std::fmt;
 use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
-use std::sync::mpsc::{Receiver, Sender, TryRecvError};
+use std::sync::mpsc::{Receiver, Sender};
 use std::sync::{Arc, Mutex, OnceLock};
 
 use elaris_ui::Pixels;
@@ -349,14 +351,14 @@ impl Engine {
         profile: std::path::PathBuf,
         download_directory: Option<std::path::PathBuf>,
     ) -> Result<Self, String> {
-        Self::launch(notify, profile, download_directory, false)
+        Self::launch(notify, profile, download_directory, Default::default())
     }
 
     fn launch(
         notify: Notify,
         profile: std::path::PathBuf,
         download_directory: Option<std::path::PathBuf>,
-        restore_session_cookies: bool,
+        options: elaris::ladybird::StartupOptions,
     ) -> Result<Self, String> {
         #[cfg(feature = "ladybird-bridge")]
         return thread::start::<runtime::Runtime>(
@@ -364,7 +366,7 @@ impl Engine {
             backend::Startup {
                 profile,
                 download_directory,
-                restore_session_cookies,
+                options,
             },
         );
         #[cfg(not(feature = "ladybird-bridge"))]
@@ -372,7 +374,7 @@ impl Engine {
             let _ = notify;
             let _ = profile;
             let _ = download_directory;
-            let _ = restore_session_cookies;
+            let _ = options;
             Err("This build has no web engine. Rebuild with --features ladybird-bridge.".to_owned())
         }
     }
@@ -383,16 +385,11 @@ impl Engine {
         notify: Notify,
         profile: std::path::PathBuf,
         download_directory: Option<std::path::PathBuf>,
-        restore_session_cookies: bool,
+        options: elaris::ladybird::StartupOptions,
     ) -> Result<Self, String> {
         match PROCESS_ENGINE.get_or_init(|| {
-            Self::launch(
-                notify,
-                profile.clone(),
-                download_directory,
-                restore_session_cookies,
-            )
-            .map(|engine| (profile.clone(), engine))
+            Self::launch(notify, profile.clone(), download_directory, options)
+                .map(|engine| (profile.clone(), engine))
         }) {
             Ok((owner, engine)) if owner == &profile => Ok(engine.clone()),
             Ok(_) => Err("engine already bound to another profile directory".into()),
@@ -790,6 +787,7 @@ impl Engine {
 
     /// Asks the engine to close every view and stop, without waiting for it; the process waits
     /// for it as it exits.
+    #[cfg(test)]
     pub(crate) fn shut_down(&self) {
         self.application().send(Command::Shutdown);
     }
@@ -814,8 +812,10 @@ pub(crate) fn drain_for_runtime(
 /// after the rest. A live resize sends a size every UI frame, and laying out only the newest keeps
 /// Ladybird on the size the window has now rather than working through old ones. Returns false
 /// once the engine should stop, without applying anything queued after that.
-#[cfg_attr(not(feature = "ladybird-bridge"), allow(dead_code))]
+#[cfg(any(test, feature = "ladybird-bridge"))]
 fn drain(commands: &Receiver<Command>, mut apply: impl FnMut(Command)) -> bool {
+    use std::sync::mpsc::TryRecvError;
+
     let mut resizes: Vec<(TabId, ViewCommand)> = Vec::new();
     loop {
         match commands.try_recv() {

@@ -55,10 +55,21 @@ impl Browser {
         !self.private && self.engine.is_some() && self.fetches.len() < MAX_FETCHES
     }
 
-    /// Starts loading `url` in a hidden view, unless it is loading already, too many are, or there
-    /// is no engine. Private windows fetch nothing, as their pages leave no trace.
+    /// Starts loading a credential-free HTTP(S) URL in a hidden view, unless it is loading
+    /// already, too many are, or there is no engine. Private windows fetch nothing.
     pub(crate) fn fetch_page(&mut self, url: &str) -> bool {
         if !self.can_fetch_page() || self.fetches.iter().any(|fetch| fetch.url == url) {
+            return false;
+        }
+        let Ok(address) = reqwest::Url::parse(url) else {
+            return false;
+        };
+        if !matches!(address.scheme(), "http" | "https")
+            || !address.has_host()
+            || !address.username().is_empty()
+            || address.password().is_some()
+            || url.chars().any(char::is_control)
+        {
             return false;
         }
         let Some(engine) = &self.engine else {
@@ -74,7 +85,7 @@ impl Browser {
             height: FETCH_VIEWPORT.1,
             scale: 1.0,
         });
-        send(ViewCommand::Load(url.to_owned()));
+        send(ViewCommand::Load(address.into()));
         self.fetches.push(Fetch {
             id,
             url: url.to_owned(),

@@ -5,6 +5,7 @@ import hashlib
 import os
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 from typing import Optional
 
@@ -60,7 +61,7 @@ def dependencies_fingerprint(*, legacy: bool = False) -> str:
     digest = hashlib.sha256(pinned.encode())
     manifests = [ENGINE / "vcpkg.json", ENGINE / "vcpkg-configuration.json"]
     manifests += sorted(path for path in (ENGINE / "Meta" / "CMake" / "vcpkg").rglob("*") if path.is_file())
-    for path in [*manifests, *sorted(patches.PATCH_DIR.glob("*.patch"))]:
+    for path in [*manifests, *sorted(patches.PATCH_DIR.glob("*.patch")), *patches.PORT_PATCHES]:
         if path.is_file():
             if not legacy and path.parent == patches.PATCH_DIR and path.name != "native-dependencies.patch":
                 continue
@@ -183,10 +184,13 @@ def build_dependencies(jobs: str) -> None:
         "Ladybird vcpkg packages", sys.executable, ladybird_script, "vcpkg", "--preset", "Release", "--jobs", jobs,
         cwd=ENGINE,
     )
-    run_step(
-        "Ladybird dependencies", sys.executable, ladybird_script, "deps", "--preset", "Release", "--jobs", jobs,
-        cwd=ENGINE,
-    )
+    BUILD_DIR.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=BUILD_DIR) as staging:
+        script = patches.stage_dependencies(Path(staging), Path(os.environ["VCPKG_ROOT"]))
+        run_step(
+            "Ladybird dependencies", sys.executable, str(script), "deps", "--preset", "Release", "--jobs", jobs,
+            cwd=ENGINE,
+        )
     write_dependencies_stamp()
 
 

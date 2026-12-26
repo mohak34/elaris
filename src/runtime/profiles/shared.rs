@@ -59,6 +59,19 @@ impl ProfileShared {
             .expect("shared settings poisoned")
     }
 
+    pub(super) fn quit_selection(&self) -> super::QuitSelection {
+        self.settings
+            .get()
+            .map(|settings| {
+                settings
+                    .read()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .clear_on_quit
+                    .clone()
+            })
+            .unwrap_or_default()
+    }
+
     #[cfg(target_os = "macos")]
     pub(crate) fn confirm_quit(&self) -> bool {
         self.settings

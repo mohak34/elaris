@@ -142,7 +142,13 @@ impl AppState {
                 (!load.issues.is_empty()).then(|| load.issues.join("\n")),
             ),
             Some(Err(error)) => (Settings::default(), Some(error.clone())),
-            None => (Settings::default(), None),
+            None => (
+                Settings {
+                    global_privacy_control: _storage_error.is_none(),
+                    ..Settings::default()
+                },
+                None,
+            ),
         };
         let (settings, shared_settings_revision) = shared.settings(settings);
         let sidebar = SidebarState::remembered(&settings);
@@ -219,6 +225,7 @@ impl AppState {
             shared_settings_revision,
             shared_permissions_revision,
             browsing_data_size_bytes: None,
+            displayed_gpc: None,
             browsing_data_refresh_at: 0.0,
             address_error: None,
             browser: Browser::default(),
@@ -313,6 +320,7 @@ impl AppState {
             default_download_directory,
             download_directory_override,
             configuration_issue,
+            configuration_save_issue: None,
             default_browser: None,
             default_browser_error: None,
             default_browser_work: elaris_ui::Latest::default(),

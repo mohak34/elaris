@@ -2,7 +2,7 @@
 
 Most preferences are in Settings. A few advanced ones are set only in `config.toml`. The file's location is listed in
 [the architecture notes](architecture.md#storage-and-privacy). Settings → Advanced has **Open File** and **Reveal** for `config.toml`, **Reload** to apply
-changes without restarting, and **Reset…** to restore every setting to its default after a confirmation.
+most changes without restarting, and **Reset…** to restore every setting to its default after a confirmation.
 Invalid entries are reported on the Settings
 page and skipped; the rest of the file still applies.
 See [profile migrations](profile-migrations.md) for how Elaris handles older or newer config files.
@@ -87,12 +87,39 @@ news.example##.sponsor
 """
 ```
 
+## Global Privacy Control
+
+Global Privacy Control (GPC) asks websites not to sell or share your personal information.
+It is on by default. In a regular window of the default profile, go to **Settings → Privacy
+& security → Website privacy** and switch **Ask websites not to sell or share my personal
+information** on or off. You can also set it in the default profile's `config.toml`:
+
+```toml
+[privacy]
+global_privacy_control = true
+```
+
+Quit and reopen Elaris after changing the setting. All profiles and private windows share
+the setting. When enabled, pages see `navigator.globalPrivacyControl` as `true`.
+Ladybird sends `Sec-GPC: 1` on page navigations, page fetches, dedicated worker
+script loads and fetches from dedicated workers. Requests from service workers
+and separately hosted shared workers can omit the header. This includes page
+requests forwarded by a service worker.
+
+An existing `false` value stays off. If Elaris cannot read the configuration or the
+GPC value is invalid at startup, it leaves the signal off. When off, Elaris omits the
+header and pages see `false`. Removing the key or resetting settings in a regular
+window of the default profile restores the default. A private reset preserves the
+choice. The signal is independent of Elaris Shields and does not itself block trackers.
+
 ## Clear browsing data on quit
 
 Under **Settings → Privacy & security → Clear on quit**, select the categories Elaris
-should clear at the end of a normal quit. Nothing is selected by default. Clearing cookies
-and site data signs you out. Clearing history or finished download records does not remove
-bookmarks, open tabs, or downloaded files. Closing one of several windows never triggers it.
+should clear at the end of a normal quit. Nothing is selected by default. Each profile used
+during the session has its own selection. Closing a window doesn't trigger cleanup, but a
+profile whose windows were all closed earlier is still cleared on quit if you opted in.
+Clearing cookies and site data signs you out. Clearing history or finished download records
+does not remove bookmarks, open tabs, or downloaded files.
 Force quit and power loss can interrupt cleanup. Elaris reports an unconfirmed cleanup in
 Privacy settings the next time it starts.
 

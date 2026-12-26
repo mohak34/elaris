@@ -25,10 +25,7 @@ const HEALTHY_RUN: Duration = Duration::from_secs(60);
 /// The waker for the current backend, which a restart replaces.
 type WakerSlot<B> = Arc<Mutex<Option<<B as Backend>::Waker>>>;
 
-/// What the process needs to finish the engine as it exits. Rune ends the process from within
-/// its event loop once the window has gone, so the only place left to wait for the engine
-/// without the UI waiting too is an exit handler. Ladybird allows one application per process,
-/// so there is at most one engine.
+/// What the process needs to finish its one engine after all windows have quit.
 struct Running {
     thread: JoinHandle<()>,
     commands: Sender<Command>,
@@ -41,18 +38,13 @@ unsafe extern "C" {
     fn atexit(callback: extern "C" fn()) -> i32;
 }
 
-/// Stops the engine if the browser has not, and waits for it, so its helper processes exit and no
-/// Ladybird code is running when the process tears down Ladybird's statics. Exit handlers run in
-/// reverse order of registration, so this runs before those, which Ladybird registered as it
-/// started, earlier than this.
-extern "C" fn finish_at_exit() {
+/// Called from the final quit hook, or from atexit if the process skipped the hook.
+pub(crate) extern "C" fn finish_at_exit() {
     let running = RUNNING
         .lock()
         .unwrap_or_else(|error| error.into_inner())
         .take();
     if let Some(running) = running {
-        // Rune's quit hook can queue shutdown before this exit handler runs. Repeating it is
-        // safe, and covers OS exits that did not run the hook.
         request_shutdown(&running.commands, &running.wake);
         // Ladybird shutdown can occasionally fail to return when a helper process is already
         // wedged. Never leave macOS Command-Q (or SIGTERM) hanging forever in atexit.
@@ -188,7 +180,7 @@ fn run<B: Backend>(
                     report(Update::ExtensionBindings(Default::default()));
                 }
                 first = false;
-                startup.restore_session_cookies = true;
+                startup.options.restore_session_cookies = true;
                 let outcome = catch_unwind(AssertUnwindSafe(|| {
                     serve(
                         &mut runtime,

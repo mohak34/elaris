@@ -56,8 +56,9 @@ def configure_fingerprint(command: list) -> str:
         ["git", "ls-tree", "HEAD", "vendor/ladybird"], cwd=ROOT, capture_output=True, text=True, check=False
     )
     digest.update(pin.stdout.encode())
-    for patch in sorted((ROOT / "bridge" / "patches").glob("*.patch")):
-        digest.update(patch.read_bytes())
+    for directory in ("patches", "vcpkg"):
+        for patch in sorted((ROOT / "bridge" / directory).glob("*.patch")):
+            digest.update(patch.read_bytes())
     return digest.hexdigest()
 
 

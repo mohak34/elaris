@@ -52,9 +52,10 @@ The same test clicks a clipboard button in the popup and in an inline login pick
 that both form fields receive the selected fixture login through extension messaging.
 It also checks webpage `writeText()` and HTML `ClipboardItem` writes, form validation messages,
 and the screen wake-lock callbacks Ladybird uses for video. Elaris forwards text, HTML and PNG
-from focused, user-activated pages. The test drops a file through the UI's enter, move, leave,
-drop sequence and checks its contents, then drags text between elements within the page.
-After a leave, the bridge sends a fresh drag move before dropping so the page can accept it.
+from focused, user-activated pages. For a file drag, enter and move supply one empty, unnamed
+placeholder per path. Drop starts a fresh drag with only the files supplied at that point and
+sends a move so the page can accept it. The test checks the placeholders, dropping after a
+leave, changing files during a drag, and dragging text between elements within the page.
 Elaris forwards plain text from a focused, user-activated extension document only when Ladybird
 attributes the write to that extension's origin. The host treats these copies as sensitive, asks
 clipboard managers not to retain them and clears them after one minute if unchanged. Background
@@ -71,25 +72,36 @@ so even a restart within the 30-second write interval sees the latest cookies.
 On a fresh start the cookie jar discards session cookies, not persistent cookies. The native
 `cargo test --locked --features ladybird-bridge --test ladybird_forms` fixture uses a loopback
 server to exercise HTTP authentication, datalist selection and both restart paths.
+It also checks the Global Privacy Control signal after restart in ordinary and private views,
+comparing page JavaScript with the headers on navigation, page fetch and dedicated worker fetch.
+
+The pinned engine exposes `globalPrivacyControl` on `Navigator` only. A dedicated worker
+shares its page's loader settings, so enabling GPC adds `Sec-GPC: 1` to its script load
+and fetches even though `navigator.globalPrivacyControl` is `undefined` in the worker.
+Service workers and separately hosted shared workers do not inherit the page's loader
+settings. A service worker forwarding `fetch(event.request)` can therefore omit `Sec-GPC`
+even when the page reports `true`.
 
 The runtime keeps a profile's session until its last download completion has reached Rust.
 Retirement asks only that session's RequestServer children to quit gracefully. Closing the
 control connection alone can leave a child waiting for another client after a renderer crash.
 The bridge still waits for those children to exit before releasing or clearing the profile.
 
+Elaris closes private views before reset. Its `private-request-servers` patch then disconnects
+the retired session's clients. Ladybird's `request_server_client_sessions` test expects old
+clients to remain connected for views that survive reset, so that assertion does not apply to
+the patched engine. Use `elaris_ladybird_download_smoke` to check the private reset in Elaris.
+
 ## Focused local C++ checks
 
-On macOS, after Ladybird's vcpkg dependencies have been installed and built for the host architecture:
+On macOS, build the dependencies and tests through Elaris so the native library pins below apply:
 
 ```sh
-./elaris cpp-configure
-cmake --build build/cpp-ladybird --target elaris_ladybird_smoke \
-  WebContent RequestServer Hub ImageDecoder Compositor SystemProbe \
-  AudioServer MediaServer VideoDecoderServer ProcessReaper -j 8
+./elaris engine build --tests
 ctest --test-dir build/cpp-ladybird --output-on-failure -R elaris_ladybird_smoke
 ```
 
-`cpp-configure` selects the local vcpkg triplet and Ladybird's pinned Rust toolchain. The smoke test needs Ladybird's resources and helper executables. CMake wires the helper runtime paths to the build libraries and the installed vcpkg libraries.
+`cpp-configure` alone selects the installed vcpkg triplet and Ladybird's pinned Rust toolchain; it does not update native dependencies. The smoke test needs Ladybird's resources and helper executables. CMake wires the helper runtime paths to the build libraries and the installed vcpkg libraries.
 
 The smoke executable checks invalid arguments and a failed profile initialization, then creates three views in one application. Each view loads the deterministic `tests/smoke.html`, observes navigation, title, loading start/finish and ready-to-paint callbacks, pumps without blocking, resizes, waits with a timeout and until woken from another thread, and is closed and destroyed. It also destroys and reinitializes the application. The test verifies invalid dimensions and rejects a resize from a non-owner thread. CTest passes resource, profile and page paths to the executable.
 
@@ -179,7 +191,42 @@ that covers every test and bridge source.
 
 `./elaris patches refresh` regenerates every fuzzy patch against the checkout so it applies cleanly again; conflicts still need fixing by hand.
 
+CMake also applies each `THEN` sequence to the same staged files, with fuzz disabled.
+Run `./elaris cpp-configure` after refreshing patches: a patch can apply on its own but
+depend on context that an earlier patch in the sequence changed.
+
 The weekly `Ladybird patches` workflow runs the `--upstream` check so drift shows up before a bump.
+
+The [Rust dependencies patch](patches/rust-dependencies.patch) updates the `2026.52.0` engine's
+Rust dependencies without writing to the Ladybird checkout. CMake stages `Cargo.lock` and the
+build and license modules together. The pinned Cargo uses `CARGO_RESOLVER_LOCKFILE_PATH` for
+the engine workspace; the separate content blocker keeps its own lockfile. Builds use `--locked`.
+After `./elaris cpp-configure`, audit the effective inputs from the repository root:
+
+```sh
+cargo audit -f build/cpp-ladybird/elaris-rust-dependencies/compiled/Cargo.lock
+cargo audit -f bridge/content-blocker/Cargo.lock
+```
+
+Recheck both when updating Ladybird. Remove the patch and its staging block once the upstream
+lockfile includes the fixed versions of `serde_json`, `url` and `curve25519-dalek` (via `dtls`).
+
+`./elaris engine build` applies the [native dependencies patch](patches/native-dependencies.patch)
+to temporary copies of Ladybird's build scripts, manifests and ports. It updates FreeType,
+HarfBuzz, libdwarf, libvpx, D-Bus on Linux and Sparkle on macOS. Running `Meta/ladybird.py deps`
+directly would install the upstream versions instead. Elaris's own macOS updater uses the
+separately pinned [Sparkle SDK](../packaging/macos/sparkle.py).
+
+The build also patches temporary copies of three ports from the pinned vcpkg registry:
+
+- [Expat](vcpkg/expat.patch) uses a SHA-512 verified [upstream revision](https://github.com/libexpat/libexpat/commit/d2fde09e5503f8ff70750f92f37292be2748b15c) with fixes after 2.11.0.
+- [PCRE2](vcpkg/pcre2.patch) uses [vcpkg's 10.50 update](https://github.com/microsoft/vcpkg/commit/a12ffa608788dcb9e27f89666f50e78dff2d9cb7) for Ladybird's Qt host, without the Windows-only patch.
+- [SPIRV-Tools](vcpkg/spirv-tools.patch) carries [Khronos's constant folding fix](https://github.com/KhronosGroup/SPIRV-Tools/commit/9e470e2dd60ede8cbf2222cbe0e3a05e139ecf88) for the shader compiler used while building FFmpeg on Linux.
+
+`patches check` covers the Ladybird inputs; the dependency build checks the registry patches.
+Verify resolved sources in each installed port's `share/<port>/vcpkg.spdx.json`. Retire each
+override when the pin includes its fixes, checking font rendering and the Qt build before
+adopting new font library versions.
 
 Elaris also applies [disable-reporting.patch](patches/disable-reporting.patch) to LibWebView. It keeps Ladybird's crash capture running but never keeps or submits crash reports, and it makes web-compatibility report submissions fail before any network request. The two switches are `reporting_enabled` in `ReportSubmission.cpp` and the `crash_report_sending()` getter in `Settings.h`.
 
@@ -263,8 +310,9 @@ notifications = "allow"
 autoplay = "allow"
 ```
 
-The same fixture server also serves `external.html` (external link prompts and the missing-handler
-notice) and `storage.html` (site data clearing); the example exercises both.
+The same fixture server also serves `external.html` and `storage.html`. The example checks that an
+unhandled page link does not raise a dialog, but opening it from the browser's context menu shows
+the missing-handler notice. It also checks external link prompts on macOS and site data clearing.
 
 ## Elaris Shields
 
