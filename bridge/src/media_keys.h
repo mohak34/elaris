@@ -65,12 +65,29 @@ class MediaKeys {
         }
     }
 
+    bool update_now_playing(Optional<Target> const& target) {
+        Optional<NowPlaying> next;
+        if (target.has_value())
+            next = NowPlaying{target->title, target->playing};
+        if (next == m_now_playing)
+            return false;
+        m_now_playing = AK::move(next);
+        return true;
+    }
+
   private:
     // Playback can still report Playing while the pause is in flight.
     struct Pause : Session {
         bool confirmed{};
     };
     Optional<Pause> m_paused;
+
+    struct NowPlaying {
+        String title;
+        bool playing;
+        bool operator==(NowPlaying const&) const = default;
+    };
+    Optional<NowPlaying> m_now_playing;
 };
 
 } // namespace Elaris

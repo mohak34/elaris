@@ -19,7 +19,7 @@ static void media_command(ElarisLadybird& bridge, Elaris::MediaCommand command) 
 }
 
 static void update_now_playing(ElarisLadybird& bridge, Optional<Elaris::MediaKeys::Target> const& target) {
-    if (!bridge.media_controls)
+    if (!bridge.media_controls || !bridge.media_keys.update_now_playing(target))
         return;
     if (!target.has_value()) {
         bridge.media_controls->clear_now_playing();

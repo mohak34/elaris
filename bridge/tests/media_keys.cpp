@@ -37,12 +37,15 @@ int main() {
     report(b, Playback::Playing);
     report(b, Playback::Paused);
     VERIFY(sessions.now_playing_state()->playback_state == Playback::Paused);
+    VERIFY(keys.update_now_playing(target()));
     keys.handle(sessions, target(), MediaCommand::Play);
     VERIFY(actions == 0);
     keys.handle(sessions, target(), MediaCommand::Toggle);
     VERIFY(actions == 1);
     VERIFY(target()->playing);
     report(a, Playback::Paused);
+    VERIFY(keys.update_now_playing(target()));
+    VERIFY(!keys.update_now_playing(target()));
     keys.handle(sessions, target(), MediaCommand::Pause);
     VERIFY(actions == 1);
     expected = Action::Play;
@@ -74,10 +77,24 @@ int main() {
     keys.handle(sessions, target(), MediaCommand::Play);
     VERIFY(actions == 6);
     VERIFY(target()->session.view_id == b.view_id);
+    VERIFY(keys.update_now_playing(target()));
 
     auto state = sessions.state_for_view(b.view_id).release_value();
+    state.position = Web::MediaSession::MediaSessionPositionState{60, 1, 3, MonotonicTime::now()};
+    sessions.update(b, state, {});
+    VERIFY(!keys.update_now_playing(target()));
+    auto bitmap = Gfx::Bitmap::create(Gfx::BitmapFormat::BGRA8888, {2, 2});
+    VERIFY(!bitmap.is_error());
+    state.artwork = bitmap.release_value();
+    sessions.update(b, state, {});
+    VERIFY(!keys.update_now_playing(target()));
     state.title = String::from_utf8_without_validation("a\xed\xa0\x80\0b"sv.bytes());
     sessions.update(b, state, {});
+    VERIFY(keys.update_now_playing(target()));
     VERIFY(target()->display_title() == "a\xef\xbf\xbd\0b"sv);
+    sessions.remove_view(b.view_id);
+    VERIFY(keys.update_now_playing(target()));
+    VERIFY(!keys.update_now_playing(target()));
     std::puts("Media keys: paused and resumed A, ignored manual pauses and replacement sessions");
+    std::puts("Now Playing: normalized a lone surrogate, preserved embedded NUL and skipped identical updates");
 }
