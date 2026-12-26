@@ -86,6 +86,9 @@ pub(crate) fn content<S: 'static>(cx: &mut elaris_ui::Cx<S>, panel: &Panel, appl
                 apply,
             ),
         ),
+        SiteControlsPage::ConfirmExtensionRemoval(serial) => {
+            confirm_extension_removal(theme, site, *serial, apply)
+        }
         SiteControlsPage::More => more_page(theme, site, apply),
     }
     .key(format!("site-controls-page-{}", page_key(page)))
@@ -99,6 +102,7 @@ fn page_key(page: &SiteControlsPage) -> &'static str {
         SiteControlsPage::Shields => "shields",
         SiteControlsPage::More => "more",
         SiteControlsPage::Extension(_) | SiteControlsPage::InstalledExtension(_) => "extension",
+        SiteControlsPage::ConfirmExtensionRemoval(_) => "extension-removal",
     }
 }
 
@@ -488,6 +492,9 @@ pub(crate) fn height(site: &SiteControlPresentation, page: SiteControlsPage) -> 
         ),
         SiteControlsPage::Shields => subpage(shields::height(site)),
         SiteControlsPage::Extension(_) => subpage(rows(2, design::ROW_HEIGHT)),
+        SiteControlsPage::ConfirmExtensionRemoval(_) => {
+            subpage(design::NOTE_HEIGHT + design::ROW_HEIGHT)
+        }
         SiteControlsPage::InstalledExtension(_) => subpage(design::ROW_HEIGHT),
         SiteControlsPage::More => subpage(rows(more_choices(site).len(), design::ROW_HEIGHT)),
     }
@@ -898,12 +905,64 @@ fn extension_choices(
     )];
     if serial != elaris::ladybird::ExtensionButton::INSTALLED {
         choices.push((
-            "Remove Extension".into(),
+            "Remove Extension…".into(),
             false,
-            SiteControlEvent::RemoveExtension(serial),
+            SiteControlEvent::Page(SiteControlsPage::ConfirmExtensionRemoval(serial)),
         ));
     }
     choices
+}
+
+fn confirm_extension_removal<S: 'static>(
+    theme: &Theme,
+    site: &SiteControlPresentation,
+    serial: u64,
+    apply: Apply<S>,
+) -> El {
+    use elaris_ui_kit::{Button, ButtonVariant};
+    let target = site
+        .extensions
+        .iter()
+        .flatten()
+        .find(|button| button.serial == serial && !site.private);
+    let name = target.map_or("Extension no longer available", |button| {
+        button.name.as_str()
+    });
+    let kit = theme.kit(theme.overlay_panel);
+    let cancel = Button::new("Cancel")
+        .on_press_tx(move |state: &mut S, tx| {
+            apply(state, SiteControlEvent::Page(SiteControlsPage::Main), tx)
+        })
+        .build(&kit)
+        .key("site-extension-cancel")
+        .on_mount(|_: &mut S, tx| tx.focus("site-extension-cancel", tx.focus_visible()));
+    let remove = Button::new("Remove")
+        .variant(ButtonVariant::Danger)
+        .disabled(target.is_none())
+        .on_press_tx(move |state: &mut S, tx| {
+            apply(state, SiteControlEvent::RemoveExtension(serial), tx)
+        })
+        .build(&kit)
+        .label(format!("Remove {name}"))
+        .key("site-extension-remove");
+    col()
+        .w_full()
+        .child(page_header(theme, "Remove extension?", name, apply))
+        .child(separator(theme).my(design::SECTION_GAP / 2.0))
+        .child(note(
+            "This also deletes its saved data. This can’t be undone.",
+            theme,
+        ))
+        .child(
+            row()
+                .w_full()
+                .h(design::ROW_HEIGHT)
+                .center_y()
+                .justify_end()
+                .gap(design::ACTION_GAP)
+                .child(cancel)
+                .child(remove),
+        )
 }
 
 fn extensions<S: 'static>(
@@ -943,9 +1002,9 @@ fn extensions<S: 'static>(
             Some(icon) => el()
                 .size(design::ACTION_GLYPH, design::ACTION_GLYPH)
                 .pixels(icon),
-            None => text(button.name.chars().next().unwrap_or('?').to_string())
-                .font(design::TITLE)
-                .color(theme.text),
+            None => {
+                crate::ui::components::identity::monogram(&button.name, design::ACTION_GLYPH, theme)
+            }
         };
         let item = tile(&button.name).key(key.clone()).child(glyph);
         let item = if site.private {
@@ -980,13 +1039,31 @@ fn extensions<S: 'static>(
     if site.private {
         return section.child(tiles);
     }
-    section.child(
-        tiles.child(press(
-            tile("Manage extensions")
-                .key("site-extensions-add")
-                .child(icon(&icons::PLUS, design::ROW_GLYPH).color(theme.text)),
-            apply,
-            SiteControlEvent::ManageExtensions,
-        )),
-    )
+    let remaining = design::EXTENSION_COLUMNS - buttons.len() % design::EXTENSION_COLUMNS;
+    let mut manage = tile("Manage extensions").key("site-extensions-add");
+    let glyph = icon(&icons::SETTINGS, design::ROW_GLYPH)
+        .color(theme.icon)
+        .a11y_hidden();
+    if remaining >= 3 {
+        let label = if buttons.is_empty() {
+            "Manage extensions"
+        } else {
+            "Manage"
+        };
+        manage = manage
+            .w(
+                remaining as f32 * (design::EXTENSION_WIDTH + design::ACTION_GAP)
+                    - design::ACTION_GAP,
+            )
+            .child(
+                row()
+                    .center()
+                    .gap(design::ICON_GAP)
+                    .child(glyph)
+                    .child(text(label).font(design::ROW_TITLE).color(theme.text)),
+            );
+    } else {
+        manage = manage.child(glyph);
+    }
+    section.child(tiles.child(press(manage, apply, SiteControlEvent::ManageExtensions)))
 }
