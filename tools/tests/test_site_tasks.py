@@ -1,12 +1,15 @@
 # SPDX-License-Identifier: GPL-3.0-only
 
 import json
+import os
 import subprocess
 import sys
 import tempfile
 import time
 import unittest
+from contextlib import ExitStack, nullcontext
 from pathlib import Path
+from unittest.mock import patch
 
 import site_tasks
 
@@ -76,6 +79,26 @@ if status == "pass":
 
 
 class SiteTasksTest(unittest.TestCase):
+    def test_live_rejects_late_and_queued_answers(self) -> None:
+        master, slave = os.openpty()
+        self.addCleanup(os.close, master)
+        turn = 0
+        answers = iter((b"pass\nfail\n", b"pass\n", b"consent\n"))
+
+        def enter_answer(*_: object) -> tuple[list[int], list[int], list[int]]:
+            nonlocal turn
+            os.write(master, next(answers))
+            turn += 1
+            return [slave], [], []
+
+        with os.fdopen(slave) as terminal, patch.object(sys, "stdin", terminal), ExitStack() as stack:
+            stack.enter_context(patch.object(site_tasks, "launch", side_effect=[nullcontext(i) for i in range(3)]))
+            stack.enter_context(patch.object(site_tasks, "ui_running", lambda pid: pid != 1 or turn < 2))
+            stack.enter_context(patch.object(site_tasks.select, "select", enter_answer))
+            stack.enter_context(patch.object(site_tasks.time, "monotonic", lambda: min(turn, 1)))
+            results = site_tasks.live("elaris", Path("unused"), 1)
+        self.assertEqual(results, {"navigation": "timeout", "search": "inconclusive", "playback": "consent"})
+
     def test_partial_reports_survive_timeout_and_early_exit(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             clients = [Path(directory) / name for name in ("elaris", "ladybird")]
