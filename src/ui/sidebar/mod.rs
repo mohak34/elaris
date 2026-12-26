@@ -331,6 +331,14 @@ pub(crate) fn peek(
     let width = state.sidebar.width;
     let area_width = width + 2.0 * inset;
     let slide = if right { area_width } else { -area_width };
+    // Tighter than the page's corners at the window's edge, so antialiasing can't let the page
+    // show around them.
+    let outer = (state.page_radius() - inset).max(0.0);
+    let corners = if right {
+        [radius, outer, outer, radius]
+    } else {
+        [outer, radius, radius, outer]
+    };
     let mut panel = col()
         .key("sidebar-peek")
         .on_layout_tx(|state: &mut AppState, rect, tx| {
@@ -344,9 +352,9 @@ pub(crate) fn peek(
         })
         .w_full()
         .h_full()
-        .radius(radius)
+        .corners(corners)
         .continuous_corners()
-        .clip_rounded(radius)
+        .clip_corners(corners)
         // Keep the page covered even when glass blur is enabled.
         .fill(theme.window.alpha(peek_tint_alpha))
         .liquid_glass(

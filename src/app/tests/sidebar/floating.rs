@@ -144,6 +144,50 @@ fn a_collapsed_sidebar_floats_over_the_page_while_the_pointer_is_on_its_edge() {
 }
 
 #[test]
+fn a_floating_sidebar_covers_the_pages_corners_at_the_window_edge() {
+    for side in [SidebarSide::Left, SidebarSide::Right] {
+        for style in [PageStyle::Card, PageStyle::EdgeToEdge] {
+            let mut state = AppState::new(Some("one.example"));
+            state.settings.sidebar_side = side;
+            state.settings.page_style = style;
+            state.settings.collapsed_toolbar = false;
+            state.sidebar.collapsed = true;
+            let page_radius = state.page_radius();
+            let mut runtime = peeking_runtime(state);
+            let panel = runtime.capture_subtree_pixels("sidebar-peek").unwrap();
+            let (width, height) = panel.size();
+            let rgba = panel.rgba();
+            // `x` counts in from the window's edge, `y` from the top or bottom.
+            let alpha = |x: u32, y: u32, bottom: bool| {
+                let x = if side == SidebarSide::Right {
+                    width - 1 - x
+                } else {
+                    x
+                };
+                let y = if bottom { height - 1 - y } else { y };
+                f32::from(rgba[((y * width + x) * 4 + 3) as usize]) / 255.0
+            };
+            for bottom in [false, true] {
+                for (x, y) in (0..24).flat_map(|x| (0..24).map(move |y| (x, y))) {
+                    let from_center = |at: u32| (page_radius - at as f32 - 0.5).max(0.0);
+                    let page =
+                        (page_radius + 0.5 - from_center(x).hypot(from_center(y))).clamp(0.0, 1.0);
+                    let showing = page * (1.0 - alpha(x, y, bottom));
+                    assert!(
+                        showing < 0.02,
+                        "{side:?} {style:?}: {showing} of the page shows at {x}, {y}, bottom {bottom}"
+                    );
+                }
+                assert!(
+                    alpha(width - 1, 0, bottom) < 0.02,
+                    "{side:?} {style:?}: the corners over the page stay round"
+                );
+            }
+        }
+    }
+}
+
+#[test]
 fn a_floating_sidebar_leaves_out_the_buttons_its_toolbar_shows() {
     let mut state = AppState::new(Some("one.example"));
     state.settings.collapsed_toolbar = true;
