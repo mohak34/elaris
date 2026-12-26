@@ -129,6 +129,9 @@ fn drafts_and_filters_of_one_profiles_settings_stay_out_of_the_next() {
     state.route_editor.input.replace_text("reports.invalid");
     state.search_engine_form.name.replace_text("Intranet");
     state.keyword_form.input.replace_text("in");
+    state.memory_saver.site_input.replace_text("not a site");
+    state.add_keep_awake_site();
+    assert!(state.memory_saver.site_error.is_some());
     state.toggle_recording(crate::shortcuts::Shortcut::DuplicateTab);
     state.settings_reset_confirm = true;
 
@@ -141,6 +144,8 @@ fn drafts_and_filters_of_one_profiles_settings_stay_out_of_the_next() {
     assert_eq!(state.route_editor.input.text, "");
     assert_eq!(state.search_engine_form.name.text, "");
     assert_eq!(state.keyword_form.input.text, "");
+    assert_eq!(state.memory_saver.site_input.text, "");
+    assert_eq!(state.memory_saver.site_error, None);
     assert_eq!(state.shortcut_recorder.recording, None);
     assert!(!state.settings_reset_confirm);
 }

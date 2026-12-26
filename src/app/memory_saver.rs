@@ -49,6 +49,12 @@ impl MemorySaverState {
     pub(crate) fn check_now(&mut self) {
         self.check = None;
     }
+
+    /// Drops what is typed into the keep-awake list, leaving the schedule and measurements.
+    pub(super) fn clear_site_draft(&mut self) {
+        self.site_input = TextEdit::default();
+        self.site_error = None;
+    }
 }
 
 impl AppState {

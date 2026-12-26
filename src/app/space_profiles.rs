@@ -734,6 +734,7 @@ impl AppState {
         self.route_editor = Default::default();
         self.search_engine_form = Default::default();
         self.keyword_form = Default::default();
+        self.memory_saver.clear_site_draft();
         self.shortcut_recorder = Default::default();
         self.settings_reset_confirm = false;
         self.sharing_editor = None;
