@@ -12,8 +12,10 @@ Start with [development setup](../SETUP.md):
 The bridge is Elaris's C ABI over the pinned `vendor/ladybird` checkout. Ladybird stays the top-level
 CMake project because its Rust rules use `CMAKE_SOURCE_DIR`; Elaris adds its bridge target after
 Ladybird's libraries are declared. Patches are applied in the build tree, not to the source checkout.
-Elaris leaves the spare WebContent process off to reduce idle memory. Enable **Keep a spare
-renderer** in the default profile or force it on with `ELARIS_PREWARM_WEB_CONTENT=1` in development.
+Elaris leaves the spare WebContent process off to reduce idle memory. Turn on **Open new
+tabs faster** in the default profile, or in any profile while profiles share Performance, but not in a
+private window. `ELARIS_PREWARM_WEB_CONTENT=1` forces it on in development. Whoever turns it on, only
+ordinary tabs in the default profile's own session use the spare process.
 
 ## Ladybird 2026.52.0
 

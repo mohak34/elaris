@@ -41,7 +41,7 @@ advertise blur without applying it.
 
 **Open new tabs faster** in the default profile trades idle memory for faster new tabs.
 The setting applies to the whole engine and is off by default. While profiles share Performance,
-it can be changed from any of them.
+it can be changed from any of them, but only the default profile's ordinary tabs open faster.
 
 ```toml
 [performance]
