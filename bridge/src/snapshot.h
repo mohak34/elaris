@@ -2,8 +2,8 @@
 
 #include <algorithm>
 #include <array>
+#include <cstddef>
 #include <cstdint>
-#include <map>
 #include <vector>
 
 struct SnapshotCrop {
@@ -44,12 +44,29 @@ inline std::vector<int> sample_columns(SnapshotCrop crop) {
 }
 
 template <typename Pixel> std::array<uint8_t, 3> snapshot_edge_color(int width, int height, Pixel pixel) {
-    std::map<std::array<uint8_t, 3>, int> counts;
-    for (int i = 0; i < 64; ++i) {
-        ++counts[pixel(width - 1, static_cast<int>(int64_t{i} * height / 64))];
-        ++counts[pixel(static_cast<int>(int64_t{i} * width / 64), height - 1)];
+    auto rgb = [&](int x, int y) {
+        auto const [red, green, blue] = pixel(x, y);
+        return (uint32_t{red} << 16U) | (uint32_t{green} << 8U) | blue;
+    };
+    constexpr int samples = 64;
+    std::array<uint32_t, 2 * samples> colors;
+    size_t next = 0;
+    for (int i = 0; i < samples; ++i) {
+        colors[next++] = rgb(width - 1, static_cast<int>(int64_t{i} * height / samples));
+        colors[next++] = rgb(static_cast<int>(int64_t{i} * width / samples), height - 1);
     }
-    return std::max_element(counts.begin(), counts.end(),
-                            [](auto const& a, auto const& b) { return a.second < b.second; })
-        ->first;
+    auto best = *std::min_element(colors.begin(), colors.end());
+    auto most = std::count(colors.begin(), colors.end(), best);
+    if (most < samples) {
+        std::sort(colors.begin(), colors.end());
+        int count = 1;
+        for (size_t i = 1; i < colors.size(); ++i) {
+            count = colors[i] == colors[i - 1] ? count + 1 : 1;
+            if (count > most) {
+                best = colors[i];
+                most = count;
+            }
+        }
+    }
+    return {static_cast<uint8_t>(best >> 16U), static_cast<uint8_t>(best >> 8U), static_cast<uint8_t>(best)};
 }
