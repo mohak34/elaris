@@ -668,6 +668,40 @@ fn a_selection_whose_split_breaks_up_mid_drag_stays_put() {
     }
 }
 
+/// The emptied Pinned section that keeps the press lies between the favourites and the regular
+/// tabs, which a divider still parts.
+#[test]
+fn the_strip_parts_favourites_from_regular_tabs_as_the_pins_leave() {
+    let mut tabs = Tabs::new("PQR", "ABCDG", |state, id| {
+        state.set_tab_layout(TabLayout::Horizontal);
+        state
+            .browser
+            .move_tab_to(id('G'), TabSection::Favourite, 0)
+            .unwrap();
+    });
+    let [x, y, _, h] = tabs.rect("horizontal-pinned");
+    let edge = [x + 2.0, y + h / 2.0];
+    let places = |tabs: &Tabs| ['G', 'A', 'C', 'D'].map(|name| tabs.rect(&tabs.key(name)));
+    let start = places(&tabs);
+    tabs.select("PQRB");
+
+    tabs.press('Q');
+    tabs.hold_past('C');
+    tabs.hold(edge);
+    tabs.release(edge);
+    assert_eq!(tabs.order(), ["PQRB", "ACD"]);
+
+    tabs.press('Q');
+    let at = tabs.hold_past('C');
+    let held = places(&tabs);
+    assert_eq!(held[0], start[0]);
+    assert!(tabs.find("horizontal-divider-regular").is_some());
+    tabs.release(at);
+    assert_eq!(tabs.order(), ["", "ACPQRBD"]);
+    let now = places(&tabs);
+    assert!(cover(&now, &held), "{held:?} then {now:?}");
+}
+
 #[test]
 fn a_selected_split_moves_whole_whichever_row_is_held() {
     for pressed in ['A', 'D'] {

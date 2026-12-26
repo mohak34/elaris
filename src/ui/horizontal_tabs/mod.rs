@@ -336,10 +336,12 @@ pub(super) fn view(
             !strip_for(*section).lines.is_empty()
         }
     };
+    // Dividers part the sections that show tabs, whatever empty one lies between them.
     let dividers = sections
-        .windows(2)
-        .filter(|pair| populated(&pair[0]) && populated(&pair[1]))
-        .count();
+        .iter()
+        .filter(|section| populated(section))
+        .count()
+        .saturating_sub(1);
     let joined = joined(state);
     let edge = if state.connected_tabs() {
         theme::ICON_BUTTON_RADIUS
@@ -405,9 +407,14 @@ pub(super) fn view(
         .label("Tabs")
         .h(theme::HORIZONTAL_TAB_HEIGHT)
         .center_y();
-    for (index, (section, _)) in sections.iter().enumerate() {
-        if index > 0 && populated(&sections[index]) && populated(&sections[index - 1]) {
-            content = content.child(divider(*section, theme));
+    let mut follows_tabs = false;
+    for (index, entry) in sections.iter().enumerate() {
+        let (section, _) = entry;
+        if populated(entry) {
+            if follows_tabs {
+                content = content.child(divider(*section, theme));
+            }
+            follows_tabs = true;
         }
         content = content.child(section_view(
             state,
