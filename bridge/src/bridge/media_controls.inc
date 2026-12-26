@@ -25,6 +25,6 @@ static void update_now_playing(ElarisLadybird& bridge, Optional<Elaris::MediaKey
         bridge.media_controls->clear_now_playing();
         return;
     }
-    bridge.media_controls->set_now_playing(target->title.to_byte_string().characters(), target->playing);
+    bridge.media_controls->set_now_playing(target->display_title(), target->playing);
 }
 #endif

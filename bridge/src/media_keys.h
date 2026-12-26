@@ -18,6 +18,11 @@ class MediaKeys {
         Session session;
         String title;
         bool playing;
+
+        // A MediaMetadata DOMString can contain unpaired UTF-16 surrogates encoded as WTF-8.
+        String display_title() const {
+            return String::from_wtf8_with_replacement_character(title.bytes_as_string_view());
+        }
     };
 
     void forget(u64 view_id) {

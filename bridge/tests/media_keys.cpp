@@ -74,5 +74,10 @@ int main() {
     keys.handle(sessions, target(), MediaCommand::Play);
     VERIFY(actions == 6);
     VERIFY(target()->session.view_id == b.view_id);
+
+    auto state = sessions.state_for_view(b.view_id).release_value();
+    state.title = String::from_utf8_without_validation("a\xed\xa0\x80\0b"sv.bytes());
+    sessions.update(b, state, {});
+    VERIFY(target()->display_title() == "a\xef\xbf\xbd\0b"sv);
     std::puts("Media keys: paused and resumed A, ignored manual pauses and replacement sessions");
 }
