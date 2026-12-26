@@ -146,6 +146,13 @@ compositor releases its buffer. Ladybird's Compositor paints on the GPU the comp
 on: its main device from the default dmabuf feedback, matched to a Vulkan device by its DRM node
 (`presentation_gpu_linux.cpp`).
 
+The window reports its Wayland output's registry name and nominal refresh rate to Ladybird,
+including moves between equal-rate monitors without a resize. Each page asks for
+`wp_presentation` feedback on one buffer commit at a time. The engine thread forwards a
+VSYNC timestamp and nonzero interval only for `CLOCK_MONOTONIC` and the view's current output.
+Ladybird's timer keeps running without feedback, including on discarded frames and variable-rate
+outputs that report no interval. Feedback never releases a backing store.
+
 Settings → Advanced → **Draw pages in Rune** switches live to Rune's GPU drawing path instead
 of the Wayland layer. This is useful when the layer path misbehaves; both paths still use dmabuf
 frames, so it does not work around a failure to import them into Rune.

@@ -780,6 +780,11 @@ impl GpuSurface {
         self.linux().page.get()?.as_ref()?.place_timeout(now)
     }
 
+    #[cfg(all(target_os = "linux", feature = "ladybird-bridge"))]
+    pub(super) fn take_refresh(&self) -> Option<super::wayland::Refresh> {
+        self.linux().page.get()?.as_ref()?.take_refresh()
+    }
+
     #[cfg(target_os = "linux")]
     fn page(linux: &Arc<Linux>) -> Option<Arc<super::wayland::PageSurface>> {
         linux

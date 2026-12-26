@@ -25,9 +25,11 @@ use std::time::{Duration, Instant};
 
 use elaris_ui::native_surface::linux::WaylandSurface;
 use wayland_backend::client::Backend;
-use wayland_client::globals::{GlobalListContents, registry_queue_init};
+use wayland_client::globals::registry_queue_init;
 use wayland_client::protocol::wl_buffer::{self, WlBuffer};
 use wayland_client::protocol::wl_compositor::WlCompositor;
+use wayland_client::protocol::wl_output::WlOutput;
+#[cfg(test)]
 use wayland_client::protocol::wl_registry::WlRegistry;
 use wayland_client::protocol::wl_subcompositor::WlSubcompositor;
 use wayland_client::protocol::wl_surface::WlSurface;
@@ -36,6 +38,7 @@ use wayland_protocols::wp::linux_dmabuf::zv1::client::zwp_linux_buffer_params_v1
     self, ZwpLinuxBufferParamsV1,
 };
 use wayland_protocols::wp::linux_dmabuf::zv1::client::zwp_linux_dmabuf_v1::ZwpLinuxDmabufV1;
+use wayland_protocols::wp::presentation_time::client::wp_presentation::WpPresentation;
 use wayland_protocols::wp::viewporter::client::wp_viewport::WpViewport;
 use wayland_protocols::wp::viewporter::client::wp_viewporter::WpViewporter;
 
@@ -46,6 +49,10 @@ mod device;
 pub(super) use device::IMPLICIT_MODIFIER;
 #[cfg(feature = "ladybird-bridge")]
 pub(super) use device::presentation as compositor_presentation;
+mod presentation;
+#[cfg(feature = "ladybird-bridge")]
+pub(super) use presentation::Refresh;
+use presentation::State;
 
 /// The longest a frame waits for the window to give the page a new place.
 const PLACE_WAIT: Duration = Duration::from_millis(100);
@@ -59,6 +66,7 @@ struct Presenter {
     compositor: WlCompositor,
     viewporter: WpViewporter,
     dmabuf: ZwpLinuxDmabufV1,
+    presentation: Option<WpPresentation>,
 }
 
 static PRESENTER: OnceLock<Option<Presenter>> = OnceLock::new();
@@ -116,9 +124,19 @@ unsafe fn start(display: NonNull<c_void>) {
         let dmabuf = globals
             .bind::<ZwpLinuxDmabufV1, _, _>(&handle, 3..=3, ())
             .ok()?;
+        let mut state = State::default();
+        let presentation = if cfg!(feature = "ladybird-bridge") {
+            state.bind_presentation(
+                globals.registry(),
+                &globals.contents().clone_list(),
+                &handle,
+            )
+        } else {
+            None
+        };
         std::thread::Builder::new()
             .name("elaris-wayland".to_owned())
-            .spawn(move || while queue.blocking_dispatch(&mut State).is_ok() {})
+            .spawn(move || while queue.blocking_dispatch(&mut state).is_ok() {})
             .ok()?;
         Some(Presenter {
             conn,
@@ -126,6 +144,7 @@ unsafe fn start(display: NonNull<c_void>) {
             compositor,
             viewporter,
             dmabuf,
+            presentation,
         })
     });
 }
@@ -217,6 +236,7 @@ struct Held {
     /// False after a detach, until the next buffer attachment.
     mapped: bool,
     resize_pending: bool,
+    feedback: presentation::Feedback,
 }
 
 struct Attachment {
@@ -260,6 +280,7 @@ impl Held {
     }
 
     fn unmap(&mut self) {
+        self.feedback.cancel();
         self.mapped = false;
         self.place_pending = false;
         self.resize_pending = false;
@@ -495,7 +516,7 @@ impl PageSurface {
             return Presented::Shown;
         }
         held.attach(buffer.clone(), frame.serial, &self.page.completion);
-        self.show(&current, held.place);
+        self.show(&current, &mut held);
         held.current = Some(current);
         self.surface.commit();
         drop(held);
@@ -546,21 +567,39 @@ impl PageSurface {
             .unwrap_or_else(PoisonError::into_inner);
         held.place_pending = false;
         held.current = None;
+        held.feedback.cancel();
         drop(held);
         let mut buffers = self.buffers.lock().unwrap_or_else(PoisonError::into_inner);
         self.forget_unheld(&mut buffers, false);
     }
 
-    /// Attaches `current` and cuts it to `place`, for the caller to commit.
-    fn show(&self, current: &Current, place: Option<(i32, i32)>) {
+    /// Attaches `current` and cuts it to the page's place, for the caller to commit.
+    fn show(&self, current: &Current, held: &mut Held) {
         self.surface.attach(Some(&current.buffer), 0, 0);
         let ([source_width, source_height], [width, height]) =
-            crop(current.size, current.scale, place);
+            crop(current.size, current.scale, held.place);
         self.surface
             .damage_buffer(0, 0, current.size[0] as i32, current.size[1] as i32);
         self.viewport
             .set_source(0.0, 0.0, source_width, source_height);
         self.viewport.set_destination(width, height);
+        if let Some(presenter) = PRESENTER.get().and_then(Option::as_ref)
+            && let Some(presentation) = &presenter.presentation
+        {
+            let _ =
+                held.feedback
+                    .request(presentation, &presenter.queue, &self.surface, &self.page);
+        }
+    }
+
+    #[cfg(feature = "ladybird-bridge")]
+    pub(super) fn take_refresh(&self) -> Option<Refresh> {
+        self.page
+            .held
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .feedback
+            .take()
     }
 
     /// Cuts the frame on screen to the page's new place and commits it, for Rune's window commit
@@ -590,7 +629,7 @@ impl PageSurface {
                 return;
             }
             held.attach(current.owner.clone(), current.serial, &self.page.completion);
-            self.show(&current, held.place);
+            self.show(&current, held);
             held.current = Some(current);
         }
         self.surface.commit();
@@ -685,9 +724,6 @@ fn buffer_format(format: u32, modifier: u64) -> (u32, u64) {
     }
 }
 
-/// The dispatch thread's state: everything it needs is in the objects' own data.
-struct State;
-
 /// A buffer's data: the backing store it shows, set once it is made.
 #[derive(Default)]
 struct BufferData(OnceLock<Weak<Buffer>>);
@@ -766,6 +802,7 @@ macro_rules! ignore_events {
 
 ignore_events!(
     WlCompositor,
+    WlOutput,
     WlSubcompositor,
     WlSurface,
     WpViewporter,
@@ -780,18 +817,6 @@ ignore_events!(
     wayland_client::protocol::wl_shm::WlShm,
     wayland_client::protocol::wl_shm_pool::WlShmPool
 );
-
-impl Dispatch<WlRegistry, GlobalListContents> for State {
-    fn event(
-        _: &mut Self,
-        _: &WlRegistry,
-        _: <WlRegistry as Proxy>::Event,
-        _: &GlobalListContents,
-        _: &Connection,
-        _: &QueueHandle<Self>,
-    ) {
-    }
-}
 
 #[cfg(test)]
 mod tests {

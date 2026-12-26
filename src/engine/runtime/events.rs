@@ -15,6 +15,15 @@ impl Runtime {
             if gpu.take_host_failure() {
                 view.gpu_waiting = true;
             }
+            #[cfg(target_os = "linux")]
+            if let Some(refresh) = gpu.take_refresh()
+                && view.visible
+                && view.hosted
+                && gpu.subsurface_shown()
+            {
+                view.view
+                    .did_refresh_display(refresh.output, refresh.time_ns, refresh.interval_ns);
+            }
             let completed = gpu.completed();
             if completed > view.released_serial {
                 view.released_serial = completed;

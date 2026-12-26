@@ -14,7 +14,28 @@ fn sample_state(
     maximized: bool,
     full_screen: bool,
 ) -> WindowGeometry {
-    WindowGeometry { physical_size, scale_factor, has_output, maximized, full_screen }
+    WindowGeometry {
+        physical_size, scale_factor, has_output, maximized, full_screen,
+        #[cfg(target_os = "linux")]
+        wayland_output: None,
+        #[cfg(target_os = "linux")]
+        refresh_millihertz: None,
+    }
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn moving_between_equal_rate_outputs_and_changing_mode_both_report() {
+    let mut watch = GeometryWatch::default();
+    let mut window = sample((640, 480), 1.0, true);
+    window.wayland_output = Some(12);
+    window.refresh_millihertz = Some(60_000);
+    watch.observe(window, true);
+    window.wayland_output = Some(20);
+    assert_eq!(watch.observe(window, false), Some(window));
+    assert_eq!(watch.observe(window, false), None);
+    window.refresh_millihertz = Some(144_000);
+    assert_eq!(watch.observe(window, false), Some(window));
 }
 
 #[test]
