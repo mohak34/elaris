@@ -39,8 +39,14 @@ extern "C" int32_t elaris_ladybird_restore_discarded(ElarisLadybirdView* handle)
     handle->load_after_restore = AK::move(tab.pending_load);
     handle->view->traversable().append_history_queue_steps(
         [weak = handle->view->make_weak_ptr(), handle](NonnullRefPtr<Core::Promise<Empty>> done) {
-            if (weak && std::exchange(handle->restoring_history, false) && handle->load_after_restore.has_value())
-                handle->view->load_from_browser_ui(handle->load_after_restore.release_value());
+            if (weak && std::exchange(handle->restoring_history, false)) {
+                if (handle->load_after_restore.has_value()) {
+                    bool source = handle->source_after_restore;
+                    handle->view->load_from_browser_ui(handle->load_after_restore.release_value());
+                    handle->source_after_restore = source;
+                }
+                show_restored_source(handle);
+            }
             done->resolve({});
         });
     return 1;
@@ -216,6 +222,10 @@ extern "C" int32_t elaris_ladybird_view_source(ElarisLadybirdView* handle) {
         return fail("view is required");
     if (!on_owner_thread(handle->bridge))
         return fail("view source must run on the initialization thread");
+    if (handle->restoring_history) {
+        handle->source_after_restore = true;
+        return succeed();
+    }
     if (!handle->view->can_view_source())
         return succeed();
     handle->source_requested = true;
@@ -250,6 +260,7 @@ extern "C" int32_t elaris_ladybird_stop_loading(ElarisLadybirdView* handle) {
     if (!on_owner_thread(handle->bridge))
         return fail("navigation must run on the initialization thread");
     handle->load_after_restore.clear();
+    handle->source_after_restore = false;
     handle->view->stop_loading();
     cancel_authentication(*handle);
     return succeed();

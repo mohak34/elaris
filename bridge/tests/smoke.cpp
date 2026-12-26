@@ -369,7 +369,8 @@ static bool page_find(ElarisLadybird* bridge, ElarisLadybirdView* view, Events& 
 }
 
 // Viewing source opens a tab the host adopts, holding the page's highlighted markup.
-static bool page_source(ElarisLadybird* bridge, ElarisLadybirdView* view, uint64_t view_id, EventsByView& all_events) {
+static bool page_source(ElarisLadybird* bridge, ElarisLadybirdView* view, uint64_t view_id, EventsByView& all_events,
+                        char const* expected = nullptr) {
     constexpr uint64_t source_id = 900;
     auto& events = all_events[view_id];
     if (!check(elaris_ladybird_view_source(view), "view source") ||
@@ -386,12 +387,19 @@ static bool page_source(ElarisLadybird* bridge, ElarisLadybirdView* view, uint64
     }
     auto& source_events = all_events[source_id];
     auto loaded = pump_until(bridge, [&] { return source_events.loading_finished > 0; });
+    if (loaded && expected) {
+        loaded = check(elaris_ladybird_find(source, expected, 706), "find restored markup") &&
+                 pump_until(bridge, [&] {
+                     return !source_events.find_results.empty() && source_events.find_results.back().request_id == 706 &&
+                            source_events.find_results.back().total_match_count > 0;
+                 });
+    }
     elaris_ladybird_destroy_view(source);
     // A pending tab reports under id 0 until the host adopts it.
     all_events.erase(0);
     all_events.erase(source_id);
     if (!loaded) {
-        std::cerr << "the source tab should finish loading its highlighted markup\n";
+        std::cerr << "the source tab should show the page's highlighted markup\n";
         return false;
     }
     return true;
@@ -714,6 +722,7 @@ static bool sleep_and_wake(ElarisLadybird* bridge, EventsByView& events) {
         check(elaris_ladybird_create_view(bridge, id, &view), "wake view") &&
         check(elaris_ladybird_resize(view, 400, 300, 1), "resize woken view") &&
         elaris_ladybird_restore_discarded(view) == 1 &&
+        page_source(bridge, view, id, events, "Second") &&
         pump_until(bridge, [&] { return tab.last_title == "Second" && tab.history == ELARIS_LADYBIRD_HISTORY_BACK; });
     if (!passed)
         std::cerr << "a woken tab should show its page with its history, observed title '" << tab.last_title
