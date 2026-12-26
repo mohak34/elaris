@@ -264,7 +264,7 @@ fn only_web_links_without_sign_in_details_open_in_a_container() {
         let offers = |label: &str| rows.iter().any(|row| row == label);
         assert_eq!(offers("Open in Container"), offered, "{url}");
         assert!(offers("Open Link in New Tab"), "{url}");
-        assert!(offers("Save Link As…"), "{url}");
+        assert_eq!(offers("Save Link As…"), url.starts_with("https:"), "{url}");
 
         for id in [ContainerId::DEFAULT, container] {
             let before = runtime.state.browser.tabs().len();
