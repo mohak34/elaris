@@ -42,7 +42,7 @@ const FORCE_DARK: Entry = Entry::new(
 const ACCENT: Entry = Entry::new(
     "accent-colour",
     "Accent colour",
-    "For buttons, switches and selections.",
+    "For buttons, switches and selections. With several spaces, each keeps its own.",
 )
 .keywords(&["color", "highlight", "blue"]);
 const GLASS: Entry = Entry::new(
@@ -328,7 +328,7 @@ fn interface(cx: &mut PageContext) -> El {
             setting(
                 cx,
                 &ACCENT,
-                accent_color_control(cx.state.settings.accent(), cx.theme),
+                accent_color_control(cx.state.accent(), cx.theme),
             ),
             setting(cx, &FONT, font),
         ],

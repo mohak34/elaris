@@ -134,7 +134,7 @@ pub(crate) fn poll(state: &mut AppState, clock: f64) -> bool {
             tab,
             armed: request.armed(state, tab),
             request,
-            settings: state.settings.clone(),
+            settings: state.drawn_settings(),
             anchor: super::popover(state, anchor),
             generation: host.generation,
         };

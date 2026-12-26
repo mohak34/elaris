@@ -107,6 +107,7 @@ impl Browser {
             }
         }
         let scheme_known = window.applied_dark.get().is_some();
+        let selection_colors = window.selection_colors.get();
         let setup = self.view_setup();
         let now = Instant::now();
         let extra = auxiliary(
@@ -147,6 +148,9 @@ impl Browser {
             }
             if tab.asleep || !tab.engine.opened {
                 setup.open(engine, tab, None);
+            }
+            if let Some(command) = tab.selection_colors_command(selection_colors) {
+                engine.send(command);
             }
             let applied = &mut tab.engine;
             let send = |command| engine.send(Command::View(id, command));

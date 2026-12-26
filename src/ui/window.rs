@@ -31,7 +31,7 @@ pub(crate) fn view(state: &AppState, cx: &mut Cx<AppState>) -> El {
         return gallery::view(state, cx);
     }
     theme::follow_system(state, cx);
-    let theme = theme::for_settings(&state.settings, cx.system_dark());
+    let theme = theme::for_window(state, cx.system_dark());
     if state.settings.reduce_motion {
         cx.reduced_motion(true);
     }
@@ -53,7 +53,7 @@ pub(crate) fn view(state: &AppState, cx: &mut Cx<AppState>) -> El {
     }
     state.browser.note_scale(cx.env().scale);
     state.browser.note_dark(theme.dark);
-    let (light_selection, dark_selection) = theme::page_selection_colors(state.settings.accent());
+    let (light_selection, dark_selection) = theme::page_selection_colors(state.accent());
     state
         .browser
         .note_selection_colors(light_selection, dark_selection);

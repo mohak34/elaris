@@ -15,6 +15,7 @@ use elaris_session::internal::InternalRoute;
 use elaris_session::spaces::SpaceId;
 pub(crate) use elaris_session::tabs::{FolderId, TabId, TabSection};
 use elaris_ui::Pixels;
+use std::cell::Cell;
 use std::sync::OnceLock;
 
 /// How far and how fast scrolling must go to fold the floating toolbar. Returning takes more
@@ -291,6 +292,9 @@ pub(crate) struct Applied {
     pub(crate) hidden: bool,
     /// The Compositor shows the view's frames in a layer of its own (`ViewCommand::HostLayer`).
     pub(crate) hosted: bool,
+    /// The page selection colours the view was last given, light then dark. They stay with the
+    /// view as its tab moves, so another window sends only a difference.
+    pub(crate) selection_colors: Cell<Option<[u32; 2]>>,
     /// The surface's frame count at the last poll.
     pub(crate) frames: u64,
     #[cfg(target_os = "linux")]

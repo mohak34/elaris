@@ -444,17 +444,9 @@ pub(super) fn page(
                 state.page_menu.open_internal(id, p.window());
                 return;
             }
-            state.page_menu.anchor = Some((id, p.window()));
+            let press = state.browser.press_page_menu(id, [p.x, p.y], tx.mods());
+            state.page_menu.anchor = Some((id, p.window(), press));
             state.page_menu.point_in_page = [p.x, p.y];
-            for kind in [MouseKind::Down, MouseKind::Up] {
-                state.browser.drag_pointer(
-                    kind,
-                    [p.x, p.y],
-                    PointerButton::Secondary,
-                    tx.mods(),
-                    1,
-                );
-            }
         })
         .on_drag(move |state: &mut AppState, drag, tx| {
             if drag.phase == Phase::Down {

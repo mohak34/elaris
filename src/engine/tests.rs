@@ -371,6 +371,24 @@ fn switching_between_profiles_and_containers_wakes_once() {
             ]
         );
     }
+
+    // A new accent reaches every open page, whoever owns it, in one wake too.
+    let colored = |browser: &crate::browser::Browser| {
+        browser.note_selection_colors(1, 10);
+        fake.commands
+            .try_iter()
+            .map(|command| match command {
+                Command::View(tab, ViewCommand::SelectionColors { .. }) => tab,
+                other => panic!("unexpected {other:?}"),
+            })
+            .collect::<Vec<_>>()
+    };
+    let told = colored(&browser);
+    assert_eq!(told.len(), 3);
+    assert!([home, plain, mail].iter().all(|tab| told.contains(tab)));
+    assert_eq!(woken.swap(0, Ordering::Relaxed), 1);
+    assert!(colored(&browser).is_empty());
+    assert_eq!(woken.load(Ordering::Relaxed), 0);
 }
 
 #[test]

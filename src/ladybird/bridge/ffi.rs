@@ -89,6 +89,7 @@ pub(super) struct RawMouseEvent {
     pub(super) locked: i32,
     pub(super) locked_movement_x: f64,
     pub(super) locked_movement_y: f64,
+    pub(super) press: u64,
 }
 
 #[repr(C)]
@@ -499,8 +500,8 @@ unsafe extern "C" {
     pub(super) fn elaris_ladybird_key_event(view: *mut RawView, event: *const RawKeyEvent) -> i32;
     pub(super) fn elaris_ladybird_set_focus(view: *mut RawView, focused: i32) -> i32;
     pub(super) fn elaris_ladybird_set_color_scheme(bridge: *mut RawBridge, dark: i32) -> i32;
-    pub(super) fn elaris_ladybird_set_selection_colors(
-        bridge: *mut RawBridge,
+    pub(super) fn elaris_ladybird_set_view_selection_colors(
+        view: *mut RawView,
         light: u32,
         dark: u32,
     ) -> i32;

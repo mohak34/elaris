@@ -14,8 +14,8 @@ use std::collections::HashMap;
 use elaris_core::context::ProfileId;
 use elaris_session::spaces::{SpaceId, Spaces};
 
-use super::Browser;
 use super::folders::Node;
+use super::{Browser, Error};
 use crate::tab::{Tab, TabId, TabSection};
 
 /// What a space keeps while another is on screen.
@@ -366,6 +366,12 @@ impl Browser {
         }
     }
 
+    pub(crate) fn set_space_color(&mut self, id: SpaceId, color: Option<String>) {
+        if self.spaces.set_color(id, color) {
+            self.mark_session_changed();
+        }
+    }
+
     pub(crate) fn move_space(&mut self, id: SpaceId, index: usize) {
         if self.spaces.move_to(id, index) {
             self.relayout();
@@ -451,36 +457,82 @@ impl Browser {
         true
     }
 
-    /// Moves `ids`, in that order, as [`Self::move_tab_to_space`] does. When the tab shown is one
-    /// of them, a tab that stays takes its place first, so no other tab on its way out is shown.
-    pub(crate) fn move_tabs_to_space(&mut self, ids: &[TabId], space: SpaceId) -> bool {
-        if !self.spaces.contains(space) {
-            return false;
+    /// Moves `ids`, in that order, as [`Self::move_tab_to_space`] does, each with the tabs it is
+    /// split with. A split arrives put away with its panes and proportions, without its
+    /// favourites, which stay. One wider than `space` allows refuses the whole move. When the tab
+    /// shown is one of them, a tab that stays takes its place first, so no other tab on its way
+    /// out is shown, and `space` opens on the tab shown unless it remembers one of its own.
+    /// Whether anything moved.
+    pub(crate) fn move_tabs_to_space(
+        &mut self,
+        ids: &[TabId],
+        space: SpaceId,
+    ) -> Result<bool, Error> {
+        let moving = self.moving_to_space(ids, space);
+        let arriving: Vec<_> = self
+            .splits()
+            .filter(|split| split.tabs().any(|tab| moving.contains(&tab)))
+            .filter_map(|split| {
+                split
+                    .tabs()
+                    .filter(|tab| !moving.contains(tab))
+                    .try_fold(split.compacted(None)?, |split, tab| {
+                        split.compacted(Some(tab))
+                    })
+            })
+            .collect();
+        let limit = self.profile_split_limit(self.space_profile(space));
+        if arriving.iter().any(|split| split.pane_count > limit) {
+            return Err(Error::SplitTooWide(limit));
         }
-        if let Some(active) = self
-            .active_tab()
-            .filter(|tab| tab.section() != TabSection::Favourite && ids.contains(&tab.id()))
-            .map(Tab::id)
-            && space != self.active_space
-        {
+        if let Some(active) = self.selection.active().filter(|id| moving.contains(id)) {
             let panes = self.split_members(active);
             let at = panes.iter().position(|id| *id == active).unwrap_or(0);
             let next = panes[at..]
                 .iter()
                 .chain(panes[..at].iter().rev())
                 .copied()
-                .find(|id| !ids.contains(id) && self.tab(*id).is_some_and(|tab| self.shows(tab)))
-                .or_else(|| self.neighbour_outside_split(active, |tab| !ids.contains(&tab.id())));
+                .find(|id| !moving.contains(id) && self.tab(*id).is_some_and(|tab| self.shows(tab)))
+                .or_else(|| {
+                    self.neighbour_outside_split(active, |tab| !moving.contains(&tab.id()))
+                });
+            if self.remembered_tab(space).is_none() {
+                self.space_memory.entry(space).or_default().last_tab = Some(active);
+            }
+            // An empty pane would take the tab shown next.
+            self.park_split();
             match next {
                 Some(next) => self.activate_tab(next),
                 None => self.show_no_tab(),
             }
         }
         let mut moved = false;
-        for id in ids {
-            moved |= self.move_tab_to_space(*id, space);
+        for id in moving {
+            moved |= self.move_tab_to_space(id, space);
         }
-        moved
+        self.parked_splits.extend(arriving);
+        Ok(moved)
+    }
+
+    /// The tabs that moving `ids` to `space` takes along: those not there yet, each followed by
+    /// the rest of its split in tab order. Favourites stay.
+    fn moving_to_space(&self, ids: &[TabId], space: SpaceId) -> Vec<TabId> {
+        let mut moving = Vec::with_capacity(ids.len());
+        if !self.spaces.contains(space) {
+            return moving;
+        }
+        for &id in ids {
+            let mut members = self.split_members(id);
+            members.retain(|id| {
+                !moving.contains(id)
+                    && self.tab(*id).is_some_and(|tab| {
+                        tab.section() != TabSection::Favourite && tab.space() != space
+                    })
+            });
+            members.sort_by_key(|id| self.tab_slot(*id));
+            moving.extend(members);
+        }
+        moving
     }
 
     /// Whether `tab` lives in another profile than the one its space opens new tabs in. A

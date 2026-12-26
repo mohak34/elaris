@@ -74,11 +74,6 @@ pub(crate) enum Command {
     InSession(SessionScope, SessionCommand),
     /// Whether pages see a dark colour scheme.
     ColorScheme(bool),
-    /// The page text selection colour, as `0xAARRGGBB`, on light and dark pages.
-    SelectionColors {
-        light: u32,
-        dark: u32,
-    },
     /// Paces these tabs' views to the display their window is on.
     SetDisplay(Vec<TabId>, elaris::engine_api::DisplayMetadata),
     /// Changes the native destination for subsequent downloads.
@@ -296,6 +291,11 @@ pub(crate) enum ViewCommand {
     ExtensionMenuItem(u64),
     /// Mutes or unmutes the whole page, as the tab's speaker button does.
     SetMuted(bool),
+    /// The page text selection colour, as `0xAARRGGBB`, on light and dark pages.
+    SelectionColors {
+        light: u32,
+        dark: u32,
+    },
     /// Searches the page asynchronously and highlights every result.
     Find {
         query: String,

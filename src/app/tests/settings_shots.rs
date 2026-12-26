@@ -532,7 +532,7 @@ pub(super) fn fixture(key: &'static str) -> AppState {
             }
             if key == "profiles-error" {
                 state.edit_profile(None);
-                state.save_profile();
+                state.save_profile(&mut Tx::default());
             }
             if key == "profiles-new" {
                 state.edit_profile(None);

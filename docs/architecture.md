@@ -198,8 +198,9 @@ Elaris stores:
   settings and site decisions its windows last had.
 - `shared-settings.toml` ([guide](configuration.md#sharing-settings-across-profiles)): the setting
   groups shared by every profile and their values, beside the default profile's `config.toml`. It is
-  absent until sharing is first turned on and read once at startup. Windows see these values over
-  their profile's own, which are never overwritten by them.
+  absent until there is a second profile or the user chooses what to share, and read once at startup.
+  Once it exists its choice stands, an empty one included. Windows see these values over their
+  profile's own, which are never overwritten by them.
 
 The storage worker owns the database connection. It serves recent and frequent snapshots and
 search results to the UI from memory; searches are sent to SQLite off the UI thread. The local
@@ -329,7 +330,8 @@ reset or hibernate first asks the page to unload, as closing a tab does, so only
 changes prompts. Hibernating from the tab menu, the Task Manager or the shortcut works the same way,
 as Firefox and Zen unload a tab: a tab on screen moves away first, and a tab Ladybird would keep
 awake, say while it plays audio, hibernates anyway. It keeps its history but loses its
-sessionStorage. Memory Saver alone leaves such tabs awake. Private windows keep no favourites or pinned tabs. Every
+sessionStorage. Memory Saver alone leaves such tabs awake. It follows the mode, kept sites and notification
+permissions of each tab's own profile, whichever space is on screen. Private windows keep no favourites or pinned tabs. Every
 space of a profile shares its favourites. With `separate_favourites`, each shows only in the space it is kept
 in. The app-wide setting changes only what is shown: each favourite remembers its space while they are shared. A tab
 in a split moves away with the whole split, which stays together. The close shortcut asks
@@ -402,7 +404,9 @@ Zen and Arc do: the current one, and parked ones put away when a new split start
 moves off screen. Showing any tab of a parked split brings the whole split back, parking the one it
 replaces, and the sidebar joins each pair into one row. A tab is in at most one split; splitting
 it again, or closing it, takes it out of its old split, which ends once one tab is left. Pinning or
-unpinning one tab of a split moves the split with it. Elaris UI springs the existing surface
+unpinning one tab of a split moves the split with it. So does moving one to another space, where the
+split waits put away with its panes and proportions. Its favourites stay behind, and a split wider
+than that space allows does not move. Elaris UI springs the existing surface
 into place during a sidebar drag and sends pane sizes to Ladybird when the drop commits. Divider
 drags update the committed sizes directly. With the blank-window startup preference,
 restored Favourites and pinned tabs remain in the sidebar without activating a page; regular tabs

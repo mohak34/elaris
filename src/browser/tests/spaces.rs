@@ -111,13 +111,13 @@ fn moving_several_tabs_shows_the_nearest_one_that_stays() {
     });
     browser.activate_tab(a);
     browser.tab_mut(b).unwrap().asleep = true;
-    assert!(browser.move_tabs_to_space(&[a, b, c], work));
+    assert!(browser.move_tabs_to_space(&[a, b, c], work).unwrap());
     assert_eq!(browser.active_tab().map(Tab::id), Some(d));
     assert!(
         browser.tab(b).unwrap().asleep,
         "a tab on its way out is never shown"
     );
-    assert!(browser.move_tabs_to_space(&[d], work));
+    assert!(browser.move_tabs_to_space(&[d], work).unwrap());
     assert!(browser.active_tab().is_none());
     browser.focus_space(work);
     assert_eq!(
@@ -135,7 +135,7 @@ fn asking_to_move_the_favourite_on_screen_keeps_it_there() {
         .move_tab_to(favourite, TabSection::Favourite, 0)
         .unwrap();
     browser.activate_tab(favourite);
-    assert!(!browser.move_tabs_to_space(&[favourite], work));
+    assert!(!browser.move_tabs_to_space(&[favourite], work).unwrap());
     assert_eq!(browser.active_tab().map(Tab::id), Some(favourite));
 }
 
@@ -909,16 +909,124 @@ fn moving_the_active_tab_away_never_shows_its_hidden_split_partner() {
     assert_eq!(browser.active_tab().map(Tab::id), Some(own));
     assert_eq!(browser.parked_splits.len(), 1);
 
-    assert!(browser.move_tabs_to_space(&[own], office));
+    assert!(browser.move_tabs_to_space(&[own], office).unwrap());
     assert_eq!(browser.active_space(), personal);
     assert_eq!(browser.active_tab().map(Tab::id), Some(stays));
 
     // With nothing else to show, the space goes blank rather than leave the screen.
-    assert!(browser.move_tabs_to_space(&[stays], office));
+    assert!(browser.move_tabs_to_space(&[stays], office).unwrap());
     assert_eq!(browser.active_space(), personal);
     assert!(browser.active_tab().is_none());
     assert_eq!(
         browser.tab(hidden).unwrap().section(),
         TabSection::Favourite
     );
+}
+
+#[test]
+fn moving_one_pane_takes_its_whole_split_as_it_was() {
+    let (mut browser, fake) = super::connected();
+    let other = crate::profiles::other_profile_id();
+    browser.add_profile(other, None);
+    let home = browser.active_space();
+    let work = browser.create_space("Work", None, None, other).unwrap();
+    browser.set_split_view_limit(3);
+    browser.set_other_split_limit(other, 3);
+    let [a, before, b, c, stays] = ["a", "before", "b", "c", "stays"]
+        .map(|name| browser.open_tab(&format!("{name}.example")).unwrap());
+    browser.move_tab_to(b, TabSection::Pinned, 0).unwrap();
+    let mut split = Split::of(&[c, a, b], 0.5).unwrap();
+    split.dividers[0] = 0.25;
+    browser.split = Some(split);
+    browser.activate_tab(a);
+    browser.poll();
+    super::sent(&fake);
+
+    assert!(browser.move_tabs_to_space(&[c], work).unwrap());
+    assert_eq!(browser.active_space(), home);
+    assert!(browser.split.is_none());
+    assert!(browser.parked_splits == [split]);
+    let staying: Vec<_> = browser.space_tabs().map(Tab::id).collect();
+    assert_eq!(staying, [before, stays]);
+    assert_eq!(browser.active_tab().map(Tab::id), Some(before));
+    for id in [a, b, c] {
+        let tab = browser.tab(id).unwrap();
+        assert_eq!(tab.space(), work);
+        assert_eq!(tab.profile(), ProfileId::DEFAULT);
+    }
+    assert!(
+        !super::sent(&fake).iter().any(|command| matches!(
+            command,
+            Command::Close(id) | Command::Open(id, ..) if [a, b, c].contains(id)
+        )),
+        "the live pages move as they are"
+    );
+
+    browser.focus_space(work);
+    let moved: Vec<_> = browser.space_tabs().map(Tab::id).collect();
+    assert_eq!(moved, [b, a, c], "the pinned tab stays pinned");
+    assert_eq!(browser.active_tab().map(Tab::id), Some(a));
+    assert!(browser.split == Some(split));
+}
+
+#[test]
+fn a_parked_split_moves_whole_beside_the_other_tabs_asked_for() {
+    let (mut browser, work) = two_spaces();
+    let [a, b, c, shown] =
+        ["a", "b", "c", "shown"].map(|name| browser.open_tab(&format!("{name}.example")).unwrap());
+    browser.parked_splits.push(Split::of(&[c, b], 0.5).unwrap());
+    browser.activate_tab(shown);
+
+    assert!(browser.move_tabs_to_space(&[a, b], work).unwrap());
+    assert_eq!(browser.active_tab().map(Tab::id), Some(shown));
+    assert_eq!(browser.split_members(b), [c, b]);
+    browser.focus_space(work);
+    let moved: Vec<_> = browser.space_tabs().map(Tab::id).collect();
+    assert_eq!(moved, [a, b, c]);
+}
+
+#[test]
+fn a_split_moves_without_its_favourite() {
+    let (mut browser, work) = two_spaces();
+    let star = favourite(&mut browser, "https://star.example/");
+    let [a, b] = ["a.example", "b.example"].map(|url| browser.open_tab(url).unwrap());
+    browser.set_split_view_limit(3);
+    browser.split = Split::of(&[a, star, b], 0.5);
+    browser.activate_tab(a);
+
+    assert!(browser.move_tabs_to_space(&[a], work).unwrap());
+    assert_eq!(browser.active_tab().map(Tab::id), Some(star));
+    assert_eq!(browser.split_members(star), [star]);
+    assert_eq!(browser.split_members(a), [a, b]);
+    assert_eq!(
+        [a, b].map(|id| browser.tab(id).unwrap().space()),
+        [work, work]
+    );
+}
+
+#[test]
+fn a_split_too_wide_for_a_space_stays_where_it_is() {
+    let (mut browser, work, tabs) = two_wide_splits();
+    let home = browser.spaces().first();
+    let before: Vec<_> = browser.splits().copied().collect();
+    assert!(matches!(
+        browser.move_tabs_to_space(&[tabs[0]], home),
+        Err(Error::SplitTooWide(2))
+    ));
+    assert!(browser.splits().copied().eq(before));
+    assert!(
+        tabs.iter()
+            .all(|tab| browser.tab(*tab).unwrap().space() == work)
+    );
+    assert_eq!(browser.active_tab().map(Tab::id), Some(tabs[0]));
+}
+
+#[test]
+fn moving_a_tab_out_of_the_split_picker_leaves_no_empty_pane_behind() {
+    let (mut browser, work) = two_spaces();
+    let [a, stays] = ["a.example", "stays.example"].map(|url| browser.open_tab(url).unwrap());
+    browser.begin_split(a, 0);
+    assert!(browser.move_tabs_to_space(&[a], work).unwrap());
+    assert!(browser.split.is_none());
+    assert_eq!(browser.active_tab().map(Tab::id), Some(stays));
 }

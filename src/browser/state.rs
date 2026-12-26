@@ -31,7 +31,8 @@ pub(crate) struct Polled {
     pub(crate) clipboard_image: Option<elaris::engine_api::Favicon>,
     pub(crate) close_decisions: Vec<(TabId, bool)>,
     pub(crate) form_pickers: Vec<(TabId, Option<(u64, elaris::engine_api::FormPicker)>)>,
-    pub(crate) menu: Option<(TabId, elaris::engine_api::PageMenu)>,
+    /// Page menus of the active tab, each naming the press it answers.
+    pub(crate) menus: Vec<(TabId, elaris::engine_api::PageMenu)>,
     /// A visible tab showed a frame since the last poll, so it is likely animating.
     pub(crate) animating: bool,
     /// New preview handles. Pixel updates to existing handles wake Rune directly.
@@ -183,8 +184,9 @@ pub(super) struct Window {
     /// Unknown until the view first builds, and nothing is sent until then.
     pub(super) dark: Cell<Option<bool>>,
     pub(super) applied_dark: Cell<Option<bool>>,
-    /// The page selection colours the engine was last told, light then dark.
-    pub(super) applied_selection: Cell<Option<[u32; 2]>>,
+    /// The page selection colours of the window's accent, light then dark, as the view last drew
+    /// it. Each tab keeps what its own view was told.
+    pub(super) selection_colors: Cell<Option<[u32; 2]>>,
     /// The window's size in points (Linux).
     pub(super) size: [f32; 2],
     /// The viewport's size in points, from layout.
@@ -251,7 +253,7 @@ impl Default for Browser {
                 scale: Cell::new(1.0),
                 dark: Cell::new(None),
                 applied_dark: Cell::new(None),
-                applied_selection: Cell::new(None),
+                selection_colors: Cell::new(None),
                 size: [0.0; 2],
                 viewport: [0.0; 2],
                 fullscreen_resize_deadline: None,

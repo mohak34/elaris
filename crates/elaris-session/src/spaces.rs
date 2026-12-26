@@ -37,6 +37,8 @@ impl SpaceId {
 pub struct Space {
     pub id: SpaceId,
     pub name: String,
+    /// The accent the window has while this space is on screen, by its settings key. Unset follows
+    /// the profile.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub color: Option<String>,
     /// The search provider this space searches with, by its settings key. Unset follows the
@@ -214,6 +216,18 @@ impl Spaces {
         match self.list.iter_mut().find(|space| space.id == id) {
             Some(space) if space.search_engine != engine => {
                 space.search_engine = engine;
+                true
+            }
+            _ => false,
+        }
+    }
+
+    /// Sets the accent colour `id` is drawn with, or none to follow its profile's. Whether
+    /// anything changed.
+    pub fn set_color(&mut self, id: SpaceId, color: Option<String>) -> bool {
+        match self.list.iter_mut().find(|space| space.id == id) {
+            Some(space) if space.color != color => {
+                space.color = color;
                 true
             }
             _ => false,

@@ -4,6 +4,7 @@ use super::AppState;
 use crate::tab::TabSection;
 use elaris_core::context::{ContainerId, ProfileId};
 use elaris_core::profiles::ContainerInfo;
+use elaris_session::internal::InternalPage;
 use elaris_ui::Tx;
 use std::sync::atomic::{AtomicU64, Ordering};
 
@@ -13,6 +14,12 @@ static REVISION: AtomicU64 = AtomicU64::new(1);
 pub(super) struct Directory {
     revision: u64,
     entries: Vec<(ProfileId, Result<Vec<ContainerInfo>, String>)>,
+}
+
+/// Whether `url` can open in a container of the user's choice: a web address without sign-in
+/// details, which would follow it into the other session, or a New Tab.
+pub(crate) fn opens_in_containers(url: &str) -> bool {
+    url == InternalPage::NewTab.address() || crate::browser::web_address(url).is_some()
 }
 
 impl AppState {
@@ -157,7 +164,7 @@ impl AppState {
         let opened = self
             .browser
             .site(profile, id)
-            .filter(|_| !self.browser.private && !self.is_mini())
+            .filter(|_| !self.browser.private && !self.is_mini() && opens_in_containers(url))
             .and_then(|site| {
                 self.browser
                     .restore_tab_into(url, "", false, TabSection::Regular, space, site)
@@ -169,11 +176,6 @@ impl AppState {
                 .show(tx, "Could not open this page in the selected container");
             return;
         }
-        self.sync_omnibox_tab();
-        if self.omnibox.open {
-            tx.focus("omnibox-input", false);
-        } else {
-            tx.focus(crate::ui::viewport::focus_key(&self.browser), false);
-        }
+        super::lifecycle::focus_opened_tab(self, tx);
     }
 }

@@ -58,6 +58,17 @@ impl Fetch {
     }
 }
 
+/// `url` as an HTTP(S) address that carries no sign-in details, or None when it is anything else.
+pub(crate) fn web_address(url: &str) -> Option<reqwest::Url> {
+    let address = reqwest::Url::parse(url).ok()?;
+    let safe = matches!(address.scheme(), "http" | "https")
+        && address.has_host()
+        && address.username().is_empty()
+        && address.password().is_none()
+        && !url.chars().any(char::is_control);
+    safe.then_some(address)
+}
+
 impl Browser {
     /// Whether there is room to start a background page this poll.
     pub(crate) fn can_fetch_page(&self) -> bool {
@@ -70,17 +81,9 @@ impl Browser {
         if !self.can_fetch_page() || self.fetches.iter().any(|fetch| fetch.url == url) {
             return false;
         }
-        let Ok(address) = reqwest::Url::parse(url) else {
+        let Some(address) = web_address(url) else {
             return false;
         };
-        if !matches!(address.scheme(), "http" | "https")
-            || !address.has_host()
-            || !address.username().is_empty()
-            || address.password().is_some()
-            || url.chars().any(char::is_control)
-        {
-            return false;
-        }
         let Some(engine) = &self.engine else {
             return false;
         };

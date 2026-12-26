@@ -11,7 +11,7 @@ static int32_t create_view(ElarisLadybird* bridge, uint64_t view_id, WebView::Br
         return fail("session has retired");
     if (bridge->clearing.contains(session.id()))
         return fail("session is clearing");
-    auto theme = load_page_theme();
+    auto theme = default_page_theme();
     if (theme.is_error())
         return fail("could not load Ladybird's Default.ini theme");
 
@@ -140,6 +140,7 @@ static int32_t create_view(ElarisLadybird* bridge, uint64_t view_id, WebView::Br
         };
     }
     handle->view->on_finish_handling_mouse_event = [handle](auto const& event, auto result) {
+        handle->view->did_finish_mouse_event(event.id);
         if (event.type == Web::MouseEvent::Type::MouseWheel)
             emit(handle, ELARIS_LADYBIRD_WHEEL_RESULT, {},
                  result == Web::EventResult::Cancelled
@@ -418,6 +419,7 @@ static int32_t create_view(ElarisLadybird* bridge, uint64_t view_id, WebView::Br
         event.kind = ELARIS_LADYBIRD_CONTEXT_MENU;
         event.view_id = handle->id;
         event.request_id = handle->menu_request = ++handle->bridge->next_request;
+        event.press = handle->view->menu_press();
         event.text = url.c_str();
         event.selection = selection.characters();
         event.value = (menu.kind == WebView::ContextMenuKind::Image ? 1 : 0) | (menu.is_editable ? 2 : 0) |

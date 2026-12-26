@@ -242,7 +242,7 @@ fn look_row(title: &str, choices: El) -> El {
 
 fn layout_options(state: &AppState) -> El {
     let settings = &state.settings;
-    let theme = theme::for_settings(settings, false);
+    let theme = theme::for_window(state, false);
     let current = state.layout_preset();
     let presets = LAYOUT_PRESETS
         .iter()
@@ -307,7 +307,7 @@ fn switch_row(
             set(state, next, tx);
         }
     };
-    let mut kit = theme::for_settings(&state.settings, true).kit(ink());
+    let mut kit = theme::for_window(state, true).kit(ink());
     kit.c.bg_accent = accent();
     kit.c.layer_04 = WHITE.alpha(0.24);
     let switch =
@@ -408,7 +408,7 @@ fn accent_swatches(state: &AppState) -> El {
     use elaris_core::appearance::AccentColor;
     let mut swatches = row().role("radiogroup").label("Accent colour").gap(10.);
     for accent in AccentColor::ALL {
-        let selected = state.settings.accent() == elaris_core::appearance::Accent::Named(accent);
+        let selected = state.accent() == elaris_core::appearance::Accent::Named(accent);
         let swatch = theme::accent_color(accent);
         swatches = swatches.child(
             control(accent.label(), move |s, tx| {

@@ -932,6 +932,100 @@ fn each_window_paces_only_its_own_pages_to_its_display() {
     assert!(sent(&fake).contains(&Command::SetDisplay(vec![slow_tab], 165.0.into())));
 }
 
+/// The selection colours each page was sent, by the light colour.
+fn selection_colors(fake: &FakeEngine) -> Vec<(TabId, u32)> {
+    sent(fake)
+        .into_iter()
+        .filter_map(|command| match command {
+            Command::View(id, ViewCommand::SelectionColors { light, .. }) => Some((id, light)),
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn each_window_colors_the_selections_of_its_own_pages() {
+    let (engine, fake) = Engine::fake();
+    let mut blue = Browser::default();
+    let mut green = Browser::default();
+    blue.connect(engine.clone());
+    green.connect(engine);
+    let first = blue.open_tab("first.example").unwrap();
+    let hidden = blue.open_tab("hidden.example").unwrap();
+    let other = green.open_tab("other.example").unwrap();
+    blue.poll();
+    green.poll();
+    assert!(selection_colors(&fake).is_empty());
+
+    blue.note_selection_colors(1, 10);
+    assert_eq!(selection_colors(&fake), [(first, 1), (hidden, 1)]);
+    green.note_selection_colors(2, 20);
+    assert_eq!(selection_colors(&fake), [(other, 2)]);
+
+    // Drawing and polling again says nothing, and a new accent stays in its window.
+    blue.note_selection_colors(1, 10);
+    blue.poll();
+    green.poll();
+    assert!(selection_colors(&fake).is_empty());
+    green.note_selection_colors(3, 30);
+    assert_eq!(selection_colors(&fake), [(other, 3)]);
+
+    // A page that opens or arrives later takes the colours of the window it is in.
+    let opened = green.open_tab("later.example").unwrap();
+    green.poll();
+    assert_eq!(selection_colors(&fake), [(opened, 3)]);
+    assert!(green.open_peek(other, "https://peek.example/".into(), 1));
+    let peek = green.peek.as_ref().unwrap().page.id();
+    assert_eq!(selection_colors(&fake), [(peek, 3)]);
+    blue.transfer_tab(&mut green, hidden, crate::tab::TabSection::Regular, 0)
+        .unwrap();
+    blue.poll();
+    green.poll();
+    assert_eq!(selection_colors(&fake), [(hidden, 3)]);
+}
+
+#[test]
+fn a_view_opened_again_is_given_its_windows_selection_colors() {
+    let (mut browser, fake) = ready();
+    let tab = browser.open_tab("example.com").unwrap();
+    browser.note_selection_colors(1, 10);
+    browser.poll();
+    assert_eq!(selection_colors(&fake), [(tab, 1)]);
+
+    browser.engine.as_ref().unwrap().fake_restart();
+    browser.poll();
+    assert_eq!(selection_colors(&fake), [(tab, 1)]);
+
+    // A tab that slept lost its view, and waking opens another.
+    let background = browser.open_tab("background.example").unwrap();
+    browser.poll();
+    assert_eq!(selection_colors(&fake), [(background, 1)]);
+    browser.tab_mut(background).unwrap().close_view(true);
+    browser.poll();
+    assert!(selection_colors(&fake).is_empty());
+    browser.activate_tab(background);
+    browser.poll();
+    assert_eq!(selection_colors(&fake), [(background, 1)]);
+}
+
+#[test]
+fn every_profile_in_a_window_takes_its_selection_colors() {
+    let (mut browser, fake) = connected();
+    let ours = browser.open_tab("https://home.example/").unwrap();
+    let other = crate::profiles::other_profile_id();
+    browser.add_profile(other, None);
+    let work = browser.create_space("Work", None, None, other).unwrap();
+    browser.focus_space(work);
+    let theirs = browser.open_tab("https://work.example/").unwrap();
+    browser.poll();
+    sent(&fake);
+
+    browser.note_selection_colors(1, 10);
+    let colored = selection_colors(&fake);
+    assert_eq!(colored.len(), 2);
+    assert!(colored.contains(&(ours, 1)) && colored.contains(&(theirs, 1)));
+}
+
 #[test]
 fn transfer_keeps_tabs_in_their_browsing_mode() {
     let mut source = Browser {

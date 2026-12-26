@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 use super::*;
-use crate::engine::{Command, Engine, FakeEngine, Update, ViewCommand};
+use crate::engine::{Command, Engine, FakeEngine, TabUpdate, Update, ViewCommand};
 use crate::tab::TabId;
 use elaris::engine_api::PageMenu;
 use elaris_ui::{Env, Runtime};
@@ -32,12 +32,36 @@ fn window(private: bool) -> (Runtime<AppState>, FakeEngine, TabId) {
     (runtime, fake, tab)
 }
 
-/// Right-clicks the page and opens the menu the engine answers with.
-fn open_menu(runtime: &mut Runtime<AppState>, fake: &FakeEngine, tab: TabId, menu: PageMenu) {
+/// Right-clicks the page. Returns the press the engine was sent, which its menu carries back.
+fn right_click(runtime: &mut Runtime<AppState>, fake: &FakeEngine) -> u64 {
     runtime.secondary_down(PAGE[0], PAGE[1]);
     runtime.secondary_up(PAGE[0], PAGE[1]);
     // Rune delivers the press on the next frame; the engine answers after that.
     runtime.frame(0.05);
+    let presses: Vec<_> = fake
+        .commands
+        .try_iter()
+        .filter_map(|command| match command {
+            Command::View(_, ViewCommand::Mouse(event)) if event.press != 0 => Some(event.press),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(presses.len(), 1, "only the press itself is numbered");
+    presses[0]
+}
+
+/// Lets the window handle what the engine reports, all in one poll.
+fn poll(runtime: &mut Runtime<AppState>, fake: &FakeEngine, updates: Vec<Update>) {
+    for update in updates {
+        fake.updates.send(update).unwrap();
+    }
+    runtime.update_if(|state, tx| crate::app::poll(state, 0.5, tx));
+}
+
+/// Right-clicks the page and opens the menu the engine answers with.
+fn open_menu(runtime: &mut Runtime<AppState>, fake: &FakeEngine, tab: TabId, menu: PageMenu) {
+    let press = right_click(runtime, fake);
+    let menu = PageMenu { press, ..menu };
     fake.updates.send(Update::ContextMenu(tab, menu)).unwrap();
     runtime.update_if(|state, tx| crate::app::poll(state, 0.1, tx));
     for step in 1..20 {
@@ -66,7 +90,9 @@ fn choose(runtime: &mut Runtime<AppState>, label: &str) {
     let [x, y, w, h] = runtime
         .elements()
         .into_iter()
-        .find(|element| element.role == "menuitem" && element.label.as_deref() == Some(label))
+        .find(|element| {
+            element.role.starts_with("menuitem") && element.label.as_deref() == Some(label)
+        })
         .unwrap_or_else(|| panic!("no {label} in {:?}", labels(runtime)))
         .rect;
     runtime.pointer_down(x + w / 2.0, y + h / 2.0);
@@ -77,6 +103,7 @@ fn choose(runtime: &mut Runtime<AppState>, label: &str) {
 fn link(url: &str) -> PageMenu {
     PageMenu {
         request: 7,
+        press: 0,
         url: url.to_owned(),
         image: false,
         copyable_image: false,
@@ -133,6 +160,355 @@ fn a_link_opens_in_another_window_split_view_or_peek_and_saves() {
     runtime.update_if(|state, tx| crate::app::poll(state, 1.1, tx));
     runtime.frame(1.1);
     assert!(runtime.state.browser.peek.is_some());
+}
+
+/// The new tab loads the bare address: the source page never prepares the link for it, which would
+/// send its referrer and opener along.
+#[test]
+fn a_link_opens_in_another_profile_without_the_page_it_was_on() {
+    use elaris_core::context::{ContainerId, ContextKey, ProfileId};
+    use elaris_core::profiles::{ProfileInfo, ProfileState};
+    const TARGET: &str = "https://target.example/a";
+    let work = crate::profiles::other_profile_id();
+    for (url, offered) in [
+        (TARGET, true),
+        ("https://user:secret@target.example/a", false),
+        ("file:///tmp/a.html", false),
+    ] {
+        let (mut runtime, fake, tab) = window(false);
+        let state = &mut runtime.state;
+        state.profile_directory = [(ProfileId::DEFAULT, "Personal"), (work, "Work")]
+            .map(|(id, name)| ProfileInfo {
+                id,
+                name: name.into(),
+                state: ProfileState::Active,
+                color: None,
+                icon: None,
+            })
+            .to_vec();
+        state.browser.add_profile(work, None);
+        // A tab of Work, so the window keeps that profile open.
+        let space = state.browser.active_space();
+        state
+            .browser
+            .restore_tab_into(
+                "https://work.example/",
+                "Work page",
+                true,
+                crate::tab::TabSection::Regular,
+                space,
+                work,
+            )
+            .unwrap();
+        let source_url = state.browser.tab(tab).unwrap().url.clone();
+        open_menu(&mut runtime, &fake, tab, link(url));
+        assert_eq!(
+            labels(&runtime).contains(&"Open in Profile".to_owned()),
+            offered,
+            "{url}"
+        );
+        if !offered {
+            continue;
+        }
+
+        crate::ui::components::menu::open_submenu(
+            &mut runtime,
+            "page-context-menu",
+            "Open in Profile",
+        );
+        runtime.frame(0.5);
+        runtime.frame(0.9);
+        choose(&mut runtime, "Work");
+        let browser = &runtime.state.browser;
+        let opened = browser.active_tab().unwrap();
+        assert_ne!(opened.id(), tab);
+        assert_eq!((opened.url.as_str(), opened.profile()), (TARGET, work));
+        assert_eq!(browser.tab(tab).unwrap().url, source_url);
+        assert_eq!(browser.tab(tab).unwrap().profile(), ProfileId::DEFAULT);
+        let sent: Vec<_> = fake.commands.try_iter().collect();
+        assert!(sent.iter().any(|command| matches!(
+            command,
+            Command::Open(page, _, context, ..)
+                if *page == opened.id()
+                    && context.key == ContextKey::Persistent(work, ContainerId::DEFAULT)
+        )));
+        assert!(!sent.iter().any(|command| matches!(
+            command,
+            Command::View(
+                _,
+                ViewCommand::OpenContext { .. } | ViewCommand::LoadPrepared { .. }
+            )
+        )));
+    }
+}
+
+/// Neither a local file nor the sign-in details in an address leave the container they are in.
+#[test]
+fn only_web_links_without_sign_in_details_open_in_a_container() {
+    use elaris_core::context::{ContainerId, ProfileId};
+    for (url, offered) in [
+        ("https://target.example/a", true),
+        ("https://user:secret@target.example/a", false),
+        ("https://user@target.example/a", false),
+        ("file:///tmp/a.html", false),
+    ] {
+        let root = tempfile::tempdir().unwrap();
+        let paths = crate::storage::Paths::for_profile_root(root.path());
+        let host = crate::profiles::host(paths).unwrap();
+        let home = ProfileId::DEFAULT;
+        let lease = host.services(home).unwrap().lease();
+        let container = lease.create_container("Mail", "blue").unwrap();
+        let (mut runtime, fake, tab) = window(false);
+        open_menu(&mut runtime, &fake, tab, link(url));
+        let rows = labels(&runtime);
+        let offers = |label: &str| rows.iter().any(|row| row == label);
+        assert_eq!(offers("Open in Container"), offered, "{url}");
+        assert!(offers("Open Link in New Tab"), "{url}");
+        assert_eq!(offers("Save Link As…"), url.starts_with("https:"), "{url}");
+
+        for id in [ContainerId::DEFAULT, container] {
+            let before = runtime.state.browser.tabs().len();
+            runtime.update(|state, tx| state.open_in_container(home, id, url, tx));
+            let state = &runtime.state;
+            let opened = state.browser.tabs().len() - before;
+            assert_eq!(opened, usize::from(offered), "{url}");
+            if !offered {
+                assert_eq!(state.browser.active_tab().unwrap().id(), tab);
+                assert_eq!(
+                    state.toasts.shown.last().unwrap().toast.message,
+                    "Could not open this page in the selected container"
+                );
+            }
+        }
+        let new_tab = elaris_session::internal::InternalPage::NewTab.address();
+        runtime.update(|state, tx| state.open_in_container(home, container, new_tab, tx));
+        let opened = runtime.state.browser.active_tab().unwrap();
+        assert_eq!(opened.url, new_tab);
+        assert_eq!(opened.container_id(), container);
+        crate::app::unregister_window(runtime.state.window_id);
+    }
+}
+
+/// A native menu stays up while the window moves on, so its choice can arrive for a link that is no
+/// longer the one on screen.
+#[test]
+fn a_link_is_copied_only_while_its_own_menu_is_open_over_its_page() {
+    use crate::app::CopySource;
+    const TARGET: &str = "https://target.example/a";
+    let copies = |request: u64, change: &dyn Fn(&mut AppState)| {
+        let (mut runtime, fake, tab) = window(false);
+        open_menu(&mut runtime, &fake, tab, link(TARGET));
+        change(&mut runtime.state);
+        let open = runtime.state.page_menu.open();
+        let source = CopySource::Link { tab, request };
+        let mut copied = false;
+        runtime.update(|state, tx| {
+            state.copy_address(source, TARGET, tx, |_, _| copied = true);
+        });
+        let state = &runtime.state;
+        assert_eq!(state.page_menu.open(), open);
+        assert_eq!(state.toasts.shown.is_empty(), copied);
+        copied
+    };
+    assert!(copies(7, &|_| {}));
+    assert!(!copies(6, &|_| {}), "a newer menu is open");
+    assert!(!copies(7, &AppState::dismiss_page_menu));
+    assert!(!copies(7, &|state| state.omnibox.open = true));
+    assert!(!copies(7, &|state| {
+        let other = state.browser.open_tab("another.example").unwrap();
+        state.browser.activate_tab(other);
+    }));
+}
+
+/// The answer of a platform menu can arrive once another menu has taken its place. Neither its
+/// rows nor its dismissal may touch that one.
+#[test]
+fn a_native_page_menu_answers_only_for_itself() {
+    use crate::ui::components::menu::queued_native;
+    let root = tempfile::tempdir().unwrap();
+    let paths = crate::storage::Paths::for_profile_root(root.path());
+    let host = crate::profiles::host(paths).unwrap();
+    let services = host.services(elaris_core::context::ProfileId::DEFAULT);
+    let _lease = services.unwrap().lease();
+    let (mut runtime, fake, tab) = window(false);
+    let opens = |fake: &FakeEngine, request| {
+        fake.commands.try_iter().any(|command| {
+            command
+                == Command::View(
+                    tab,
+                    ViewCommand::OpenContext {
+                        request,
+                        new_tab: true,
+                    },
+                )
+        })
+    };
+
+    for answer in [Some("Open Link in New Tab"), Some("New Container…"), None] {
+        open_menu(&mut runtime, &fake, tab, link("https://target.example/a"));
+        let stale = queued_native(&mut runtime);
+        runtime.update(|state, _| state.dismiss_page_menu());
+        runtime.frame(1.0);
+        let newer = PageMenu {
+            request: 8,
+            ..link("https://newer.example/")
+        };
+        open_menu(&mut runtime, &fake, tab, newer);
+        runtime.state.toasts.shown.clear();
+
+        runtime.update(|state, tx| stale.answer(state, answer, tx));
+        assert!(!opens(&fake, 7), "{answer:?}");
+        let state = &runtime.state;
+        assert!(state.page_menu_answers(tab, 8), "{answer:?}");
+        assert_eq!(state.container_editor, None, "{answer:?}");
+        assert_eq!(state.toasts.shown.is_empty(), answer.is_none());
+
+        // The newer menu still answers for itself.
+        let current = queued_native(&mut runtime);
+        runtime.update(|state, tx| current.answer(state, answer, tx));
+        assert_eq!(opens(&fake, 8), answer == Some("Open Link in New Tab"));
+        let state = &mut runtime.state;
+        assert!(!state.page_menu.open(), "{answer:?}");
+        let editing = state.container_editor.is_some();
+        assert_eq!(editing, answer == Some("New Container…"));
+        runtime.update(|state, _| state.close_profile_editor());
+        runtime.frame(1.0);
+    }
+    crate::app::unregister_window(runtime.state.window_id);
+}
+
+/// The link belongs to the document it was on, so a reload of the same address ends its menu too.
+#[test]
+fn a_navigation_ends_the_menu_of_the_page_it_leaves() {
+    use crate::app::CopySource;
+    const TARGET: &str = "https://target.example/a";
+    let committed =
+        |tab, url: &str| Update::Tab(tab, TabUpdate::NavigationCommitted(url.to_owned()));
+    let copies = |runtime: &mut Runtime<AppState>, tab| {
+        let mut copied = false;
+        runtime.update(|state, tx| {
+            let source = CopySource::Link { tab, request: 7 };
+            state.copy_address(source, TARGET, tx, |_, _| copied = true);
+        });
+        copied
+    };
+
+    for reload in [true, false] {
+        let (mut runtime, fake, tab) = window(false);
+        let here = runtime.state.browser.tab(tab).unwrap().url.clone();
+        poll(&mut runtime, &fake, vec![committed(tab, &here)]);
+        open_menu(&mut runtime, &fake, tab, link(TARGET));
+        assert!(copies(&mut runtime, tab));
+        let to = if reload {
+            here
+        } else {
+            "https://next.example/".to_owned()
+        };
+        poll(&mut runtime, &fake, vec![committed(tab, &to)]);
+        assert!(!runtime.state.page_menu.open(), "{to}");
+        assert!(!copies(&mut runtime, tab), "{to}");
+    }
+
+    // The press was on the page that left, whether its menu arrives after the commit, in the
+    // same poll or later, or just before it.
+    let (mut runtime, fake, tab) = window(false);
+    for order in ["menu later", "commit first", "menu first"] {
+        let press = right_click(&mut runtime, &fake);
+        let menu = PageMenu {
+            press,
+            ..link(TARGET)
+        };
+        let menu = Update::ContextMenu(tab, menu);
+        let commit = committed(tab, "https://next.example/");
+        let polls = match order {
+            "menu later" => vec![vec![commit], vec![menu]],
+            "commit first" => vec![vec![commit, menu]],
+            _ => vec![vec![menu, commit]],
+        };
+        for updates in polls {
+            poll(&mut runtime, &fake, updates);
+        }
+        assert!(!runtime.state.page_menu.open(), "{order}");
+        assert!(!copies(&mut runtime, tab), "{order}");
+    }
+
+    // Another tab's page is no part of it.
+    let other = runtime.state.browser.open_tab("other.example").unwrap();
+    open_menu(&mut runtime, &fake, tab, link(TARGET));
+    poll(
+        &mut runtime,
+        &fake,
+        vec![committed(other, "https://next.example/")],
+    );
+    assert!(runtime.state.page_menu.open());
+    assert!(copies(&mut runtime, tab));
+}
+
+/// A busy page can answer a right-click after the next one has landed, at the same place in the same
+/// tab. Requests 7 and 8 stand for the menus of the first and the second.
+#[test]
+fn a_page_menu_opens_only_for_the_newest_press() {
+    for order in [
+        vec![vec![7], vec![8]],
+        vec![vec![8], vec![7]],
+        vec![vec![7, 8]],
+        vec![vec![8, 7]],
+    ] {
+        let (mut runtime, fake, tab) = window(false);
+        let first = right_click(&mut runtime, &fake);
+        let second = right_click(&mut runtime, &fake);
+        assert_ne!(first, second);
+        for requests in &order {
+            let answer = |request: &u64| {
+                let menu = PageMenu {
+                    request: *request,
+                    press: if *request == 7 { first } else { second },
+                    ..link("https://target.example/a")
+                };
+                Update::ContextMenu(tab, menu)
+            };
+            poll(&mut runtime, &fake, requests.iter().map(answer).collect());
+            if *requests == [7] && order[0] == [7] {
+                assert!(!runtime.state.page_menu.open(), "{order:?}");
+            }
+        }
+        assert!(runtime.state.page_menu_answers(tab, 8), "{order:?}");
+    }
+}
+
+#[test]
+fn a_menu_for_another_press_or_tab_leaves_the_pending_press_waiting() {
+    let (mut runtime, fake, tab) = window(false);
+    let other = runtime.state.browser.open_tab("other.example").unwrap();
+    let menu = |press, request| PageMenu {
+        request,
+        press,
+        ..link("https://target.example/a")
+    };
+
+    // The page left after the first press, and its menu arrives once the next page has its own.
+    let left = right_click(&mut runtime, &fake);
+    let commit = TabUpdate::NavigationCommitted("https://next.example/".into());
+    poll(&mut runtime, &fake, vec![Update::Tab(tab, commit)]);
+    let press = right_click(&mut runtime, &fake);
+    // 0 is a menu whose press the engine cannot tell.
+    for stale in [left, 0] {
+        let late = Update::ContextMenu(tab, menu(stale, 7));
+        poll(&mut runtime, &fake, vec![late]);
+        assert!(!runtime.state.page_menu.open(), "{stale}");
+    }
+    assert!(!runtime.state.page_menu.receive(other, menu(press, 7)));
+    let answer = Update::ContextMenu(tab, menu(press, 8));
+    poll(&mut runtime, &fake, vec![answer]);
+    assert!(runtime.state.page_menu_answers(tab, 8));
+
+    // Each press opens a menu once, and the next press opens another.
+    runtime.state.dismiss_page_menu();
+    let again = Update::ContextMenu(tab, menu(press, 8));
+    poll(&mut runtime, &fake, vec![again]);
+    assert!(!runtime.state.page_menu.open());
+    open_menu(&mut runtime, &fake, tab, menu(0, 9));
+    assert!(runtime.state.page_menu_answers(tab, 9));
 }
 
 #[test]

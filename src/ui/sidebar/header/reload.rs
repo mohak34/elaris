@@ -76,7 +76,7 @@ pub(super) fn menu(state: &AppState, theme: &Theme, layer: &mut Vec<El>) {
 
     let window_height = crate::ui::window::size(state)[1];
     let menu = context_menu("reload-menu", el(), Some(point), window_height)
-        .native()
+        .native(move |state| state.reload_menu == Some((id, point)))
         .on_close(|state: &mut AppState| state.reload_menu = None)
         .item(
             MenuItem::new("Normal Reload")

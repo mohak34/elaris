@@ -550,14 +550,6 @@ impl Ladybird {
         })
     }
 
-    /// The page text selection colour, as `0xAARRGGBB`, on light and dark pages.
-    pub fn set_selection_colors(&mut self, light: u32, dark: u32) -> Result<(), String> {
-        // SAFETY: `self.owner.raw` is a live bridge owned on this thread.
-        status_result(unsafe {
-            elaris_ladybird_set_selection_colors(self.owner.raw.as_ptr(), light, dark)
-        })
-    }
-
     /// Uses `directory` instead of the operating system Downloads directory.
     ///
     /// This is primarily useful for isolated profiles and integration tests.

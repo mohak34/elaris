@@ -13,7 +13,7 @@ use elaris_ui::{El, Icon, PointerPress, Tx, col, el, icon, row, text};
 mod extensions;
 
 use crate::{
-    app::AppState,
+    app::{AppState, CopySource},
     engine::ViewCommand,
     tab::{Tab, TabId},
     ui::theme::Theme,
@@ -24,7 +24,8 @@ pub(crate) const KEY: &str = "page-context-menu";
 
 #[derive(Default)]
 pub(crate) struct PageMenuState {
-    pub(super) anchor: Option<(TabId, PointerPress)>,
+    /// The press the engine has yet to answer, and the `MouseEvent::press` naming it.
+    pub(super) anchor: Option<(TabId, PointerPress, u64)>,
     current: Option<(TabId, PointerPress, PageMenu)>,
     /// A menu on a native page, which Elaris builds without asking the engine.
     internal: Option<(TabId, PointerPress)>,
@@ -32,9 +33,13 @@ pub(crate) struct PageMenuState {
     pub(super) point_in_page: [f32; 2],
 }
 impl PageMenuState {
-    /// Opens the menu the engine built for tab `id`, if it answers the pending press.
+    /// Opens the menu the engine built for tab `id`, if it answers the pending press. The menu of
+    /// any other press leaves the pending one waiting.
     pub(crate) fn receive(&mut self, id: TabId, menu: PageMenu) -> bool {
-        let Some((owner, point)) = self.anchor.take().filter(|(owner, _)| *owner == id) else {
+        let answered = self
+            .anchor
+            .take_if(|(owner, _, press)| *owner == id && *press == menu.press);
+        let Some((owner, point, _)) = answered else {
             return false;
         };
         self.current = Some((owner, point, menu));
@@ -43,6 +48,28 @@ impl PageMenuState {
 
     pub(crate) fn open(&self) -> bool {
         self.current.is_some() || self.internal.is_some()
+    }
+
+    /// Whether tab `id` has a menu open, or a press the engine has yet to answer with one.
+    pub(crate) fn belongs_to(&self, id: TabId) -> bool {
+        [
+            self.anchor.map(|(owner, ..)| owner),
+            self.current.as_ref().map(|(owner, ..)| *owner),
+            self.internal.map(|(owner, _)| owner),
+        ]
+        .contains(&Some(id))
+    }
+
+    /// Whether the menu the engine answered `request` with is still open on tab `id`.
+    fn answers(&self, id: TabId, request: u64) -> bool {
+        self.current
+            .as_ref()
+            .is_some_and(|(owner, _, menu)| *owner == id && menu.request == request)
+    }
+
+    /// Whether the menu opened at `point` on the native page in tab `id` is still open.
+    pub(crate) fn internal_at(&self, id: TabId, point: PointerPress) -> bool {
+        self.internal == Some((id, point))
     }
 
     pub(super) fn open_internal(&mut self, id: TabId, point: PointerPress) {
@@ -58,6 +85,17 @@ impl AppState {
         self.page_menu = Default::default();
         self.open_menu_submenu = None;
     }
+
+    /// Whether the page menu the engine answered `request` with is still open on tab `id`, and
+    /// the page is still in front.
+    pub(crate) fn page_menu_answers(&self, id: TabId, request: u64) -> bool {
+        self.page_menu.answers(id, request) && in_front(self, id)
+    }
+}
+
+/// Whether tab `id` is the active one and the omnibox is not over it.
+fn in_front(state: &AppState, id: TabId) -> bool {
+    state.browser.active_tab().is_some_and(|tab| tab.id() == id) && !state.omnibox.open
 }
 
 /// The name a saved file starts with: the last path segment of its address, without query or
@@ -151,7 +189,7 @@ fn act(
     action: impl Fn(&mut AppState, &mut Tx) + 'static,
 ) -> impl Fn(&mut AppState, &mut Tx) + 'static {
     move |s, tx| {
-        if s.browser.active_tab().is_some_and(|tab| tab.id() == id) && !s.omnibox.open {
+        if in_front(s, id) {
             tx.focus(crate::ui::viewport::focus_key(&s.browser), false);
             action(s, tx);
         }
@@ -301,7 +339,7 @@ pub(crate) fn view(state: &AppState, theme: &Theme, layer: &mut Vec<El>) {
     let id = *id;
     let request = info.request;
     let mut menu = context_menu(KEY, el(), Some(*point), crate::ui::window::size(state)[1])
-        .native()
+        .native(move |s| s.page_menu.answers(id, request))
         .on_close(|s: &mut AppState| s.dismiss_page_menu());
     if let Some(media) = info.media {
         menu = menu.item(
@@ -381,7 +419,9 @@ pub(crate) fn view(state: &AppState, theme: &Theme, layer: &mut Vec<El>) {
         );
         let url = info.url.clone();
         if !info.image && opens_elsewhere(&url) {
-            menu = crate::ui::profiles::container_menu(state, menu, Some(tab), &url);
+            let source = CopySource::Link { tab: id, request };
+            menu = crate::ui::profiles::container_menu(state, menu, source, &url);
+            menu = crate::ui::profiles::profile_menu(state, menu, source, &url);
             menu = menu.separator();
             menu = link_destinations(menu, state, id, request, &url);
         }

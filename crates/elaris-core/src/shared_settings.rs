@@ -6,6 +6,7 @@
 use std::collections::BTreeSet;
 
 use crate::settings::{Settings, SettingsChange};
+use elaris_memory_saver::MemorySaver;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum SettingsGroup {
@@ -21,6 +22,15 @@ impl SettingsGroup {
         Self::Appearance,
         Self::Tabs,
         Self::Search,
+        Self::Performance,
+        Self::Keyboard,
+    ];
+
+    /// What profiles share until the user chooses. Search stays with each profile, since its
+    /// engines can belong to a workplace.
+    pub const BY_DEFAULT: [Self; 4] = [
+        Self::Appearance,
+        Self::Tabs,
         Self::Performance,
         Self::Keyboard,
     ];
@@ -101,12 +111,7 @@ groups! {
         Grain => grain,
         ReduceMotion => reduce_motion,
         ; apart {
-            accent_color,
             font,
-            #[cfg(target_os = "linux")]
-            follow_desktop_accent,
-            #[cfg(target_os = "linux")]
-            desktop_accent,
             #[cfg(target_os = "linux")]
             follow_desktop_font,
         }
@@ -159,13 +164,9 @@ fn apart_changes(group: SettingsGroup, settings: &Settings) -> Vec<SettingsChang
         SettingsGroup::Appearance => {
             // Without its key a setting follows the desktop.
             #[cfg(target_os = "linux")]
-            let (follow_accent, follow_font) =
-                (settings.follow_desktop_accent, settings.follow_desktop_font);
+            let follow_font = settings.follow_desktop_font;
             #[cfg(not(target_os = "linux"))]
-            let (follow_accent, follow_font) = (false, false);
-            if !follow_accent {
-                changes.push(SettingsChange::AccentColor(settings.accent_color));
-            }
+            let follow_font = false;
             if !follow_font {
                 changes.push(SettingsChange::Font(settings.font.clone()));
             }
@@ -192,7 +193,7 @@ impl SettingsChange {
     /// The group this setting is shared with, or None for one each profile always keeps itself.
     pub fn group(&self) -> Option<SettingsGroup> {
         match self {
-            Self::AccentColor(_) | Self::Font(_) => Some(SettingsGroup::Appearance),
+            Self::Font(_) => Some(SettingsGroup::Appearance),
             Self::SidebarWidth(_) => Some(SettingsGroup::Tabs),
             Self::SearchEngine(_) | Self::SearchEngines(_) | Self::SearchKeyword(..) => {
                 Some(SettingsGroup::Search)
@@ -202,7 +203,7 @@ impl SettingsChange {
     }
 }
 
-/// Which groups every profile shares, and their values. Sharing nothing is the default.
+/// Which groups every profile shares, and their values. The `Default` one shares nothing.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct SharedSettings {
     groups: BTreeSet<SettingsGroup>,
@@ -221,6 +222,12 @@ impl SharedSettings {
 
     pub fn shares(&self, group: SettingsGroup) -> bool {
         self.groups.contains(&group)
+    }
+
+    /// The Memory Saver mode every profile shares, or None while each has its own.
+    pub fn memory_saver(&self) -> Option<MemorySaver> {
+        self.shares(SettingsGroup::Performance)
+            .then_some(self.values.memory_saver)
     }
 
     /// Shares exactly `groups`. One already shared keeps its values, and a new one starts from
@@ -301,6 +308,7 @@ mod tests {
             }
         }
         for change in [
+            SettingsChange::AccentColor(AccentColor::Purple),
             SettingsChange::SiteZoom("https://a.test".into(), None),
             SettingsChange::KeepAwakeSites(Vec::new()),
             SettingsChange::LinkRoutes(Vec::new()),
@@ -318,8 +326,9 @@ mod tests {
         let mut shared = SharedSettings::default();
         shared.choose(SettingsGroup::ALL.into(), &settings());
         let mut other = Settings::default();
+        let accent = other.accent();
         shared.apply_to(&mut other);
-        assert_eq!(other.accent_color, AccentColor::Purple);
+        assert_eq!(other.accent(), accent, "each profile has its own accent");
         assert_eq!(other.font, "Serif");
         assert_eq!(other.search_engine, SearchEngine::Custom(0));
         assert_eq!(other.custom_search_engines.len(), 1);
@@ -342,12 +351,12 @@ mod tests {
         );
         let mut seen = settings();
         shared.apply_to(&mut seen);
-        assert_eq!(seen.accent_color, AccentColor::Purple);
+        assert_eq!(seen.font, "Serif");
         assert!(!seen.compact_tabs);
 
         shared.choose([SettingsGroup::Tabs].into(), &now);
         shared.choose(SettingsGroup::ALL.into(), &now);
         shared.apply_to(&mut seen);
-        assert_eq!(seen.accent_color, AccentColor::Blue);
+        assert_eq!(seen.font, now.font);
     }
 }

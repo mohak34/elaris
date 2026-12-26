@@ -257,6 +257,8 @@ typedef struct {
      * "enabled","checked"}]}], each item after its parent. Null when there is none. */
     const char* extension_menus;
     const struct ElarisLadybirdClipboard* clipboard;
+    /* CONTEXT_MENU: the mouse event's press that opened the menu, or 0 when it is not known. */
+    uint64_t press;
 } ElarisLadybirdEvent;
 
 typedef void (*ElarisLadybirdEventCallback)(void* context, const ElarisLadybirdEvent* event);
@@ -365,6 +367,9 @@ typedef struct {
     int32_t locked;
     double locked_movement_x;
     double locked_movement_y;
+    /* DOWN only: names a press that can open a page menu, which its CONTEXT_MENU event carries back. The host never
+     * gives a view the same one twice; 0 leaves the press unnamed. */
+    uint64_t press;
 } ElarisLadybirdMouseEvent;
 
 /* A trackpad pinch, which zooms the page's visual viewport about the pointer as Ladybird's own UI does. */
@@ -726,8 +731,9 @@ int32_t elaris_ladybird_set_focus(ElarisLadybirdView* view, int32_t focused);
 /* Sets the colour scheme every page sees through prefers-color-scheme: nonzero for dark, zero for light. It is
  * Ladybird's website colour scheme setting, kept in the profile, so pages created later start in it too. */
 int32_t elaris_ladybird_set_color_scheme(ElarisLadybird* bridge, int32_t dark);
-/* The page text selection colour, as 0xAARRGGBB, for light and dark pages: open views now and later ones. */
-int32_t elaris_ladybird_set_selection_colors(ElarisLadybird* bridge, uint32_t light, uint32_t dark);
+/* One view's page text selection colour, as 0xAARRGGBB, for light and dark pages. It lasts as the view navigates; a new
+ * view starts with the bridge's own blue. */
+int32_t elaris_ladybird_set_view_selection_colors(ElarisLadybirdView* view, uint32_t light, uint32_t dark);
 /* Polls available Ladybird work without waiting; call regularly from the host event loop. */
 int32_t elaris_ladybird_pump(ElarisLadybird* bridge);
 /* Runs Ladybird work, blocking until there is some or timeout_us passes; a negative timeout waits until woken. For a

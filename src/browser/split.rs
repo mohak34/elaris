@@ -87,7 +87,17 @@ impl Browser {
                 TabSection::Favourite => tab.profile(),
                 _ => self.space_profile(tab.space()),
             })
-            .and_then(|profile| self.split_limits.get(&profile).copied())
+            .map_or(self.split_view_limit, |profile| {
+                self.profile_split_limit(profile)
+            })
+            .min(MAX_PANES)
+    }
+
+    /// The Maximum panes limit of `profile`, the window's own unless it has another.
+    pub(super) fn profile_split_limit(&self, profile: ProfileId) -> usize {
+        self.split_limits
+            .get(&profile)
+            .copied()
             .unwrap_or(self.split_view_limit)
             .min(MAX_PANES)
     }

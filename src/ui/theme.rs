@@ -355,12 +355,21 @@ pub(crate) fn palette(dark: bool, glass_enabled: bool, tint_opacity: u8) -> Them
     tinted(dark, alpha, glass_enabled, Accent::Named(AccentColor::Blue))
 }
 
+/// The palette of `state`'s window, with the accent of the space it shows.
+pub(crate) fn for_window(state: &crate::app::AppState, system_dark: bool) -> Theme {
+    with_accent(&state.settings, state.accent(), system_dark)
+}
+
 pub(crate) fn for_settings(settings: &Settings, system_dark: bool) -> Theme {
+    with_accent(settings, settings.accent(), system_dark)
+}
+
+fn with_accent(settings: &Settings, accent: Accent, system_dark: bool) -> Theme {
     let mut theme = tinted(
         system_dark,
         panel_alpha(settings, system_dark),
         panel_glass(settings),
-        settings.accent(),
+        accent,
     );
     if !glass(settings) {
         theme.window = theme.window.alpha(1.0);
@@ -386,9 +395,9 @@ pub(crate) fn for_settings(settings: &Settings, system_dark: bool) -> Theme {
 }
 
 /// Glass over a web page can have the opposite contrast to the browser window.
-pub(crate) fn toolbar_theme(look: &Settings, background: Color) -> Theme {
+pub(crate) fn toolbar_theme(state: &crate::app::AppState, background: Color) -> Theme {
     let dark = background.to_oklab()[0] < DARK_BELOW_LIGHTNESS;
-    for_settings(look, dark)
+    for_window(state, dark)
 }
 /// Whether native glass or a compositor blur protocol is available.
 pub(crate) fn glass_supported() -> bool {

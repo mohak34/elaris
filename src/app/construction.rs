@@ -383,6 +383,8 @@ impl AppState {
             navigation_menu: None,
             reload_menu: None,
             context_menu: None,
+            context_menu_openings: 0,
+            native_menus: Default::default(),
             context_folder: None,
             context_new_tab: false,
             folder_style_picker: None,

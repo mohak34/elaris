@@ -19,11 +19,11 @@ fn container_tabs_keep_their_owner_through_navigation_popups_and_transfer() {
     state.browser.connect(engine.clone());
     state.edit_container(profile);
     state.profile_name = elaris_ui::TextEdit::new("Office");
-    state.save_profile();
+    let mut tx = Tx::default();
+    state.save_profile(&mut tx);
     assert!(!state.profile_editor, "{:?}", state.profile_error);
     let id = state.containers_of(profile).unwrap()[0].id;
     let key = ContextKey::Persistent(profile, id);
-    let mut tx = Tx::default();
     state.open_in_container(profile, id, MAIL, &mut tx);
     let tab = state.browser.active_tab().unwrap().id();
     assert_ne!(tab, ordinary);
@@ -130,6 +130,76 @@ fn moving_to_a_space_with_the_same_container_number_keeps_the_original_login() {
     for window in [state, restored] {
         crate::app::unregister_window(window.window_id);
     }
+}
+
+/// Both profiles number their "Mail" container alike, so a copy that kept the number would land in
+/// the wrong session. The source's own profile stays a choice, for its default container.
+#[test]
+fn opening_a_container_tab_in_a_profile_uses_the_default_container() {
+    let root = tempfile::tempdir().unwrap();
+    let host = crate::profiles::host(Paths::for_profile_root(root.path())).unwrap();
+    let home = ProfileId::DEFAULT;
+    let work = host.create("Work").unwrap();
+    let [personal, business] = [home, work].map(|profile| {
+        host.services(profile)
+            .unwrap()
+            .lease()
+            .create_container("Mail", "blue")
+            .unwrap()
+    });
+    assert_eq!(personal, business);
+    let mut state = AppState::new(Some("https://news.example.test/"));
+    state.sync_profile_directory();
+    let mut tx = Tx::default();
+    state.open_in_container(home, personal, MAIL, &mut tx);
+    let source = state.browser.active_tab().unwrap().id();
+
+    let point = elaris_ui::PointerPress { x: 120.0, y: 160.0 };
+    state.open_context_menu(Some(source), point);
+    let mut runtime = elaris_ui::Runtime::new(
+        state,
+        crate::ui::view,
+        (1280.0, 800.0),
+        elaris_ui::Env::new(true, 1.0),
+    );
+    runtime.frame(0.0);
+    let rows = crate::ui::components::menu::open_submenu(
+        &mut runtime,
+        "sidebar-context-menu",
+        "Open in Profile",
+    );
+    runtime.frame(0.1);
+    let choices: Vec<_> = runtime
+        .elements()
+        .into_iter()
+        .filter(|element| {
+            element.role.starts_with("menuitem")
+                && element
+                    .key
+                    .as_deref()
+                    .is_some_and(|key| key.starts_with(&rows))
+        })
+        .collect();
+    assert_eq!(choices.len(), 2);
+    assert!(choices.iter().all(|choice| choice.focusable));
+
+    for profile in [home, work] {
+        runtime.update(|state, tx| state.open_in_profile(source, profile, MAIL, tx));
+        let browser = &runtime.state.browser;
+        let copy = browser.active_tab().unwrap();
+        assert_ne!(copy.id(), source);
+        assert_eq!(copy.url, MAIL);
+        assert_eq!(
+            (copy.profile(), copy.container_id()),
+            (profile, ContainerId::DEFAULT)
+        );
+        let original = browser.tab(source).unwrap();
+        assert_eq!(
+            (original.profile(), original.container_id()),
+            (home, personal)
+        );
+    }
+    crate::app::unregister_window(runtime.state.window_id);
 }
 
 #[test]

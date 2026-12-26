@@ -17,7 +17,7 @@ pub(crate) fn view(state: &AppState, reduced_motion: bool, page_origin: [f32; 2]
     }
 
     let surface = theme::find_surface();
-    let theme = &theme::toolbar_theme(&state.settings, surface);
+    let theme = &theme::toolbar_theme(state, surface);
     let tab = state
         .find_tab
         .and_then(|id| state.browser.tab(id))

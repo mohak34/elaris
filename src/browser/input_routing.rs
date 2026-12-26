@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use elaris::engine_api::{FileDragStage, Key, MouseKind};
 use elaris_ui::{
@@ -21,6 +22,9 @@ const PRECISE_NOTCH: f32 = 40.0;
 /// How long a page's pointer lock request waits for the host to hold the pointer before it is refused.
 const POINTER_LOCK_WAIT: f64 = 2.0;
 
+/// Numbers secondary presses across every window, since a tab can move between them.
+static NEXT_MENU_PRESS: AtomicU64 = AtomicU64::new(1);
+
 /// A page's pointer lock, from its request until the lock ends.
 #[derive(Clone, Copy)]
 pub(super) struct PageLock {
@@ -36,6 +40,8 @@ pub(super) struct Held {
     pub(super) pane_origins: Vec<Option<[f32; 2]>>,
     pub(super) peek_origin: Option<[f32; 2]>,
     drag: Option<(TabId, i32)>,
+    /// The last secondary press, by the number its page menu carries back.
+    menu_press: u64,
     keys: Vec<(TabId, Option<elaris_ui::PhysicalKeyCode>, Key)>,
     swipes: Swipes,
     /// The tab a trackpad pinch has zoomed since its fingers touched down.
@@ -80,6 +86,14 @@ impl Browser {
         }
     }
 
+    /// Right-clicks the page in tab `id`. Returns the press its page menu will carry back.
+    pub(crate) fn press_page_menu(&mut self, id: TabId, point: [f32; 2], mods: Mods) -> u64 {
+        for kind in [MouseKind::Down, MouseKind::Up] {
+            self.drag_page(id, kind, point, PointerButton::Secondary, mods, 1);
+        }
+        self.input.menu_press
+    }
+
     /// Sends the pointer event and returns whether the release can open Peek.
     pub(crate) fn drag_page(
         &mut self,
@@ -94,6 +108,10 @@ impl Browser {
         let bit = input::button_bit(button);
         if bit == 0 {
             return false;
+        }
+        let opens_menu = kind == MouseKind::Down && button == PointerButton::Secondary;
+        if opens_menu {
+            self.input.menu_press = NEXT_MENU_PRESS.fetch_add(1, Ordering::Relaxed);
         }
         if kind == MouseKind::Down {
             self.focus_extension_sidebar(
@@ -132,7 +150,7 @@ impl Browser {
             0
         };
         let buttons = if self.input.drag.is_some() { held } else { 0 };
-        let event = input::pointer(
+        let mut event = input::pointer(
             kind,
             point,
             self.window.scale.get(),
@@ -141,6 +159,9 @@ impl Browser {
             mods,
             clicks,
         );
+        if opens_menu {
+            event.press = self.input.menu_press;
+        }
         self.send(id, ViewCommand::Mouse(event));
         peek_click
     }

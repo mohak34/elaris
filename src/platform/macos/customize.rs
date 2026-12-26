@@ -137,7 +137,7 @@ pub(crate) fn poll(state: &mut AppState) -> bool {
                     };
                     let next = Shown {
                         popover: super::popover(state, anchor).edge(edge),
-                        settings: state.settings.clone(),
+                        settings: state.drawn_settings(),
                     };
                     host.show(next);
                 }

@@ -236,7 +236,8 @@ pub(crate) fn poll(state: &mut AppState, clock: f64, tx: &mut Tx) -> bool {
     crate::ui::form_picker::poll(state, &mut polled, tx);
     let peek_changed = update_peek(state, previous_peek, clock, tx);
     close_site_controls_after_navigation(state, &polled);
-    let page_ui_closed = state.sync_page_ui();
+    let page_menu_closed = close_page_menu_after_navigation(state, &polled, tx);
+    let page_ui_closed = state.sync_page_ui() || page_menu_closed;
     if page_ui_closed {
         // The native site controls popover was polled above, and closes on the next poll.
         tx.wake_after(std::time::Duration::ZERO);
@@ -245,7 +246,7 @@ pub(crate) fn poll(state: &mut AppState, clock: f64, tx: &mut Tx) -> bool {
     let context_menu_changed = crate::ui::components::menu::poll_highlight(state, tx);
     let context_menu_open =
         state.context_menu().is_some() || state.page_menu.open() || state.reload_menu.is_some();
-    crate::ui::components::menu::present_native(tx, context_menu_open);
+    crate::ui::components::menu::present_native(state, tx, context_menu_open);
     let switcher_changed = crate::ui::tab_switcher::reconcile(state, tx);
     state.sync_find_tab();
     state.sync_downloads_filter();
@@ -617,6 +618,24 @@ fn close_site_controls_after_navigation(state: &mut AppState, polled: &crate::br
     }
 }
 
+/// Closes the page menu of a tab that loaded another document, a reload of the same address
+/// included, and forgets a press the page has yet to answer. Whether there was one.
+fn close_page_menu_after_navigation(
+    state: &mut AppState,
+    polled: &crate::browser::Polled,
+    tx: &mut Tx,
+) -> bool {
+    let left = polled
+        .committed
+        .iter()
+        .any(|(tab, ..)| state.page_menu.belongs_to(*tab));
+    if left {
+        state.dismiss_page_menu();
+        tx.animated();
+    }
+    left
+}
+
 fn update_find_selection(state: &mut AppState, polled: &crate::browser::Polled) {
     for (tab, request_id, text) in &polled.find_selections {
         if state.find_open
@@ -801,15 +820,14 @@ fn apply_page_updates(state: &mut AppState, polled: &mut crate::browser::Polled,
         state.copying_image = Some(state.images.rgba(image.width, image.height, image.rgba));
     }
     copy_ready_image(state, tx);
-    if let Some((id, menu)) = polled.menu.take()
-        && !state.omnibox.open
-        && state.page_menu.receive(id, menu)
-    {
-        // The menu arrives from the engine rather than from input, so ask Rune to animate it.
-        tx.animated();
-        // `present_native` already ran this poll without this menu, so the poll that shows it
-        // must not wait for the next input.
-        tx.wake_after(std::time::Duration::ZERO);
+    for (id, menu) in std::mem::take(&mut polled.menus) {
+        if !state.omnibox.open && state.page_menu.receive(id, menu) {
+            // The menu arrives from the engine rather than from input, so ask Rune to animate it.
+            tx.animated();
+            // `present_native` already ran this poll without this menu, so the poll that shows it
+            // must not wait for the next input.
+            tx.wake_after(std::time::Duration::ZERO);
+        }
     }
     // While the page animates, Rune keeps drawing at the display's rate; a frame's pixels alone
     // would only wake it, which can miss every other refresh.

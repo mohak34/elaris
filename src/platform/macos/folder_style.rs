@@ -126,7 +126,7 @@ pub(crate) fn anchor([x, y, w, h]: [f32; 4], edge: PopoverEdge) -> El {
                 }
                 host.shown = true;
                 let generation = host.generation;
-                let settings = state.settings.clone();
+                let settings = state.drawn_settings();
                 let icon = found.icon;
                 let label = format!("Customize “{}”", found.name);
                 host.handle.update(move |picker, tx| {

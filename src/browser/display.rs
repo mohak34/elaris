@@ -34,13 +34,29 @@ impl Browser {
         self.send_color_scheme();
     }
 
-    /// Records the page text selection colours, as `0xAARRGGBB` for light and dark pages, and
-    /// sends a change to the engine.
+    /// Records this window's page text selection colours, as `0xAARRGGBB` for light and dark
+    /// pages. A change goes to the window's open pages at once, since no poll may follow this
+    /// build; [`Self::sync_engine`] tells the pages that open or arrive later.
     pub(crate) fn note_selection_colors(&self, light: u32, dark: u32) {
-        if let Some(engine) = &self.engine
-            && self.window.applied_selection.replace(Some([light, dark])) != Some([light, dark])
+        let colors = Some([light, dark]);
+        if self.window.selection_colors.replace(colors) == colors {
+            return;
+        }
+        let Some(engine) = &self.engine else {
+            return;
+        };
+        let pass = engine.batch();
+        for tab in self
+            .tabs
+            .iter()
+            .chain(self.peek.as_ref().map(|peek| peek.page.as_ref()))
+            .chain(self.sidebar_pages())
         {
-            engine.send(Command::SelectionColors { light, dark });
+            if let Some(engine) = tab.handle(&self.engines)
+                && let Some(command) = tab.selection_colors_command(colors)
+            {
+                pass.through(&engine).send(command);
+            }
         }
     }
 

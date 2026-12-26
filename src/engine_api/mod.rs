@@ -30,6 +30,8 @@ impl From<f64> for DisplayMetadata {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PageMenu {
     pub request: u64,
+    /// The `MouseEvent::press` that opened it, or 0 when the engine cannot tell.
+    pub press: u64,
     pub url: String,
     pub image: bool,
     /// The engine holds the image the menu was opened on, so Copy Image can copy it.
@@ -391,6 +393,9 @@ pub struct MouseEvent {
     pub clicks: i32,
     /// Set while the pointer is locked: how far it moved since the last event, in device pixels.
     pub locked_movement: Option<(f64, f64)>,
+    /// `Down` only: names a press that can open a page menu, which its menu carries back. A page
+    /// never gets the same one twice; 0 leaves the press unnamed.
+    pub press: u64,
 }
 
 /// A trackpad pinch at a device-pixel position in the view, zooming its visual viewport.

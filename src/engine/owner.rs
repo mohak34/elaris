@@ -83,7 +83,7 @@ enum Scope {
 impl Command {
     fn scope(&self) -> Scope {
         match self {
-            Self::ColorScheme(_) | Self::SelectionColors { .. } => Scope::Appearance,
+            Self::ColorScheme(_) => Scope::Appearance,
             #[cfg(feature = "ladybird-bridge")]
             Self::ClearOnQuit(..) => Scope::Application,
             #[cfg(any(test, feature = "ladybird-bridge"))]

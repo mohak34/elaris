@@ -142,7 +142,8 @@ fn dialog(cx: &mut PageContext) {
         // The rows' hover reaches past the text, which stays on the dialog's edge.
         .child(col().w_full().children(choices))
         .child(note(
-            "Sign-ins, bookmarks, history and privacy settings stay separate.".to_owned(),
+            "Sign-ins, bookmarks, history, privacy settings and accent colours stay separate."
+                .to_owned(),
         ));
     let buttons = line()
         .w_full()

@@ -23,7 +23,7 @@ use super::entry::Entry;
 pub(super) static PROFILES: Entry = Entry::new(
     "profiles",
     "Profiles",
-    "Profiles keep history, bookmarks, site data and, unless you share them, settings separate. They share passkeys and system credentials.",
+    "Profiles keep history, bookmarks, site data and, unless they are shared, settings separate. They share passkeys and system credentials.",
 )
 .keywords(&["accounts", "people", "users", "switch", "work", "personal", "containers", "sign-ins"]);
 

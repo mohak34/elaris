@@ -876,6 +876,75 @@ fn move_to_space_on_an_unselected_tab_leaves_the_selection() {
 }
 
 #[test]
+fn move_to_space_on_one_pane_takes_the_split_and_the_selection_around_it() {
+    let (mut state, tabs) = six_tabs();
+    let office = state
+        .browser
+        .create_space(
+            "Office",
+            None,
+            None,
+            elaris_core::context::ProfileId::DEFAULT,
+        )
+        .unwrap();
+    let split = crate::browser::split::Split::of(&[tabs[2], tabs[1]], 0.3).unwrap();
+    state.browser.parked_splits.push(split);
+    state.activate(tabs[5]);
+    state.tab_selection = vec![tabs[0], tabs[1]];
+    let mut runtime = sidebar_window(state);
+    pick_tab_submenu_item(&mut runtime, tabs[2], "Move to Space", "Office");
+
+    let state = &mut runtime.state;
+    assert_eq!(
+        tabs.map(|tab| space_of(state, tab) == office),
+        [true, true, true, false, false, false]
+    );
+    assert!(state.tab_selection.is_empty());
+    assert_eq!(state.browser.active_tab().map(Tab::id), Some(tabs[5]));
+
+    let bytes = elaris_session::encode(&[state.session_snapshot()], true).unwrap();
+    let session = elaris_session::decode(&bytes).unwrap().unwrap().remove(0);
+    let mut restored = AppState::new(None);
+    restored.restore_session(&session);
+    let panes: Vec<_> = restored
+        .browser
+        .splits()
+        .next()
+        .unwrap()
+        .tabs()
+        .map(|tab| restored.browser.tab(tab).unwrap().url.clone())
+        .collect();
+    assert_eq!(panes, ["https://three.example", "https://two.example"]);
+}
+
+#[test]
+fn a_split_too_wide_for_the_space_says_so_and_stays() {
+    let (mut state, tabs) = six_tabs();
+    let other = crate::profiles::other_profile_id();
+    state.browser.add_profile(other, None);
+    let office = state
+        .browser
+        .create_space("Office", None, None, other)
+        .unwrap();
+    state.browser.set_split_view_limit(3);
+    state.browser.set_other_split_limit(other, 2);
+    let split = crate::browser::split::Split::of(&tabs[..3], 0.5).unwrap();
+    state.browser.parked_splits.push(split);
+    state.tab_selection = tabs[..4].to_vec();
+
+    state.move_tab_to_space(tabs[0], office, &mut Tx::default());
+    assert!(tabs.iter().all(|tab| space_of(&state, *tab) != office));
+    assert!(state.browser.parked_splits == [split]);
+    assert_eq!(selected(&state), tabs[..4]);
+    assert!(
+        state.toasts.shown[0]
+            .toast
+            .message
+            .contains("up to 2 panes")
+    );
+}
+
+#[test]
 fn split_left_and_right_add_a_pane_below_the_limit() {
     let mut state = AppState::new(Some("one.example"));
     state.browser.split_view_limit = 4;

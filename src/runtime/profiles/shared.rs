@@ -13,9 +13,10 @@ use crate::app::bookmarks::{self, SharedBookmarks};
 use crate::app::passport::{self, SharedPassport};
 use crate::storage::{Preferences, Storage};
 use elaris_core::address::SearchEngine;
-use elaris_core::permissions::{PermissionKind, PermissionStore};
+use elaris_core::permissions::{PermissionKind, PermissionState, PermissionStore};
 use elaris_core::settings::{Settings, SettingsChange};
 use elaris_core::shared_settings::SettingsGroup;
+use elaris_memory_saver::MemorySaver;
 
 #[cfg(test)]
 thread_local! {
@@ -156,6 +157,13 @@ impl ProfileShared {
     pub(crate) fn archive_hours(&self) -> Option<u16> {
         let settings = self.settings.get()?.read().ok()?;
         Some(settings.archive_hours)
+    }
+
+    /// The Memory Saver mode of this profile's tabs, the shared one while profiles share it. None
+    /// before anything read this profile's settings.
+    pub(crate) fn memory_saver(&self) -> Option<MemorySaver> {
+        let shared = self.sharing.read().memory_saver();
+        shared.or_else(|| self.read_settings(|own| own.memory_saver))
     }
 
     pub(crate) fn sharing(&self) -> &Arc<Sharing> {
@@ -370,6 +378,18 @@ impl ProfileShared {
             change(&mut shared.store);
             shared.store.clone()
         })
+    }
+
+    /// The decision about `kind` for `origin`, read without copying the others. None before
+    /// anything loaded them.
+    pub(crate) fn permission_state(
+        &self,
+        origin: &str,
+        kind: PermissionKind,
+    ) -> Option<PermissionState> {
+        let shared = self.permissions.get()?.read();
+        let shared = shared.expect("shared permissions poisoned");
+        Some(shared.store.state(origin, kind))
     }
 
     /// How often the user changed `kind` for `origin` themselves.

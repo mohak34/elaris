@@ -1919,7 +1919,6 @@ fn shared_settings_load_as_they_were_saved() {
     assert_eq!(load_shared(&path).unwrap(), (shared.clone(), Vec::new()));
 
     settings.set_font("Serif");
-    settings.set_accent_color(crate::appearance::AccentColor::Purple);
     settings.force_dark = true;
     settings.compact_tabs = true;
     settings.sidebar_width = Some(300);

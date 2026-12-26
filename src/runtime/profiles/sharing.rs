@@ -4,7 +4,7 @@
 
 use std::collections::BTreeSet;
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Mutex, PoisonError, RwLock, RwLockReadGuard, RwLockWriteGuard};
 
 use elaris_core::config;
@@ -17,6 +17,8 @@ pub(crate) struct Sharing {
     file: Option<PathBuf>,
     shared: RwLock<SharedSettings>,
     revision: AtomicU64,
+    /// Whether anything decided what is shared, sharing nothing included.
+    chosen: AtomicBool,
     /// Held while the file is written, so the newest values are what it ends up with whichever
     /// profile's storage worker writes them.
     writing: Mutex<()>,
@@ -26,14 +28,46 @@ pub(crate) struct Sharing {
 
 impl Sharing {
     pub(super) fn load(file: PathBuf) -> Self {
+        // A file that can't be read holds a choice too.
+        let chosen = !matches!(file.try_exists(), Ok(false));
         let (shared, issues) = config::load_shared(&file)
             .unwrap_or_else(|error| (SharedSettings::default(), vec![error]));
         Self {
             file: Some(file),
             shared: RwLock::new(shared),
+            chosen: AtomicBool::new(chosen),
             issue: Mutex::new((!issues.is_empty()).then(|| issues.join("\n"))),
             ..Self::default()
         }
+    }
+
+    pub(super) fn chosen(&self) -> bool {
+        self.chosen.load(Ordering::Acquire)
+    }
+
+    /// Saves sharing [`SettingsGroup::BY_DEFAULT`] as `settings` have them as the choice, then
+    /// shares them. When that can't be saved nothing changes, so it can be tried again, and
+    /// [`Self::take_issue`] says why.
+    pub(super) fn share_by_default(&self, settings: &Settings) {
+        let result = self.save_and_share_by_default(settings);
+        *self.issue.lock().unwrap_or_else(PoisonError::into_inner) = result.err();
+    }
+
+    fn save_and_share_by_default(&self, settings: &Settings) -> Result<(), String> {
+        let _writing = self.writing.lock().unwrap_or_else(PoisonError::into_inner);
+        if self.chosen() {
+            return Ok(());
+        }
+        let mut by_default = self.read().clone();
+        by_default.choose(SettingsGroup::BY_DEFAULT.into(), settings);
+        self.write_file(&by_default)?;
+        // What the user chose during the write stands, and its own save comes after this one.
+        self.edit(|shared| {
+            if !self.chosen.swap(true, Ordering::AcqRel) {
+                *shared = by_default;
+            }
+        });
+        Ok(())
     }
 
     pub(crate) fn take_issue(&self) -> Option<String> {
@@ -66,7 +100,10 @@ impl Sharing {
 
     /// See [`SharedSettings::choose`].
     pub(crate) fn choose(&self, groups: BTreeSet<SettingsGroup>, settings: &Settings) {
-        self.edit(|shared| shared.choose(groups, settings));
+        self.edit(|shared| {
+            self.chosen.store(true, Ordering::Release);
+            shared.choose(groups, settings);
+        });
     }
 
     /// Takes the values of `group` from `settings`. False when the group is not shared.
@@ -98,11 +135,15 @@ impl Sharing {
 
     /// Writes the shared settings as they are now.
     pub(crate) fn save(&self) -> Result<(), String> {
-        let Some(file) = &self.file else {
-            return Ok(());
-        };
         let _writing = self.writing.lock().unwrap_or_else(PoisonError::into_inner);
         let shared = self.read().clone();
-        config::save_shared(file, &shared).map_err(config::WriteError::into_message)
+        self.write_file(&shared)
+    }
+
+    /// Call with `writing` held.
+    fn write_file(&self, shared: &SharedSettings) -> Result<(), String> {
+        self.file.as_ref().map_or(Ok(()), |file| {
+            config::save_shared(file, shared).map_err(config::WriteError::into_message)
+        })
     }
 }

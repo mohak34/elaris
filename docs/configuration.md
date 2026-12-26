@@ -9,6 +9,11 @@ See [profile migrations](profile-migrations.md) for how Elaris handles older or 
 
 The window follows the system light or dark appearance. Adjust the accent colour, glass and transparency in Settings > Appearance.
 
+In a window with several spaces, **Accent colour** changes only the space on screen, even when others
+use the same profile. The window takes that colour whenever you return to the space, also after a
+restart. A space you never coloured uses its profile's accent, which is what the setting changes in
+a window with one space. **Reset…** also clears the colours of the profile's spaces in that window.
+
 ## Glass on macOS
 
 In **Settings → Appearance → Window effects**, turn on Glass and choose **Frosted** for the
@@ -65,24 +70,25 @@ close_previous_window = false
 
 ## Sharing settings across profiles
 
-Each profile has its own settings. To use the same ones in every profile, turn on **Settings →
-General → Profiles → Share settings across profiles** and choose what to share: Appearance, Tabs &
-sidebar, Search, Performance or Keyboard shortcuts. What you choose starts from the profile on
-screen, reaches every open window at once and applies to profiles you create later. Changing a
-shared setting in any profile then changes it in all of them. The sidebar's width, and whether it is
-hidden, are what new windows start with. Windows already open keep their own.
+Profiles share the browser's controls: Appearance, Tabs & sidebar, Performance and Keyboard
+shortcuts. Changing one of these in any profile changes it in all of them and in every open window,
+so the sidebar stays on its side as you move between spaces. Sharing starts when you create a second
+profile, from what the default profile uses then. The sidebar's width, and whether it is hidden, are
+what new windows start with. Windows already open keep their own.
 
-**Edit…** changes the choice. Groups that stay shared keep their values, and a newly chosen one
-starts from the profile on screen. Leaving a group out, or turning the switch off, gives each
-profile back the settings it had. Private windows follow shared settings but can't choose what is
-shared.
+Under **Settings → General → Profiles → Share settings across profiles**, **Edit…** changes what is
+shared, and can add Search. Groups that stay shared keep their values, and a newly chosen one starts
+from the profile on screen. Leaving a group out, or turning the switch off, gives each profile back
+the settings it had. Elaris keeps your choice, including sharing nothing. Private windows follow
+shared settings but can't choose what is shared.
 
 While Search is shared, a space that chose its own search engine keeps using it, including one only
 its profile has. Spaces set to **Default** use the shared engine.
 
-History, bookmarks, downloads, sign-ins, site data, containers, permissions and a space's own search
-engine are never shared. Neither are per-site exceptions, link rules, page zoom, content blocking,
-Clear on quit or how long before inactive tabs are archived.
+History, bookmarks, downloads, sign-ins, site data, containers, permissions, accent colours and a
+space's own search engine are never shared. Neither are per-site exceptions, link rules, page zoom,
+content blocking, Clear on quit, the sites Memory Saver keeps awake or how long before inactive tabs
+are archived.
 
 Shared values are kept in `shared-settings.toml` beside the default profile's `config.toml`, and
 each profile's own values stay in its own `config.toml`. While a group is shared, editing it in a
@@ -95,14 +101,16 @@ profile.
 In **Settings → General → Profiles → Site containers**, choose **New Container**, enter
 a name and pick a colour. In an ordinary window, right-click a tab or a link and choose
 **Open in Container**. The address opens in a new tab. Your original tab and its form
-stay in place. Choose **Default** to open a copy outside a named container. On a
-focused tab, Shift+F10 opens the same menu; use the arrow keys and Enter to choose.
+stay in place. Files and addresses with sign-in details only open in the container they are
+in. Choose **Default** to open a copy outside a named container. On a focused tab,
+Shift+F10 opens the same menu; use the arrow keys and Enter to choose.
 The New Tab menu also lists containers.
 
 The name and colour appear at the end of the address field while the tab is active;
 the tab itself looks like any other. A new tab opened
-from a named tab inherits its container. Choosing a profile explicitly starts in
-that profile’s default container. Spaces organise tabs; moving one keeps its sign-in.
+from a named tab inherits its container. Choosing a profile explicitly, with
+**Open in Profile** or from the New Tab menu, starts in that profile’s default
+container. Spaces organise tabs; moving one keeps its sign-in.
 Changing a Space’s profile leaves tabs in a named container open with their own
 profile and container. The tab archive cannot record a container, so these tabs are
 never archived; reopen a closed one with Reopen Closed Tab.
@@ -570,7 +578,7 @@ in Peek. Escape closes the preview without replacing the original tab.
 | `move_pane_left` | `mod+alt+shift+[` |
 
 Menus and the shortcut hints in Elaris's own menus follow the keymap after Reload config.toml. Each
-profile has its own `[keybindings]` unless you [share them](#sharing-settings-across-profiles), and
+profile has its own `[keybindings]` unless they are [shared](#sharing-settings-across-profiles), and
 the profile shown in the focused window decides which apply.
 
 ## Editing bookmarks

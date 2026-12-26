@@ -1407,6 +1407,11 @@ fn restored_pins_follow_the_setting_of_their_own_profile() {
             let paths = elaris_core::paths::Paths::for_profile_root(root.path());
             let host = crate::profiles::host(paths).unwrap();
             let work = host.create("Work").unwrap();
+            // Each profile picks for itself only while they don't share it.
+            let home = host.services(ProfileId::DEFAULT).unwrap();
+            home.shared()
+                .sharing()
+                .choose(Default::default(), &Default::default());
             let services = [(ProfileId::DEFAULT, window_home), (work, !window_home)].map(
                 |(profile, pinned_restore_home)| {
                     let services = host.services(profile).unwrap();
@@ -1917,7 +1922,7 @@ fn a_prompt_answer_does_not_replace_a_decision_made_since_the_page_asked() {
 fn a_profile_operation_reports_why_it_failed_and_the_next_one_clears_it() {
     let mut state = AppState::new_in(&ProfileShared::detached(), None);
     state.profile_name.text = "Work".into();
-    state.save_profile();
+    state.save_profile(&mut Tx::default());
     assert!(
         state.profile_error.is_some(),
         "no profiles are open in a test"

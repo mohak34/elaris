@@ -12,11 +12,14 @@ use std::time::Instant;
 use elaris_ui::{TextEdit, Tx};
 
 use super::AppState;
+use super::space_profiles::preferences;
 use super::tabs::CloseAction;
 use crate::browser::Polled;
 use crate::tab::{Tab, TabId, TabSection};
+use elaris_core::context::ProfileId;
 use elaris_core::permissions::{PermissionKind, PermissionState, PermissionStore};
-use elaris_memory_saver::{AwakeReason, Candidate, MemorySaver, Pressure};
+use elaris_core::settings::Settings;
+use elaris_memory_saver::{AwakeReason, Candidate, MemorySaver, Pressure, keeps_awake};
 
 #[derive(Default)]
 pub(crate) struct MemorySaverState {
@@ -45,6 +48,12 @@ pub(crate) fn freed() -> (u64, u64) {
 impl MemorySaverState {
     pub(crate) fn check_now(&mut self) {
         self.check = None;
+    }
+
+    /// Drops what is typed into the keep-awake list, leaving the schedule and measurements.
+    pub(super) fn clear_site_draft(&mut self) {
+        self.site_input = TextEdit::default();
+        self.site_error = None;
     }
 }
 
@@ -124,7 +133,7 @@ impl AppState {
             add(AwakeReason::Notifications);
         }
         if tab.section() == TabSection::Favourite
-            && self.settings.memory_saver == MemorySaver::Balanced
+            && self.memory_saver_of(tab.profile()) == MemorySaver::Balanced
         {
             add(AwakeReason::Favourite);
         }
@@ -134,16 +143,47 @@ impl AppState {
         reasons
     }
 
+    /// The Memory Saver mode the tabs of `profile` follow. Off for a profile that is not open
+    /// here, so its tabs never sleep by rules that are not theirs.
+    pub(crate) fn memory_saver_of(&self, profile: ProfileId) -> MemorySaver {
+        match self.other_services(profile) {
+            Ok(None) => self.settings.memory_saver,
+            Ok(Some(owner)) => owner
+                .shared()
+                .memory_saver()
+                .unwrap_or_else(|| preferences(&owner).0.memory_saver),
+            Err(()) => MemorySaver::Off,
+        }
+    }
+
     fn keeps_site_awake(&self, tab: &Tab) -> bool {
         let host = elaris_core::address::host_for_address(&tab.url);
-        !host.is_empty() && elaris_memory_saver::keeps_awake(&self.settings.keep_awake_sites, host)
+        if host.is_empty() {
+            return false;
+        }
+        let keeps = |settings: &Settings| keeps_awake(&settings.keep_awake_sites, host);
+        match self.other_services(tab.profile()) {
+            Ok(None) => keeps(&self.settings),
+            Ok(Some(owner)) => owner
+                .shared()
+                .read_settings(keeps)
+                .unwrap_or_else(|| keeps(&preferences(&owner).0)),
+            Err(()) => false,
+        }
     }
 
     fn may_notify(&self, tab: &Tab) -> bool {
         PermissionStore::origin(&tab.url).is_some_and(|origin| {
-            self.permission_store
-                .state(&origin, PermissionKind::Notifications)
-                == PermissionState::Allow
+            let kind = PermissionKind::Notifications;
+            let state = match self.other_services(tab.profile()) {
+                Ok(None) => self.permission_store.state(&origin, kind),
+                Ok(Some(owner)) => owner
+                    .shared()
+                    .permission_state(&origin, kind)
+                    .unwrap_or_else(|| preferences(&owner).1.state(&origin, kind)),
+                Err(()) => return false,
+            };
+            state == PermissionState::Allow
         })
     }
 
@@ -175,15 +215,19 @@ impl AppState {
 
     /// Asks to put the tabs Memory Saver chooses to sleep when a check is due.
     pub(super) fn poll_memory_saver(&mut self, tx: &mut Tx) {
-        let mode = self.settings.memory_saver;
-        if mode == MemorySaver::Off {
-            self.memory_saver.check_now();
-            return;
-        }
         let now = Instant::now();
         if self.memory_saver.check.is_some_and(|due| now < due) {
             return;
         }
+        let profiles = self.represented.keys().copied();
+        let mode = profiles
+            .chain([self.window_profile()])
+            .map(|profile| self.memory_saver_of(profile))
+            .find(|mode| *mode != MemorySaver::Off);
+        let Some(mode) = mode else {
+            self.memory_saver.check_now();
+            return;
+        };
         let pressure = Pressure::current();
         let Some(interval) = mode.check_interval(pressure) else {
             self.memory_saver.check = None;
@@ -195,7 +239,7 @@ impl AppState {
         self.request_tab_memory();
         let candidates = self.sleep_candidates(now);
         let memory_pressure = pressure != Pressure::Normal;
-        for id in mode.choose(pressure, &candidates) {
+        for id in elaris_memory_saver::choose(pressure, &candidates) {
             self.browser.sleep_tab(id, memory_pressure, false);
         }
         // The tabs fall asleep once Ladybird answers, which a later poll takes in.
@@ -213,8 +257,9 @@ impl AppState {
         }
     }
 
-    /// Adds memory figures and site rules to the browser's ordered sleep candidates.
-    fn sleep_candidates(&self, now: Instant) -> Vec<Candidate<TabId>> {
+    /// The browser's ordered sleep candidates with their memory figures, and with the mode and site
+    /// rules of each tab's own profile.
+    fn sleep_candidates(&self, now: Instant) -> Vec<(MemorySaver, Candidate<TabId>)> {
         let tabs: HashMap<_, _> = self
             .browser
             .tabs()
@@ -224,16 +269,15 @@ impl AppState {
         self.browser
             .sleep_candidates(now)
             .into_iter()
-            .map(|mut candidate| {
+            .filter_map(|mut candidate| {
+                let tab = tabs.get(&candidate.id)?;
                 candidate.memory = self
                     .memory_saver
                     .tab_memory
                     .get(&candidate.id.raw())
                     .copied();
-                if let Some(tab) = tabs.get(&candidate.id) {
-                    candidate.busy |= self.may_notify(tab) || self.keeps_site_awake(tab);
-                }
-                candidate
+                candidate.busy |= self.may_notify(tab) || self.keeps_site_awake(tab);
+                Some((self.memory_saver_of(tab.profile()), candidate))
             })
             .collect()
     }
@@ -260,7 +304,7 @@ mod tests {
         assert_eq!(
             candidates
                 .iter()
-                .map(|candidate| (candidate.id, candidate.busy, candidate.memory))
+                .map(|(_, candidate)| (candidate.id, candidate.busy, candidate.memory))
                 .collect::<Vec<_>>(),
             [(quiet, false, Some(100)), (kept, true, Some(200))]
         );

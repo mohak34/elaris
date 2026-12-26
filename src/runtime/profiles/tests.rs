@@ -1,8 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 use super::*;
+use elaris_core::config::load_or_create;
 use elaris_core::permissions::{PermissionKind, PermissionState};
 use elaris_core::settings::{BrowsingDataKind, Settings, SettingsChange};
+use elaris_core::shared_settings::SettingsGroup;
 use std::time::Duration;
 
 fn host_in(dir: &std::path::Path) -> Profiles {
@@ -499,4 +501,121 @@ fn a_reopened_profile_puts_only_its_outstanding_changes_over_an_edited_file() {
         load.settings.clear_on_quit,
         [BrowsingDataKind::History].into()
     );
+}
+
+fn shared_file(dir: &std::path::Path) -> std::path::PathBuf {
+    let config = Paths::for_profile_root(dir).config_file;
+    config.with_file_name("shared-settings.toml")
+}
+
+/// The settings a window of `id` starts with.
+fn seen_by(profiles: &Profiles, id: ProfileId) -> Settings {
+    let services = profiles.services(id).unwrap();
+    let config = &services.paths().config_file;
+    let own = load_or_create(config).unwrap().settings;
+    services.shared().settings(own).0
+}
+
+#[test]
+fn a_second_profile_starts_with_the_default_ones_controls_as_they_are_now() {
+    let dir = tempfile::tempdir().unwrap();
+    let profiles = host_in(dir.path());
+    let default = profiles.services(ProfileId::DEFAULT).unwrap();
+    let mut own = seen_by(&profiles, ProfileId::DEFAULT);
+    own.compact_tabs = !own.compact_tabs;
+    own.search_engine = elaris_core::address::SearchEngine::Brave;
+    // Not in the file yet.
+    default.shared().publish_settings(&own);
+    assert!(!shared_file(dir.path()).exists(), "nothing to share");
+
+    profiles.save_details(None, "Work", None, None).unwrap();
+    let work = profiles.list().unwrap().pop().unwrap().id;
+    let theirs = seen_by(&profiles, work);
+    assert_eq!(theirs.compact_tabs, own.compact_tabs);
+    assert_ne!(theirs.search_engine, own.search_engine);
+    drop((default, profiles));
+
+    let profiles = host_in(dir.path());
+    let groups = profiles.sharing.groups();
+    assert_eq!(groups, SettingsGroup::BY_DEFAULT.into());
+    assert_eq!(seen_by(&profiles, work).compact_tabs, own.compact_tabs);
+}
+
+#[test]
+fn profiles_from_before_sharing_share_the_default_ones_controls_once() {
+    let dir = tempfile::tempdir().unwrap();
+    let paths = Paths::for_profile_root(dir.path());
+    let profiles = host_in(dir.path());
+    let work = profiles.registry().create("Work").unwrap();
+    drop(profiles);
+    std::fs::write(&paths.config_file, "malformed = [").unwrap();
+    drop(host_in(dir.path()));
+    assert!(!shared_file(dir.path()).exists(), "nothing to start from");
+
+    std::fs::write(&paths.config_file, "[appearance]\ncompact_tabs = true\n").unwrap();
+    assert!(seen_by(&host_in(dir.path()), work).compact_tabs);
+
+    // What the default profile's file says later is no longer where the shared values come from.
+    std::fs::write(&paths.config_file, "[appearance]\ncompact_tabs = false\n").unwrap();
+    assert!(seen_by(&host_in(dir.path()), work).compact_tabs);
+}
+
+#[test]
+fn a_choice_of_what_to_share_is_never_replaced_by_the_default_one() {
+    for file in [
+        "[sharing]\ngroups = []\n",
+        "[sharing]\ngroups = [\"search\"]\n",
+        "[sharing]\n",
+        "malformed = [",
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        let profiles = host_in(dir.path());
+        profiles.registry().create("Work").unwrap();
+        drop(profiles);
+        std::fs::write(shared_file(dir.path()), file).unwrap();
+
+        let profiles = host_in(dir.path());
+        profiles.create("Play").unwrap();
+        assert!(!profiles.sharing.shares(SettingsGroup::Tabs), "{file}");
+        let kept = std::fs::read_to_string(shared_file(dir.path())).unwrap();
+        assert_eq!(kept, file);
+    }
+
+    // One made just now counts before it is saved.
+    let dir = tempfile::tempdir().unwrap();
+    let profiles = host_in(dir.path());
+    profiles
+        .sharing
+        .choose(Default::default(), &Settings::default());
+    profiles.create("Work").unwrap();
+    assert!(profiles.sharing.groups().is_empty());
+}
+
+#[test]
+fn profiles_share_by_default_only_once_that_is_saved() {
+    let dir = tempfile::tempdir().unwrap();
+    let profiles = host_in(dir.path());
+    let file = shared_file(dir.path());
+    std::fs::create_dir_all(&file).unwrap();
+    let revision = profiles.sharing.revision();
+
+    let work = profiles.create("Work").unwrap();
+    assert!(profiles.sharing.take_issue().is_some());
+    profiles
+        .save_details(Some(work), "Studio", None, None)
+        .unwrap();
+    assert!(profiles.sharing.take_issue().is_some());
+    assert!(profiles.save_details(Some(work), " ", None, None).is_err());
+    assert_eq!(profiles.sharing.take_issue(), None, "not tried");
+    assert!(!profiles.sharing.chosen());
+    assert!(profiles.sharing.groups().is_empty());
+    assert_eq!(profiles.sharing.revision(), revision);
+
+    std::fs::remove_dir(&file).unwrap();
+    profiles.create("Play").unwrap();
+    assert_eq!(profiles.sharing.take_issue(), None);
+    assert!(profiles.sharing.chosen());
+    drop(profiles);
+    let groups = host_in(dir.path()).sharing.groups();
+    assert_eq!(groups, SettingsGroup::BY_DEFAULT.into());
 }

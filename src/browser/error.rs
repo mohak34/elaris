@@ -23,6 +23,8 @@ pub(crate) enum Error {
     InvalidSectionIndex(usize),
     /// Private windows keep no favourites or pinned tabs.
     PrivateSection,
+    /// A split moving to a space whose profile allows only this many panes.
+    SplitTooWide(usize),
     /// The requested download operation could not be queued.
     Download(download_types::Error),
 }
@@ -39,6 +41,10 @@ impl fmt::Display for Error {
             Self::PrivateSection => {
                 f.write_str("Private windows keep no favourites or pinned tabs")
             }
+            Self::SplitTooWide(limit) => write!(
+                f,
+                "Splits in that space hold up to {limit} panes. Remove a pane to move this one."
+            ),
             Self::Download(error) => error.fmt(f),
         }
     }

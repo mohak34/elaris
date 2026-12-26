@@ -36,6 +36,7 @@ pub(super) struct RawEvent {
     height: i32,
     extension_menus: *const c_char,
     clipboard: *const super::ffi::RawClipboard,
+    press: u64,
 }
 
 const HISTORY_BACK: i32 = 1;
@@ -121,6 +122,7 @@ pub(super) unsafe extern "C" fn dispatch(context: *mut c_void, raw: *const RawEv
             },
             8 => Event::ContextMenu(crate::ladybird::PageMenu {
                 request: raw.request_id,
+                press: raw.press,
                 url: text,
                 image: raw.value & 1 != 0,
                 copyable_image: raw.value & 128 != 0,
@@ -609,6 +611,7 @@ mod tests {
             height: 0,
             extension_menus: std::ptr::null(),
             clipboard: std::ptr::null(),
+            press: 0,
         }
     }
 
@@ -694,6 +697,7 @@ mod tests {
             height: 0,
             extension_menus: std::ptr::null(),
             clipboard: std::ptr::null(),
+            press: 0,
         };
         // SAFETY: Both pointers reference stack values that remain alive through the callback.
         unsafe {

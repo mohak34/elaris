@@ -91,6 +91,14 @@ impl WebView {
         })
     }
 
+    /// This view's page text selection colour, as `0xAARRGGBB`, on light and dark pages.
+    pub fn set_selection_colors(&self, light: u32, dark: u32) -> Result<(), String> {
+        // SAFETY: The view is live and owned by this thread.
+        status_result(unsafe {
+            elaris_ladybird_set_view_selection_colors(self.raw.as_ptr(), light, dark)
+        })
+    }
+
     /// A page frame reached this output at `time_ns` on CLOCK_MONOTONIC.
     #[cfg(target_os = "linux")]
     pub fn did_refresh_display(&self, output: u32, time_ns: i64, interval_ns: u32) {
@@ -774,6 +782,7 @@ impl WebView {
             locked: event.locked_movement.is_some().into(),
             locked_movement_x: event.locked_movement.map_or(0.0, |movement| movement.0),
             locked_movement_y: event.locked_movement.map_or(0.0, |movement| movement.1),
+            press: event.press,
         };
         // SAFETY: The view is live on its owner's thread and `raw` outlives the call.
         status_result(unsafe { elaris_ladybird_mouse_event(self.raw.as_ptr(), &raw) })
