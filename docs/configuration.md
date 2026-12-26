@@ -98,9 +98,14 @@ global_privacy_control = true
 ```
 
 Quit and reopen Elaris after changing the key. All profiles and private windows share
-the setting. When enabled, Ladybird sends `Sec-GPC: 1` and pages see
-`navigator.globalPrivacyControl` as `true`. Set the key to `false` or remove it to
-omit the header and return `false`. The signal itself does not block trackers.
+the setting. When enabled, pages see `navigator.globalPrivacyControl` as `true`.
+Ladybird sends `Sec-GPC: 1` on page navigations, page fetches, dedicated worker
+script loads and fetches from dedicated workers. Requests from service workers
+and separately hosted shared workers can omit the header. This includes page
+requests forwarded by a service worker.
+
+Set the key to `false` or remove it to omit the header and return `false` on pages.
+The signal itself does not block trackers.
 
 ## Clear browsing data on quit
 

@@ -73,8 +73,13 @@ On a fresh start the cookie jar discards session cookies, not persistent cookies
 server to exercise HTTP authentication, datalist selection and both restart paths.
 It also checks the Global Privacy Control signal after restart in ordinary and private views,
 comparing page JavaScript with the headers on navigation, page fetch and dedicated worker fetch.
+
 The pinned engine exposes `globalPrivacyControl` on `Navigator` only. A dedicated worker
-shares its page's loader settings but has no `WorkerNavigator.globalPrivacyControl` property.
+shares its page's loader settings, so enabling GPC adds `Sec-GPC: 1` to its script load
+and fetches even though `navigator.globalPrivacyControl` is `undefined` in the worker.
+Service workers and separately hosted shared workers do not inherit the page's loader
+settings. A service worker forwarding `fetch(event.request)` can therefore omit `Sec-GPC`
+even when the page reports `true`.
 
 The runtime keeps a profile's session until its last download completion has reached Rust.
 Retirement asks only that session's RequestServer children to quit gracefully. Closing the
