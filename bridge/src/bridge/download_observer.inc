@@ -50,19 +50,11 @@ class ElarisDownloadObserver final : public WebView::FileDownloaderObserver {
 static bool download_path_in_use(AK::LexicalPath const& path) {
     if (s_application->host) {
         for (auto const& entry : s_application->host->sessions) {
-            for (auto const& download : entry.second->file_downloader().downloads()) {
-                if (WebView::FileDownloader::status_is_active(download.status) &&
-                    download.destination.string() == path.string())
-                    return true;
-            }
+            if (entry.second->file_downloader().has_active_download_path(path))
+                return true;
         }
     }
-    for (auto const& download : WebView::Application::the().file_downloader().downloads()) {
-        if (WebView::FileDownloader::status_is_active(download.status) &&
-            download.destination.string() == path.string())
-            return true;
-    }
-    return false;
+    return WebView::Application::the().file_downloader().has_active_download_path(path);
 }
 
 static bool download_path_is_available(AK::LexicalPath const& path) {

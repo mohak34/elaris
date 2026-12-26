@@ -592,6 +592,21 @@ int main(int argc, char** argv) {
                  return it != events.downloads.end() && it->second.status == ELARIS_LADYBIRD_DOWNLOAD_IN_PROGRESS &&
                         it->second.bytes > 0;
              });
+    if (passed) {
+        bool found_partial = false;
+        for (auto const& entry : fs::directory_iterator(downloads_dir)) {
+            if (entry.path().extension() != ".download")
+                continue;
+            found_partial = true;
+            uint64_t conflict{};
+            if (elaris_ladybird_start_download_to(bridge, fixture.url("/small").c_str(), entry.path().c_str(),
+                                                  &conflict) == 0) {
+                std::cerr << "a Save request claimed another transfer's partial file\n";
+                passed = false;
+            }
+        }
+        passed = passed && found_partial;
+    }
     if (passed)
         passed = check(elaris_ladybird_cancel_download(bridge, cancelled_id), "cancel download") &&
                  pump_until(bridge, [&] { return finished(events, cancelled_id, ELARIS_LADYBIRD_DOWNLOAD_CANCELLED); });
