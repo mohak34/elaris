@@ -10,8 +10,9 @@
 //! compositor shows each frame as it is committed, or scans it out, with no copy and no frame of
 //! the window's.
 //!
-//! The surfaces live on the windows' own display connection, in a queue of their own that a
-//! thread dispatches. A backing store's buffer is made once, asynchronously, so that a dmabuf the
+//! The surfaces live on the windows' own display connection. The UI thread dispatches surface
+//! and presentation events; a separate queue handles buffer imports and releases even while the
+//! UI is busy. A backing store's buffer is made once, asynchronously, so that a dmabuf the
 //! compositor can't import fails that buffer alone instead of the connection the windows use. The
 //! compositor may read a buffer until it releases it; until then the store stays out of Ladybird's
 //! hands.
@@ -29,7 +30,6 @@ use wayland_client::globals::registry_queue_init;
 use wayland_client::protocol::wl_buffer::{self, WlBuffer};
 use wayland_client::protocol::wl_compositor::WlCompositor;
 use wayland_client::protocol::wl_output::WlOutput;
-#[cfg(test)]
 use wayland_client::protocol::wl_registry::WlRegistry;
 use wayland_client::protocol::wl_subcompositor::WlSubcompositor;
 use wayland_client::protocol::wl_surface::WlSurface;
@@ -63,6 +63,7 @@ const KEPT_BUFFERS: usize = 32;
 struct Presenter {
     conn: Connection,
     queue: QueueHandle<State>,
+    buffer_queue: QueueHandle<BufferEvents>,
     compositor: WlCompositor,
     viewporter: WpViewporter,
     dmabuf: ZwpLinuxDmabufV1,
@@ -70,6 +71,11 @@ struct Presenter {
 }
 
 static PRESENTER: OnceLock<Option<Presenter>> = OnceLock::new();
+
+thread_local! {
+    // Shared by every window. Rune unregisters the callbacks before closing the display.
+    static WATCH: std::cell::Cell<Option<elaris_ui::DisplayQueueWatch>> = const { std::cell::Cell::new(None) };
+}
 
 /// The page colour, which Rune fills each window with under its pages
 /// (`WaylandSurface::backdrop`): where a page leaves its place uncovered, as while Hyprland
@@ -98,6 +104,21 @@ pub(crate) fn session() -> bool {
     })
 }
 
+/// Each backend dispatches its whole libwayland queue, even with separate Rust event queues.
+/// Only buffer events may run concurrently with winit destroying wl_outputs: wl_surface
+/// enter/leave and feedback.sync_output can reference any output binding.
+///
+/// # Safety
+/// The owner must keep `display` alive for both connections.
+unsafe fn page_connections(display: NonNull<c_void>) -> (Connection, Connection) {
+    let connection = || {
+        // SAFETY: The caller keeps the shared display alive; a foreign backend never closes it.
+        let backend = unsafe { Backend::from_foreign_display(display.as_ptr().cast()) };
+        Connection::from_backend(backend)
+    };
+    (connection(), connection())
+}
+
 /// Starts showing page frames on `display`, the windows' `wl_display`. Only the first call does
 /// anything; without the protocols it needs, frames go through Rune as before.
 ///
@@ -105,10 +126,11 @@ pub(crate) fn session() -> bool {
 /// `display` is the live `wl_display` of every window Elaris opens, which outlives them.
 unsafe fn start(display: NonNull<c_void>) {
     PRESENTER.get_or_init(|| {
-        // SAFETY: the caller promises a `wl_display` that outlives the windows; a foreign
-        // backend never closes it.
-        let backend = unsafe { Backend::from_foreign_display(display.as_ptr().cast()) };
-        let conn = Connection::from_backend(backend);
+        // SAFETY: The caller provides the event loop's live display.
+        let (conn, buffers) = unsafe { page_connections(display) };
+        let mut buffer_events = buffers.new_event_queue::<BufferEvents>();
+        let buffer_queue = buffer_events.handle();
+        let registry = buffers.display().get_registry(&buffer_queue, ());
         let (globals, mut queue) = registry_queue_init::<State>(&conn).ok()?;
         let handle = queue.handle();
         let compositor = globals
@@ -121,9 +143,13 @@ unsafe fn start(display: NonNull<c_void>) {
         let viewporter = globals
             .bind::<WpViewporter, _, _>(&handle, 1..=1, ())
             .ok()?;
-        let dmabuf = globals
-            .bind::<ZwpLinuxDmabufV1, _, _>(&handle, 3..=3, ())
-            .ok()?;
+        // Both registries see the same globals on this display. One round trip suffices.
+        let dmabuf = globals.contents().with_list(|list| {
+            let global = list
+                .iter()
+                .find(|g| g.interface == ZwpLinuxDmabufV1::interface().name && g.version >= 3)?;
+            Some(registry.bind(global.name, 3, &buffer_queue, ()))
+        })?;
         let mut state = State::default();
         let presentation = if cfg!(feature = "ladybird-bridge") {
             state.bind_presentation(
@@ -136,11 +162,22 @@ unsafe fn start(display: NonNull<c_void>) {
         };
         std::thread::Builder::new()
             .name("elaris-wayland".to_owned())
-            .spawn(move || while queue.blocking_dispatch(&mut state).is_ok() {})
+            .spawn(move || while buffer_events.blocking_dispatch(&mut BufferEvents).is_ok() {})
             .ok()?;
+        let pending = conn.clone();
+        let watch = elaris_ui::watch_display_queue(
+            move || pending.prepare_read().is_none(),
+            move || {
+                if let Err(error) = queue.dispatch_pending(&mut state) {
+                    elaris_core::log::warn!("engine", "Wayland page events: {error}");
+                }
+            },
+        );
+        WATCH.set(Some(watch));
         Some(Presenter {
             conn,
             queue: handle,
+            buffer_queue,
             compositor,
             viewporter,
             dmabuf,
@@ -463,7 +500,7 @@ impl PageSurface {
                 });
                 let params = presenter
                     .dmabuf
-                    .create_params(&presenter.queue, buffer.clone());
+                    .create_params(&presenter.buffer_queue, buffer.clone());
                 params.add(
                     frame.fd.as_fd(),
                     0,
@@ -728,7 +765,12 @@ fn buffer_format(format: u32, modifier: u64) -> (u32, u64) {
 #[derive(Default)]
 struct BufferData(OnceLock<Weak<Buffer>>);
 
-impl Dispatch<ZwpLinuxBufferParamsV1, Arc<Buffer>> for State {
+struct BufferEvents;
+
+wayland_client::delegate_noop!(BufferEvents: ignore WlRegistry);
+wayland_client::delegate_noop!(BufferEvents: ignore ZwpLinuxDmabufV1);
+
+impl Dispatch<ZwpLinuxBufferParamsV1, Arc<Buffer>> for BufferEvents {
     fn event(
         _: &mut Self,
         params: &ZwpLinuxBufferParamsV1,
@@ -760,12 +802,12 @@ impl Dispatch<ZwpLinuxBufferParamsV1, Arc<Buffer>> for State {
         }
     }
 
-    wayland_client::event_created_child!(State, ZwpLinuxBufferParamsV1, [
+    wayland_client::event_created_child!(BufferEvents, ZwpLinuxBufferParamsV1, [
         zwp_linux_buffer_params_v1::EVT_CREATED_OPCODE => (WlBuffer, BufferData::default()),
     ]);
 }
 
-impl Dispatch<WlBuffer, BufferData> for State {
+impl Dispatch<WlBuffer, BufferData> for BufferEvents {
     fn event(
         _: &mut Self,
         _: &WlBuffer,
@@ -807,7 +849,6 @@ ignore_events!(
     WlSurface,
     WpViewporter,
     WpViewport,
-    ZwpLinuxDmabufV1,
     wayland_client::protocol::wl_region::WlRegion
 );
 
@@ -846,13 +887,14 @@ mod tests {
                 registry.bind::<wayland_client::protocol::wl_shm::WlShm, _, _>(3, 1, &handle, ());
             let fd = std::fs::File::open("/dev/zero").unwrap();
             let pool = shm.create_pool(fd.as_fd(), 800 * 600 * 4, &handle, ());
+            let buffer_events = connection.new_event_queue::<BufferEvents>();
             let wl_buffer = pool.create_buffer(
                 0,
                 800,
                 600,
                 3200,
                 wayland_client::protocol::wl_shm::Format::Argb8888,
-                &handle,
+                &buffer_events.handle(),
                 BufferData::default(),
             );
             let wl_surface = compositor.create_surface(&handle, ());

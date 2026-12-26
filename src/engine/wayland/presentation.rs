@@ -241,6 +241,7 @@ impl Dispatch<WpPresentationFeedback, Weak<Page>> for State {
 
 #[cfg(test)]
 mod tests {
+    use super::super::{BufferEvents, page_connections};
     use super::*;
     use std::io::Write;
     use std::os::unix::net::UnixStream;
@@ -253,7 +254,11 @@ mod tests {
     #[test]
     fn only_monotonic_vsync_on_a_live_output_wakes_the_engine() {
         let (client, mut server) = UnixStream::pair().unwrap();
-        let conn = Connection::from_socket(client).unwrap();
+        let host = Connection::from_socket(client).unwrap();
+        let display = std::ptr::NonNull::new(host.backend().display_ptr().cast()).unwrap();
+        // SAFETY: The host connection outlives both guest queues.
+        let (conn, buffers) = unsafe { page_connections(display) };
+        let mut buffer_events = buffers.new_event_queue::<BufferEvents>();
         let mut queue = conn.new_event_queue::<State>();
         let handle = queue.handle();
         let registry = conn.display().get_registry(&handle, ());
@@ -281,10 +286,10 @@ mod tests {
         assert_eq!(presentation.version(), 1);
         let first = state.outputs[&73].id().protocol_id();
         let second = state.outputs[&74].id().protocol_id();
-        let other_binding = registry
-            .bind::<WlOutput, _, _>(73, 3, &handle, ())
-            .id()
-            .protocol_id();
+        let host_queue = host.new_event_queue::<State>();
+        let host_registry = host.display().get_registry(&host_queue.handle(), ());
+        let other_binding = host_registry.bind::<WlOutput, _, _>(73, 3, &host_queue.handle(), ());
+        let other_id = other_binding.id().protocol_id();
         let wakes = Arc::new(AtomicUsize::new(0));
         let counted = wakes.clone();
         let page = Arc::new(Page {
@@ -309,7 +314,14 @@ mod tests {
             for word in [object, header].iter().chain(args) {
                 server.write_all(&word.to_ne_bytes()).unwrap();
             }
-            conn.prepare_read().unwrap().read().unwrap();
+            host.prepare_read().unwrap().read().unwrap();
+            // The buffer thread must never decode a sync_output, even for a host proxy.
+            buffer_events.dispatch_pending(&mut BufferEvents).unwrap();
+            assert!(conn.prepare_read().is_none());
+            if opcode == EVT_SYNC_OUTPUT_OPCODE && args == [other_id] {
+                // winit handles unplug before Rune drains the queued sync_output.
+                other_binding.release();
+            }
             queue.dispatch_pending(&mut state).unwrap();
         };
         assert_eq!(request(), None);
@@ -353,7 +365,7 @@ mod tests {
             let id = request().unwrap();
             send(id, EVT_SYNC_OUTPUT_OPCODE, &[proxy]);
             if proxy == first {
-                send(id, EVT_SYNC_OUTPUT_OPCODE, &[other_binding]);
+                send(id, EVT_SYNC_OUTPUT_OPCODE, &[other_id]);
             }
             send(id, EVT_PRESENTED_OPCODE, &valid);
             assert_eq!(request(), None);
