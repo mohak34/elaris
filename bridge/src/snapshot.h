@@ -4,6 +4,7 @@
 #include <array>
 #include <cstdint>
 #include <map>
+#include <vector>
 
 struct SnapshotCrop {
     int left;
@@ -22,6 +23,24 @@ inline SnapshotCrop snapshot_crop(int width, int height) {
     }
     auto units = std::min(crop, 20);
     return {(width - crop * 16) / 2, crop * 16, crop * 9, units * 16, units * 9};
+}
+
+inline int sample_center(int at, int source, int output) {
+    if (source == output) {
+        return at;
+    }
+    return static_cast<int>(((int64_t{2} * at) + 1) * source / (int64_t{2} * output));
+}
+
+inline std::vector<int> sample_columns(SnapshotCrop crop) {
+    if (crop.width == crop.source_width) {
+        return {};
+    }
+    std::vector<int> columns(crop.width);
+    for (int x = 0; x < crop.width; ++x) {
+        columns[x] = sample_center(x, crop.source_width, crop.width);
+    }
+    return columns;
 }
 
 template <typename Pixel> std::array<uint8_t, 3> snapshot_edge_color(int width, int height, Pixel pixel) {
