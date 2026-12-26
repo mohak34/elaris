@@ -77,6 +77,23 @@ Retirement asks only that session's RequestServer children to quit gracefully. C
 control connection alone can leave a child waiting for another client after a renderer crash.
 The bridge still waits for those children to exit before releasing or clearing the profile.
 
+## macOS media keys
+
+Play/Pause targets the first playing view in creation order, even when another tab has focus.
+After a key pauses a session, Play or Toggle resumes that same session. Navigating away or
+closing the view clears the target. Ladybird dispatches the site's Media Session handlers
+when present. Its default action remembers which elements it paused in the active document.
+
+Ladybird's `ActiveMediaSessionTracker` admits audible media elements with a duration of at
+least five seconds and excludes `MediaStream` sources. A shorter clip stays ineligible even
+when it loops for longer than five seconds. Such a clip can light the tab's audio indicator
+without being controllable through media keys.
+
+The `elaris_media_keys_test` CTest exercises routing and Now Playing updates against Ladybird's
+coordinator without a window. On macOS, also play two eligible tracks in tab A, pause one on
+the page, then play and manually pause a track in tab B. With B focused, press Play/Pause
+twice. Only A's playing track should pause and resume.
+
 ## Focused local C++ checks
 
 On macOS, after Ladybird's vcpkg dependencies have been installed and built for the host architecture:
