@@ -71,6 +71,10 @@ so even a restart within the 30-second write interval sees the latest cookies.
 On a fresh start the cookie jar discards session cookies, not persistent cookies. The native
 `cargo test --locked --features ladybird-bridge --test ladybird_forms` fixture uses a loopback
 server to exercise HTTP authentication, datalist selection and both restart paths.
+It also checks the Global Privacy Control signal after restart in ordinary and private views,
+comparing page JavaScript with the headers on navigation, page fetch and dedicated worker fetch.
+The pinned engine exposes `globalPrivacyControl` on `Navigator` only. A dedicated worker
+shares its page's loader settings but has no `WorkerNavigator.globalPrivacyControl` property.
 
 The runtime keeps a profile's session until its last download completion has reached Rust.
 Retirement asks only that session's RequestServer children to quit gracefully. Closing the
