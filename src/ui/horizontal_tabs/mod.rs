@@ -127,6 +127,7 @@ pub(super) fn view(
     let inset = (theme::ICON_BUTTON + theme::NAV_GAP) * window_controls.len() as f32;
     let mut strip = titlebar_row("horizontal-tab-strip", inset, theme).on_layout_tx(
         |state: &mut AppState, rect, tx| {
+            state.tab_drag.set_strip_rect(rect);
             if state.sidebar.horizontal_strip_width == Some(rect[2]) {
                 tx.live_only();
             } else {

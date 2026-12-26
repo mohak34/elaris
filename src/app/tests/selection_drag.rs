@@ -387,6 +387,30 @@ fn the_strip_drags_a_selection_together() {
 }
 
 #[test]
+fn the_strip_takes_a_selection_up_to_the_window_edge() {
+    let mut tabs = Tabs::new("P", "ABCD", |state, _| {
+        state.set_tab_layout(TabLayout::Horizontal);
+    });
+    tabs.select("ABC");
+    let blank = tabs.center("horizontal-window-drag");
+    let outside = [980.0, blank[1]];
+
+    tabs.press('B');
+    tabs.hold(blank);
+    assert_eq!(tabs.shown("ABCD"), "ACDB");
+    tabs.hold(outside);
+    assert_eq!(tabs.shown("ABCD"), "ABCD");
+    tabs.release(outside);
+    assert_eq!(tabs.order(), ["P", "ABCD"]);
+    assert!(tabs.selects("ABC"));
+
+    tabs.press('B');
+    tabs.hold(blank);
+    tabs.release(blank);
+    assert_eq!(tabs.order(), ["P", "DABC"]);
+}
+
+#[test]
 fn a_selection_released_over_the_page_or_escaped_stays_put_and_drags_again() {
     let mut tabs = Tabs::new("P", "ABCD", |_, _| {});
     tabs.select("ABC");

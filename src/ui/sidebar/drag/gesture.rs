@@ -329,9 +329,13 @@ impl TabDragState {
     fn update_target(&self, dragging: &mut Dragging, tabs: &[Tab]) -> bool {
         let previous = (dragging.target, dragging.valid);
         let pointer = self.list_point(dragging.pressed.pointer);
+        // A selection can't leave the window, so past the strip's end it has no target.
+        let outside = self.horizontal
+            && !dragging.pressed.selection.is_empty()
+            && self.strip_end.is_some_and(|end| pointer[0] >= end);
         // A folder moves between pinned and regular tabs, never into favourites.
         let Some(section) = self.drop_section(pointer).filter(|section| {
-            dragging.pressed.folder.is_none() || *section != TabSection::Favourite
+            !outside && (dragging.pressed.folder.is_none() || *section != TabSection::Favourite)
         }) else {
             dragging.header = None;
             dragging.open_at = None;
