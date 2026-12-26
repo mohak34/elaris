@@ -314,9 +314,12 @@ pub(crate) fn poll(state: &mut AppState, clock: f64, tx: &mut Tx) -> bool {
     // A page leaving fullscreen goes back to the window's own drawing while it still looks the same.
     let can_host =
         !crate::ui::theme::glass(&state.settings) || (page_fullscreen && wants_fullscreen);
-    state.browser.set_hosted_pages_allowed(
-        cfg!(target_os = "macos") || (!state.settings.rune_compositor && can_host),
-    );
+    let hosted_pages_allowed = if cfg!(target_os = "linux") {
+        can_host
+    } else {
+        cfg!(target_os = "macos") || (!state.settings.rune_compositor && can_host)
+    };
+    state.browser.set_hosted_pages_allowed(hosted_pages_allowed);
     #[cfg(target_os = "linux")]
     let font_changed =
         crate::platform::linux::appearance::sync(&mut state.settings) | state.sync_font(tx);
