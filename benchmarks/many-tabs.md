@@ -25,7 +25,7 @@ four changes:
 [`many-tabs.py`](scripts/many-tabs.py) runs the whole benchmark on Linux under Hyprland:
 
 1. It writes a saved session of the sites in [`many-tabs-sites.txt`](data/many-tabs-sites.txt) into a
-   fresh profile, so nothing from a real profile is involved.
+   fresh profile with `setup.started` present so first-run setup skips straight to the session.
 2. It starts Elaris hidden on the `special:agent` workspace and sends keys straight to its window.
    The screen, cursor and focus are never touched. It stops if that workspace is open on a monitor. For the run, the window gets Hyprland's `render_unfocused`
    rule and `misc:render_unfocused_fps` is raised to 60, so a hidden window still draws at 60 Hz.

@@ -167,6 +167,8 @@ class Run:
     def write_profile(self, sites):
         data = self.out / "data"
         data.mkdir(parents=True)
+        # A started profile without setup.pending opens directly into the session.
+        (data / "setup.started").touch()
         tabs = [{"url": url, "title": ""} for url in sites]
         session = {
             "format": 1,

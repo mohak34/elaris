@@ -142,10 +142,16 @@ class RetentionTests(unittest.TestCase):
         run = run_type(Namespace(out=self.proc, memory_saver="off"))
         run.pid = os.getpid()
         run.wait = Mock()
-        run.write_profile(["file:///idle.html"] * 2)
+        idle = (Path(__file__).resolve().parents[1] / "pages/idle.html").as_uri()
+        run.write_profile([idle] * 2)
+        self.assertTrue((run.out / "data/setup.started").is_file())
+        self.assertFalse((run.out / "data/setup.pending").exists())
         path = self.proc / "data" / "session.json"
         session = json.loads(path.read_text())
-        session["windows"][0]["tabs"][0]["title"] = "Idle"
+        self.assertTrue(session["restore_on_launch"])
+        tabs = session["windows"][0]["tabs"]
+        self.assertEqual(tabs, [{"url": idle, "title": ""}] * 2)
+        tabs[0]["title"] = "Idle"
         path.write_text(json.dumps(session))
         with self.assertRaisesRegex(RuntimeError, "expected 2 loaded"):
             run.retention_phase("hidden", 2, 2)
