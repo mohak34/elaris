@@ -750,8 +750,13 @@ fn search_field(
         },
     );
     if container.is_some() {
-        // The address truncates before the chip does, down to enough of it to know the site by.
-        title = title.w(0.0).min_w(theme::ICON_BUTTON * 1.5);
+        // The address truncates before the chip does, down to enough of it to know the site by, and
+        // further when marks such as the zoom level need the room.
+        title = title.w(0.0).min_w(match marks.len() {
+            0 => theme::ICON_BUTTON * 1.5,
+            1 => theme::ICON_BUTTON,
+            _ => 0.0,
+        });
     }
     let launcher = row_button_titled(
         "omnibox-launcher",
@@ -773,6 +778,11 @@ fn search_field(
     .radius(theme::FIELD_RADIUS)
     .continuous_corners()
     .fill(theme.address_field);
+    let launcher = if container.is_some() && !marks.is_empty() {
+        launcher.gap(elaris_ui::tok::space::S1)
+    } else {
+        launcher
+    };
     let launcher = launcher
         .hover(theme.hover)
         .label("Search or type a URL")

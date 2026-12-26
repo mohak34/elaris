@@ -862,10 +862,15 @@ fn only_the_address_field_shows_a_tabs_container() {
 fn a_long_container_name_leaves_the_sidebar_address_room() {
     use crate::ui::theme;
     const HOST: &str = "inbox.accounts.mail.example.test";
-    for (name, sidebar) in [
-        ("Mail", theme::SIDEBAR_WIDTH),
-        ("Mail", theme::SIDEBAR_MIN_WIDTH),
-        ("Corporate email account", theme::SIDEBAR_MIN_WIDTH),
+    const LONG: &str = "Corporate email account";
+    for (name, sidebar, zoom) in [
+        ("Mail", theme::SIDEBAR_WIDTH, None),
+        ("Mail", theme::SIDEBAR_MIN_WIDTH, None),
+        (LONG, theme::SIDEBAR_MIN_WIDTH, None),
+        ("Mail", theme::SIDEBAR_WIDTH, Some(110)),
+        ("Mail", theme::SIDEBAR_MIN_WIDTH, Some(110)),
+        (LONG, theme::SIDEBAR_MIN_WIDTH, Some(110)),
+        (LONG, theme::SIDEBAR_MIN_WIDTH, Some(400)),
     ] {
         let root = tempfile::tempdir().unwrap();
         let host = crate::profiles::host(Paths::for_profile_root(root.path())).unwrap();
@@ -876,6 +881,10 @@ fn a_long_container_name_leaves_the_sidebar_address_room() {
         state.sidebar.width = sidebar;
         let url = format!("https://{HOST}/");
         state.open_in_container(home, container, &url, &mut Tx::default());
+        if let Some(zoom) = zoom {
+            let tab = state.browser.active_tab().unwrap().id();
+            state.change_page_zoom(tab, zoom);
+        }
         let mut window = elaris_ui::Runtime::new(
             state,
             crate::ui::view,
@@ -891,6 +900,8 @@ fn a_long_container_name_leaves_the_sidebar_address_room() {
                 .map(|element| element.rect)
         };
         let resting = find(&window, "address-container").unwrap();
+        let resting_zoom = find(&window, "zoom-indicator");
+        assert_eq!(resting_zoom.is_some(), zoom.is_some());
         let field = find(&window, "omnibox-launcher").unwrap();
         window.pointer_move(field[0] + field[2] / 2.0, field[1] + field[3] / 2.0);
         super::settle(&mut window);
@@ -914,9 +925,22 @@ fn a_long_container_name_leaves_the_sidebar_address_room() {
             })
             .unwrap()
             .rect;
-        let case = format!("{name} at {sidebar}: {address:?} {actions:?} {chip:?} {dot:?}");
-        assert!(address[2] >= theme::ICON_BUTTON * 1.5 - 0.5, "{case}");
-        assert!(address[0] + address[2] <= actions[0], "{case}");
+        let indicator = find(&window, "zoom-indicator");
+        let case = format!(
+            "{name} at {sidebar}, zoom {zoom:?}: {address:?} {indicator:?} {actions:?} {chip:?} \
+             {dot:?} in {field:?}"
+        );
+        let readable = theme::ICON_BUTTON * if zoom.is_some() { 1.0 } else { 1.5 };
+        assert!(address[2] >= readable - 0.5, "{case}");
+        let before_actions = indicator.unwrap_or(address);
+        if let Some(indicator) = indicator {
+            assert!(address[0] + address[2] <= indicator[0], "{case}");
+            assert_eq!(indicator[2], resting_zoom.unwrap()[2], "{case}");
+        }
+        assert!(
+            before_actions[0] + before_actions[2] <= actions[0],
+            "{case}"
+        );
         for key in ["bookmark-star", "copy-link", "site-controls"] {
             assert_eq!(find(&window, key).unwrap()[2], theme::ICON_BUTTON, "{case}");
         }
@@ -927,7 +951,7 @@ fn a_long_container_name_leaves_the_sidebar_address_room() {
             dot[0] >= chip[0] && dot[0] + dot[2] <= chip[0] + chip[2],
             "{case}"
         );
-        if name == "Mail" {
+        if name == "Mail" && (zoom.is_none() || sidebar == theme::SIDEBAR_WIDTH) {
             assert_eq!(chip, resting, "{case}");
         }
         crate::app::unregister_window(window.state.window_id);
