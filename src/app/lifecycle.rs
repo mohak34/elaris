@@ -277,7 +277,7 @@ pub(crate) fn open_history(state: &mut AppState, tx: &mut Tx) {
         .unwrap_or_else(|| {
             state
                 .browser
-                .open_tab(InternalPage::History.address())
+                .open_tab_as(InternalPage::History.address(), profile)
                 .expect("valid built-in History route")
         });
     state.activate_internal_tab(tab, tx);

@@ -1258,3 +1258,110 @@ fn view_archive_shows_the_archive_the_tab_went_to() {
     assert_eq!(state.browser.active_tab().unwrap().profile(), work.id());
     assert_eq!(listed(&state), ["https://work.example/"]);
 }
+
+/// A window whose one space was switched to Work while a container page of the default profile was
+/// on screen, which stays there.
+fn with_a_container_page_left_behind(
+    dir: &tempfile::TempDir,
+) -> (AppState, TabId, Arc<crate::profiles::Profiles>) {
+    use elaris_core::context::ProfileId;
+    let paths = storage::Paths::for_profile_root(dir.path());
+    let host = crate::profiles::host(paths).unwrap();
+    let work = host.create("Work").unwrap();
+    let mail = host
+        .services(ProfileId::DEFAULT)
+        .unwrap()
+        .lease()
+        .create_container("Mail", "blue")
+        .unwrap();
+    let mut state = AppState::new(Some("https://home.example/"));
+    state.represent_profile(work.raw()).unwrap();
+    let mut tx = Tx::default();
+    state.open_in_container(ProfileId::DEFAULT, mail, "https://mail.example/", &mut tx);
+    let tab = state.browser.active_tab().unwrap().id();
+    state.browser.tab_mut(tab).unwrap().engine.pending_load = None;
+    let space = state.browser.active_space();
+    state.open_space_editor(Some(space), &mut tx);
+    state.pick_space_profile(work);
+    state.save_space_editor(&mut tx);
+    state.follow_space_profile();
+    assert_eq!(state.browser.active_profile(), work);
+    assert_eq!(state.browser.active_tab().unwrap().id(), tab);
+    assert!(state.browser.tab(tab).unwrap().container().is_some());
+    (state, tab, host)
+}
+
+#[test]
+fn history_opened_from_a_container_page_left_behind_is_the_spaces_own() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut state, mail, _host) = with_a_container_page_left_behind(&dir);
+    let work = state.browser.active_profile();
+    for _ in 0..2 {
+        state.activate(mail);
+        open_history(&mut state, &mut Tx::default());
+        let page = state.browser.active_tab().unwrap();
+        assert!(state.active_history_tab().is_some());
+        assert_eq!(page.profile(), work);
+        assert!(page.container().is_none());
+        assert_eq!(state.history_page.owner, work);
+    }
+    let pages = state.browser.tabs().iter().filter(|tab| tab.is_internal());
+    assert_eq!(pages.count(), 1);
+    crate::app::unregister_window(state.window_id);
+}
+
+#[test]
+fn an_archived_page_opens_as_its_owner_beside_a_container_page_left_behind() {
+    use elaris_core::context::ProfileId;
+    let dir = tempfile::tempdir().unwrap();
+    let (mut state, mail, host) = with_a_container_page_left_behind(&dir);
+    let work = state.browser.active_profile();
+    let left = state.browser.active_space();
+    let reading = state
+        .browser
+        .create_space("Reading", None, None, ProfileId::DEFAULT)
+        .unwrap();
+    // The space the page was archived from is one of Work's, last left on the container page.
+    let name = state.browser.spaces().get(left).unwrap().name.clone();
+    let mut tx = Tx::default();
+    state.switch_space(reading, &mut tx);
+    state.follow_space_profile();
+    let services = host.services(work).unwrap();
+    services
+        .storage()
+        .history()
+        .archive(
+            vec![ArchivedTab {
+                url: "https://archived.example/".into(),
+                title: String::new(),
+                space: name,
+            }],
+            None,
+        )
+        .unwrap();
+    let history = state
+        .browser
+        .restore_tab_into(
+            "elaris://history",
+            "",
+            true,
+            TabSection::Regular,
+            reading,
+            work,
+        )
+        .unwrap();
+    state.activate(history);
+    settle(&mut state);
+    state.toggle_archive(&mut tx);
+    settle(&mut state);
+    assert_eq!(listed(&state), ["https://archived.example/"]);
+
+    state.open_history_entry("https://archived.example/", false, &mut tx);
+    assert_eq!(state.browser.active_space(), left);
+    assert!(state.browser.tab(mail).is_some());
+    let page = state.browser.active_tab().unwrap();
+    assert_eq!(page.url, "https://archived.example/");
+    assert_eq!(page.profile(), work);
+    assert!(page.container().is_none());
+    crate::app::unregister_window(state.window_id);
+}

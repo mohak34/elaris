@@ -320,12 +320,9 @@ impl AppState {
             if let Some(id) = destination {
                 self.switch_space(id, tx);
             }
-            let opened = if owner == self.browser.active_profile() {
-                self.open_tab_in_front(url)
-            } else {
-                self.open_tab_in_front_as(url, owner)
-            };
-            opened.map(|_| ()).map_err(|error| error.to_string())
+            self.open_tab_in_front_as(url, owner)
+                .map(|_| ())
+                .map_err(|error| error.to_string())
         } else {
             self.browser
                 .navigate(tab, url)
