@@ -10,7 +10,7 @@ use super::components::identity::{DISC_ALPHA, resolve};
 use super::theme::{self, Theme};
 
 use super::components::menu::{Menu, MenuItem, Submenu};
-use crate::app::AppState;
+use crate::app::{AppState, CopySource};
 use elaris_core::profiles::ContainerInfo;
 use elaris_ui::{
     row, text,
@@ -54,13 +54,9 @@ pub(super) fn container_chip(info: &ContainerInfo, theme: &Theme) -> El {
         )
 }
 
-pub(super) fn container_menu(
-    state: &AppState,
-    menu: Menu,
-    page: Option<&crate::tab::Tab>,
-    url: &str,
-) -> Menu {
+pub(super) fn container_menu(state: &AppState, menu: Menu, source: CopySource, url: &str) -> Menu {
     use elaris_core::context::ContainerId;
+    let page = source.tab().and_then(|tab| state.browser.tab(tab));
     let profile = page.map_or_else(|| state.browser.active_profile(), crate::tab::Tab::profile);
     if state.browser.private
         || state.is_mini()
@@ -81,7 +77,9 @@ pub(super) fn container_menu(
             .checked(current == Some(id))
             .disabled(current == Some(id))
             .on_select_tx(move |state: &mut AppState, tx| {
-                state.open_in_container(profile, id, &url, tx)
+                state.copy_address(source, &url, tx, |state, tx| {
+                    state.open_in_container(profile, id, &url, tx)
+                })
             })
     };
     choices = choices.item(item(ContainerId::DEFAULT, "Default"));
@@ -103,19 +101,17 @@ pub(super) fn container_menu(
     )
 }
 
-/// "Open in Profile" for `url`, the address of `page` or of a link on it: every profile that can
-/// open, with the session `page` already uses checked. Left out for anything but a web address
-/// without sign-in details, and where there is no choice of profile.
-pub(super) fn profile_menu(
-    state: &AppState,
-    menu: Menu,
-    page: &crate::tab::Tab,
-    url: &str,
-) -> Menu {
+/// "Open in Profile" for `url`, the address of the tab `source` names or of a link on it: every
+/// profile that can open, with the session that tab already uses checked. Left out for anything
+/// but a web address without sign-in details, and where there is no choice of profile.
+pub(super) fn profile_menu(state: &AppState, menu: Menu, source: CopySource, url: &str) -> Menu {
+    let Some(page) = source.tab().and_then(|tab| state.browser.tab(tab)) else {
+        return menu;
+    };
     if !state.offers_new_tab_profiles() || crate::browser::web_address(url).is_none() {
         return menu;
     }
-    let source = page.id();
+    let tab = page.id();
     let profiles = state.openable_profiles().map(|profile| {
         let id = profile.id;
         let current = id == page.profile() && page.container().is_none();
@@ -124,7 +120,9 @@ pub(super) fn profile_menu(
             .checked(current)
             .disabled(current)
             .on_select_tx(move |state: &mut AppState, tx| {
-                state.open_in_profile(source, id, &url, tx)
+                state.copy_address(source, &url, tx, |state, tx| {
+                    state.open_in_profile(tab, id, &url, tx)
+                })
             })
     });
     menu.nested(Submenu::new("Open in Profile").items(profiles))

@@ -95,6 +95,7 @@ mod shields_picker;
 mod site_exceptions;
 pub(crate) mod space_actions;
 mod space_profiles;
+pub(crate) use space_profiles::CopySource;
 pub(crate) mod space_swipe;
 mod startup;
 pub(crate) mod tab_rename;

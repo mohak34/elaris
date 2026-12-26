@@ -24,7 +24,50 @@ use crate::profiles::{PermissionAnswer, ProfileServices, ProfileShared};
 use crate::storage::Storage;
 use crate::tab::{Tab, TabId, TabSection};
 
+/// What a menu that copies an address into another session was opened on.
+#[derive(Clone, Copy)]
+pub(crate) enum CopySource {
+    /// Nothing: its address is a New Tab.
+    NewTab,
+    /// A tab, for the page it shows.
+    Tab(TabId),
+    /// A link on the page of `tab`, in the page menu the engine answered `request` with.
+    Link { tab: TabId, request: u64 },
+}
+
+impl CopySource {
+    /// The tab the address comes from.
+    pub(crate) fn tab(self) -> Option<TabId> {
+        match self {
+            Self::NewTab => None,
+            Self::Tab(tab) | Self::Link { tab, .. } => Some(tab),
+        }
+    }
+}
+
 impl AppState {
+    /// Runs `copy` for `url`, picked from a menu opened on `source`. A native menu can answer
+    /// after that has changed, and then nothing is opened or dismissed.
+    pub(crate) fn copy_address(
+        &mut self,
+        source: CopySource,
+        url: &str,
+        tx: &mut elaris_ui::Tx,
+        copy: impl FnOnce(&mut Self, &mut elaris_ui::Tx),
+    ) {
+        let current = match source {
+            CopySource::NewTab => true,
+            CopySource::Tab(tab) => self.browser.tab(tab).is_some_and(|tab| tab.url == url),
+            CopySource::Link { tab, request } => self.page_menu_answers(tab, request),
+        };
+        if current {
+            copy(self, tx);
+        } else {
+            self.toasts
+                .show(tx, "The page changed while its menu was open");
+        }
+    }
+
     /// Opens the New Tab button's list of profiles where `point` was pressed.
     pub(crate) fn open_new_tab_menu(&mut self, point: elaris_ui::PointerPress) {
         self.open_context_menu(None, point);

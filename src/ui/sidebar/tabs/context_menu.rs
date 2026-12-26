@@ -6,7 +6,7 @@ use crate::ui::components::menu::{
 use elaris_ui::tok::type_;
 use elaris_ui::{El, Key, PointerPress, Tx, el, row, text_input};
 
-use crate::app::{self, AppState};
+use crate::app::{self, AppState, CopySource};
 use crate::browser::folders::{FolderSort, Node};
 use crate::tab::{FolderId, Tab, TabId, TabSection};
 use crate::ui::icons;
@@ -146,8 +146,9 @@ pub(crate) fn context_menu(state: &AppState, theme: &Theme, layer: &mut Vec<El>)
                 || page.url.starts_with("https://")
                 || page.url == elaris_session::internal::InternalPage::NewTab.address())
         {
-            menu = crate::ui::profiles::container_menu(state, menu, Some(page), &page.url);
-            menu = crate::ui::profiles::profile_menu(state, menu, page, &page.url);
+            let source = CopySource::Tab(tab);
+            menu = crate::ui::profiles::container_menu(state, menu, source, &page.url);
+            menu = crate::ui::profiles::profile_menu(state, menu, source, &page.url);
         }
         // Private windows keep no favourites or pinned tabs.
         if !state.browser.private {
@@ -226,7 +227,7 @@ pub(crate) fn context_menu(state: &AppState, theme: &Theme, layer: &mut Vec<El>)
         menu = crate::ui::profiles::container_menu(
             state,
             menu,
-            None,
+            CopySource::NewTab,
             elaris_session::internal::InternalPage::NewTab.address(),
         );
         menu = profile_submenu(state, menu);
@@ -576,7 +577,7 @@ fn new_tab_profiles(state: &AppState, theme: &Theme, mut menu: Menu) -> Menu {
     crate::ui::profiles::container_menu(
         state,
         menu,
-        None,
+        CopySource::NewTab,
         elaris_session::internal::InternalPage::NewTab.address(),
     )
 }

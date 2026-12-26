@@ -531,6 +531,38 @@ fn open_in_profile_refuses_an_unsafe_address_or_a_stale_choice() {
     refused(URL, &|state, _| state.mini = true);
 }
 
+/// A native menu stays up while its tab loads another page or closes.
+#[test]
+fn a_tab_menu_copies_a_background_tab_but_not_a_page_it_has_left() {
+    use crate::app::CopySource;
+    const URL: &str = "https://shop.example/";
+    let copies = |change: &dyn Fn(&mut AppState, crate::tab::TabId)| {
+        let (mut runtime, work) = window();
+        let tab = open_page(&mut runtime.state, URL, ProfileId::DEFAULT);
+        open_page(&mut runtime.state, "https://front.example/", work);
+        open_tab_menu(&mut runtime, tab);
+        change(&mut runtime.state, tab);
+        let tabs = runtime.state.browser.tabs().len();
+        runtime.update(|state, tx| {
+            state.copy_address(CopySource::Tab(tab), URL, tx, |state, tx| {
+                state.open_in_profile(tab, work, URL, tx)
+            });
+        });
+        let state = &runtime.state;
+        let copied = state.browser.tabs().len() > tabs;
+        assert_eq!(state.context_menu().is_none(), copied);
+        assert_eq!(state.toasts.shown.is_empty(), copied);
+        copied
+    };
+    assert!(copies(&|_, _| {}));
+    assert!(!copies(&|state, tab| {
+        state.browser.tab_mut(tab).unwrap().url = "https://shop.example/paid".into();
+    }));
+    assert!(!copies(&|state, tab| {
+        state.browser.close_tab(tab);
+    }));
+}
+
 #[test]
 fn open_in_profile_is_offered_only_for_a_web_page_with_a_choice_of_profile() {
     const TITLE: &str = "Open in Profile";

@@ -13,7 +13,7 @@ use elaris_ui::{El, Icon, PointerPress, Tx, col, el, icon, row, text};
 mod extensions;
 
 use crate::{
-    app::AppState,
+    app::{AppState, CopySource},
     engine::ViewCommand,
     tab::{Tab, TabId},
     ui::theme::Theme,
@@ -58,6 +58,20 @@ impl AppState {
         self.page_menu = Default::default();
         self.open_menu_submenu = None;
     }
+
+    /// Whether the page menu the engine answered `request` with is still open on tab `id`, and
+    /// the page is still in front.
+    pub(crate) fn page_menu_answers(&self, id: TabId, request: u64) -> bool {
+        let Some((owner, _, menu)) = &self.page_menu.current else {
+            return false;
+        };
+        *owner == id && menu.request == request && in_front(self, id)
+    }
+}
+
+/// Whether tab `id` is the active one and the omnibox is not over it.
+fn in_front(state: &AppState, id: TabId) -> bool {
+    state.browser.active_tab().is_some_and(|tab| tab.id() == id) && !state.omnibox.open
 }
 
 /// The name a saved file starts with: the last path segment of its address, without query or
@@ -151,7 +165,7 @@ fn act(
     action: impl Fn(&mut AppState, &mut Tx) + 'static,
 ) -> impl Fn(&mut AppState, &mut Tx) + 'static {
     move |s, tx| {
-        if s.browser.active_tab().is_some_and(|tab| tab.id() == id) && !s.omnibox.open {
+        if in_front(s, id) {
             tx.focus(crate::ui::viewport::focus_key(&s.browser), false);
             action(s, tx);
         }
@@ -381,8 +395,9 @@ pub(crate) fn view(state: &AppState, theme: &Theme, layer: &mut Vec<El>) {
         );
         let url = info.url.clone();
         if !info.image && opens_elsewhere(&url) {
-            menu = crate::ui::profiles::container_menu(state, menu, Some(tab), &url);
-            menu = crate::ui::profiles::profile_menu(state, menu, tab, &url);
+            let source = CopySource::Link { tab: id, request };
+            menu = crate::ui::profiles::container_menu(state, menu, source, &url);
+            menu = crate::ui::profiles::profile_menu(state, menu, source, &url);
             menu = menu.separator();
             menu = link_destinations(menu, state, id, request, &url);
         }

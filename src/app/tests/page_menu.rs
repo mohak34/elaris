@@ -258,9 +258,40 @@ fn only_web_links_without_sign_in_details_open_in_a_container() {
         let new_tab = elaris_session::internal::InternalPage::NewTab.address();
         runtime.update(|state, tx| state.open_in_container(home, container, new_tab, tx));
         let opened = runtime.state.browser.active_tab().unwrap();
-        assert_eq!((opened.url.as_str(), opened.container_id()), (new_tab, container));
+        assert_eq!(opened.url, new_tab);
+        assert_eq!(opened.container_id(), container);
         crate::app::unregister_window(runtime.state.window_id);
     }
+}
+
+/// A native menu stays up while the window moves on, so its choice can arrive for a link that is no
+/// longer the one on screen.
+#[test]
+fn a_link_is_copied_only_while_its_own_menu_is_open_over_its_page() {
+    use crate::app::CopySource;
+    const TARGET: &str = "https://target.example/a";
+    let copies = |request: u64, change: &dyn Fn(&mut AppState)| {
+        let (mut runtime, fake, tab) = window(false);
+        open_menu(&mut runtime, &fake, tab, link(TARGET));
+        change(&mut runtime.state);
+        let open = runtime.state.page_menu.open();
+        let source = CopySource::Link { tab, request };
+        let mut copied = false;
+        runtime.update(|state, tx| {
+            state.copy_address(source, TARGET, tx, |_, _| copied = true);
+        });
+        let state = &runtime.state;
+        assert_eq!(state.page_menu.open(), open);
+        assert_eq!(state.toasts.shown.is_empty(), copied);
+        copied
+    };
+    assert!(copies(7, &|_| {}));
+    assert!(!copies(6, &|_| {}), "a newer menu is open");
+    assert!(!copies(7, &AppState::dismiss_page_menu));
+    assert!(!copies(7, &|state| state.omnibox.open = true));
+    assert!(!copies(7, &|state| {
+        state.browser.open_tab("another.example").unwrap();
+    }));
 }
 
 #[test]
