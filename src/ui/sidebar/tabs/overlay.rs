@@ -64,6 +64,7 @@ pub(in crate::ui) fn drag_overlay(
                 DragPresentation::Local {
                     settling: false,
                     selected: false,
+                    badge_room: 0.0,
                 },
             )
             .opacity(card_opacity),
@@ -99,8 +100,10 @@ pub(in crate::ui) fn drag_overlay(
                 DragPresentation::Incoming,
             ));
         } else {
+            let badge = drag_count(state, visual).map(|count| count_badge(count, visual, theme));
             overlays.push(
                 tab_drag_visual(state, tab, &members, active, visual, theme, reduced_motion)
+                    .children(badge)
                     .opacity(card_opacity),
             );
         }
@@ -122,6 +125,9 @@ fn tab_drag_visual(
     } else {
         theme::ICON
     };
+    let badge_room = drag_count(state, visual)
+        .filter(|_| badge_inside(visual))
+        .map_or(0.0, |count| badge_width(count) + theme::ROW_GAP);
     if members.len() > 1 && active_tab.is_some() {
         let faces = members
             .iter()
@@ -140,6 +146,7 @@ fn tab_drag_visual(
             theme,
             reduced_motion,
             visual.settling && state.tab_drag.has_settle(),
+            badge_room,
         );
     }
     let active = active_tab == Some(tab.id());
@@ -153,8 +160,57 @@ fn tab_drag_visual(
         DragPresentation::Local {
             settling: state.tab_drag.has_settle(),
             selected: state.tab_drag.is_selection_settle(),
+            badge_room,
         },
     )
+}
+
+const BADGE_HEIGHT: f32 = 18.0;
+/// The narrowest card that keeps its title readable with the badge inside it.
+const BADGE_INSIDE: f32 = 96.0;
+
+/// How many tabs move with the card, once that is more than one and until it lands.
+fn drag_count(state: &AppState, visual: DragVisual) -> Option<usize> {
+    let count = state.tab_drag.selection().len();
+    (count > 1 && !visual.settling).then_some(count)
+}
+
+fn badge_width(count: usize) -> f32 {
+    BADGE_HEIGHT + 7.0 * count.to_string().len().saturating_sub(1) as f32
+}
+
+fn badge_inside(visual: DragVisual) -> bool {
+    !visual.tile && visual.to_size[0] >= BADGE_INSIDE
+}
+
+/// How many tabs a dragged selection moves: at the end of its card, or on the corner of a card
+/// too small to hold it.
+fn count_badge(count: usize, visual: DragVisual, theme: &Theme) -> El {
+    let width = badge_width(count);
+    let [x, y] = visual.to;
+    let [card_width, card_height] = visual.to_size;
+    let (x, y) = if badge_inside(visual) {
+        (
+            x + card_width - width - theme::ROW_PADDING / 2.0,
+            y + (card_height - BADGE_HEIGHT) / 2.0,
+        )
+    } else {
+        (x + card_width - width + 4.0, y - 4.0)
+    };
+    row()
+        .key("tab-drag-count")
+        .absolute(x, y)
+        .size(width, BADGE_HEIGHT)
+        .center()
+        .radius(BADGE_HEIGHT / 2.0)
+        .fill(theme.icon)
+        .instant_changes()
+        .child(
+            text(count.to_string())
+                .font(type_::LABEL)
+                .color(theme.page)
+                .single_line(),
+        )
 }
 
 pub(crate) fn floating_drag_preview(
@@ -185,6 +241,7 @@ pub(crate) fn floating_drag_preview(
             theme,
             reduced_motion,
             false,
+            0.0,
         );
     }
     let face = appearance.faces.first();
@@ -207,13 +264,15 @@ fn split_drag_visual(
     theme: &Theme,
     reduced_motion: bool,
     observe: bool,
+    badge_room: f32,
 ) -> El {
     let tile = visual.tile;
     let mut group = row()
         .key("tab-drag-visual")
         .size(visual.to_size[0], visual.to_size[1])
         .gap(2.0)
-        .px(3.0)
+        .pl(3.0)
+        .pr(3.0 + badge_room)
         .center_y()
         .radius(if visual.horizontal {
             theme::HORIZONTAL_TAB_RADIUS
@@ -280,7 +339,11 @@ fn split_drag_visual(
 }
 
 enum DragPresentation {
-    Local { settling: bool, selected: bool },
+    Local {
+        settling: bool,
+        selected: bool,
+        badge_room: f32,
+    },
     Incoming,
     External,
 }
@@ -303,6 +366,10 @@ fn single_drag_visual(
     presentation: DragPresentation,
 ) -> El {
     let incoming = matches!(presentation, DragPresentation::Incoming);
+    let badge_room = match presentation {
+        DragPresentation::Local { badge_room, .. } => badge_room,
+        _ => 0.0,
+    };
     // Selected rows are filled, so a dragged selection's card lands filled and flat like them.
     let selected = matches!(presentation, DragPresentation::Local { selected: true, .. });
     // A cross-section or incoming settle has no destination until the target row lays out.
@@ -317,7 +384,11 @@ fn single_drag_visual(
         .key("tab-drag-visual")
         .size(visual.to_size[0], visual.to_size[1])
         .pl(if tile { 0.0 } else { theme::ROW_PADDING })
-        .pr(if tile { 0.0 } else { theme::ROW_PADDING / 2.0 })
+        .pr(if tile {
+            0.0
+        } else {
+            theme::ROW_PADDING / 2.0 + badge_room
+        })
         .gap(if tile { 0.0 } else { theme::ROW_GAP })
         .center_y()
         .radius(if visual.horizontal {
@@ -405,14 +476,16 @@ mod tests {
             false,
             &DragPresentation::Local {
                 settling: true,
-                selected: false
+                selected: false,
+                badge_room: 0.0
             }
         ));
         assert!(should_observe_landing(
             true,
             &DragPresentation::Local {
                 settling: true,
-                selected: false
+                selected: false,
+                badge_room: 0.0
             }
         ));
         assert!(!should_observe_landing(false, &DragPresentation::Incoming));

@@ -331,7 +331,7 @@ fn favourite_destination_rect_uses_partial_row_width_and_index() {
         .collect();
     let target = state.target_rect(
         &existing,
-        &[existing[4].id()],
+        &[existing[4].id()].into(),
         TabDropTarget {
             section: TabSection::Favourite,
             index: 4,
@@ -449,7 +449,7 @@ fn empty_favourite_anchor_matches_the_grid_position_after_it_appears() {
     assert_eq!(state.favourite_grid, Some([12.0, 150.0, 196.0, 0.0]));
     let target = state.target_rect(
         &tabs,
-        &[tabs[0].id()],
+        &[tabs[0].id()].into(),
         TabDropTarget {
             section: TabSection::Favourite,
             index: 0,

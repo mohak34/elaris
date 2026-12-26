@@ -324,7 +324,8 @@ pub(super) fn view(
         .filter(|(section, items)| {
             *section == TabSection::Regular
                 || !items.is_empty()
-                || *section == TabSection::Pinned && !pinned.lines.is_empty()
+                || *section == TabSection::Pinned
+                    && (!pinned.lines.is_empty() || pinned.outgoing.is_some())
                 || *section == TabSection::Favourite && !state.browser.private
         })
         .collect();

@@ -117,6 +117,15 @@ pub(crate) fn units(state: &AppState, section: TabSection, items: &[PreviewItem]
     units
 }
 
+/// How many panes the row showing `id` has: more than one for a split joined in its section.
+pub(crate) fn pane_count(state: &AppState, id: TabId) -> usize {
+    state
+        .browser
+        .tab(id)
+        .and_then(|tab| members(state, tab.section(), id))
+        .map_or(1, |panes| panes.len())
+}
+
 /// The tabs of the split holding `id`, in pane order, when every one of them sits in `section`
 /// and in `id`'s folder or none.
 pub(crate) fn members(state: &AppState, section: TabSection, id: TabId) -> Option<Vec<TabId>> {

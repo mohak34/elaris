@@ -6,7 +6,7 @@ use std::collections::HashMap;
 use std::rc::Rc;
 
 use super::columns::{Columns, REGULAR};
-use super::folders::{Entry, Strip, chip, folder_slot, holder};
+use super::folders::{self, Entry, Strip, chip, folder_slot, holder};
 use super::key;
 use super::widths::{CAPSULE_GAP, CAPSULE_INSET, Joined, joined, unit_width};
 use crate::app::AppState;
@@ -15,11 +15,11 @@ use crate::ui::components::controls::{current_row_title, row_button_titled};
 use crate::ui::components::hover_highlight;
 use crate::ui::components::rule::HAIRLINE;
 use crate::ui::components::surface;
-use crate::ui::sidebar::drag::PreviewItem;
+use crate::ui::sidebar::drag::{PreviewItem, RowKind};
 use crate::ui::sidebar::hover;
 use crate::ui::sidebar::tabs::{
-    Speaker, activate_pressed, close_pressed, dim_if_asleep, end_button, open_tab_menu,
-    tab_drag_handler, tab_icon, with_audio,
+    Speaker, activate_pressed, close_pressed, dim_if_asleep, end_button, line_key, open_tab_menu,
+    outgoing_slot, tab_drag_handler, tab_icon, with_audio,
 };
 use crate::ui::split_tabs::{self, SplitItem, Unit, units};
 use crate::ui::tab_name;
@@ -96,6 +96,19 @@ pub(super) fn section_view(
     }
     if section != TabSection::Favourite {
         let count = strip.lines.len();
+        group = group
+            .children(drop_box(
+                state,
+                section,
+                &folders::spans(state, strip, widths),
+                theme,
+            ))
+            .children(strip.outgoing.map(|tab| {
+                let kind = RowKind::Item(PreviewItem::SourceSlot(tab));
+                el().key(line_key(state, section, kind, None, "strip-"))
+                    .absolute(0.0, 0.0)
+                    .child(outgoing_slot(state, tab, section))
+            }));
         let dragged_folder = state.tab_drag.dragged_folder();
         for (index, line) in strip.lines.iter().enumerate() {
             let element = match line.entry {
@@ -136,6 +149,23 @@ pub(super) fn section_view(
         return group;
     }
     let units = units(state, section, items);
+    let mut x = 0.0;
+    let mut spans = Vec::new();
+    for unit in &units {
+        let width = unit_width(state, section, unit, widths);
+        if let Unit::Item(item) = unit {
+            spans.push((*item, [x, width]));
+        }
+        x += width + theme::TAB_GAP;
+    }
+    group = group
+        .children(drop_box(state, section, &spans, theme))
+        .children(
+            state
+                .tab_drag
+                .gathered_away(section)
+                .map(|tab| outgoing_slot(state, tab, section)),
+        );
     for (index, unit) in units.iter().enumerate() {
         let width = unit_width(state, section, unit, widths);
         let element = match unit {
@@ -156,6 +186,40 @@ pub(super) fn section_view(
     group
 }
 
+/// The box behind the slots a dragged selection lands in, from where each of the section's items
+/// starts and how wide it is.
+fn drop_box(
+    state: &AppState,
+    section: TabSection,
+    spans: &[(PreviewItem, [f32; 2])],
+    theme: &Theme,
+) -> Option<El> {
+    if state.tab_drag.selection().is_empty() || !state.tab_drag.box_shows() {
+        return None;
+    }
+    let mut slots = spans
+        .iter()
+        .filter(|(item, _)| matches!(item, PreviewItem::DropSlot(..) | PreviewItem::PeerSlot(_)))
+        .map(|(_, span)| *span);
+    let [start, width] = slots.next()?;
+    let [last, last_width] = slots.next_back().unwrap_or([start, width]);
+    Some(
+        el().key(format!("strip-{section:?}-drop-box"))
+            .absolute(start, 0.0)
+            .size(last + last_width - start, theme::HORIZONTAL_TAB_HEIGHT)
+            .radius(theme::HORIZONTAL_TAB_RADIUS)
+            .fill(theme.tab_drop_indicator)
+            .opacity(0.38)
+            .motion(theme::spatial_motion(
+                state.reduced_motion(),
+                theme::TAB_REORDER_MOTION,
+            ))
+            .animate_layout()
+            .inert()
+            .a11y_hidden(),
+    )
+}
+
 fn item_view(
     state: &AppState,
     section: TabSection,
@@ -165,6 +229,7 @@ fn item_view(
 ) -> Option<El> {
     Some(match item {
         PreviewItem::Tab(id) => tab_view(state, state.browser.tab(id)?, width, theme),
+        PreviewItem::PeerSlot(id) => el().key(key(id)).a11y_hidden(),
         PreviewItem::SourceSlot(id) => held_slot(state, el().key(key(id)), id),
         PreviewItem::DropSlot(id, same_section) => {
             let slot = el()
@@ -175,7 +240,11 @@ fn item_view(
                 })
                 .radius(theme::HORIZONTAL_TAB_RADIUS)
                 .fill(theme.tab_drop_indicator)
-                .opacity(0.38)
+                .opacity(if state.tab_drag.selection().is_empty() {
+                    0.38
+                } else {
+                    0.0
+                })
                 .on_layout_tx(move |state: &mut AppState, rect, tx| {
                     state.tab_drag.record_placeholder(section, rect);
                     tx.live_only();

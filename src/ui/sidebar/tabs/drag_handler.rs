@@ -50,7 +50,7 @@ pub(in crate::ui) fn tab_drag_handler(
                 grab,
                 size,
             );
-            state.tab_drag.press_selection(selection);
+            state.tab_drag.press_selection(&selection);
         }
         elaris_ui::Phase::Move => {
             let result = state

@@ -150,10 +150,10 @@ impl super::AppState {
         self.tab_selection.contains(&tab)
     }
 
-    /// The tabs of the selected rows that drag along with the row holding `held`, in displayed
-    /// order. Rows hidden in closed folders stay there. None unless that row is one of several
+    /// The selected rows that drag along with the row holding `held`, each with its tabs, in
+    /// displayed order. Rows hidden in closed folders stay there. None unless that row is one of several
     /// selected.
-    pub(crate) fn dragged_selection(&self, held: &[TabId]) -> Vec<TabId> {
+    pub(crate) fn dragged_selection(&self, held: &[TabId]) -> Vec<Vec<TabId>> {
         let mut rows: Vec<Vec<TabId>> = Vec::new();
         if self.tab_selection.len() < 2 {
             return Vec::new();
@@ -181,7 +181,7 @@ impl super::AppState {
         if rows.len() < 2 || !rows.iter().any(|row| row == held) {
             return Vec::new();
         }
-        rows.concat()
+        rows
     }
 
     /// The selected tabs in tab order, when there are at least two and the split view fits them.

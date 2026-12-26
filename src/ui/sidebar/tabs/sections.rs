@@ -6,7 +6,9 @@ use elaris_ui::tok::type_;
 use elaris_ui::{El, GrowthSpec, MotionSource, col, el, icon, row, text};
 
 use super::line_view;
-use super::placeholder::{drop_placeholder, outgoing_slot, pin_spot, source_placeholder};
+use super::placeholder::{
+    drop_placeholder, outgoing_slot, peer_slot, pin_spot, source_placeholder,
+};
 use super::row::{favourite_split_tile, tab_tile};
 use crate::app;
 use crate::app::AppState;
@@ -102,6 +104,9 @@ pub(super) fn favourites(
                         theme,
                     )
                 }),
+                PreviewItem::PeerSlot(id) => {
+                    peer_slot(state, id, TabSection::Favourite, width, motion, theme)
+                }
                 PreviewItem::SourceSlot(id) => source_placeholder(
                     id,
                     state.tab_drag.members(id),
@@ -111,6 +116,7 @@ pub(super) fn favourites(
                     width,
                 ),
                 PreviewItem::DropSlot(id, same_section) => drop_placeholder(
+                    state,
                     id,
                     state.tab_drag.members(id),
                     same_section,
@@ -224,6 +230,7 @@ pub(in crate::ui) fn line_key(
         (
             RowKind::Item(
                 PreviewItem::Tab(id)
+                | PreviewItem::PeerSlot(id)
                 | PreviewItem::SourceSlot(id)
                 | PreviewItem::DropSlot(id, true),
             ),
@@ -270,12 +277,6 @@ pub(super) fn section_rows(
             .is_empty();
         return section_holder.child(rows.child(pin_spot(targeted, motion, theme).arrives_whole()));
     }
-    section_holder.child(line_view::populate(
-        rows,
-        state,
-        section,
-        active,
-        theme,
-        reduced_motion,
-    ))
+    let (rows, drop_box) = line_view::populate(rows, state, section, active, theme, reduced_motion);
+    section_holder.children(drop_box).child(rows)
 }

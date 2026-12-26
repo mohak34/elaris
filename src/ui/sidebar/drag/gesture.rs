@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 //! Pointer gestures: pressing a tab, crossing the drag threshold, and settling on release or cancel.
+use std::collections::HashSet;
+
 use crate::platform::haptics::{self, Haptic};
 
 use crate::browser::folders::{Line, LineKind};
@@ -55,8 +57,10 @@ impl TabDragState {
         let slot = source_slot(&self.outline(section, tabs), &members, None, folder);
         self.gesture = Some(Gesture::Pressed(Pressed {
             tab,
+            moving: members.iter().copied().collect(),
             members,
             selection: Vec::new(),
+            rows: Vec::new(),
             folder: None,
             source: TabDropTarget {
                 section,
@@ -76,10 +80,14 @@ impl TabDragState {
         }));
     }
 
-    /// Makes the pressed row carry `selection`, which holds it. An empty one changes nothing.
-    pub(crate) fn press_selection(&mut self, selection: Vec<TabId>) {
-        if let Some(Gesture::Pressed(pressed)) = &mut self.gesture {
-            pressed.selection = selection;
+    /// Makes the pressed row carry the rows of a selection, which hold it. None change nothing.
+    pub(crate) fn press_selection(&mut self, rows: &[Vec<TabId>]) {
+        if let Some(Gesture::Pressed(pressed)) = &mut self.gesture
+            && !rows.is_empty()
+        {
+            pressed.selection = rows.concat();
+            pressed.rows = rows.iter().map(|row| row[0]).collect();
+            pressed.moving = pressed.selection.iter().copied().collect::<HashSet<_>>();
         }
     }
 
@@ -110,8 +118,10 @@ impl TabDragState {
         let slot = source_slot(&lines, &[], Some(folder), parent);
         self.gesture = Some(Gesture::Pressed(Pressed {
             tab: members.first().copied().unwrap_or(TabId::NONE),
+            moving: members.iter().copied().collect(),
             members,
             selection: Vec::new(),
+            rows: Vec::new(),
             folder: Some(folder),
             source: TabDropTarget {
                 section,
@@ -213,19 +223,11 @@ impl TabDragState {
             target.index
                 <= tabs
                     .iter()
-                    .filter(|tab| tab.section() == target.section)
+                    .filter(|tab| {
+                        tab.section() == target.section
+                            && !dragging.pressed.moving.contains(&tab.id())
+                    })
                     .count()
-                    .saturating_sub(
-                        dragging
-                            .pressed
-                            .members
-                            .iter()
-                            .filter(|id| {
-                                tabs.iter()
-                                    .any(|tab| tab.id() == **id && tab.section() == target.section)
-                            })
-                            .count(),
-                    )
         });
         let placeholder = target.and_then(|target| {
             self.placeholder
@@ -234,7 +236,7 @@ impl TabDragState {
         if let Some(target) = target.filter(|_| !cancelled && dragging.valid && is_current) {
             let cross_section = dragging.pressed.source.section != target.section;
             let rect = placeholder.map_or_else(
-                || self.target_rect(tabs, &dragging.pressed.members, target),
+                || self.target_rect(tabs, &dragging.pressed.moving, target),
                 |(_, rect)| rect,
             );
             // A drop into a folder that shows nothing inside has no slot on screen, so the card
@@ -262,11 +264,10 @@ impl TabDragState {
                 self.settling = None;
             }
             let pressed = dragging.pressed;
-            let (tabs, target) = if pressed.selection.is_empty() {
-                (pressed.members, target)
+            let tabs = if pressed.selection.is_empty() {
+                pressed.members
             } else {
-                let target = self.selection_target(tabs, &pressed, target);
-                (pressed.selection, target)
+                pressed.selection
             };
             return (
                 true,
@@ -349,13 +350,14 @@ impl TabDragState {
         };
         let (index, folder, slot) = self.insertion_target(
             tabs,
-            &dragging.pressed.members,
+            &dragging.pressed.moving,
             section,
             pointer,
             dragging.target,
             Placement {
                 top_level: false,
                 folder: dragging.pressed.folder,
+                rows: dragging.pressed.rows.len().max(1),
             },
         );
         let target = TabDropTarget {
@@ -386,7 +388,7 @@ impl TabDragState {
         if folder.is_none_or(|folder| {
             let lines = outline::prune(
                 &self.outline(section, tabs),
-                &pressed.members,
+                &pressed.moving,
                 pressed.folder,
             );
             outline::shows_inside(&lines, folder)
@@ -403,35 +405,6 @@ impl TabDragState {
             }
         }
         header_changed || previous != (dragging.target, dragging.valid)
-    }
-
-    /// `target`, counted without the held row alone, counted without the whole selection.
-    fn selection_target(
-        &self,
-        tabs: &[Tab],
-        pressed: &Pressed,
-        target: TabDropTarget,
-    ) -> TabDropTarget {
-        let lines = outline::prune(&self.outline(target.section, tabs), &pressed.members, None);
-        let stays = |tab: &TabId| !pressed.selection.contains(tab);
-        TabDropTarget {
-            index: tabs
-                .iter()
-                .filter(|tab| tab.section() == target.section)
-                .map(Tab::id)
-                .filter(|tab| !pressed.members.contains(tab))
-                .take(target.index)
-                .filter(stays)
-                .count(),
-            slot: target.slot.map(|slot| {
-                outline::entries(&lines, target.folder)
-                    .into_iter()
-                    .take(slot)
-                    .filter(|at| !matches!(&lines[*at].kind, LineKind::Tab(tab) if !stays(tab)))
-                    .count()
-            }),
-            ..target
-        }
     }
 
     fn matches_order(

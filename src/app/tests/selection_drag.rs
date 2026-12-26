@@ -3,7 +3,7 @@
 use elaris_ui::{Env, Mods, PhysicalInput, Runtime};
 
 use super::*;
-use crate::ui::horizontal_tabs;
+use crate::ui::{horizontal_tabs, theme};
 use elaris_core::settings::TabLayout;
 
 /// A window with a tab for each letter of `pinned`, then of `regular`, showing the first regular
@@ -101,7 +101,8 @@ impl Tabs {
         [x + w / 2.0, y + h / 2.0]
     }
 
-    /// `names` in the order the list shows them. The box a drop lands in stands for the held tab.
+    /// `names` in the order the list shows them. The room a drag opens stands for the tabs it
+    /// moves.
     fn shown(&self, names: &str) -> String {
         let axis = usize::from(!self.horizontal());
         let mut shown: Vec<char> = names.chars().collect();
@@ -189,14 +190,15 @@ const PAGE: [f32; 2] = [480.0, 400.0];
 #[test]
 fn separately_selected_tabs_gather_in_order_where_the_box_opens() {
     let cases = [
-        // The held tab, the row it is dragged past, the list then, and the order after the drop.
-        ('A', 'F', "BCDEFAG", "BDFACEG"),
-        ('C', 'F', "ABDEFCG", "BDFACEG"),
-        ('E', 'F', "ABCDFEG", "BDFACEG"),
-        ('A', 'C', "BCADEFG", "BACEDFG"),
-        ('E', 'C', "ABCEDFG", "BACEDFG"),
+        // The held tab, the row it is dragged past, and the order shown then and after
+        // the drop.
+        ('A', 'F', "BDFACEG"),
+        ('C', 'F', "BDFACEG"),
+        ('E', 'F', "BDFACEG"),
+        ('A', 'C', "BACEDFG"),
+        ('E', 'C', "BACEDFG"),
     ];
-    for (pressed, past, open, order) in cases {
+    for (pressed, past, order) in cases {
         let case = format!("{pressed} past {past}");
         let mut tabs = Tabs::new("P", "ABCDEFG", |_, _| {});
         tabs.click('C', command());
@@ -205,7 +207,7 @@ fn separately_selected_tabs_gather_in_order_where_the_box_opens() {
 
         tabs.press(pressed);
         let at = tabs.hold_past(past);
-        assert_eq!(tabs.shown("ABCDEFG"), open, "{case}");
+        assert_eq!(tabs.shown("ABCDEFG"), order, "{case}");
         assert_eq!(tabs.order(), ["P", "ABCDEFG"], "{case}");
         assert!(tabs.find("tab-drag-visual").is_some(), "{case}");
 
@@ -213,6 +215,44 @@ fn separately_selected_tabs_gather_in_order_where_the_box_opens() {
         assert_eq!(tabs.order(), ["P", order], "{case}");
         assert_eq!(tabs.shown("ABCDEFG"), order, "{case}");
         assert_eq!(tabs.find("tab-drag-visual"), None, "{case}");
+    }
+}
+
+/// Whichever of the four is held, the box has room for all of them, so the rows around it already
+/// lie where the drop leaves them.
+#[test]
+fn four_selected_tabs_open_a_box_of_four_rows() {
+    const BOX: &str = "Regular-drop-box";
+    const BADGE: &str = "tab-drag-count";
+    for pressed in ['A', 'C', 'E', 'G'] {
+        let mut tabs = Tabs::new("P", "ABCDEFGHIJ", |_, _| {});
+        tabs.select("GECA");
+        assert_eq!((tabs.find(BOX), tabs.find(BADGE)), (None, None));
+        tabs.press(pressed);
+        let at = tabs.hold_past('H');
+
+        let [_, top, _, height] = tabs.rect(BOX);
+        assert_eq!(height, 4.0 * theme::ROW_HEIGHT + 3.0 * theme::TAB_GAP);
+        let [_, first, ..] = tabs.rect(&tabs.key('A'));
+        let [_, last, _, row] = tabs.rect(&tabs.key('G'));
+        assert_eq!([top, top + height], [first, last + row], "{pressed}");
+        let [card_x, card_y, card_w, card_h] = tabs.rect("tab-drag-visual");
+        let [x, y, w, h] = tabs.rect(BADGE);
+        assert!(x > card_x && x + w < card_x + card_w, "{pressed}");
+        assert!(y > card_y && y + h < card_y + card_h, "{pressed}");
+
+        assert_eq!(tabs.order(), ["P", "ABCDEFGHIJ"]);
+        let places =
+            |tabs: &Tabs| ['B', 'D', 'F', 'H', 'I', 'J'].map(|name| tabs.rect(&tabs.key(name)));
+        let before = places(&tabs);
+        tabs.release(at);
+        assert_eq!(tabs.order(), ["P", "BDFHACEGIJ"], "{pressed}");
+        assert_eq!(places(&tabs), before, "{pressed}");
+        assert_eq!((tabs.find(BOX), tabs.find(BADGE)), (None, None));
+
+        tabs.press('B');
+        tabs.hold_past('H');
+        assert_eq!((tabs.find(BOX), tabs.find(BADGE)), (None, None));
     }
 }
 
@@ -381,7 +421,7 @@ fn the_strip_drags_a_selection_together() {
     tabs.select("ABC");
     tabs.press('B');
     let at = tabs.hold_past('D');
-    assert_eq!(tabs.shown("ABCD"), "ACDB");
+    assert_eq!(tabs.shown("ABCD"), "DABC");
     tabs.release(at);
     assert_eq!(tabs.order(), ["P", "DABC"]);
 }
@@ -397,7 +437,7 @@ fn the_strip_takes_a_selection_up_to_the_window_edge() {
 
     tabs.press('B');
     tabs.hold(blank);
-    assert_eq!(tabs.shown("ABCD"), "ACDB");
+    assert_eq!(tabs.shown("ABCD"), "DABC");
     tabs.hold(outside);
     assert_eq!(tabs.shown("ABCD"), "ABCD");
     tabs.release(outside);
@@ -444,7 +484,7 @@ fn a_selection_released_on_new_tab_after_a_valid_target_stays_put() {
     tabs.select("AC");
     tabs.press('C');
     tabs.hold_past('D');
-    assert_eq!(tabs.shown("ABCD"), "ABDC");
+    assert_eq!(tabs.shown("ABCD"), "BDAC");
 
     let at = tabs.center("new-tab");
     tabs.hold(at);

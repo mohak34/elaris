@@ -8,13 +8,16 @@ use elaris_ui::{El, el, row};
 use super::folder::{folder_header, folder_key, folder_slot};
 use super::holder::{Holder, Tint};
 use super::lines::{Line, Lines};
-use super::placeholder::{drop_placeholder, outgoing_slot, source_placeholder};
+use super::placeholder::{
+    drop_box, drop_placeholder, outgoing_slot, peer_slot, source_placeholder,
+};
 use super::row::{TabLook, tab_tile};
 use super::split::view as split_tab_group;
 use crate::app::AppState;
 use crate::tab::{TabId, TabSection};
 use crate::ui::components::hover_highlight::hovered;
 use crate::ui::sidebar::drag::{PreviewItem, RowKind, pinned_tiles};
+use crate::ui::split_tabs;
 use crate::ui::tab_name;
 use crate::ui::theme::{self, Theme};
 
@@ -36,9 +39,11 @@ fn is_tile(state: &AppState, section: TabSection, line: &Line) -> bool {
     line.split.is_none()
         && match item {
             PreviewItem::Tab(_) => true,
+            PreviewItem::PeerSlot(id) => split_tabs::pane_count(state, id) == 1,
             PreviewItem::SourceSlot(id) | PreviewItem::DropSlot(id, _) => {
                 state.tab_drag.dragged_folder().is_none()
-                    && state.tab_drag.outgoing_tab(section).is_none()
+                    && (matches!(item, PreviewItem::DropSlot(..))
+                        || state.tab_drag.outgoing_tab(section).is_none())
                     && state.tab_drag.members(id).len() == 1
             }
         }
@@ -69,6 +74,8 @@ fn grid_rows(state: &AppState, layout: &Layout) -> Vec<Range<usize>> {
     rows
 }
 
+/// Fills `rows` with the lines of `section`, and gives the box a dragged selection lands in, which
+/// lies behind them.
 pub(super) fn populate(
     rows: El,
     state: &AppState,
@@ -76,7 +83,7 @@ pub(super) fn populate(
     active: Option<TabId>,
     theme: &Theme,
     reduced_motion: bool,
-) -> El {
+) -> (El, Option<El>) {
     let lines = Lines::new(state, section);
     let count = lines.rows.len();
     let width = (state.sidebar.width
@@ -101,7 +108,7 @@ pub(super) fn populate(
         super::navigation::move_focus(&navigation.lines, grid, section, state, event, tx)
     });
     if let Some(grid) = grid {
-        return rows.children(grid.iter().map(|range| {
+        let rows = rows.children(grid.iter().map(|range| {
             let line = &layout.lines.rows[range.start];
             if !is_tile(state, section, line) {
                 return layout.row(state, range.start, theme);
@@ -112,29 +119,41 @@ pub(super) fn populate(
                 .holder(state, range.clone(), key)
                 .hold_grid(tiles, theme)
         }));
+        return (rows, None);
     }
+    let landing = layout.landing();
+    let indent = layout
+        .lines
+        .rows
+        .get(landing.start)
+        .map_or(0.0, |line| line.depth as f32 * layout.step);
+    let motion = theme::spatial_motion(reduced_motion, theme::TAB_REORDER_MOTION);
+    let drop_box = drop_box(state, section, landing, indent, motion, theme);
     let rows = rows.number_items();
     if count < WINDOWED_ROWS {
-        return rows.children((0..count).map(|index| layout.row(state, index, theme)));
+        let rows = rows.children((0..count).map(|index| layout.row(state, index, theme)));
+        return (rows, drop_box);
     }
     let keys = Rc::clone(&layout);
     let visible = Rc::clone(&layout);
     let version = layout.lines.version;
     let held = layout.lines.held;
     let theme = theme.clone();
-    rows.virtual_rows(
-        count,
-        theme::ROW_HEIGHT + theme::TAB_GAP,
-        move |state: &AppState, index| keys.lines.rows[index].key(state, section).into(),
-        move |state: &AppState, index| layout.row(state, index, &theme),
-    )
-    .virtual_rows_version(version)
-    .virtual_keep_row(held)
-    .virtual_overscan(theme::LIST_OVERSCAN, theme::LIST_REMOUNT_EDGE)
-    .on_visible_rows(move |state: &mut AppState, range| {
-        visible.lines.retain_visible(&mut state.tab_drag, range);
-        false
-    })
+    let rows = rows
+        .virtual_rows(
+            count,
+            theme::ROW_HEIGHT + theme::TAB_GAP,
+            move |state: &AppState, index| keys.lines.rows[index].key(state, section).into(),
+            move |state: &AppState, index| layout.row(state, index, &theme),
+        )
+        .virtual_rows_version(version)
+        .virtual_keep_row(held)
+        .virtual_overscan(theme::LIST_OVERSCAN, theme::LIST_REMOUNT_EDGE)
+        .on_visible_rows(move |state: &mut AppState, range| {
+            visible.lines.retain_visible(&mut state.tab_drag, range);
+            false
+        });
+    (rows, drop_box)
 }
 
 struct Layout {
@@ -149,6 +168,20 @@ struct Layout {
 }
 
 impl Layout {
+    /// The rows a drag lands in, one after another.
+    fn landing(&self) -> Range<usize> {
+        let lands = |line: &Line| {
+            matches!(
+                line.kind,
+                RowKind::Item(PreviewItem::DropSlot(..) | PreviewItem::PeerSlot(_))
+            )
+        };
+        let rows = &self.lines.rows;
+        let start = rows.iter().position(lands).unwrap_or(rows.len());
+        let count = rows[start..].iter().take_while(|line| lands(line)).count();
+        start..start + count
+    }
+
     fn look<'a>(&self, state: &'a AppState, id: TabId) -> Option<TabLook<'a>> {
         let tab = self.lines.tab(&state.browser, id)?;
         let active = Some(id) == self.active;
@@ -195,7 +228,9 @@ impl Layout {
             (PreviewItem::SourceSlot(id), None) => {
                 source_placeholder(id, state.tab_drag.members(id), section, index, count, 0.0)
             }
+            (PreviewItem::PeerSlot(id), _) => peer_slot(state, id, section, 0.0, motion, theme),
             (PreviewItem::DropSlot(id, same_section), _) => drop_placeholder(
+                state,
                 id,
                 state.tab_drag.members(id),
                 same_section,
@@ -237,7 +272,11 @@ impl Layout {
             RowKind::Item(PreviewItem::SourceSlot(id)) => {
                 source_placeholder(id, vec![id], section, index, count, width)
             }
+            RowKind::Item(PreviewItem::PeerSlot(id)) => {
+                peer_slot(state, id, section, width, motion, theme)
+            }
             RowKind::Item(PreviewItem::DropSlot(id, same_section)) => drop_placeholder(
+                state,
                 id,
                 vec![id],
                 same_section,

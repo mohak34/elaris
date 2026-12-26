@@ -166,9 +166,20 @@ pub(super) fn item_width(
 ) -> f32 {
     let id = match item {
         PreviewItem::Tab(id) => id,
-        PreviewItem::SourceSlot(id) | PreviewItem::DropSlot(id, _) => {
+        slot => {
             // A dragged split's slot keeps the room of all its panes.
-            let members = state.tab_drag.members(id);
+            let (id, members) = match slot {
+                PreviewItem::PeerSlot(id) => {
+                    let members = state
+                        .browser
+                        .tab(id)
+                        .and_then(|tab| crate::ui::split_tabs::members(state, tab.section(), id));
+                    (id, members.unwrap_or_else(|| vec![id]))
+                }
+                PreviewItem::Tab(id)
+                | PreviewItem::SourceSlot(id)
+                | PreviewItem::DropSlot(id, _) => (id, state.tab_drag.members(id)),
+            };
             if members.len() > 1 {
                 return members
                     .iter()

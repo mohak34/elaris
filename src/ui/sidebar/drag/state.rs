@@ -87,6 +87,10 @@ pub(super) struct Pressed {
     /// The whole selection a drop moves, `members` included, in displayed order. Empty when the
     /// pressed row moves alone.
     pub(super) selection: Vec<TabId>,
+    /// The first tab of each row `selection` fills, in displayed order.
+    pub(super) rows: Vec<TabId>,
+    /// Everything a drop moves: `selection`, or `members` when that is empty.
+    pub(super) moving: HashSet<TabId>,
     /// The folder pressed by its header, which drags whole with `members` as its tabs.
     pub(super) folder: Option<FolderId>,
     pub(super) source: TabDropTarget,
@@ -487,6 +491,12 @@ impl TabDragState {
             Some(Gesture::Dragging(dragging)) => &dragging.pressed.selection,
             _ => &[],
         }
+    }
+
+    /// Whether the slots the list opens show the drop box, rather than a lit folder header alone
+    /// marking the drop.
+    pub(crate) fn box_shows(&self) -> bool {
+        self.drop_header().is_none()
     }
 
     pub(crate) fn is_hidden(&self, tab: TabId) -> bool {
