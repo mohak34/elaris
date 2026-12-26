@@ -6,13 +6,14 @@ import base64
 import json
 import os
 import select
+import shutil
 import signal
 import subprocess
 import sys
 import tempfile
 import time
 from collections.abc import Generator
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
@@ -24,12 +25,41 @@ TASKS = {
 }
 
 
+def group_members(leader: int) -> set[int]:
+    # The Hub is a grandchild. Ignore zombies, which can no longer touch the profile.
+    rows = subprocess.check_output(["ps", "-A", "-o", "pid=,pgid=,stat="], text=True, timeout=2)
+    return {
+        int(pid)
+        for pid, group, state in map(str.split, rows.splitlines())
+        if int(group) == leader and not state.startswith("Z")
+    }
+
+
+def ui_running(pid: int) -> bool:
+    # Keep the leader unreaped so its group ID cannot be reused before the last signal.
+    if hasattr(os, "waitid"):
+        return os.waitid(os.P_PID, pid, os.WEXITED | os.WNOHANG | os.WNOWAIT) is None
+    return pid in group_members(pid)  # macOS before Python 3.13
+
+
+def stop(process: subprocess.Popen) -> None:
+    for sig in (signal.SIGTERM, signal.SIGKILL):
+        with suppress(ProcessLookupError):
+            os.killpg(process.pid, sig)
+        deadline = time.monotonic() + 2
+        while time.monotonic() < deadline:
+            if not group_members(process.pid):
+                process.wait(timeout=2)
+                return
+            time.sleep(0.05)
+    raise TimeoutError("Browser process group did not exit")
+
+
 @contextmanager
-def launch(
-    name: str, binary: Path, url: str, *, local_only: bool = False
-) -> Generator[subprocess.Popen, None, None]:
-    with tempfile.TemporaryDirectory() as directory:
-        root = Path(directory).resolve()
+def launch(name: str, binary: Path, url: str, *, local_only: bool = False) -> Generator[int, None, None]:
+    root = Path(tempfile.mkdtemp()).resolve()
+    process = None
+    try:
         profile = root / "profile" if name == "elaris" else root
         env = os.environ.copy()
         args = [str(binary)]
@@ -52,22 +82,21 @@ def launch(
             settings.write_text(
                 json.dumps({"backgroundNetworking": {"enabled": False}, "contentBlockers": {"enabled": False}})
             )
-        with subprocess.Popen(
+        process = subprocess.Popen(
             [*args, url],
             env=env,
             start_new_session=True,
             stdin=subprocess.DEVNULL,
             stdout=subprocess.DEVNULL,
-        ) as process:
+        )
+        yield process.pid
+    finally:
+        if process is not None:
             try:
-                yield process
-            finally:
-                # Ladybird ties its helper lifetimes to the browser process.
-                process.terminate()
-                try:
-                    process.wait(timeout=2)
-                except subprocess.TimeoutExpired:
-                    process.kill()
+                stop(process)
+            except (OSError, subprocess.SubprocessError) as error:
+                raise SystemExit(f"Could not confirm shutdown; kept profile {root}: {error}") from error
+        shutil.rmtree(root)
 
 
 def local(name: str, binary: Path, timeout: int) -> dict[str, str]:
@@ -111,13 +140,13 @@ def local(name: str, binary: Path, timeout: int) -> dict[str, str]:
     with ThreadingHTTPServer(("127.0.0.1", 0), Handler) as server:
         origin = f"http://127.0.0.1:{server.server_port}"
         server.timeout = 0.1
-        with launch(name, binary, origin + "/", local_only=True) as process:
+        with launch(name, binary, origin + "/", local_only=True) as pid:
             deadline = time.monotonic() + timeout
             while len(results) < len(TASKS) and time.monotonic() < deadline:
-                if process.poll() is not None:
+                if not ui_running(pid):
                     break
                 server.handle_request()
-            missing = "timeout" if process.poll() is None else "inconclusive"
+            missing = "timeout" if ui_running(pid) else "inconclusive"
             return {task: results.get(task, missing) for task in TASKS}
 
 
@@ -125,13 +154,13 @@ def live(name: str, binary: Path, timeout: int) -> dict[str, str]:
     results = {}
     choices = ("pass", "fail", "consent", "inconclusive", "timeout")
     for task, (url, instruction) in TASKS.items():
-        with launch(name, binary, url) as process:
+        with launch(name, binary, url) as pid:
             print(f"{name} / {task}: {instruction}", file=sys.stderr)
             print("Enter " + " / ".join(choices), file=sys.stderr)
             deadline = time.monotonic() + timeout
             results[task] = "timeout"
             while time.monotonic() < deadline:
-                if process.poll() is not None:
+                if not ui_running(pid):
                     results[task] = "inconclusive"
                     break
                 if select.select([sys.stdin], [], [], 0.2)[0]:
@@ -172,5 +201,6 @@ def main() -> int:
 
 
 if __name__ == "__main__":
+    signal.signal(signal.SIGCHLD, signal.SIG_DFL)
     signal.signal(signal.SIGTERM, lambda *_: sys.exit(143))
     raise SystemExit(main())

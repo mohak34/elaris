@@ -68,8 +68,11 @@ LD_LIBRARY_PATH="$libs" python3 tools/site_tasks.py target/debug/elaris \
 ```
 
 The runner launches one browser at a time with a fresh temporary profile, clears the library
-path override for Ladybird and removes each profile on exit. The default run serves its
-fixtures on loopback. It disables content blocking, Elaris automatic update checks and
+path override for Ladybird and waits for the UI and Hub to exit before removing the
+profile. If it cannot verify shutdown with `ps`, it stops and prints the retained
+profile path.
+
+The default run serves its fixtures on loopback. It disables content blocking, Elaris automatic update checks and
 downloads, and Ladybird background networking in the temporary profiles. These settings
 do not enforce network isolation. Use an external network restriction if you need that
 guarantee. Live runs keep the browsers' defaults.

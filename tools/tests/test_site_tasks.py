@@ -4,6 +4,7 @@ import json
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from pathlib import Path
 
@@ -11,7 +12,7 @@ import site_tasks
 
 # Exercise the real process and HTTP boundaries without a display or a browser build.
 CLIENT = """
-import json, os, signal, sys
+import json, os, signal, sys, time
 from contextlib import closing
 from http.client import HTTPConnection
 from pathlib import Path
@@ -30,6 +31,7 @@ assert root.is_absolute() and root.is_dir()
 assert "--test-mode" not in sys.argv
 if url.scheme == "https":
     assert not list(root.iterdir())
+    Path(sys.argv[0]).with_suffix(".live").touch()
     sys.exit(0)
 assert url.hostname == "127.0.0.1"
 settings = json.loads((profile / "config/Settings.json").read_text())
@@ -53,6 +55,18 @@ assert request("GET", "/search?q=red+%26+blue")[0] == 200
 assert request("GET", "/search?q=wrong")[0] == 404
 assert request("POST", "/playback/pass", "https://other.invalid")[0] == 400
 Path(sys.argv[0]).with_suffix(".profile").write_text(str(root))
+
+# Stand in for a Hub that needs the profile after its UI exits.
+def shutdown(*_):
+    time.sleep(0.15)
+    Path(sys.argv[0]).with_suffix(".hub").write_text(str(root.is_dir()))
+    sys.exit(0)
+
+signal.signal(signal.SIGTERM, shutdown)
+if os.fork() == 0:
+    signal.alarm(5)
+    signal.pause()
+signal.signal(signal.SIGTERM, signal.SIG_DFL)
 assert request("POST", "/navigation/" + status)[0] == 204
 if status == "pass":
     assert request("POST", "/search/pass")[0] == 204
@@ -68,8 +82,11 @@ class SiteTasksTest(unittest.TestCase):
             for client in clients:
                 client.write_text(f"#!{sys.executable}\n{CLIENT}")
                 client.chmod(0o700)
-                with site_tasks.launch(client.name, client, "https://example.invalid/") as process:
-                    self.assertEqual(process.wait(timeout=3), 0)
+                with site_tasks.launch(client.name, client, "https://example.invalid/") as pid:
+                    deadline = time.monotonic() + 3
+                    while site_tasks.ui_running(pid) and time.monotonic() < deadline:
+                        time.sleep(0.05)
+                    self.assertTrue(client.with_suffix(".live").exists())
             result = subprocess.run(
                 [sys.executable, site_tasks.__file__, *clients, "--timeout", "2"],
                 check=False,
@@ -86,3 +103,5 @@ class SiteTasksTest(unittest.TestCase):
             self.assertNotEqual(*profiles)
             for profile in profiles:
                 self.assertFalse(profile.exists())
+            for client in clients:
+                self.assertEqual(client.with_suffix(".hub").read_text(), "True")
