@@ -154,6 +154,10 @@ fn a_floating_sidebar_covers_the_pages_corners_at_the_window_edge() {
             state.sidebar.collapsed = true;
             let page_radius = state.page_radius();
             let mut runtime = peeking_runtime(state);
+            // Native glass on macOS is translucent by design; this measures the opaque panel.
+            runtime.set_system_reduced_transparency(true);
+            runtime.frame(1.0);
+            runtime.frame(1.0);
             let panel = runtime.capture_subtree_pixels("sidebar-peek").unwrap();
             let (width, height) = panel.size();
             let rgba = panel.rgba();
