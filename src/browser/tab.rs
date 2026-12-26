@@ -3,7 +3,9 @@
 //! A tab: its stable identity, what the interface shows about its page, and what the engine was
 //! last told about it. The browser owns every tab and is the only one to change them.
 
-use crate::engine::{Surface, TabUpdate, Thumbnail};
+mod surface;
+
+use crate::engine::{TabUpdate, Thumbnail};
 use elaris_core::permissions::{PermissionKind, PermissionState, PermissionStore};
 use elaris_core::settings::SiteForceDark;
 pub(crate) use elaris_session::find::FindState;
@@ -218,7 +220,7 @@ pub(crate) struct Tab {
     /// The query and latest acknowledged Ladybird result for this tab.
     pub(crate) find: FindState,
     /// Where the engine shows the page's frames, which the viewport scales to its bounds.
-    pub(crate) surface: Surface,
+    pub(crate) surface: surface::TabSurface,
     /// Weak handle to the engine's last cached preview, scoped to this surface.
     pub(crate) thumbnail: Option<Thumbnail>,
     /// Old page updates are ignored until the engine confirms it has closed this view.
@@ -460,7 +462,7 @@ impl Tab {
             link_source: None,
             can_go_forward: false,
             find: FindState::default(),
-            surface: Surface::default(),
+            surface: Default::default(),
             thumbnail: None,
             pending_view_reset: None,
             engine: Default::default(),
@@ -781,7 +783,9 @@ impl Tab {
             TabUpdate::WheelResult { .. } => {}
             TabUpdate::RemoteLayer(context_id) => {
                 #[cfg(target_os = "macos")]
-                if let Some(gpu) = &self.surface.gpu {
+                if let Some(surface) = self.surface.current()
+                    && let Some(gpu) = &surface.gpu
+                {
                     gpu.show_remote_layer(context_id);
                 }
                 #[cfg(not(target_os = "macos"))]

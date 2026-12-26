@@ -217,7 +217,8 @@ impl Browser {
                 Update::Thumbnail(id, thumbnail) => {
                     if let Some(tab) = self.page_mut(id)
                         && !tab.is_internal()
-                        && thumbnail.get(&tab.surface).is_some()
+                        && let Some(surface) = tab.surface.current()
+                        && thumbnail.get(surface).is_some()
                     {
                         tab.thumbnail = Some(thumbnail);
                         polled.thumbnails_ready.push(id);
@@ -519,16 +520,19 @@ impl Browser {
 
 impl Polled {
     fn poll_surface(&mut self, tab: &mut Tab) -> bool {
-        let frames = tab.surface.frames();
+        let Some(surface) = tab.surface.current() else {
+            return false;
+        };
+        let frames = surface.frames();
         let previous = std::mem::replace(&mut tab.engine.frames, frames);
         let first = previous == 0 && frames != 0;
         self.animating |= previous != frames;
         #[cfg(any(test, target_os = "macos", target_os = "linux"))]
-        if tab.surface.gpu.is_some() {
+        if surface.gpu.is_some() {
             self.changed |= first;
         }
         #[cfg(target_os = "linux")]
-        if let Some(gpu) = &tab.surface.gpu {
+        if let Some(gpu) = &surface.gpu {
             let bitmap = gpu.shows_bitmap();
             self.changed |= std::mem::replace(&mut tab.engine.bitmap, bitmap) != bitmap;
         }
