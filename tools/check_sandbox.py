@@ -10,7 +10,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-from tools.elaris_cli.release_engine import SERVICE_BY_HELPER
+from tools.elaris_cli.release_engine import HELPERS, SERVICE_BY_HELPER
 
 REQUIRED = {"WebContent", "RequestServer", "Compositor", "ImageDecoder"}
 
@@ -132,10 +132,11 @@ def report(pid: int) -> int:
         print("UNKNOWN: cannot identify Elaris and its children")
         return 2
 
-    # The pinned CameraServer/SandboxMacOS.cpp has no policy for that backend.
-    exceptions = {"Hub", "SystemProbe", "ProcessReaper"}
+    packaged = SERVICE_BY_HELPER.keys() if mac else HELPERS
+    exceptions = {"Hub", "SystemProbe"}
     if mac:
-        exceptions.add("CameraServer")
+        # The pinned CameraServer/SandboxMacOS.cpp has no policy for that backend.
+        exceptions.update({"CameraServer", "ProcessReaper"})
     parent = indicators(pid)
     print(f"EXCEPTION Elaris (UI/Hub) baseline: {evidence(parent)}")
     print("Unverified:", "Seatbelt profile rules" if mac else "seccomp rules and Landlock/file broker")
@@ -146,8 +147,8 @@ def report(pid: int) -> int:
         try:
             path = executable(child)
             role = SERVICE_BY_HELPER.get(path.name)
-            if path.parent != directory or role is None:
-                print(f"UNKNOWN {role or 'child'}: outside package or unrecognized executable")
+            if path.parent != directory or role is None or path.name not in packaged:
+                print(f"UNKNOWN {role or 'child'}: unexpected executable for this package")
                 results.add("UNKNOWN")
                 continue
             if role in exceptions:
@@ -173,7 +174,7 @@ def report(pid: int) -> int:
             print(f"UNKNOWN {role or 'child'}: exited or identity unavailable")
             results.add("UNKNOWN")
 
-    for role in sorted(set(SERVICE_BY_HELPER.values()) - exceptions - seen):
+    for role in sorted({SERVICE_BY_HELPER[name] for name in packaged} - exceptions - seen):
         print(f"NOT SEEN {role}", "(required)" if role in REQUIRED else "(on demand)")
     if "FAIL" in results:
         print("FAIL: expected sandbox indicator absent")
