@@ -444,6 +444,9 @@ pub fn parse(contents: &str) -> Result<ConfigLoad, String> {
     if let Some(value) = bool_value(&document, "performance", "keep_spare_renderer", &mut issues) {
         settings.keep_spare_renderer = value;
     }
+    if let Some(value) = bool_value(&document, "privacy", "global_privacy_control", &mut issues) {
+        settings.global_privacy_control = value;
+    }
     if let Some(item) = scalar_item(&document, "privacy", "clear_on_quit", &mut issues) {
         if let Some(kinds) = item.as_array() {
             // An unrecognized category in a destructive preference disables it until corrected.

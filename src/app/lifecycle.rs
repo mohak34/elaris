@@ -94,8 +94,12 @@ pub(super) fn start_engine(state: &mut AppState) {
         std::sync::Arc::new(crate::engine::wake_all_windows),
         profile_dir,
         state.engine_download_directory(),
-        state.restored_session_tabs
-            && state.engine_owner().key() == elaris_core::context::ContextKey::DEFAULT,
+        elaris::ladybird::StartupOptions {
+            restore_session_cookies: state.restored_session_tabs
+                && state.engine_owner().key() == elaris_core::context::ContextKey::DEFAULT,
+            global_privacy_control: crate::profiles::opened()
+                .is_some_and(crate::profiles::Profiles::global_privacy_control),
+        },
     ) {
         Ok(engine) => {
             // The window's views belong to its profile and browsing mode, whichever others share

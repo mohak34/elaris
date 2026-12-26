@@ -180,7 +180,7 @@ fn run<B: Backend>(
                     report(Update::ExtensionBindings(Default::default()));
                 }
                 first = false;
-                startup.restore_session_cookies = true;
+                startup.options.restore_session_cookies = true;
                 let outcome = catch_unwind(AssertUnwindSafe(|| {
                     serve(
                         &mut runtime,

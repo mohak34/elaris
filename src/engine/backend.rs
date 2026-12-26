@@ -11,7 +11,7 @@ use super::{Command, Update, drain_for_runtime};
 pub(super) struct Startup {
     pub profile: PathBuf,
     pub download_directory: Option<PathBuf>,
-    pub restore_session_cookies: bool,
+    pub options: elaris::ladybird::StartupOptions,
 }
 
 pub(super) trait Backend: Sized {
@@ -29,7 +29,7 @@ pub(super) trait Backend: Sized {
         Self::launch(&Startup {
             profile,
             download_directory,
-            restore_session_cookies: false,
+            options: Default::default(),
         })
     }
     fn waker(&mut self) -> Result<Self::Waker, String>;

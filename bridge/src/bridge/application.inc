@@ -39,7 +39,6 @@ class TestLocationProvider final : public Core::GeolocationProvider {
 
 // The development and test switches the host set, if any. The bridge reads no environment variables itself.
 static uint32_t s_dev_options = 0;
-static thread_local bool s_restore_session_cookies = false;
 
 class DevelopmentCaptureAuthorizer final : public WebView::CaptureAuthorizer {
   public:
@@ -144,8 +143,10 @@ class ElarisApplication final : public WebView::Application {
     AK::HashMap<String, CachedPermissions> permission_cache;
     AK::JsonArray installed_extensions_json();
 
-    explicit ElarisApplication(Optional<AK::ByteString> helper_directory = {})
-        : WebView::Application(AK::move(helper_directory)) {
+    ElarisApplication(Optional<AK::ByteString> helper_directory, bool restore_session_cookies,
+                      WebView::GlobalPrivacyControl global_privacy_control)
+        : WebView::Application(AK::move(helper_directory)), m_restore_session_cookies(restore_session_cookies),
+          m_global_privacy_control(global_privacy_control) {
 #if defined(AK_OS_MACOS)
         set_spell_checker(Elaris::make_spell_checker_macos());
 #endif
@@ -162,7 +163,12 @@ class ElarisApplication final : public WebView::Application {
         return false;
     }
     Optional<bool> restore_session_cookies() const override {
-        return s_restore_session_cookies;
+        return m_restore_session_cookies;
+    }
+    // Ladybird has loaded its saved settings and registered the loader observer, but has not started extensions yet.
+    void create_platform_actions() override {
+        if (settings().global_privacy_control() != m_global_privacy_control)
+            settings().set_global_privacy_control(m_global_privacy_control);
     }
     NonnullOwnPtr<WebView::NotificationBackend> create_notification_backend() override {
 #if defined(AK_OS_MACOS)
@@ -218,6 +224,9 @@ class ElarisApplication final : public WebView::Application {
                                      WebView::CanonicalTraversable& traversable, Gfx::IntSize video_size) override;
 
   private:
+    bool const m_restore_session_cookies;
+    WebView::GlobalPrivacyControl const m_global_privacy_control;
+
     void open_navigation_in_new_tab(Web::HTML::PreparedNavigationDescriptor, Web::HTML::ActivateTab,
                                     WebView::ViewImplementation const*) const override;
     Core::EventLoop& create_platform_event_loop() override;

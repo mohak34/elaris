@@ -169,7 +169,7 @@ impl Backend for Runtime {
         let super::backend::Startup {
             profile,
             download_directory,
-            restore_session_cookies,
+            options,
         } = startup;
         // Ladybird finds its resources beside its helper processes unless a path overrides them.
         let resources = std::env::var_os("ELARIS_LADYBIRD_RESOURCE_DIR").map(PathBuf::from);
@@ -183,10 +183,10 @@ impl Backend for Runtime {
         let sink = Rc::clone(&events);
         #[cfg(target_os = "linux")]
         elaris::ladybird::request_gpu_frames(super::gpu::enabled());
-        let mut ladybird = Ladybird::new_with_session(
+        let mut ladybird = Ladybird::new_with_options(
             resources.as_deref(),
             profile,
-            *restore_session_cookies,
+            *options,
             move |view, event| {
                 sink.borrow_mut().push((view, event));
             },

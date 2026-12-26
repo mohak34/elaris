@@ -40,6 +40,24 @@ fn a_ladybird_override_cannot_hide_existing_secondary_storage() {
 }
 
 #[test]
+fn only_the_default_profile_sets_global_privacy_control() {
+    let dir = tempfile::tempdir().unwrap();
+    let profiles = host_in(dir.path());
+    let default = profiles.services(ProfileId::DEFAULT).unwrap();
+    let id = profiles.registry().create("Other").unwrap();
+    let other = profiles.services(id).unwrap();
+    let enabled = Settings {
+        global_privacy_control: true,
+        ..Settings::default()
+    };
+    other.shared().publish_settings(&enabled);
+    assert!(!profiles.global_privacy_control());
+    default.shared().publish_settings(&enabled);
+    other.shared().publish_settings(&Settings::default());
+    assert!(profiles.global_privacy_control());
+}
+
+#[test]
 fn profiles_hold_their_own_settings_permissions_and_downloads() {
     let dir = tempfile::tempdir().unwrap();
     let profiles = host_in(dir.path());
