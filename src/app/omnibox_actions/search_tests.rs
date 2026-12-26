@@ -121,7 +121,8 @@ fn private_and_non_word_searches_do_not_start_a_lookup() {
     }
     let mut state = AppState::new(None);
     state.browser.private = true;
-    state.submit_search(SearchEngine::Google, "nas").unwrap();
+    let url = state.settings.search_url_with(SearchEngine::Google, "nas");
+    state.navigate_destination(&url, Some("nas")).unwrap();
     assert!(
         state
             .browser

@@ -100,7 +100,7 @@ impl AppState {
             edit.profile = id.raw();
             edit.search_engine = super::space_actions::offered_engine(
                 edit.search_engine,
-                &self.profile_settings(id),
+                &self.space_search_settings(id),
             );
             if let Err(error) = self.reprofile_space(edit) {
                 self.profile_switch_failed(error, tx);

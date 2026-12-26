@@ -3,6 +3,8 @@
 //! Switching, creating, editing and deleting spaces, and the sidebar swipe that pages between
 //! them. The window's spaces themselves live in [`crate::browser::Browser`].
 
+use std::borrow::Cow;
+
 use elaris_core::address::SearchEngine;
 use elaris_core::context::ProfileId;
 use elaris_core::settings::Settings;
@@ -312,13 +314,13 @@ impl AppState {
 
     /// Picks the profile for the space being made or edited.
     pub(crate) fn pick_space_profile(&mut self, profile: ProfileId) {
-        let settings = self.draft_settings(profile);
+        let settings = self.space_search_settings(profile).into_owned();
+        let window = self.window_profile();
         if let Some(editor) = self.spaces_ui.editor.as_mut() {
-            let offered = settings.as_deref().unwrap_or(&self.settings);
-            editor.engine = offered_engine(editor.engine.take(), offered);
+            editor.engine = offered_engine(editor.engine.take(), &settings);
             editor.profile = profile;
             editor.profile_picked = true;
-            editor.settings = settings;
+            editor.settings = (profile != window).then(|| Box::new(settings));
         }
     }
 
@@ -334,7 +336,7 @@ impl AppState {
             editor.profile
         };
         // Named outright, since the window's own settings change with the space on screen.
-        let settings = self.profile_settings(profile);
+        let settings = self.space_search_settings(profile).into_owned();
         if let Some(editor) = self.spaces_ui.editor.as_mut() {
             editor.engine = offered_engine(editor.engine.take(), &settings);
             editor.profile = profile;
@@ -344,17 +346,21 @@ impl AppState {
 
     /// The settings the editor lists search providers from: the space editor's draft
     /// profile's, or the window's own.
-    pub(crate) fn space_editor_settings(&self) -> &Settings {
+    pub(crate) fn space_editor_settings(&self) -> Cow<'_, Settings> {
         self.spaces_ui
             .editor
             .as_ref()
             .and_then(|editor| editor.settings.as_deref())
-            .unwrap_or(&self.settings)
+            .map_or_else(
+                || self.space_search_settings(self.window_profile()),
+                Cow::Borrowed,
+            )
     }
 
-    /// `profile`'s settings, or None when it is the window's own.
+    /// The settings spaces of `profile` search by, or None when it is the window's own.
     fn draft_settings(&self, profile: ProfileId) -> Option<Box<Settings>> {
-        (profile != self.window_profile()).then(|| Box::new(self.profile_settings(profile)))
+        (profile != self.window_profile())
+            .then(|| Box::new(self.space_search_settings(profile).into_owned()))
     }
 
     pub(crate) fn close_space_editor(&mut self) {

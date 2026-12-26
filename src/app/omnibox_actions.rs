@@ -13,6 +13,7 @@ use elaris_core::context::ProfileId;
 use elaris_core::permissions::PermissionStore;
 use elaris_core::settings::{NewTabPosition, Settings};
 use elaris_session::internal::InternalRoute;
+use std::borrow::Cow;
 use std::rc::Rc;
 use std::sync::Arc;
 
@@ -110,44 +111,35 @@ impl super::AppState {
             .collect()
     }
 
-    /// The provider a plain search uses here: the one the space on screen chose, or else the
-    /// browser's. A space whose provider was removed since follows the browser's too.
     #[cfg(test)]
     pub(crate) fn default_search_engine(&self) -> SearchEngine {
-        self.space_search_engine(&self.settings)
+        self.plain_search(self.browser.active_profile()).1
     }
 
-    pub(super) fn space_search_engine(&self, settings: &Settings) -> SearchEngine {
-        self.browser
+    /// The provider a plain search in `profile` uses, with the settings it is one of: the one the
+    /// space on screen chose, or else the browser's. A space whose provider was removed since
+    /// follows the browser's too, and its choice is only for pages of its own profile.
+    pub(super) fn plain_search(&self, profile: ProfileId) -> (Cow<'_, Settings>, SearchEngine) {
+        let chosen = self
+            .browser
             .spaces()
             .get(self.browser.active_space())
-            .and_then(|space| space.search_engine.as_deref())
+            .filter(|_| profile == self.browser.active_profile())
+            .and_then(|space| space.search_engine.as_deref());
+        let settings = match chosen {
+            Some(_) => self.space_search_settings(profile),
+            None => self.settings_of(profile),
+        };
+        let engine = chosen
             .and_then(|key| SearchEngine::from_config_key(key, &settings.custom_search_engines))
-            .unwrap_or(settings.search_engine)
-    }
-
-    /// The engine a plain search from the omnibox uses, one of `settings`, its profile's own.
-    fn omnibox_default_engine(&self, settings: &Settings) -> SearchEngine {
-        self.default_engine_of(self.omnibox_profile(), settings)
-    }
-
-    /// The engine a plain search in `profile` uses, one of `settings`, that profile's own. The
-    /// space's choice is for pages of the space's profile.
-    fn default_engine_of(&self, profile: ProfileId, settings: &Settings) -> SearchEngine {
-        if profile == self.browser.active_profile() {
-            self.space_search_engine(settings)
-        } else {
-            settings.search_engine
-        }
+            .unwrap_or(settings.search_engine);
+        (settings, engine)
     }
 
     /// The name of the provider [`Self::search_from_page`] uses for the page in `source`.
     pub(crate) fn page_search_label(&self, source: TabId) -> String {
-        let profile = self.page_profile(source);
-        let settings = self.settings_of(profile);
-        settings
-            .search_engine_label(self.default_engine_of(profile, &settings))
-            .to_owned()
+        let (settings, engine) = self.plain_search(self.page_profile(source));
+        settings.search_engine_label(engine).to_owned()
     }
 
     /// Searches for text selected on the page in `source`, with its profile's provider, in a new
@@ -163,8 +155,8 @@ impl super::AppState {
             .ok_or(crate::browser::Error::NoSuchTab(source))?
             .site();
         let profile = site.profile;
-        let settings = self.settings_of(profile);
-        let url = settings.search_url_with(self.default_engine_of(profile, &settings), query);
+        let (settings, engine) = self.plain_search(profile);
+        let url = settings.search_url_with(engine, query);
         if site.container.is_some() {
             let tab = self.browser.restore_tab_into(
                 &url,
@@ -186,20 +178,22 @@ impl super::AppState {
             .map_or_else(|| self.browser.active_profile(), Tab::profile)
     }
 
-    /// The engine the omnibox searches with, one of `settings`: the one whose keyword was typed,
-    /// or else the default. `None` when the typed one has been removed since.
-    fn omnibox_engine(&self, settings: &Settings) -> Option<SearchEngine> {
-        match self.omnibox.engine() {
-            Some(engine) => engine.resolve(&settings.custom_search_engines),
-            None => Some(self.omnibox_default_engine(settings)),
-        }
+    /// The engine the omnibox searches with, and the settings it is one of: the one whose keyword
+    /// was typed, or else the default. `None` when the typed one has been removed since.
+    fn omnibox_engine(&self) -> Option<(Cow<'_, Settings>, SearchEngine)> {
+        let profile = self.omnibox_profile();
+        let Some(typed) = self.omnibox.engine() else {
+            return Some(self.plain_search(profile));
+        };
+        let settings = self.settings_of(profile);
+        let engine = typed.resolve(&settings.custom_search_engines)?;
+        Some((settings, engine))
     }
 
     /// The name of the engine the omnibox searches with, or the typed keyword once it is removed.
     pub(crate) fn omnibox_engine_name(&self) -> String {
-        let settings = self.settings_of(self.omnibox_profile());
-        match self.omnibox_engine(&settings) {
-            Some(engine) => settings.search_engine_label(engine).to_owned(),
+        match self.omnibox_engine() {
+            Some((settings, engine)) => settings.search_engine_label(engine).to_owned(),
             None => self.omnibox.keyword().to_owned(),
         }
     }
@@ -223,8 +217,9 @@ impl super::AppState {
         let result = match omnibox::destination_for_input(&address) {
             Ok(Destination::Url(url)) => self.navigate_destination(&url, None),
             Ok(Destination::Search(query)) => {
-                let engine = self.omnibox_default_engine(&self.settings_of(self.omnibox_profile()));
-                self.submit_search(engine, &query)
+                let (settings, engine) = self.plain_search(self.omnibox_profile());
+                let url = settings.search_url_with(engine, &query);
+                self.navigate_destination(&url, Some(&query))
             }
             Err(error) => Err(crate::browser::Error::Address(error)),
         };
@@ -483,13 +478,13 @@ impl super::AppState {
             Action::Navigate(url) => self.navigate_destination(&url, None),
             Action::Search(query) => {
                 // The engine is gone: give the text back rather than send it to another one.
-                let engine = self.omnibox_engine(&self.settings_of(self.omnibox_profile()));
-                let Some(engine) = engine else {
+                let Some((settings, engine)) = self.omnibox_engine() else {
                     self.leave_omnibox_scope(tx);
                     tx.focus("omnibox-input", false);
                     return;
                 };
-                self.submit_search(engine, &query)
+                let url = settings.search_url_with(engine, &query);
+                self.navigate_destination(&url, Some(&query))
             }
             Action::VisitRecent(url) => self.navigate_destination(&url, None),
             Action::SwitchTab(tab) => {
@@ -543,18 +538,6 @@ impl super::AppState {
         } else {
             tx.focus(focus_key(&self.browser), false);
         }
-    }
-
-    /// Searches with `engine`, one of the engines of the omnibox's profile.
-    fn submit_search(
-        &mut self,
-        engine: SearchEngine,
-        query: &str,
-    ) -> Result<(), crate::browser::Error> {
-        let url = self
-            .settings_of(self.omnibox_profile())
-            .search_url_with(engine, query);
-        self.navigate_destination(&url, Some(query))
     }
 
     pub(super) fn poll_omnibox_navigation(

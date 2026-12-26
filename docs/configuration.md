@@ -77,6 +77,9 @@ starts from the profile on screen. Leaving a group out, or turning the switch of
 profile back the settings it had. Private windows follow shared settings but can't choose what is
 shared.
 
+While Search is shared, a space that chose its own search engine keeps using it, including one only
+its profile has. Spaces set to **Default** use the shared engine.
+
 History, bookmarks, downloads, sign-ins, site data, containers, permissions and a space's own search
 engine are never shared. Neither are per-site exceptions, link rules, page zoom, content blocking,
 Clear on quit or how long before inactive tabs are archived.

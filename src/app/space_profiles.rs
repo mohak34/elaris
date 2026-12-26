@@ -391,12 +391,29 @@ impl AppState {
         if profile == self.window_profile() {
             return self.settings.clone();
         }
-        let services = self
-            .represented
+        self.opened_services(profile)
+            .map_or_else(Settings::default, |services| preferences(&services).0)
+    }
+
+    /// The settings the spaces of `profile` search by, with every engine one of them can choose.
+    pub(super) fn space_search_settings(&self, profile: ProfileId) -> Cow<'_, Settings> {
+        if self.browser.private || profile == self.window_profile() {
+            return self
+                .shared
+                .with_space_engines(Cow::Borrowed(&self.settings));
+        }
+        self.opened_services(profile)
+            .map_or_else(Cow::default, |services| {
+                let settings = Cow::Owned(preferences(&services).0);
+                services.shared().with_space_engines(settings)
+            })
+    }
+
+    fn opened_services(&self, profile: ProfileId) -> Option<Arc<ProfileServices>> {
+        self.represented
             .get(&profile)
             .cloned()
-            .or_else(|| crate::profiles::opened()?.services(profile).ok());
-        services.map_or_else(Settings::default, |services| preferences(&services).0)
+            .or_else(|| crate::profiles::opened()?.services(profile).ok())
     }
 
     /// What each profile used this run clears when the browser quits, by its own settings, and

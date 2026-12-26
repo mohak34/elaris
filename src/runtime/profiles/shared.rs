@@ -3,6 +3,7 @@
 //! Settings, permissions and downloads that every window of one profile reads and writes.
 //! Each profile owns its own instance, so a window reaches only its profile's state.
 
+use std::borrow::Cow;
 use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, RwLock};
@@ -11,8 +12,10 @@ use super::Sharing;
 use crate::app::bookmarks::{self, SharedBookmarks};
 use crate::app::passport::{self, SharedPassport};
 use crate::storage::{Preferences, Storage};
+use elaris_core::address::SearchEngine;
 use elaris_core::permissions::{PermissionKind, PermissionStore};
 use elaris_core::settings::{Settings, SettingsChange};
+use elaris_core::shared_settings::SettingsGroup;
 
 #[cfg(test)]
 thread_local! {
@@ -109,6 +112,28 @@ impl ProfileShared {
     pub(crate) fn read_settings<T>(&self, read: impl FnOnce(&Settings) -> T) -> Option<T> {
         let settings = self.settings.get()?;
         Some(read(&settings.read().expect("shared settings poisoned")))
+    }
+
+    /// `seen`, this profile's settings as windows see them, with the search engines a space of this
+    /// profile can choose. While search is shared those are the profile's own, then the shared
+    /// ones, so the key a space saved finds the profile's own first.
+    pub(crate) fn with_space_engines<'a>(&self, seen: Cow<'a, Settings>) -> Cow<'a, Settings> {
+        if !self.sharing.shares(SettingsGroup::Search) {
+            return seen;
+        }
+        let own = self.read_settings(|own| own.custom_search_engines.clone());
+        let Some(mut engines) =
+            own.filter(|own| !own.is_empty() && *own != seen.custom_search_engines)
+        else {
+            return seen;
+        };
+        let mut settings = seen.into_owned();
+        if let SearchEngine::Custom(index) = &mut settings.search_engine {
+            *index += engines.len();
+        }
+        engines.append(&mut settings.custom_search_engines);
+        settings.custom_search_engines = engines;
+        Cow::Owned(settings)
     }
 
     #[cfg(target_os = "macos")]

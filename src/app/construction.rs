@@ -800,8 +800,8 @@ impl AppState {
         let url = match omnibox::destination_for_input(start) {
             Ok(Destination::Url(url)) => url,
             Ok(Destination::Search(query)) => {
-                let settings = self.settings_of(self.browser.active_profile());
-                settings.search_url_with(self.space_search_engine(&settings), &query)
+                let (settings, engine) = self.plain_search(self.browser.active_profile());
+                settings.search_url_with(engine, &query)
             }
             Err(error) => return Err(crate::browser::Error::Address(error)),
         };

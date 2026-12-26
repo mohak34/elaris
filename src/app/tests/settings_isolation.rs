@@ -6,10 +6,11 @@ use super::*;
 use crate::profiles::Profiles;
 use crate::storage::{ConfigEvent, Paths};
 use crate::tab::TabSection;
+use elaris_core::address::{CustomSearchEngine, SearchEngine};
 use elaris_core::appearance::AccentColor;
 use elaris_core::context::ProfileId;
 use elaris_core::keybindings::Chord;
-use elaris_core::settings::Settings;
+use elaris_core::settings::{Settings, SettingsChange};
 use elaris_core::shared_settings::SettingsGroup;
 use elaris_ui::Mods;
 use std::sync::Arc;
@@ -545,6 +546,120 @@ fn a_shared_change_reaches_the_engine_from_another_profiles_window() {
     let sent: Vec<_> = fake.commands.try_iter().collect();
     assert!(sent.contains(&Command::SetSpareRenderer(false)), "{sent:?}");
     crate::app::unregister_window(other.window_id);
+}
+
+fn add_search_engine(state: &mut AppState, key: &str, url: &str) {
+    let engine = CustomSearchEngine::new(key, key, url).unwrap();
+    state.settings.custom_search_engines.push(engine);
+    let change = SettingsChange::SearchEngines(state.settings.custom_search_engines.clone());
+    state.save_setting(change);
+}
+
+/// Where a plain search for "cats" typed in the window goes.
+fn searched(state: &mut AppState) -> String {
+    state.open_omnibox(crate::omnibox::Mode::New);
+    state.omnibox.input.replace_text("cats");
+    state.submit_omnibox();
+    assert_eq!(state.address_error, None);
+    state.browser.active_tab().unwrap().url.clone()
+}
+
+fn offered(state: &mut AppState, space: elaris_session::spaces::SpaceId) -> Vec<String> {
+    state.open_space_editor(Some(space), &mut Tx::default());
+    let options = crate::ui::spaces::engine_options(state);
+    state.close_space_editor();
+    let options = options.into_iter();
+    options
+        .map(|(key, name)| format!("{}={name}", key.unwrap_or_default()))
+        .collect()
+}
+
+#[test]
+fn a_space_keeps_its_engine_when_the_shared_ones_have_the_same_key() {
+    keeps_home_engine("localdocs");
+}
+
+#[test]
+fn a_space_keeps_its_engine_when_the_shared_ones_lack_it() {
+    keeps_home_engine("wiki");
+}
+
+/// Shares search from Work, whose one engine has `work_key`, while a space of Home searches with
+/// Home's own "localdocs".
+fn keeps_home_engine(work_key: &str) {
+    const HOME: &str = "https://home.invalid/?q=cats";
+    const WORK: &str = "https://work.invalid/?q=cats";
+    let mut desk = Desk::new();
+    add_search_engine(&mut desk.state, "localdocs", "https://home.invalid/?q=%s");
+    let home = desk.state.browser.active_space();
+    let plain = desk
+        .state
+        .browser
+        .create_space("Plain", None, None, ProfileId::DEFAULT)
+        .unwrap();
+    desk.state
+        .browser
+        .set_space_search_engine(home, Some("localdocs".into()));
+    desk.show(desk.office);
+    add_search_engine(&mut desk.state, work_key, "https://work.invalid/?q=%s");
+    desk.state.set_search_engine(SearchEngine::Custom(0));
+
+    share(&mut desk.state, [SettingsGroup::Search]);
+
+    assert_eq!(searched(&mut desk.state), WORK);
+    let work_offers = offered(&mut desk.state, desk.office);
+    assert_eq!(work_offers[0], format!("=Default ({work_key})"));
+    assert!(work_offers.contains(&format!("{work_key}={work_key}")));
+    if work_key == "wiki" {
+        assert!(!work_offers.iter().any(|offer| offer.contains("localdocs")));
+    }
+    desk.show(home);
+    assert_eq!(searched(&mut desk.state), HOME);
+    // The space's own choice is edited from Work, whose settings the window has now.
+    for shown in [desk.office, home] {
+        desk.show(shown);
+        let offers = offered(&mut desk.state, home);
+        assert_eq!(offers[0], format!("=Default ({work_key})"));
+        let same = offers.iter().filter(|offer| offer.contains("localdocs="));
+        assert_eq!(same.count(), 1, "{offers:?}");
+    }
+    assert_eq!(desk.state.omnibox_engine_name(), "localdocs");
+    let page = desk.state.browser.active_tab().unwrap().id();
+    assert_eq!(desk.state.page_search_label(page), "localdocs");
+    let found = desk.state.search_from_page(page, "cats").unwrap();
+    assert_eq!(desk.state.browser.page(found).unwrap().url, HOME);
+    // Saving the editor unchanged leaves the choice.
+    desk.state.open_space_editor(Some(home), &mut Tx::default());
+    desk.state.save_space_editor(&mut Tx::default());
+    assert_eq!(searched(&mut desk.state), HOME);
+
+    // A space of Home that chose nothing follows the shared default.
+    desk.show(plain);
+    assert_eq!(searched(&mut desk.state), WORK);
+    desk.show(home);
+
+    let session = desk.state.session_snapshot();
+    desk.config(ProfileId::DEFAULT);
+    desk.config(desk.work);
+    let paths = Paths::for_profile_root(desk.root.path());
+    let root = std::mem::replace(&mut desk.root, tempfile::tempdir().unwrap());
+    drop(desk);
+    std::fs::write(
+        &paths.session_file,
+        elaris_session::encode(&[session], true).unwrap(),
+    )
+    .unwrap();
+    let host = crate::profiles::host(paths).unwrap();
+    let mut opened = AppState::launch(host.services(ProfileId::DEFAULT).unwrap(), None);
+    let state = &mut opened[0];
+    assert!(state.shares_settings(SettingsGroup::Search));
+    assert_eq!(searched(state), HOME);
+    state.switch_space(plain, &mut Tx::default());
+    assert_eq!(searched(state), WORK);
+    for window in opened {
+        crate::app::unregister_window(window.window_id);
+    }
+    drop(root);
 }
 
 #[test]
