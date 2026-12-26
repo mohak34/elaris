@@ -371,14 +371,14 @@ failure leaves the verified replacement at its installed path.
 
 #### Disposable Linux fixture
 
-On x86_64 or ARM64 Linux with a working FUSE setup and an existing Elaris Linux prefix, prepare signed
+On x86_64 or ARM64 Linux with Python 3.10+, a working FUSE setup and an existing Elaris Linux prefix, prepare signed
 AppImages and a loopback repository. These debug fixtures exercise the UI and updater with
 isolated versions and an isolated profile. The loopback mode cannot be built in release mode.
 
 ```sh
 work=$(mktemp -d)
 python3 -m venv "$work/venv"
-"$work/venv/bin/pip" install 'tuf==6.0.0' 'securesystemslib[crypto]==1.3.1'
+"$work/venv/bin/pip" install 'tuf==7.0.1' 'securesystemslib[crypto]==1.3.1'
 "$work/venv/bin/python" packaging/linux/tuf-fixture.py "$work/fixture" \
   --prefix build/linux/Elaris --appimagetool /absolute/path/to/appimagetool
 ```
