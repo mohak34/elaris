@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import ctypes
 import os
+import stat
 import subprocess
 import sys
 from pathlib import Path
@@ -32,6 +33,35 @@ def executable(pid: int) -> Path:
     return Path(os.fsdecode(path.value))
 
 
+def socket_inodes(pid: int) -> set[bytes]:
+    sockets = set()
+    with os.scandir(f"/proc/{pid}/fd") as descriptors:
+        for fd in descriptors:
+            if int(fd.name) <= 2:
+                continue
+            try:
+                info = fd.stat()
+            except FileNotFoundError:
+                continue  # Hub may close unrelated descriptors during the scan.
+            if stat.S_ISSOCK(info.st_mode):
+                sockets.add(str(info.st_ino).encode())
+    return sockets
+
+
+def is_zygote(pid: int, parent: int) -> bool:
+    # LibCore/Zygote.cpp: the launcher retains one SOCK_SEQPACKET control
+    # socket. Each renderer closes it and gets SOCK_STREAM IPC instead.
+    sockets = socket_inodes(pid)
+    if len(sockets) != 1:
+        return False
+    inode = sockets.pop()
+    pair = subprocess.check_output(
+        ["ss", "-HnQ", "-A", "unix_seqpacket", "state", "established", "sport", "=", inode.decode()],
+        stderr=subprocess.DEVNULL,
+    ).split()
+    return len(pair) == 4 and pair[:3] == [b"*", inode, b"*"] and pair[3] in socket_inodes(parent)
+
+
 def indicators(pid: int) -> dict[str, int]:
     try:
         if sys.platform == "darwin":
@@ -45,7 +75,7 @@ def indicators(pid: int) -> dict[str, int]:
         fields = {}
         for line in status.splitlines():
             key, _, value = line.partition(b":")
-            if key in (b"NoNewPrivs", b"Seccomp", b"Seccomp_filters") and value.strip().isdigit():
+            if key in (b"Threads", b"NoNewPrivs", b"Seccomp", b"Seccomp_filters") and value.strip().isdigit():
                 fields[key.decode()] = int(value)
         return fields
     except (OSError, AttributeError):
@@ -114,15 +144,24 @@ def report(pid: int) -> int:
             if role in exceptions:
                 print(f"EXCEPTION {role}: {evidence(indicators(child))}")
                 continue
-            seen.add(role)
             fields = indicators(child)
+            launcher = role == "WebContent" and fields.get("Threads") == 1 and is_zygote(child, pid)
             if executable(child) != path:
-                fields = {}
+                raise OSError
+            if launcher:
+                if "Zygote" in seen:
+                    print("UNKNOWN: multiple renderer launchers")
+                    results.add("UNKNOWN")
+                else:
+                    print(f"EXCEPTION Zygote: {evidence(fields)}")
+                    seen.add("Zygote")
+                continue
+            seen.add(role)
             result = assess(fields, parent)
             print(f"{result} {role}: {evidence(fields)}")
             results.add(result)
-        except (OSError, AttributeError):
-            print(f"UNKNOWN {role or 'child'}: exited or inaccessible")
+        except (OSError, AttributeError, subprocess.CalledProcessError):
+            print(f"UNKNOWN {role or 'child'}: exited or identity unavailable")
             results.add("UNKNOWN")
 
     for role in sorted(set(SERVICE_BY_HELPER.values()) - exceptions - seen):
