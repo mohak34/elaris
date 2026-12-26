@@ -106,9 +106,11 @@ script loads and fetches from dedicated workers. Requests from service workers
 and separately hosted shared workers can omit the header. This includes page
 requests forwarded by a service worker.
 
-An existing `false` value stays off. When off, Elaris omits the header and pages see `false`.
-Removing the key restores the default. The signal is independent of Elaris Shields and
-does not itself block trackers.
+An existing `false` value stays off. If Elaris cannot read the configuration or the
+GPC value is invalid at startup, it leaves the signal off. When off, Elaris omits the
+header and pages see `false`. Removing the key or resetting settings in a regular
+window of the default profile restores the default. A private reset preserves the
+choice. The signal is independent of Elaris Shields and does not itself block trackers.
 
 ## Clear browsing data on quit
 

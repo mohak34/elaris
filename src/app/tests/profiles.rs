@@ -10,6 +10,134 @@ use elaris_session::{Session, SessionTab};
 const ORIGIN: &str = "https://example.test";
 
 #[test]
+fn global_privacy_control_refreshes_an_inactive_other_profile() {
+    let _guard = session_registry_guard();
+    let root = tempfile::tempdir().unwrap();
+    let host =
+        crate::profiles::Profiles::open(elaris_core::paths::Paths::for_profile_root(root.path()))
+            .unwrap();
+    let profile = host
+        .services(elaris_core::context::ProfileId::DEFAULT)
+        .unwrap();
+    let page = |services| {
+        let mut state = AppState::profile_window(services, None);
+        state.settings.content_blocking.enabled = false;
+        state
+            .open_tab_in_front("elaris://settings/privacy")
+            .unwrap();
+        state.omnibox.close();
+        let mut ui = elaris_ui::Runtime::new(
+            state,
+            crate::ui::view,
+            (1280.0, 860.0),
+            elaris_ui::Env::new(false, 1.0),
+        );
+        settle(&mut ui);
+        ui
+    };
+    let mut ui = page(profile.clone());
+    let mut other = page(host.services(host.create("Work").unwrap()).unwrap());
+    other.set_live_visible(false);
+    other.update(|state, tx| {
+        lifecycle::poll(state, 0.0, tx);
+        assert_eq!(state.window_active, Some(false));
+        assert!(!lifecycle::poll(state, 0.1, tx));
+    });
+    let key = "page-switch-0-global-privacy-control";
+    assert!(other.presented(key).is_none());
+    for enabled in [false, true] {
+        let [x, y, w, h] = ui.presented(key).unwrap().0;
+        let (x, y) = (x + w / 2.0, y + h / 2.0);
+        ui.pointer_move(x, y);
+        ui.pointer_down(x, y);
+        ui.pointer_up(x, y);
+        ui.frame(0.016);
+        profile.storage().flush_on_close().unwrap();
+        assert_eq!(
+            ui.state.global_privacy_control(),
+            enabled,
+            "switch at {x}, {y}"
+        );
+        other.update(|state, tx| {
+            assert!(lifecycle::poll(state, 0.2, tx));
+            assert_eq!(state.global_privacy_control(), enabled);
+            assert!(!lifecycle::poll(state, 0.3, tx));
+        });
+        ui.update(|state, tx| {
+            lifecycle::poll(state, 0.4, tx);
+        });
+        settle(&mut ui);
+    }
+}
+
+#[test]
+fn global_privacy_control_only_reports_successful_writes_and_can_retry() {
+    let _guard = session_registry_guard();
+    let root = tempfile::tempdir().unwrap();
+    let paths = elaris_core::paths::Paths::for_profile_root(root.path());
+    let host = crate::profiles::Profiles::open(paths.clone()).unwrap();
+    let config = &paths.config_file;
+    std::fs::write(config, "[privacy]\nglobal_privacy_control = false\n[").unwrap();
+    let profile = host
+        .services(elaris_core::context::ProfileId::DEFAULT)
+        .unwrap();
+    let mut window = AppState::profile_window(profile.clone(), None);
+    assert!(window.configuration_issue.is_some());
+    assert!(
+        !window.global_privacy_control(),
+        "cannot read the saved choice"
+    );
+    window.set_global_privacy_control(true);
+    profile.storage().flush_on_close().unwrap();
+    assert!(!window.global_privacy_control(), "the write failed");
+
+    std::fs::write(config, "[privacy]\nglobal_privacy_control = false\n").unwrap();
+    window.set_global_privacy_control(true);
+    profile.storage().flush_on_close().unwrap();
+    assert!(window.global_privacy_control());
+    assert!(
+        elaris_core::config::load_or_create(config)
+            .unwrap()
+            .settings
+            .global_privacy_control
+    );
+}
+
+#[test]
+fn global_privacy_control_resets_in_write_order_only_from_a_regular_window() {
+    let _guard = session_registry_guard();
+    let root = tempfile::tempdir().unwrap();
+    let paths = elaris_core::paths::Paths::for_profile_root(root.path());
+    let host = crate::profiles::Profiles::open(paths.clone()).unwrap();
+    let profile = host
+        .services(elaris_core::context::ProfileId::DEFAULT)
+        .unwrap();
+    let mut window = AppState::profile_window(profile.clone(), None);
+    let mut private = window
+        .related_window(Some("elaris://settings/privacy"), true)
+        .unwrap();
+    let saved = || {
+        profile.storage().flush_on_close().unwrap();
+        elaris_core::config::load_or_create(&paths.config_file)
+            .unwrap()
+            .settings
+            .global_privacy_control
+    };
+    window.set_global_privacy_control(false);
+    assert!(!saved());
+    private.set_global_privacy_control(true);
+    private.reset_settings();
+    assert!(!saved(), "private reset must preserve the opt-out");
+    assert!(!private.global_privacy_control());
+    window.set_global_privacy_control(true);
+    assert!(saved());
+    window.set_global_privacy_control(false);
+    window.reset_settings();
+    assert!(saved(), "reset must run after the queued opt-out");
+    assert!(private.global_privacy_control());
+}
+
+#[test]
 fn a_separate_space_starts_in_its_own_profile_and_saves_its_name() {
     let _guard = session_registry_guard();
     let root = tempfile::tempdir().unwrap();

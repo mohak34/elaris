@@ -444,8 +444,13 @@ pub fn parse(contents: &str) -> Result<ConfigLoad, String> {
     if let Some(value) = bool_value(&document, "performance", "keep_spare_renderer", &mut issues) {
         settings.keep_spare_renderer = value;
     }
-    if let Some(value) = bool_value(&document, "privacy", "global_privacy_control", &mut issues) {
-        settings.global_privacy_control = value;
+    // Only an absent preference gets the default. Never send a signal for an unreadable choice.
+    if let Some(privacy) = document.get("privacy")
+        && (!privacy.is_table() || privacy.get("global_privacy_control").is_some())
+    {
+        settings.global_privacy_control =
+            bool_value(&document, "privacy", "global_privacy_control", &mut issues)
+                .unwrap_or(false);
     }
     if let Some(item) = scalar_item(&document, "privacy", "clear_on_quit", &mut issues) {
         if let Some(kinds) = item.as_array() {

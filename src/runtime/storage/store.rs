@@ -81,22 +81,33 @@ pub(crate) enum ConfigEvent {
 impl Storage {
     #[cfg(test)]
     pub(crate) fn open(paths: Paths) -> io::Result<Self> {
-        Self::open_holding(paths, ())
+        Self::open_holding(paths, (), None)
     }
 
     /// Opens storage whose worker keeps `held` until every queued write has finished, which can be
     /// after this handle drops.
-    pub(crate) fn open_holding(paths: Paths, held: impl Send + 'static) -> io::Result<Self> {
+    pub(crate) fn open_holding(
+        paths: Paths,
+        held: impl Send + 'static,
+        global_privacy_control: Option<Arc<AtomicBool>>,
+    ) -> io::Result<Self> {
         crate::startup_perf::measure_once("profile_directory_initialization", || {
             paths.create_directories()?;
             elaris_core::context::adopt_storage(&paths, |path, bytes| {
                 session::create_private_atomic(path, bytes, "layout")
             })
         })?;
-        let config_load = Some(crate::startup_perf::measure_once(
-            "configuration_load",
-            || config::load_or_create(&paths.config_file),
-        ));
+        let config_load = crate::startup_perf::measure_once("configuration_load", || {
+            config::load_or_create(&paths.config_file)
+        });
+        if let Some(choice) = &global_privacy_control {
+            choice.store(
+                config_load
+                    .as_ref()
+                    .is_ok_and(|load| load.settings.global_privacy_control),
+                Ordering::Relaxed,
+            );
+        }
         let quit_cleanup_marker = quit_cleanup_marker(&paths);
         let previous_quit_cleanup_incomplete = quit_cleanup_marker.exists();
         let (session, session_writable) =
@@ -144,6 +155,7 @@ impl Storage {
                     worker_shared,
                     ProfileFiles {
                         paths: worker_paths,
+                        global_privacy_control,
                         startup_data: worker_startup_data,
                         bookmarks_save_error: worker_bookmarks_save_error,
                         session_writable: worker_session_writable,
@@ -164,7 +176,7 @@ impl Storage {
             startup_data_applied: AtomicBool::new(false),
             bookmarks_path: paths.bookmarks_file,
             bookmarks_save_error,
-            config_load: Mutex::new(config_load),
+            config_load: Mutex::new(Some(config_load)),
             commands: commands.clone(),
             metrics: Arc::clone(&metrics),
             history: HistoryHandle {
@@ -317,7 +329,13 @@ impl Storage {
 
     pub(crate) fn reload_configuration(&self) -> Result<(), String> {
         self.metrics
-            .enqueue(&self.commands, Command::ReloadConfig)
+            .enqueue(&self.commands, Command::ReloadConfig(None))
+            .map_err(|_| "configuration storage worker has stopped".to_owned())
+    }
+
+    pub(crate) fn reset_settings(&self, scope: config::ResetScope) -> Result<(), String> {
+        self.metrics
+            .enqueue(&self.commands, Command::ReloadConfig(Some(scope)))
             .map_err(|_| "configuration storage worker has stopped".to_owned())
     }
 

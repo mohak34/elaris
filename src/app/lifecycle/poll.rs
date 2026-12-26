@@ -276,8 +276,14 @@ pub(crate) fn poll(state: &mut AppState, clock: f64, tx: &mut Tx) -> bool {
     }
     let tab_drag_changed = update_tab_drag(state, clock, tx);
     let configuration_changed = update_configuration(state, &polled, tx);
-    let browsing_data_changed = update_browsing_data_size(state, clock, tx);
+    let showing_privacy_settings = state.browser.active_tab().is_some_and(|tab| {
+        tab.internal.as_ref().and_then(InternalRoute::page) == Some(InternalPage::Settings)
+    }) && state.settings_category() == "settings-privacy";
+    let browsing_data_changed =
+        update_browsing_data_size(state, clock, tx, showing_privacy_settings);
     let shared_settings_changed = state.sync_shared_settings();
+    let gpc = showing_privacy_settings.then(|| state.global_privacy_control());
+    let gpc_changed = std::mem::replace(&mut state.displayed_gpc, gpc) != gpc && gpc.is_some();
 
     #[cfg(target_os = "linux")]
     {
@@ -426,13 +432,15 @@ pub(crate) fn poll(state: &mut AppState, clock: f64, tx: &mut Tx) -> bool {
         || tab_drag_changed
         || folders_opened;
     // A reveal needs that commit even in an inactive window: it finds the row in what was built.
-    idle_changed || tab_revealed || (changed && state.window_active != Some(false))
+    idle_changed || tab_revealed || gpc_changed || (changed && state.window_active != Some(false))
 }
 
-fn update_browsing_data_size(state: &mut AppState, clock: f64, tx: &mut Tx) -> bool {
-    let showing_privacy_settings = state.browser.active_tab().is_some_and(|tab| {
-        tab.internal.as_ref().and_then(InternalRoute::page) == Some(InternalPage::Settings)
-    }) && state.settings_category() == "settings-privacy";
+fn update_browsing_data_size(
+    state: &mut AppState,
+    clock: f64,
+    tx: &mut Tx,
+    showing_privacy_settings: bool,
+) -> bool {
     if !tx.window_visible() {
         state.browsing_data_refresh_at = 0.0;
     } else if showing_privacy_settings && clock >= state.browsing_data_refresh_at {
