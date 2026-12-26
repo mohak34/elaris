@@ -5,7 +5,7 @@
 use elaris_core::shared_settings::SettingsGroup;
 use elaris_ui::tok::{space, type_};
 use elaris_ui::{El, Icon, ScrollSpec, col, el, icon, row as line, text};
-use elaris_ui_kit::{Button, ButtonVariant, Checkbox, Dialog, headless};
+use elaris_ui_kit::{Button, ButtonVariant, Checkbox, CheckboxColors, Dialog, headless};
 
 use crate::app::AppState;
 use crate::ui::components::{controls, widgets};
@@ -67,7 +67,12 @@ fn dialog(cx: &mut PageContext) {
     let Some(groups) = &cx.state.sharing_editor else {
         return;
     };
-    let kit = cx.theme.dialog_kit();
+    let mut kit = cx.theme.dialog_kit();
+    kit.metrics.checkbox = Some(CheckboxColors {
+        fill: kit.c.bg_accent,
+        border: kit.c.bg_accent,
+        mark: kit.c.submit_fg,
+    });
     let note = |copy: String| {
         text(copy)
             .font(type_::BODY)
