@@ -2,6 +2,7 @@
 
 use elaris_core::permissions::{PermissionKind, PermissionState};
 use elaris_core::settings::{AddressBarPosition, LayoutPresetId, NewTabPosition, SidebarSide};
+use elaris_core::shared_settings::SettingsGroup;
 use elaris_ui::{Env, Runtime};
 
 use super::search::search;
@@ -1038,5 +1039,107 @@ fn a_profile_made_in_settings_is_set_on_the_space_on_screen() {
         let restored = AppState::new(None);
         check(&restored, "after a relaunch");
         crate::app::unregister_window(restored.window_id);
+    }
+}
+
+fn sharing_page(size: (f32, f32)) -> Runtime<AppState> {
+    crate::profiles::ProfileShared::reset_test_windows();
+    let mut ui = runtime_sized(settings_state("settings-general"), size);
+    ui.update(|_, tx| tx.scroll_into_view("setting-share-settings"));
+    for _ in 0..30 {
+        ui.frame(0.016);
+    }
+    ui
+}
+
+fn press_key(ui: &mut Runtime<AppState>, key: elaris_ui::Key) {
+    ui.key(elaris_ui::KeyEvent {
+        key,
+        mods: Default::default(),
+    });
+    for _ in 0..30 {
+        ui.frame(0.016);
+    }
+}
+
+/// The groups drawn as picked, by the state their rows report.
+fn picked(ui: &Runtime<AppState>) -> Vec<SettingsGroup> {
+    let groups = ui.state.sharing_editor.clone().unwrap();
+    for group in SettingsGroup::ALL {
+        assert!(rect(ui, &format!("shared-group-{}", group.key())).is_some());
+    }
+    groups.into_iter().collect()
+}
+
+#[test]
+fn the_shared_settings_dialog_changes_nothing_until_it_is_saved() {
+    for size in [(1280.0, 860.0), (480.0, 420.0)] {
+        let mut ui = sharing_page(size);
+        let switch = ui
+            .elements()
+            .into_iter()
+            .find(|element| element.label.as_deref() == Some("Share settings across profiles"))
+            .expect("the switch");
+        let [x, y, width, height] = switch.rect;
+        let turn_on = |ui: &mut Runtime<AppState>| {
+            let (x, y) = (x + width / 2.0, y + height / 2.0);
+            ui.pointer_move(x, y);
+            ui.pointer_down(x, y);
+            ui.pointer_up(x, y);
+            for _ in 0..30 {
+                ui.frame(0.016);
+            }
+        };
+        turn_on(&mut ui);
+        assert_eq!(picked(&ui), SettingsGroup::ALL, "{size:?}");
+        let panel = rect(&ui, "shared-settings-dialog").unwrap();
+        let (cancel, save) = (
+            rect(&ui, "shared-settings-cancel").unwrap(),
+            rect(&ui, "shared-settings-save").unwrap(),
+        );
+        assert!(panel[0] >= 0.0 && panel[0] + panel[2] <= size.0, "{size:?}");
+        assert!(panel[1] >= 0.0 && panel[1] + panel[3] <= size.1, "{size:?}");
+        assert!((cancel[2] - save[2]).abs() < 1.0, "{size:?}");
+        assert!(save[1] + save[3] <= panel[1] + panel[3], "{size:?}");
+
+        press_key(&mut ui, elaris_ui::Key::Escape);
+        assert!(ui.state.sharing_editor.is_none());
+        assert!(ui.state.shared_groups().is_empty());
+
+        turn_on(&mut ui);
+        click(&mut ui, "shared-settings-cancel");
+        assert!(ui.state.sharing_editor.is_none() && ui.state.shared_groups().is_empty());
+        for _ in 0..30 {
+            ui.frame(0.016);
+        }
+
+        turn_on(&mut ui);
+        for group in SettingsGroup::ALL {
+            ui.update(|_, tx| tx.scroll_into_view(format!("shared-group-{}", group.key())));
+            for _ in 0..30 {
+                ui.frame(0.016);
+            }
+            click(&mut ui, &format!("shared-group-{}", group.key()));
+        }
+        assert_eq!(picked(&ui), []);
+        click(&mut ui, "shared-settings-save");
+        assert!(ui.state.sharing_editor.is_some(), "Save is disabled");
+        click(&mut ui, "shared-settings-all");
+        assert_eq!(picked(&ui), SettingsGroup::ALL);
+        click(&mut ui, "shared-group-keyboard");
+        click(&mut ui, "shared-settings-save");
+        assert_eq!(ui.state.shared_groups().len(), 4);
+
+        for _ in 0..30 {
+            ui.frame(0.016);
+        }
+        ui.update(|_, tx| tx.scroll_into_view("share-settings-edit"));
+        for _ in 0..30 {
+            ui.frame(0.016);
+        }
+        click(&mut ui, "share-settings-edit");
+        assert_eq!(picked(&ui).len(), 4, "{size:?}");
+        press_key(&mut ui, elaris_ui::Key::Escape);
+        assert_eq!(ui.state.shared_groups().len(), 4);
     }
 }

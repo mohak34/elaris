@@ -6,7 +6,7 @@ use super::AppState;
 
 impl AppState {
     pub(crate) fn sync_shared_settings(&mut self) -> bool {
-        self.sync_represented_zoom();
+        self.sync_represented_settings();
         {
             let Some((settings, revision)) =
                 self.shared.settings_since(self.shared_settings_revision)
@@ -25,7 +25,20 @@ impl AppState {
             let previous = self.engine_download_directory();
             self.prepare_chrome(&settings);
             let changed = self.settings.content_blocking != settings.content_blocking;
+            let force_dark = self.settings.force_dark != settings.force_dark
+                || self.settings.site_force_dark != settings.site_force_dark;
+            let spare_renderer = self.settings.keep_spare_renderer != settings.keep_spare_renderer;
+            let memory_saver = self.settings.memory_saver != settings.memory_saver;
             self.settings = settings;
+            if force_dark {
+                self.sync_engine_force_dark();
+            }
+            if spare_renderer {
+                self.sync_engine_spare_renderer();
+            }
+            if memory_saver {
+                self.memory_saver.check_now();
+            }
             self.browser.set_zoom_preferences(
                 self.window_profile(),
                 self.settings.page_zoom,
@@ -44,9 +57,10 @@ impl AppState {
         }
     }
 
-    /// Rezooms the tabs, and refits the splits, of the profiles this window browses with besides
-    /// its own, when their settings changed. The window's own settings stay as they are.
-    fn sync_represented_zoom(&mut self) {
+    /// Rezooms and darkens the tabs, and refits the splits, of the profiles this window browses
+    /// with besides its own, when their settings changed. The window's own settings stay as they
+    /// are.
+    fn sync_represented_settings(&mut self) {
         let window = self.window_profile();
         for (&profile, services) in &self.represented {
             if profile == window {
@@ -62,6 +76,11 @@ impl AppState {
                     .set_zoom_preferences(profile, settings.page_zoom, &settings.site_zoom);
                 self.browser
                     .set_other_split_limit(profile, settings.split_view_limit);
+                if let Some(engine) = self.browser.engine() {
+                    engine
+                        .for_profile(profile, Some(services.lease()))
+                        .send(super::space_profiles::force_dark_command(&settings));
+                }
             }
         }
     }

@@ -10,6 +10,7 @@
 
 mod permission_answer;
 mod shared;
+mod sharing;
 
 use std::collections::HashMap;
 use std::convert::Infallible;
@@ -24,6 +25,7 @@ use elaris_core::profiles::{ProfileInfo, ProfileLease, ProfileRegistry};
 use crate::storage::{Paths, Storage, UnsavedConfig};
 pub(crate) use permission_answer::PermissionAnswer;
 pub(crate) use shared::ProfileShared;
+pub(crate) use sharing::Sharing;
 
 /// How long opening a profile waits for its old storage worker to exit. The worker has finished its
 /// writes by then, so only its thread's last steps are left. Callers are on the UI thread.
@@ -123,6 +125,7 @@ pub(crate) struct Profiles {
     registry: ProfileRegistry,
     #[cfg_attr(test, allow(dead_code))]
     default_paths: Paths,
+    sharing: Arc<Sharing>,
     slots: Mutex<HashMap<ProfileId, Slot>>,
 }
 
@@ -132,9 +135,15 @@ impl Profiles {
         // like existing storage with a missing registry on the first launch.
         let registry = ProfileRegistry::open(default_paths.clone())?;
         default_paths.create_directories()?;
+        let sharing = Sharing::load(
+            default_paths
+                .config_file
+                .with_file_name("shared-settings.toml"),
+        );
         Ok(Self {
             registry,
             default_paths,
+            sharing: Arc::new(sharing),
             slots: Mutex::default(),
         })
     }
@@ -177,7 +186,8 @@ impl Profiles {
         // Fields drop in order, so the lease is released before the slot hears of it.
         let held = (Arc::clone(&lease), retiring);
         let storage = Storage::open_holding(paths, Arc::clone(&unsaved), held)?;
-        let shared = ProfileShared::starting_with(unsaved.take_last_seen());
+        let shared =
+            ProfileShared::starting_with(unsaved.take_last_seen(), Arc::clone(&self.sharing));
         let services = self.handle(Arc::new(OpenProfile {
             lease,
             storage: Arc::new(storage),

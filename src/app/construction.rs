@@ -150,6 +150,7 @@ impl AppState {
         let sidebar = SidebarState::remembered(&settings);
         let issues: Vec<_> = configuration_issue
             .into_iter()
+            .chain(shared.sharing().take_issue())
             .chain(crate::shortcuts::keybinding_issues(&settings.keybindings))
             .collect();
         configuration_issue = (!issues.is_empty()).then(|| issues.join("\n"));
@@ -301,6 +302,7 @@ impl AppState {
             profile_error: None,
             shortcut_filter: TextEdit::default(),
             settings_reset_confirm: false,
+            sharing_editor: None,
             settings_highlight: None,
             press_ripples: Vec::new(),
             press_ripple_id: 0,

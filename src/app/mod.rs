@@ -89,6 +89,7 @@ mod search_engines;
 mod session;
 mod settings_actions;
 mod settings_search;
+mod settings_sharing;
 mod shields_picker;
 mod site_exceptions;
 pub(crate) mod space_actions;

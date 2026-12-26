@@ -432,6 +432,16 @@ impl Storage {
         self.save_configuration(ConfigChange::Setting(change))
     }
 
+    /// Queues a write of what every profile shares, reported like this profile's own saves.
+    pub(crate) fn save_sharing(
+        &self,
+        sharing: Arc<crate::profiles::Sharing>,
+    ) -> Result<(), String> {
+        self.metrics
+            .enqueue(&self.commands, Command::SaveSharing(sharing))
+            .map_err(|_| "configuration storage worker has stopped".to_owned())
+    }
+
     pub(crate) fn save_permission(
         &self,
         origin: String,

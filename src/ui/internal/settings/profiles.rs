@@ -23,9 +23,17 @@ use super::entry::Entry;
 pub(super) static PROFILES: Entry = Entry::new(
     "profiles",
     "Profiles",
-    "Profiles keep history, bookmarks, settings and site data separate. They share passkeys and system credentials.",
+    "Profiles keep history, bookmarks, site data and, unless you share them, settings separate. They share passkeys and system credentials.",
 )
 .keywords(&["accounts", "people", "users", "switch", "work", "personal", "containers", "sign-ins"]);
+
+pub(super) static SHARE_SETTINGS: Entry = Entry::new(
+    "share-settings",
+    "Share settings across profiles",
+    "Choose settings for every profile to use. Each profile's own come back when you turn this off.",
+)
+.keywords(&["sync", "same", "all profiles", "appearance", "tabs", "search", "shortcuts"])
+.when(AppState::can_share_settings);
 
 pub(super) static ASK_NEW_TAB_PROFILE: Entry = Entry::new(
     "ask-new-tab-profile",
@@ -61,6 +69,9 @@ pub(super) fn profiles(cx: &mut PageContext) -> El {
     }
     for profile in cx.state.profile_list() {
         rows.push(profile_row(cx, profile));
+    }
+    if (SHARE_SETTINGS.visible)(cx.state) {
+        rows.push(super::sharing::row(cx));
     }
     let profile = cx.state.window_profile();
     if !cx.state.browser.private && cx.state.browser.profile_lease(profile).is_some() {

@@ -16,8 +16,9 @@ use elaris_core::settings::{Settings, SettingsChange};
 use elaris_session::Session;
 
 use super::AppState;
+use crate::engine::Command;
 #[cfg(feature = "ladybird-bridge")]
-use crate::engine::{Command, Engine};
+use crate::engine::Engine;
 use crate::profiles::{PermissionAnswer, ProfileServices, ProfileShared};
 use crate::storage::Storage;
 use crate::tab::{Tab, TabId, TabSection};
@@ -477,8 +478,10 @@ impl AppState {
         };
         let (mut settings, _) = preferences(&home);
         write(&mut settings);
-        home.shared().publish_settings(&settings);
-        if let Err(error) = home.storage().save_setting(change) {
+        let saved = home
+            .shared()
+            .save_setting(&settings, change, Some(home.storage()));
+        if let Err(error) = saved {
             self.configuration_issue = Some(error);
         }
     }
@@ -513,8 +516,10 @@ impl AppState {
         let Some(change) = change(&mut settings) else {
             return;
         };
-        services.shared().publish_settings(&settings);
-        if let Err(error) = services.storage().save_setting(change) {
+        let saved = services
+            .shared()
+            .save_setting(&settings, change, Some(services.storage()));
+        if let Err(error) = saved {
             self.configuration_issue = Some(error);
         }
     }
@@ -700,6 +705,7 @@ impl AppState {
         self.keyword_form = Default::default();
         self.shortcut_recorder = Default::default();
         self.settings_reset_confirm = false;
+        self.sharing_editor = None;
         self.history_page.bind(self.window_profile());
         self.bind_history_page();
         self.history_revision = 0;
@@ -901,12 +907,16 @@ pub(super) fn send_preferences(
         .collect();
     engine.send(Command::SetAutoplay(settings.autoplay, autoplay));
     super::shields::send_policy(engine, shields, &settings.content_blocking);
+    engine.send(force_dark_command(settings));
+}
+
+pub(super) fn force_dark_command(settings: &Settings) -> Command {
     let sites = settings
         .site_force_dark
         .iter()
         .filter_map(|(host, choice)| choice.enabled().map(|enabled| (host.clone(), enabled)))
         .collect();
-    engine.send(Command::SetForceDark(settings.force_dark, sites));
+    Command::SetForceDark(settings.force_dark, sites)
 }
 
 /// Leaves the windows of a profile's own session file that were saved for that profile. One

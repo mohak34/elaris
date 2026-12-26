@@ -40,7 +40,8 @@ advertise blur without applying it.
 ## Spare renderer
 
 **Open new tabs faster** in the default profile trades idle memory for faster new tabs.
-The setting applies to the whole engine and is off by default.
+The setting applies to the whole engine and is off by default. While profiles share Performance,
+it can be changed from any of them.
 
 ```toml
 [performance]
@@ -61,6 +62,29 @@ can still ask about unsaved work. These preferences belong to the profile you sw
 switch = "same-window" # or "new-window"
 close_previous_window = false
 ```
+
+## Sharing settings across profiles
+
+Each profile has its own settings. To use the same ones in every profile, turn on **Settings →
+General → Profiles → Share settings across profiles** and choose what to share: Appearance, Tabs &
+sidebar, Search, Performance or Keyboard shortcuts. What you choose starts from the profile on
+screen, reaches every open window at once and applies to profiles you create later. Changing a
+shared setting in any profile then changes it in all of them.
+
+**Edit…** changes the choice. Groups that stay shared keep their values, and a newly chosen one
+starts from the profile on screen. Leaving a group out, or turning the switch off, gives each
+profile back the settings it had. Private windows follow shared settings but can't choose what is
+shared.
+
+History, bookmarks, downloads, sign-ins, site data, containers, permissions and a space's own search
+engine are never shared. Neither are per-site exceptions, link rules, page zoom, content blocking,
+Clear on quit or how long before inactive tabs are archived.
+
+Shared values are kept in `shared-settings.toml` beside the default profile's `config.toml`, and
+each profile's own values stay in its own `config.toml`. While a group is shared, editing it in a
+profile's `config.toml` has no effect until sharing is turned off. Elaris reads
+`shared-settings.toml` only at startup, and **Reset…** also resets the groups you share, in every
+profile.
 
 ## Site containers
 
@@ -514,7 +538,8 @@ in Peek. Escape closes the preview without replacing the original tab.
 | `move_pane_left` | `mod+alt+shift+[` |
 
 Menus and the shortcut hints in Elaris's own menus follow the keymap after Reload config.toml. Each
-profile has its own `[keybindings]`, and the profile shown in the focused window decides which apply.
+profile has its own `[keybindings]` unless you [share them](#sharing-settings-across-profiles), and
+the profile shown in the focused window decides which apply.
 
 ## Editing bookmarks
 

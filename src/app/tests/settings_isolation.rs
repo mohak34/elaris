@@ -4,11 +4,13 @@
 
 use super::*;
 use crate::profiles::Profiles;
-use crate::storage::Paths;
+use crate::storage::{ConfigEvent, Paths};
 use crate::tab::TabSection;
+use elaris_core::appearance::AccentColor;
 use elaris_core::context::ProfileId;
 use elaris_core::keybindings::Chord;
 use elaris_core::settings::Settings;
+use elaris_core::shared_settings::SettingsGroup;
 use elaris_ui::Mods;
 use std::sync::Arc;
 
@@ -329,4 +331,218 @@ fn every_window_of_a_launch_agrees_on_the_default_profiles_session_cookies() {
         }
     }
     drop(root);
+}
+
+/// Shares `groups` from the window's profile, as the dialog does.
+fn share<const N: usize>(state: &mut AppState, groups: [SettingsGroup; N]) {
+    state.edit_sharing();
+    state.sharing_editor = Some(groups.into());
+    state.save_sharing();
+    assert_eq!(state.sharing_editor, None);
+}
+
+#[test]
+fn sharing_starts_from_the_profile_on_screen_and_turning_it_off_restores_each() {
+    let mut desk = Desk::new();
+    desk.state.set_accent_color(AccentColor::Green);
+    desk.state.set_page_zoom(120);
+    desk.show(desk.office);
+    desk.state.set_accent_color(AccentColor::Purple);
+    desk.state.set_compact_tabs(true);
+    let before = [desk.config(ProfileId::DEFAULT), desk.config(desk.work)];
+    let mut other = AppState::new_window();
+    assert_eq!(other.window_profile(), ProfileId::DEFAULT);
+
+    share(
+        &mut desk.state,
+        [SettingsGroup::Appearance, SettingsGroup::Tabs],
+    );
+    assert!(other.sync_shared_settings());
+    assert_eq!(other.settings.accent_color, AccentColor::Purple);
+    assert!(other.settings.compact_tabs);
+    assert_eq!(other.settings.page_zoom, 120);
+
+    // A change in either profile reaches both, and a setting of its own stays in its own.
+    other.set_accent_color(AccentColor::Orange);
+    other.set_page_zoom(150);
+    assert!(desk.state.sync_shared_settings());
+    assert_eq!(desk.state.settings.accent_color, AccentColor::Orange);
+    assert_eq!(desk.state.settings.page_zoom, 100);
+    desk.state.set_archive_hours(12);
+    desk.show(desk.personal);
+    assert_eq!(desk.state.settings.accent_color, AccentColor::Orange);
+    assert_eq!(desk.state.settings.archive_hours, 0);
+
+    // One made while sharing is on sees the shared settings over its own defaults.
+    let late = desk.host.create("Study").unwrap();
+    assert_eq!(desk.settings(late).accent_color, AccentColor::Orange);
+    assert!(!desk.config(late).contains("orange"));
+    for profile in [ProfileId::DEFAULT, desk.work] {
+        assert!(!desk.config(profile).contains("orange"));
+    }
+
+    desk.state.stop_sharing();
+    other.sync_shared_settings();
+    assert_eq!(other.settings.accent_color, AccentColor::Green);
+    assert!(!other.settings.compact_tabs);
+    assert_eq!(other.settings.page_zoom, 150);
+    desk.show(desk.office);
+    assert_eq!(desk.state.settings.accent_color, AccentColor::Purple);
+    assert!(desk.state.settings.compact_tabs);
+    assert_eq!(desk.settings(late), Settings::default());
+    let after = [desk.config(ProfileId::DEFAULT), desk.config(desk.work)];
+    let accent = |config: &String| {
+        config
+            .lines()
+            .find(|line| line.starts_with("accent"))
+            .map(str::to_owned)
+    };
+    assert!(accent(&before[1]).is_some());
+    assert_eq!(before.each_ref().map(accent), after.each_ref().map(accent));
+    crate::app::unregister_window(other.window_id);
+}
+
+#[test]
+fn editing_what_is_shared_keeps_shared_values_and_starts_new_groups_here() {
+    let mut desk = Desk::new();
+    desk.state.set_accent_color(AccentColor::Green);
+    desk.state.set_compact_tabs(true);
+    share(&mut desk.state, [SettingsGroup::Appearance]);
+    desk.show(desk.office);
+    desk.state.set_force_dark(true);
+
+    share(
+        &mut desk.state,
+        [SettingsGroup::Appearance, SettingsGroup::Tabs],
+    );
+    desk.show(desk.personal);
+    let settings = &desk.state.settings;
+    assert_eq!(settings.accent_color, AccentColor::Green);
+    assert!(settings.force_dark && !settings.compact_tabs);
+
+    share(&mut desk.state, [SettingsGroup::Tabs]);
+    assert!(!desk.state.settings.force_dark);
+    assert!(!desk.state.settings.compact_tabs);
+    desk.state.stop_sharing();
+    assert!(desk.state.settings.compact_tabs);
+}
+
+#[test]
+fn shared_settings_outlive_a_restart_with_each_profiles_own_beneath() {
+    let mut desk = Desk::new();
+    desk.state.set_accent_color(AccentColor::Green);
+    desk.show(desk.office);
+    desk.state.set_accent_color(AccentColor::Purple);
+    share(&mut desk.state, SettingsGroup::ALL);
+    desk.config(desk.work);
+    let work = desk.work;
+    let paths = Paths::for_profile_root(desk.root.path());
+    let root = std::mem::replace(&mut desk.root, tempfile::tempdir().unwrap());
+    drop(desk);
+
+    let host = crate::profiles::host(paths).unwrap();
+    let mut state = AppState::new_window();
+    assert_eq!(state.window_profile(), ProfileId::DEFAULT);
+    assert_eq!(state.shared_groups(), SettingsGroup::ALL.into());
+    assert_eq!(state.settings.accent_color, AccentColor::Purple);
+    state.stop_sharing();
+    assert_eq!(state.settings.accent_color, AccentColor::Green);
+    let work = host.services(work).unwrap();
+    let own = super::super::space_profiles::preferences(&work).0;
+    assert_eq!(own.accent_color, AccentColor::Purple);
+    crate::app::unregister_window(state.window_id);
+    drop(root);
+}
+
+/// Loads the configuration file again, as Reload and Reset do once their job is done.
+fn finish_config_load(state: &mut AppState) {
+    let storage = state.storage.clone().unwrap();
+    storage.flush_on_close().unwrap();
+    let loaded = storage
+        .take_config_events()
+        .into_iter()
+        .find_map(|event| match event {
+            ConfigEvent::Reloaded(Ok(load), writes) => Some((*load, writes)),
+            _ => None,
+        });
+    let (load, writes) = loaded.expect("a loaded configuration");
+    state.apply_config_load(load, writes, &mut Tx::default());
+}
+
+#[test]
+fn reloading_and_resetting_leave_shared_and_own_settings_apart() {
+    let mut desk = Desk::new();
+    desk.state.set_accent_color(AccentColor::Green);
+    share(&mut desk.state, [SettingsGroup::Appearance]);
+    desk.state.set_accent_color(AccentColor::Orange);
+
+    let services = desk.host.services(ProfileId::DEFAULT).unwrap();
+    let file = services.paths().config_file.clone();
+    let config = desk.config(ProfileId::DEFAULT);
+    assert!(config.contains("green"), "{config}");
+    std::fs::write(&file, config.replace("green", "pink")).unwrap();
+    desk.state.reload_configuration();
+    finish_config_load(&mut desk.state);
+    assert_eq!(desk.state.settings.accent_color, AccentColor::Orange);
+    desk.state.stop_sharing();
+    assert_eq!(desk.state.settings.accent_color, AccentColor::Pink);
+
+    share(&mut desk.state, [SettingsGroup::Appearance]);
+    desk.state.set_force_dark(true);
+    desk.state.reset_settings();
+    finish_config_load(&mut desk.state);
+    assert!(!desk.state.settings.force_dark);
+    assert!(!desk.settings(desk.work).force_dark);
+    assert!(!desk.state.shared_groups().is_empty());
+}
+
+#[test]
+fn a_private_window_cannot_choose_what_profiles_share() {
+    let mut desk = Desk::new();
+    let mut private = AppState::new_private_window();
+    private.edit_sharing();
+    assert_eq!(private.sharing_editor, None);
+    share(&mut desk.state, [SettingsGroup::Appearance]);
+    private.stop_sharing();
+    private.sharing_editor = Some(SettingsGroup::ALL.into());
+    private.save_sharing();
+    assert_eq!(
+        desk.state.shared_groups(),
+        [SettingsGroup::Appearance].into()
+    );
+    assert!(!private.can_set_spare_renderer());
+    crate::app::unregister_window(private.window_id);
+}
+
+#[test]
+fn a_shared_change_reaches_the_engine_from_another_profiles_window() {
+    use crate::engine::{Command, Engine};
+    let mut desk = Desk::new();
+    let mut other = AppState::new_window();
+    share(
+        &mut desk.state,
+        [SettingsGroup::Appearance, SettingsGroup::Performance],
+    );
+    other.sync_shared_settings();
+    let (engine, fake) = Engine::fake();
+    other.browser.connect(engine);
+    desk.show(desk.office);
+    fake.commands.try_iter().for_each(drop);
+
+    assert!(desk.state.can_set_spare_renderer());
+    desk.state.set_keep_spare_renderer(true);
+    desk.state.set_force_dark(true);
+    other.sync_shared_settings();
+    let sent: Vec<_> = fake.commands.try_iter().collect();
+    assert!(sent.contains(&Command::SetSpareRenderer(true)), "{sent:?}");
+    assert!(
+        sent.iter()
+            .any(|command| matches!(command, Command::SetForceDark(true, _))),
+        "{sent:?}"
+    );
+
+    other.stop_sharing();
+    let sent: Vec<_> = fake.commands.try_iter().collect();
+    assert!(sent.contains(&Command::SetSpareRenderer(false)), "{sent:?}");
+    crate::app::unregister_window(other.window_id);
 }

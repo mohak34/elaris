@@ -20,10 +20,11 @@ use crate::ui::SidebarState;
 use elaris_core::context::ProfileId;
 use elaris_core::permissions::PermissionStore;
 use elaris_core::settings::Settings;
+use elaris_core::shared_settings::SettingsGroup;
 use elaris_session::Session;
 use elaris_ui::{PointerPress, TextEdit};
 use std::cell::{Cell, RefCell};
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::mpsc::Receiver;
@@ -323,6 +324,8 @@ pub(crate) struct AppState {
     pub(crate) shortcut_filter: TextEdit,
     /// Settings is asking whether to put every setting back to its default.
     pub(crate) settings_reset_confirm: bool,
+    /// The groups picked in the shared settings dialog while it is open.
+    pub(crate) sharing_editor: Option<BTreeSet<SettingsGroup>>,
     /// The row a Settings search result opened, and when its highlight ends.
     pub(crate) settings_highlight: Option<(String, f64)>,
     /// Active ripples for interactables that opt into the shared press feedback.

@@ -19,6 +19,7 @@ use elaris_core::settings::{
     LayoutPresetId, NewTabPosition, PageStyle, PinnedClose, ProfileSwitchMode, Settings,
     SettingsChange, SidebarSide, SiteForceDark, StartupMode, TabLayout, Toolbar,
 };
+use elaris_core::shared_settings::SettingsGroup;
 use elaris_session::internal::InternalPage;
 
 impl super::AppState {
@@ -872,8 +873,11 @@ impl super::AppState {
         self.save_setting(SettingsChange::MemorySaver(mode));
     }
 
+    /// The engine keeps one spare renderer for the whole app, which the default profile decides
+    /// on unless every profile does.
     pub(crate) fn can_set_spare_renderer(&self) -> bool {
         self.engine_owner() == crate::engine::Owner::DEFAULT
+            || (!self.browser.private && self.shares_settings(SettingsGroup::Performance))
     }
 
     pub(crate) fn set_keep_spare_renderer(&mut self, enabled: bool) {
@@ -960,14 +964,8 @@ impl super::AppState {
     }
 
     pub(crate) fn sync_engine_force_dark(&self) {
-        let sites = self
-            .settings
-            .site_force_dark
-            .iter()
-            .filter_map(|(host, choice)| choice.enabled().map(|enabled| (host.clone(), enabled)))
-            .collect();
         self.browser
-            .send_engine(Command::SetForceDark(self.settings.force_dark, sites));
+            .send_engine(super::space_profiles::force_dark_command(&self.settings));
     }
 
     pub(crate) fn set_site_force_dark(&mut self, choice: SiteForceDark) {
@@ -1085,10 +1083,10 @@ impl super::AppState {
     }
 
     pub(super) fn save_setting(&mut self, change: SettingsChange) {
-        self.shared.publish_settings(&self.settings);
-        if let Some(storage) = &self.storage
-            && let Err(error) = storage.save_setting(change)
-        {
+        let saved = self
+            .shared
+            .save_setting(&self.settings, change, self.storage.as_deref());
+        if let Err(error) = saved {
             self.configuration_issue = Some(error);
         }
     }
@@ -1104,15 +1102,19 @@ impl super::AppState {
         }
     }
 
-    /// Puts every setting back to its default, keeping site permissions and custom search
-    /// providers, then loads the result.
+    /// Puts every setting back to its default, shared ones for every profile, keeping site
+    /// permissions and custom search providers, then loads the result.
     pub(crate) fn reset_settings(&mut self) {
         self.settings_reset_confirm = false;
         let result = self
             .storage
             .as_ref()
             .ok_or_else(|| "Configuration storage is unavailable".to_owned())
-            .and_then(|storage| storage.reset_configuration());
+            .and_then(|storage| {
+                storage.reset_configuration()?;
+                self.shared.sharing().reset();
+                self.shared.save_sharing(Some(storage))
+            });
         if let Err(error) = result {
             self.configuration_issue = Some(error);
         }
@@ -1163,7 +1165,8 @@ impl super::AppState {
         let page_key = crate::ui::viewport::page_focus_key(&self.browser);
         #[cfg(target_os = "macos")]
         let dock_tag_changed = self.settings.show_dock_tag != load.settings.show_dock_tag;
-        let settings = load.settings;
+        self.shared.load_settings(&load.settings);
+        let (settings, _) = self.shared.settings(load.settings);
         self.prepare_chrome(&settings);
         self.settings = settings;
         #[cfg(target_os = "macos")]
@@ -1178,7 +1181,6 @@ impl super::AppState {
         self.browser
             .set_split_view_limit(self.settings.split_view_limit);
         self.keep_page_focus(page_key, tx);
-        self.shared.publish_settings(&self.settings);
         self.permission_store = load.permissions;
         self.sync_engine_permissions(&previous);
         self.sync_engine_autoplay();

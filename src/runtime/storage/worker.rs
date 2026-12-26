@@ -49,6 +49,7 @@ pub(super) enum Command {
     ClearHistory(Option<i64>, Sender<Result<(), String>>),
     SaveSessions(Snapshot, Option<Sender<Result<(), String>>>),
     SaveConfig(ConfigChange),
+    SaveSharing(Arc<crate::profiles::Sharing>),
     /// A profile's ordinary downloads; only the finished ones are written.
     SaveDownloads(Vec<Download>),
     ClearDownloads(DownloadClear, Sender<Result<(), String>>),
@@ -407,6 +408,9 @@ pub(super) fn run_worker(
             }
             Command::SaveConfig(change) => {
                 publish_config(ConfigEvent::Saved(config_saves.save(change)));
+            }
+            Command::SaveSharing(sharing) => {
+                publish_config(ConfigEvent::Saved(sharing.save()));
             }
             Command::SaveBookmarks(encoded, finished) => {
                 let result = bookmark_file.save(encoded, finished.is_some());

@@ -196,6 +196,10 @@ Elaris stores:
   others. A profile that opens before its file is mended puts these changes over what the file says
   and takes everything else from it. If the file can't be read at all, the profile starts with the
   settings and site decisions its windows last had.
+- `shared-settings.toml` ([guide](configuration.md#sharing-settings-across-profiles)): the setting
+  groups shared by every profile and their values, beside the default profile's `config.toml`. It is
+  absent until sharing is first turned on and read once at startup. Windows see these values over
+  their profile's own, which are never overwritten by them.
 
 The storage worker owns the database connection. It serves recent and frequent snapshots and
 search results to the UI from memory; searches are sent to SQLite off the UI thread. The local

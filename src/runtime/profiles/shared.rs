@@ -7,11 +7,12 @@ use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, RwLock};
 
+use super::Sharing;
 use crate::app::bookmarks::{self, SharedBookmarks};
 use crate::app::passport::{self, SharedPassport};
 use crate::storage::{Preferences, Storage};
 use elaris_core::permissions::{PermissionKind, PermissionStore};
-use elaris_core::settings::Settings;
+use elaris_core::settings::{Settings, SettingsChange};
 
 #[cfg(test)]
 thread_local! {
@@ -22,7 +23,9 @@ thread_local! {
 #[derive(Default)]
 pub(crate) struct ProfileShared {
     pub(crate) shields: crate::shields::Service,
+    /// The profile's own settings, without what `sharing` puts over them.
     settings: OnceLock<RwLock<Settings>>,
+    sharing: Arc<Sharing>,
     permissions: OnceLock<RwLock<SharedPermissions>>,
     settings_revision: AtomicU64,
     permissions_revision: AtomicU64,
@@ -41,12 +44,13 @@ pub(crate) struct ProfileShared {
 
 impl ProfileShared {
     /// State whose `preferences` count over what the configuration file says.
-    pub(super) fn starting_with(preferences: Preferences) -> Self {
+    pub(super) fn starting_with(preferences: Preferences, sharing: Arc<Sharing>) -> Self {
         let Preferences {
             settings,
             permissions,
         } = preferences;
         Self {
+            sharing,
             settings: settings.map_or_else(OnceLock::new, |settings| {
                 OnceLock::from(RwLock::new(settings))
             }),
@@ -57,7 +61,7 @@ impl ProfileShared {
         }
     }
 
-    /// The settings and site decisions as the windows see them now.
+    /// The profile's own settings and its site decisions as they are now.
     pub(super) fn preferences(&self) -> Preferences {
         let settings = self.settings.get().and_then(|shared| shared.read().ok());
         let permissions = self.permissions.get().and_then(|shared| shared.read().ok());
@@ -67,32 +71,40 @@ impl ProfileShared {
         }
     }
 
-    /// This profile's settings as the first window sees them, with their revision.
+    /// This profile's settings as its windows see them, shared ones included, with their revision.
     pub(crate) fn settings(&self, initial: Settings) -> (Settings, u64) {
-        let shared = self.settings.get_or_init(|| RwLock::new(initial));
-        let settings = shared.read().expect("shared settings poisoned");
-        (
-            settings.clone(),
-            self.settings_revision.load(Ordering::Relaxed),
-        )
+        let own = self.settings.get_or_init(|| RwLock::new(initial));
+        self.seen(&own.read().expect("shared settings poisoned"))
     }
 
     pub(crate) fn settings_since(&self, revision: u64) -> Option<(Settings, u64)> {
-        if self.settings_revision.load(Ordering::Acquire) == revision {
+        if self.settings_revision() == revision {
             return None;
         }
-        self.settings
-            .get()
-            .expect("shared settings initialized before windows")
+        // Shared settings move the revision of a profile whose own nothing has read yet.
+        let own = self
+            .settings
+            .get()?
             .read()
-            .map(|settings| {
-                let current = self.settings_revision.load(Ordering::Relaxed);
-                (current != revision).then(|| (settings.clone(), current))
-            })
-            .expect("shared settings poisoned")
+            .expect("shared settings poisoned");
+        let (settings, current) = self.seen(&own);
+        (current != revision).then_some((settings, current))
     }
 
-    /// Reads this profile's settings without copying them. `read` runs with them locked, so it must
+    /// Both only grow, so the sum moves whenever either does.
+    fn settings_revision(&self) -> u64 {
+        self.settings_revision.load(Ordering::Acquire) + self.sharing.revision()
+    }
+
+    fn seen(&self, own: &Settings) -> (Settings, u64) {
+        let shared = self.sharing.read();
+        let mut settings = own.clone();
+        shared.apply_to(&mut settings);
+        (settings, self.settings_revision())
+    }
+
+    /// Reads this profile's own settings without copying them, so only for settings in no
+    /// [`elaris_core::shared_settings::SettingsGroup`]. `read` runs with them locked, so it must
     /// not reach for them again. None before anything loaded them.
     pub(crate) fn read_settings<T>(&self, read: impl FnOnce(&Settings) -> T) -> Option<T> {
         let settings = self.settings.get()?;
@@ -121,18 +133,61 @@ impl ProfileShared {
         Some(settings.archive_hours)
     }
 
+    pub(crate) fn sharing(&self) -> &Arc<Sharing> {
+        &self.sharing
+    }
+
+    /// Makes `settings`, as a window sees them, this profile's own. What is shared stays as it was,
+    /// both here and for every profile.
     pub(crate) fn publish_settings(&self, settings: &Settings) {
-        let mut shared = self
+        self.set_own_settings(settings, |own| {
+            self.sharing.read().without_shared(settings, own)
+        });
+    }
+
+    /// Makes `settings`, as the configuration file has them, this profile's own, the ones shared
+    /// settings cover included.
+    pub(crate) fn load_settings(&self, settings: &Settings) {
+        self.set_own_settings(settings, |_| settings.clone());
+    }
+
+    fn set_own_settings(&self, initial: &Settings, next: impl FnOnce(&Settings) -> Settings) {
+        let mut own = self
             .settings
-            .get_or_init(|| RwLock::new(settings.clone()))
+            .get_or_init(|| RwLock::new(initial.clone()))
             .write()
             .expect("shared settings poisoned");
-        if *shared != *settings {
-            *shared = settings.clone();
+        let next = next(&own);
+        if *own != next {
+            *own = next;
             self.settings_revision.fetch_add(1, Ordering::Release);
-            drop(shared);
+            drop(own);
             crate::engine::wake_all_windows();
         }
+    }
+
+    /// Publishes and saves `change`, which `settings` already holds: for every profile when they
+    /// share it, or else for this one.
+    pub(crate) fn save_setting(
+        &self,
+        settings: &Settings,
+        change: SettingsChange,
+        storage: Option<&Storage>,
+    ) -> Result<(), String> {
+        if change
+            .group()
+            .is_some_and(|group| self.sharing.update(group, settings))
+        {
+            return self.save_sharing(storage);
+        }
+        self.publish_settings(settings);
+        storage.map_or(Ok(()), |storage| storage.save_setting(change))
+    }
+
+    pub(crate) fn save_sharing(&self, storage: Option<&Storage>) -> Result<(), String> {
+        storage.map_or(Ok(()), |storage| {
+            storage.save_sharing(Arc::clone(&self.sharing))
+        })
     }
 
     /// Shared state for a window in a unit test: no storage, an editable Passport of its own.
