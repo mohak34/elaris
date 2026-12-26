@@ -646,3 +646,76 @@ fn a_favourite_shown_in_another_space_says_where_it_went() {
         crate::app::unregister_window(runtime.state.window_id);
     }
 }
+
+#[test]
+fn the_address_field_ends_with_its_tabs_container() {
+    use crate::ui::theme;
+    use elaris_core::settings::{AddressBarPosition, TabLayout};
+    type Setup = fn(&mut AppState);
+    let layouts: [(Setup, &str, &str); 3] = [
+        (
+            |state| state.set_tab_layout(TabLayout::Horizontal),
+            "site-controls",
+            "bookmark-star",
+        ),
+        (
+            |state| state.set_address_bar(AddressBarPosition::Toolbar),
+            "site-controls",
+            "copy-link",
+        ),
+        (
+            |state| state.set_address_bar(AddressBarPosition::CompactToolbar),
+            "toolbar-navigation",
+            "toolbar-actions",
+        ),
+    ];
+    for (setup, leading, trailing) in layouts {
+        let root = tempfile::tempdir().unwrap();
+        let host = crate::profiles::host(Paths::for_profile_root(root.path())).unwrap();
+        let home = ProfileId::DEFAULT;
+        let lease = host.services(home).unwrap().lease();
+        let mail = lease.create_container("Mail", "blue").unwrap();
+        let mut state = AppState::new(Some(MAIL));
+        let ordinary = state.browser.active_tab().unwrap().id();
+        setup(&mut state);
+        state.open_in_container(home, mail, MAIL, &mut Tx::default());
+        let mut window = elaris_ui::Runtime::new(
+            state,
+            crate::ui::view,
+            (1040.0, 760.0),
+            elaris_ui::Env::new(true, 1.0),
+        );
+        super::settle(&mut window);
+        let find = |window: &elaris_ui::Runtime<AppState>, key: &str| {
+            window
+                .elements()
+                .into_iter()
+                .find(|element| element.key.as_deref() == Some(key))
+                .map(|element| element.rect)
+        };
+        let field = find(&window, "toolbar-address-bar").unwrap();
+        let chip = find(&window, "address-container").unwrap();
+        let first = find(&window, leading).unwrap();
+        let last = find(&window, trailing).unwrap();
+        let launcher = find(&window, "omnibox-launcher").unwrap();
+        assert!(first[0] - field[0] <= theme::ROW_PADDING, "{leading} leads");
+        assert!(launcher[0] >= first[0] + first[2]);
+        assert!(chip[0] >= last[0] + last[2], "the chip follows {trailing}");
+        let inset = field[0] + field[2] - chip[0] - chip[2];
+        assert!((inset - theme::NAV_GAP).abs() < 0.5, "{inset}");
+        assert!((chip[1] + chip[3] / 2.0 - field[1] - field[3] / 2.0).abs() <= 0.5);
+
+        if window.state.inline_omnibox() {
+            window.update(crate::app::open_from_launcher);
+            super::settle(&mut window);
+            let input = find(&window, "omnibox-input").unwrap();
+            assert_eq!(find(&window, "address-container").unwrap(), chip);
+            assert!(input[0] + input[2] <= chip[0]);
+            window.update(|state, _| state.omnibox.close());
+        }
+        window.update(|state, _| state.activate(ordinary));
+        super::settle(&mut window);
+        assert!(find(&window, "address-container").is_none());
+        crate::app::unregister_window(window.state.window_id);
+    }
+}

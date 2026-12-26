@@ -17,6 +17,11 @@ use elaris_ui::{
     tok::{space, type_},
 };
 
+const CHIP_HEIGHT: f32 = 20.0;
+const CHIP_PADDING: f32 = 6.0;
+const CHIP_RADIUS: f32 = 5.0;
+const CHIP_FILL_ALPHA: f32 = 0.08;
+
 pub(super) fn container_dot(info: &ContainerInfo) -> El {
     el().size(space::S2, space::S2)
         .radius(space::S1)
@@ -42,6 +47,16 @@ pub(super) fn container_label(info: &ContainerInfo, theme: &Theme) -> El {
                 .truncate()
                 .min_w(0.0),
         )
+}
+
+/// [`container_label`] on a faint fill, for the end of the address field.
+pub(super) fn container_chip(info: &ContainerInfo, theme: &Theme) -> El {
+    container_label(info, theme)
+        .h(CHIP_HEIGHT)
+        .px(CHIP_PADDING)
+        .max_w(theme::ICON_BUTTON * 3.0 + 2.0 * CHIP_PADDING)
+        .radius(CHIP_RADIUS)
+        .fill(theme.text.alpha(CHIP_FILL_ALPHA))
 }
 
 pub(super) fn container_title(info: Option<&ContainerInfo>, title: El, theme: &Theme) -> El {
