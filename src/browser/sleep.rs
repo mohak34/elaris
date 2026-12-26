@@ -30,6 +30,7 @@ impl Tab {
             (
                 self.awaiting_close
                     || self.page_dialog.is_some()
+                    || !self.engine.download_prompts.is_empty()
                     || self.authentication.is_some()
                     || self.page_covered
                     || self.permission_prompt.is_some()

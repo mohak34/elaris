@@ -249,7 +249,7 @@ impl AppState {
             address_error: None,
             browser: Browser::default(),
             downloads_open: false,
-            download_prompts: Default::default(),
+            download_dialog_open: false,
             feedback: Default::default(),
             shortcut_cheatsheet_open: false,
             shortcut_cheatsheet_selected: 0,

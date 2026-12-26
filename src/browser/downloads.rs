@@ -3,7 +3,7 @@
 use std::collections::HashSet;
 
 use super::{Browser, Error};
-use crate::engine::{ClearReply, Command, DownloadAction, SessionCommand};
+use crate::engine::{ClearReply, Command, DownloadAction, Engine, SessionCommand};
 use crate::tab::TabId;
 use elaris_core::context::ProfileId;
 use elaris_core::downloads::DownloadList;
@@ -145,8 +145,36 @@ impl Browser {
         self.downloads_owner
     }
 
+    /// Request IDs increase across views. Present the oldest eligible request even when its
+    /// tab arrived from another window, keeping background profiles' filenames out of sight.
+    pub(crate) fn take_download_prompt(&mut self) -> Option<(Engine, TabId, u64, String)> {
+        if !self.download_prompts_pending || self.engine_error.is_some() {
+            return None;
+        }
+        let active = self.active_tab().map(crate::tab::Tab::profile);
+        let mut pending = false;
+        let next = self
+            .tabs
+            .iter()
+            .chain(self.peek.as_ref().map(|peek| peek.page.as_ref()))
+            .chain(self.sidebar_pages())
+            .filter_map(|page| {
+                let request = page.engine.download_prompts.front()?.0;
+                pending = true;
+                let owner = page.profile();
+                let visible = owner == self.downloads_owner || Some(owner) == active;
+                (visible && self.page(page.id()).is_some()).then_some((request, page.id()))
+            })
+            .min_by_key(|&(request, _)| request);
+        self.download_prompts_pending = pending;
+        let (_, id) = next?;
+        let engine = self.tab_engine(id)?;
+        let (request, filename) = self.page_mut(id)?.engine.download_prompts.pop_front()?;
+        Some((engine, id, request, filename))
+    }
+
     /// The handle that reaches `profile`'s transfers: its own once connected, else the only one.
-    fn download_engine(&self, profile: ProfileId) -> Result<&crate::engine::Engine, Error> {
+    fn download_engine(&self, profile: ProfileId) -> Result<&Engine, Error> {
         if self.engines.is_empty() {
             self.engine.as_ref()
         } else {

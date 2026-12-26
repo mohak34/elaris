@@ -248,8 +248,20 @@ impl Browser {
                     }
                 }
                 Update::DownloadPrompt(id, request, filename) => {
-                    polled.download_prompts.push((id, request, filename));
-                    polled.changed = true;
+                    let page = if let Some(index) = tab_index {
+                        Some(&mut self.tabs[index])
+                    } else {
+                        views::auxiliary(
+                            &mut self.peek,
+                            &mut self.extension_sidebar,
+                            &mut self.hidden_sidebars,
+                        )
+                        .find(|page| page.id() == id)
+                    };
+                    if let Some(page) = page.filter(|page| page.engine.opened) {
+                        page.engine.download_prompts.push_back((request, filename));
+                        self.download_prompts_pending = true;
+                    }
                 }
                 Update::DownloadPathRejected(_) => {
                     polled.download_path_rejected = true;

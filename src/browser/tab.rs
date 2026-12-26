@@ -309,6 +309,9 @@ pub(crate) struct Applied {
     /// The screenshot the view was asked for, listed under this profile and address when it
     /// answers. It goes with the view, so a moved tab keeps it and a closed view forgets it.
     pub(crate) screenshot: Option<(ProfileId, String)>,
+    /// Save requests waiting for a dialog. The bridge holds their responses until this view
+    /// answers or closes, including while the tab is between windows.
+    pub(crate) download_prompts: std::collections::VecDeque<(u64, String)>,
 }
 
 pub(crate) struct PageDialog {
