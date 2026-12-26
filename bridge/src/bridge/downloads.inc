@@ -15,7 +15,7 @@ static void prompt_download_path(u64 view_id, AK::ByteString const& filename,
             return;
         }
     }
-    reply({}, false);
+    reply({});
 }
 
 extern "C" void elaris_ladybird_set_download_prompt(ElarisLadybirdView* handle, int32_t ask) {
@@ -28,13 +28,10 @@ extern "C" void elaris_ladybird_set_download_prompt(ElarisLadybirdView* handle, 
         prompt = {};
 }
 
-// Only an existing file selected in the dialog may be replaced. A file that arrives while the
-// download runs gets the same collision protection as an automatic download.
-static Optional<WebView::FileDownloader::MayReplaceDestination> chosen_destination(AK::LexicalPath const& path) {
-    if (!path.is_absolute() || FileSystem::is_directory(path.string()) || download_path_in_use(path))
-        return {};
-    return FileSystem::exists(path.string()) ? WebView::FileDownloader::MayReplaceDestination::Yes
-                                             : WebView::FileDownloader::MayReplaceDestination::No;
+// The picker returns only a path. It can't authorize replacing a particular file, so leave
+// collision handling to FileDownloader's exclusive rename at completion.
+static bool valid_download_destination(AK::LexicalPath const& path) {
+    return path.is_absolute() && !FileSystem::is_directory(path.string()) && !download_path_in_use(path);
 }
 
 extern "C" int32_t elaris_ladybird_reply_to_download(ElarisLadybirdView* handle, uint64_t request_id,
@@ -46,16 +43,15 @@ extern "C" int32_t elaris_ladybird_reply_to_download(ElarisLadybirdView* handle,
         return succeed();
     auto& reply = pending.mapped();
     if (!path || handle->view->session().retired()) {
-        reply({}, false);
+        reply({});
         return succeed();
     }
     AK::LexicalPath destination{path};
-    auto replace = chosen_destination(destination);
-    if (!replace.has_value()) {
-        reply({}, false);
+    if (!valid_download_destination(destination)) {
+        reply({});
         return fail("the chosen download destination is unavailable");
     }
-    reply(AK::move(destination), *replace == WebView::FileDownloader::MayReplaceDestination::Yes);
+    reply(AK::move(destination));
     return succeed();
 }
 
@@ -114,11 +110,10 @@ extern "C" int32_t elaris_ladybird_start_download_to(ElarisLadybird* bridge, cha
         return fail("download URL must use HTTP or HTTPS");
 
     AK::LexicalPath path{destination};
-    auto replace = chosen_destination(path);
-    if (!replace.has_value())
+    if (!valid_download_destination(path))
         return fail("the chosen download destination is unavailable");
     *out_download_id = s_application->file_downloader().download_file(
-        WebView::IsPrivate::No, parsed.value(), AK::move(path), *replace);
+        WebView::IsPrivate::No, parsed.value(), AK::move(path), WebView::FileDownloader::MayReplaceDestination::No);
     return succeed();
 }
 

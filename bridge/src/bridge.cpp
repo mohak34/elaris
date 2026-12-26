@@ -637,7 +637,7 @@ extern "C" void elaris_ladybird_destroy_view(ElarisLadybirdView* handle) {
     auto close = handle->popup_closed ? AK::Function<void()>{} : handle->view->prepare_for_close_without_prompting();
     views.erase(std::remove(views.begin(), views.end(), handle), views.end());
     for (auto& pending : handle->download_prompts)
-        pending.second({}, false);
+        pending.second({});
     forget_media_session(*handle);
     if (handle->extension_prompt) {
         if (handle->extension_prompt == ELARIS_EXTENSION_PERMISSION)

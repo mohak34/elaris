@@ -14,7 +14,9 @@ Each window shows one Save dialog at a time. If you move a tab to another window
 any requests still waiting for a dialog follow the tab.
 Cancelling creates no file and leaves a failed or cancelled entry available to retry.
 Picking a different folder for one file keeps the profile’s **Download location** unchanged.
-**Save Link As…** and **Save Image As…** still ask once.
+**Save Link As…** and **Save Image As…** still ask once. If the chosen filename is
+already taken when the download finishes, Elaris saves a numbered copy and keeps
+the existing file, even if the system dialog offered to replace it.
 
 Named containers share the profile’s downloads list. The transfer runs in the
 initiating tab’s session, and the saved entry records the container for **Retry**.

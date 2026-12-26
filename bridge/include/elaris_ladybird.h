@@ -473,7 +473,7 @@ int32_t elaris_ladybird_reply_to_download(ElarisLadybirdView*, uint64_t request_
 /* Starts an HTTP(S) URL through Ladybird's request server and returns its Ladybird-side ID. */
 int32_t elaris_ladybird_start_download(ElarisLadybird* bridge, const char* url, const char* suggested_filename,
                                        uint64_t* out_download_id);
-/* Starts an HTTP(S) URL to a destination the user chose, replacing any file already there. */
+/* Starts an HTTP(S) URL at a chosen path. A collision saves a numbered copy. */
 int32_t elaris_ladybird_start_download_to(ElarisLadybird* bridge, const char* url, const char* destination,
                                           uint64_t* out_download_id);
 int32_t elaris_ladybird_cancel_download(ElarisLadybird* bridge, uint64_t download_id);

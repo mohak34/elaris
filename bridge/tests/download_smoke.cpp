@@ -225,7 +225,7 @@ static bool click_link(ElarisLadybirdView* link_view) {
 
 static bool prompted_link(ElarisLadybird* bridge, ElarisLadybirdView* view, Events& events,
                           std::filesystem::path const& destination, std::string const& name,
-                          std::string const& expected) {
+                          std::string const& expected, std::filesystem::path const& saved_path) {
     auto before = events.downloads.size();
     events.download_prompts.erase(98);
     if (!click_link(view) || !pump_until(bridge, [&] { return events.download_prompts.contains(98); }))
@@ -238,12 +238,12 @@ static bool prompted_link(ElarisLadybird* bridge, ElarisLadybirdView* view, Even
     if (!check(elaris_ladybird_reply_to_download(view, request, destination.c_str()), "choose path") ||
         !pump_until(bridge, [&] {
             return std::any_of(events.downloads.begin(), events.downloads.end(), [&](auto const& entry) {
-                return entry.second.destination == destination.string() &&
+                return entry.second.destination == saved_path.string() &&
                        entry.second.status == ELARIS_LADYBIRD_DOWNLOAD_COMPLETED;
             });
         }))
         return false;
-    std::ifstream file(destination, std::ios::binary);
+    std::ifstream file(saved_path, std::ios::binary);
     std::string saved((std::istreambuf_iterator<char>(file)), {});
     return saved == expected && events.downloads.size() == before + 1;
 }
@@ -562,12 +562,15 @@ int main(int argc, char** argv) {
     if (passed) {
         elaris_ladybird_set_download_prompt(link_view, 1);
         auto chosen = root / "renamed.txt";
-        std::ofstream(chosen) << "replace this file";
-        passed = prompted_link(bridge, link_view, events, chosen, "link-suggested.txt", std::string(65536, 'x'));
+        std::ofstream(chosen) << "mine";
+        passed = prompted_link(bridge, link_view, events, chosen, "link-suggested.txt", std::string(65536, 'x'),
+                               root / "renamed (1).txt") &&
+                 fs::file_size(chosen) == 4;
         auto frames = events.frames[98];
+        auto pdf = root / "renamed.pdf";
         passed = passed && check(elaris_ladybird_load(link_view, fixture.url("/blob-page").c_str()), "load blob") &&
                  pump_until(bridge, [&] { return events.titles[98] == "Blob ready" && events.frames[98] > frames; }) &&
-                 prompted_link(bridge, link_view, events, root / "renamed.pdf", "viewer.pdf", "%PDF-1.7\nfixture");
+                 prompted_link(bridge, link_view, events, pdf, "viewer.pdf", "%PDF-1.7\nfixture", pdf);
         elaris_ladybird_set_download_prompt(link_view, 0);
     }
     if (link_view)
@@ -647,19 +650,27 @@ int main(int argc, char** argv) {
     }
 
     uint64_t ranged_id{};
-    passed = passed && start(bridge, fixture.url("/resumable"), "ranged.bin", ranged_id) && pump_until(bridge, [&] {
+    auto ranged_path = downloads_dir / "ranged.bin";
+    passed = passed &&
+             check(elaris_ladybird_start_download_to(bridge, fixture.url("/resumable").c_str(), ranged_path.c_str(),
+                                                     &ranged_id),
+                   "start chosen download") &&
+             pump_until(bridge, [&] {
                  auto it = events.downloads.find(ranged_id);
                  return it != events.downloads.end() && it->second.can_resume && it->second.bytes > 0;
              });
     passed = passed && check(elaris_ladybird_pause_download(bridge, ranged_id, 1), "pause download") &&
              pump_until(bridge, [&] { return finished(events, ranged_id, ELARIS_LADYBIRD_DOWNLOAD_PAUSED); });
+    if (passed)
+        std::ofstream(ranged_path) << "arrived during transfer";
     passed = passed && check(elaris_ladybird_pause_download(bridge, ranged_id, 0), "resume download") &&
              pump_until(bridge, [&] { return finished(events, ranged_id, ELARIS_LADYBIRD_DOWNLOAD_COMPLETED); });
     if (passed) {
         auto const& ranged = events.downloads[ranged_id];
         std::error_code error;
         auto size = std::filesystem::file_size(ranged.destination, error);
-        if (error || size != 8U * 1024U * 1024U) {
+        if (error || size != 8U * 1024U * 1024U || ranged.destination != (downloads_dir / "ranged (1).bin").string() ||
+            fs::file_size(ranged_path) != std::string_view("arrived during transfer").size()) {
             std::cerr << "a paused and resumed download did not finish whole: " << size << " bytes\n";
             passed = false;
         }

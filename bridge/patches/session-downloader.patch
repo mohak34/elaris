@@ -10,11 +10,6 @@
      ~FileDownloader();
  
      // Whether the user chose to replace a file at the destination. A download never replaces any other file.
-@@ -111,3 +113,3 @@
-     };
--    u64 adopt_download(IsPrivate, URL::URL const&, LexicalPath, Optional<u64> total_size, HTTP::Cookie::SameSiteContext, int request_server_client_id, u64 request_server_request_id, int owner_client_id, MayIssueOwnRequests, Optional<RequestCredentials> retry_credentials = {}, ResponseFinished = {});
-+    u64 adopt_download(IsPrivate, URL::URL const&, LexicalPath, Optional<u64> total_size, HTTP::Cookie::SameSiteContext, int request_server_client_id, u64 request_server_request_id, int owner_client_id, MayIssueOwnRequests, Optional<RequestCredentials> retry_credentials = {}, ResponseFinished = {}, MayReplaceDestination = MayReplaceDestination::No);
-     u64 start_download(IsPrivate, URL::URL const&, LexicalPath, Optional<u64> total_size = {}, MayReplaceDestination = MayReplaceDestination::No, Optional<RetryRequest> = {});
 @@ -117,6 +119,9 @@
      void finish_download(u64 id);
      void cancel_unresumable_downloads();
@@ -119,20 +114,6 @@
      if (client.is_error()) {
          fail_download(download_id, MUST(String::formatted("Unable to launch RequestServer: {}", client.error())));
          return;
-@@ -300,3 +323,3 @@
--u64 FileDownloader::adopt_download(IsPrivate is_private, URL::URL const& url, LexicalPath destination, Optional<u64> total_size, HTTP::Cookie::SameSiteContext same_site_context, int request_server_client_id, u64 request_server_request_id, int owner_client_id, MayIssueOwnRequests may_issue_own_requests, Optional<RequestCredentials> retry_credentials, ResponseFinished on_response_finished)
-+u64 FileDownloader::adopt_download(IsPrivate is_private, URL::URL const& url, LexicalPath destination, Optional<u64> total_size, HTTP::Cookie::SameSiteContext same_site_context, int request_server_client_id, u64 request_server_request_id, int owner_client_id, MayIssueOwnRequests may_issue_own_requests, Optional<RequestCredentials> retry_credentials, ResponseFinished on_response_finished, MayReplaceDestination replace)
- {
-     ScopeGuard report_failure = [&] {
-@@ -307,6 +330,6 @@
-     auto retry_request = retry_credentials.map([&](auto credentials) {
--        return RetryRequest { .same_site_context = same_site_context, .credentials = credentials };
-+        return RetryRequest { .same_site_context = same_site_context, .credentials = credentials, .may_replace_destination = replace };
-     });
--    auto download_id = start_download(is_private, url, move(destination), total_size, MayReplaceDestination::No, move(retry_request));
-+    auto download_id = start_download(is_private, url, move(destination), total_size, replace, move(retry_request));
-     auto* active = active_download(download_id);
-     if (!active)
 @@ -318,7 +341,9 @@
  
      // The response lives in the RequestServer of its owner.
@@ -383,6 +364,15 @@
      auto size = FileSystem::size_from_stat(temporary_destination.string());
      if (size.is_error() || size.value() < highest_next_offset)
          return false;
+@@ -1539,7 +1631,7 @@
+     active->effective_url = effective_url.release_value();
+     active->can_issue_own_requests = true;
+     active->can_restart_from_zero = record.can_restart_from_zero;
+-    active->may_replace_destination = record.may_replace_destination;
++    active->may_replace_destination = false;
+     active->same_site_context = record.same_site_context;
+     active->created_time = record.created_time;
+     active->restored_from_disk = true;
 @@ -1653,5 +1745,26 @@
      if (auto active_download = m_active_downloads.get(id); active_download.has_value())
          return active_download.value();
