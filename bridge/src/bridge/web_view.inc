@@ -294,7 +294,66 @@ class ElarisWebView final : public WebView::HeadlessWebView {
     // Elaris decides which tabs sleep; Ladybird saves and restores what they hold.
     Function<void()> on_discard_requested;
 
+    // Sends a press that can open a page menu, so that `menu_press` can name it when its menu arrives. A page asks for
+    // the menu of a press before it finishes handling that press, and asks for none if it cancels the press.
+    void enqueue_menu_press(Web::MouseEvent event, u64 press) {
+        forget_lost_menu_presses();
+        if (m_menu_presses.empty())
+            settle_menu_request(0);
+        auto event_id = m_next_input_event_id;
+        m_menu_presses.push_back({press, event_id});
+        enqueue_input_event(AK::move(event));
+        // The view took the event for itself.
+        if (m_next_input_event_id == event_id)
+            m_menu_presses.pop_back();
+    }
+
+    void did_finish_mouse_event(u64 event_id) {
+        auto finished = std::find_if(m_menu_presses.begin(), m_menu_presses.end(),
+                                     [&](auto const& sent) { return sent.event_id == event_id; });
+        if (finished == m_menu_presses.end())
+            return;
+        auto press = finished->press;
+        m_menu_presses.erase(finished);
+        forget_lost_menu_presses();
+        settle_menu_request(m_menu_presses.empty() ? press : 0);
+    }
+
+    // The press that opened the menu `on_menu` is reporting, or 0 when it is not known. Pages in different processes
+    // finish presses in any order, so a menu asked for while several were in flight is not credited to one of them.
+    u64 menu_press() {
+        if (m_context_menu_request_id == m_settled_menu_request)
+            return m_settled_menu_press;
+        forget_lost_menu_presses();
+        return m_menu_presses.size() == 1 ? m_menu_presses.front().press : 0;
+    }
+
   private:
+    struct MenuPress {
+        u64 press;
+        u64 event_id;
+    };
+    // The presses the page has yet to finish handling.
+    std::vector<MenuPress> m_menu_presses;
+    // The newest menu request whose press is decided. Its menu can still be on its way.
+    u64 m_settled_menu_request{};
+    u64 m_settled_menu_press{};
+
+    // A page that closed or crashed never finishes the presses it was sent.
+    void forget_lost_menu_presses() {
+        std::erase_if(m_menu_presses, [&](auto const& sent) {
+            return !m_pending_input_events.contains(
+                [&](auto const& pending) { return Web::input_event_id(pending.event) == sent.event_id; });
+        });
+    }
+
+    void settle_menu_request(u64 press) {
+        if (m_context_menu_request_id == m_settled_menu_request)
+            return;
+        m_settled_menu_request = m_context_menu_request_id;
+        m_settled_menu_press = press;
+    }
+
 #if defined(AK_OS_MACOS)
     std::shared_ptr<OwnerLink> m_resize_link = std::make_shared<OwnerLink>();
 #endif

@@ -219,7 +219,7 @@ impl Browser {
                     polled.progress_changed |= tab.load_progress != progress;
                     if committed {
                         // A menu reported before the commit is for the page that just left.
-                        polled.menu.take_if(|(owner, _)| *owner == id);
+                        polled.menus.retain(|(owner, _)| *owner != id);
                         polled.committed.push((
                             id,
                             tab.profile(),
@@ -379,7 +379,7 @@ impl Browser {
                 }
                 Update::PointerLock(id, locked) => self.page_pointer_lock(id, locked),
                 Update::ContextMenu(id, menu) if self.selection.active() == Some(id) => {
-                    polled.menu = Some((id, menu));
+                    polled.menus.push((id, menu));
                     polled.changed = true;
                 }
                 Update::ValidationMessage(id, message) => {

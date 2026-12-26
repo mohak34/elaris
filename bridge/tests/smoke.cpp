@@ -31,6 +31,7 @@ struct Events {
     std::string peek_url;
     bool foreground{};
     std::string link_menu;
+    uint64_t menu_press{};
     std::string hovered_link;
     std::string tooltip;
     std::string cursor;
@@ -119,6 +120,7 @@ static void on_event(void* context, ElarisLadybirdEvent const* event) {
         break;
     case ELARIS_LADYBIRD_CONTEXT_MENU:
         events.link_menu = event->text;
+        events.menu_press = event->press;
         break;
     case ELARIS_LADYBIRD_CLIPBOARD:
         events.clipboard = event->text;
@@ -431,6 +433,7 @@ template <typename Done> static bool pump_until(ElarisLadybird* bridge, Done don
 // Drive the fixed-position link and input in smoke.html at scale one.
 static bool page_input(ElarisLadybird* bridge, ElarisLadybirdView* view, uint64_t view_id, EventsByView& all_events) {
     auto& events = all_events.at(view_id);
+    constexpr uint64_t menu_press = 41;
     auto click = [&](int button, int mods, int y) {
         ElarisLadybirdMouseEvent event{};
         event.x = 30;
@@ -440,10 +443,12 @@ static bool page_input(ElarisLadybird* bridge, ElarisLadybirdView* view, uint64_
         event.click_count = 1;
         event.modifiers = mods;
         event.type = ELARIS_LADYBIRD_MOUSE_DOWN;
+        event.press = button == ELARIS_LADYBIRD_BUTTON_SECONDARY ? menu_press : 0;
         if (!check(elaris_ladybird_mouse_event(view, &event), "mouse down"))
             return false;
         event.buttons = 0;
         event.type = ELARIS_LADYBIRD_MOUSE_UP;
+        event.press = 0;
         return check(elaris_ladybird_mouse_event(view, &event), "mouse up");
     };
     auto edit = [&](ElarisEdit command, std::string const& text = {}) {
@@ -488,7 +493,8 @@ static bool page_input(ElarisLadybird* bridge, ElarisLadybirdView* view, uint64_
     constexpr int new_tab_mod = ELARIS_LADYBIRD_MOD_CTRL;
 #endif
     if (!check(elaris_ladybird_set_focus(view, 1), "focus") || !click(ELARIS_LADYBIRD_BUTTON_SECONDARY, 0, 20) ||
-        !expect([&] { return events.link_menu.ends_with("smoke.html#target"); }, "link menu") ||
+        !expect([&] { return events.link_menu.ends_with("smoke.html#target") && events.menu_press == menu_press; },
+                "link menu") ||
         !click(ELARIS_LADYBIRD_BUTTON_PRIMARY, new_tab_mod, 20) ||
         !expect([&] { return events.new_tabs == 1 && !events.foreground; }, "modified link") ||
         !click(ELARIS_LADYBIRD_BUTTON_MIDDLE, 0, 20) ||

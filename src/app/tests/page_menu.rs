@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 use super::*;
-use crate::engine::{Command, Engine, FakeEngine, Update, ViewCommand};
+use crate::engine::{Command, Engine, FakeEngine, TabUpdate, Update, ViewCommand};
 use crate::tab::TabId;
 use elaris::engine_api::PageMenu;
 use elaris_ui::{Env, Runtime};
@@ -32,12 +32,36 @@ fn window(private: bool) -> (Runtime<AppState>, FakeEngine, TabId) {
     (runtime, fake, tab)
 }
 
-/// Right-clicks the page and opens the menu the engine answers with.
-fn open_menu(runtime: &mut Runtime<AppState>, fake: &FakeEngine, tab: TabId, menu: PageMenu) {
+/// Right-clicks the page. Returns the press the engine was sent, which its menu carries back.
+fn right_click(runtime: &mut Runtime<AppState>, fake: &FakeEngine) -> u64 {
     runtime.secondary_down(PAGE[0], PAGE[1]);
     runtime.secondary_up(PAGE[0], PAGE[1]);
     // Rune delivers the press on the next frame; the engine answers after that.
     runtime.frame(0.05);
+    let presses: Vec<_> = fake
+        .commands
+        .try_iter()
+        .filter_map(|command| match command {
+            Command::View(_, ViewCommand::Mouse(event)) if event.press != 0 => Some(event.press),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(presses.len(), 1, "only the press itself is numbered");
+    presses[0]
+}
+
+/// Lets the window handle what the engine reports, all in one poll.
+fn poll(runtime: &mut Runtime<AppState>, fake: &FakeEngine, updates: Vec<Update>) {
+    for update in updates {
+        fake.updates.send(update).unwrap();
+    }
+    runtime.update_if(|state, tx| crate::app::poll(state, 0.5, tx));
+}
+
+/// Right-clicks the page and opens the menu the engine answers with.
+fn open_menu(runtime: &mut Runtime<AppState>, fake: &FakeEngine, tab: TabId, menu: PageMenu) {
+    let press = right_click(runtime, fake);
+    let menu = PageMenu { press, ..menu };
     fake.updates.send(Update::ContextMenu(tab, menu)).unwrap();
     runtime.update_if(|state, tx| crate::app::poll(state, 0.1, tx));
     for step in 1..20 {
@@ -79,6 +103,7 @@ fn choose(runtime: &mut Runtime<AppState>, label: &str) {
 fn link(url: &str) -> PageMenu {
     PageMenu {
         request: 7,
+        press: 0,
         url: url.to_owned(),
         image: false,
         copyable_image: false,
@@ -362,16 +387,9 @@ fn a_native_page_menu_answers_only_for_itself() {
 #[test]
 fn a_navigation_ends_the_menu_of_the_page_it_leaves() {
     use crate::app::CopySource;
-    use crate::engine::TabUpdate;
     const TARGET: &str = "https://target.example/a";
     let committed =
         |tab, url: &str| Update::Tab(tab, TabUpdate::NavigationCommitted(url.to_owned()));
-    let poll = |runtime: &mut Runtime<AppState>, fake: &FakeEngine, updates: Vec<Update>| {
-        for update in updates {
-            fake.updates.send(update).unwrap();
-        }
-        runtime.update_if(|state, tx| crate::app::poll(state, 0.5, tx));
-    };
     let copies = |runtime: &mut Runtime<AppState>, tab| {
         let mut copied = false;
         runtime.update(|state, tx| {
@@ -399,21 +417,20 @@ fn a_navigation_ends_the_menu_of_the_page_it_leaves() {
 
     // The press was on the page that left, whether its menu arrives after the commit, in the
     // same poll or later, or just before it.
-    let press = |runtime: &mut Runtime<AppState>| {
-        runtime.secondary_down(PAGE[0], PAGE[1]);
-        runtime.secondary_up(PAGE[0], PAGE[1]);
-        runtime.frame(0.05);
-    };
     let (mut runtime, fake, tab) = window(false);
-    let commit = || committed(tab, "https://next.example/");
-    let menu = || Update::ContextMenu(tab, link(TARGET));
-    for polls in [
-        vec![vec![commit()], vec![menu()]],
-        vec![vec![commit(), menu()]],
-        vec![vec![menu(), commit()]],
-    ] {
-        press(&mut runtime);
-        for updates in polls {
+    let orders: [fn(Update, Update) -> Vec<Vec<Update>>; 3] = [
+        |commit, menu| vec![vec![commit], vec![menu]],
+        |commit, menu| vec![vec![commit, menu]],
+        |commit, menu| vec![vec![menu, commit]],
+    ];
+    for order in orders {
+        let press = right_click(&mut runtime, &fake);
+        let menu = PageMenu {
+            press,
+            ..link(TARGET)
+        };
+        let commit = committed(tab, "https://next.example/");
+        for updates in order(commit, Update::ContextMenu(tab, menu)) {
             poll(&mut runtime, &fake, updates);
         }
         assert!(!runtime.state.page_menu.open());
@@ -430,6 +447,73 @@ fn a_navigation_ends_the_menu_of_the_page_it_leaves() {
     );
     assert!(runtime.state.page_menu.open());
     assert!(copies(&mut runtime, tab));
+}
+
+/// A busy page can answer a right-click after the next one has landed, at the same place in the same
+/// tab. Requests 7 and 8 stand for the menus of the first and the second.
+#[test]
+fn a_page_menu_opens_only_for_the_newest_press() {
+    for order in [
+        vec![vec![7], vec![8]],
+        vec![vec![8], vec![7]],
+        vec![vec![7, 8]],
+        vec![vec![8, 7]],
+    ] {
+        let (mut runtime, fake, tab) = window(false);
+        let first = right_click(&mut runtime, &fake);
+        let second = right_click(&mut runtime, &fake);
+        assert_ne!(first, second);
+        for requests in &order {
+            let answer = |request: &u64| {
+                let menu = PageMenu {
+                    request: *request,
+                    press: if *request == 7 { first } else { second },
+                    ..link("https://target.example/a")
+                };
+                Update::ContextMenu(tab, menu)
+            };
+            poll(&mut runtime, &fake, requests.iter().map(answer).collect());
+            if *requests == [7] && order[0] == [7] {
+                assert!(!runtime.state.page_menu.open(), "{order:?}");
+            }
+        }
+        assert!(runtime.state.page_menu_answers(tab, 8), "{order:?}");
+    }
+}
+
+#[test]
+fn a_menu_for_another_press_or_tab_leaves_the_pending_press_waiting() {
+    let (mut runtime, fake, tab) = window(false);
+    let other = runtime.state.browser.open_tab("other.example").unwrap();
+    let menu = |press, request| PageMenu {
+        request,
+        press,
+        ..link("https://target.example/a")
+    };
+
+    // The page left after the first press, and its menu arrives once the next page has its own.
+    let left = right_click(&mut runtime, &fake);
+    let commit = TabUpdate::NavigationCommitted("https://next.example/".into());
+    poll(&mut runtime, &fake, vec![Update::Tab(tab, commit)]);
+    let press = right_click(&mut runtime, &fake);
+    // 0 is a menu whose press the engine cannot tell.
+    for stale in [left, 0] {
+        let late = Update::ContextMenu(tab, menu(stale, 7));
+        poll(&mut runtime, &fake, vec![late]);
+        assert!(!runtime.state.page_menu.open(), "{stale}");
+    }
+    assert!(!runtime.state.page_menu.receive(other, menu(press, 7)));
+    let answer = Update::ContextMenu(tab, menu(press, 8));
+    poll(&mut runtime, &fake, vec![answer]);
+    assert!(runtime.state.page_menu_answers(tab, 8));
+
+    // Each press opens a menu once, and the next press opens another.
+    runtime.state.dismiss_page_menu();
+    let again = Update::ContextMenu(tab, menu(press, 8));
+    poll(&mut runtime, &fake, vec![again]);
+    assert!(!runtime.state.page_menu.open());
+    open_menu(&mut runtime, &fake, tab, menu(0, 9));
+    assert!(runtime.state.page_menu_answers(tab, 9));
 }
 
 #[test]

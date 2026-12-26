@@ -63,6 +63,7 @@ pub(crate) fn pointer(
         phase: WheelPhase::None,
         clicks: clicks.try_into().unwrap_or(i32::MAX),
         locked_movement: None,
+        press: 0,
     }
 }
 

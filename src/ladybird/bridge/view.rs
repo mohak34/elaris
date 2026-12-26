@@ -782,6 +782,7 @@ impl WebView {
             locked: event.locked_movement.is_some().into(),
             locked_movement_x: event.locked_movement.map_or(0.0, |movement| movement.0),
             locked_movement_y: event.locked_movement.map_or(0.0, |movement| movement.1),
+            press: event.press,
         };
         // SAFETY: The view is live on its owner's thread and `raw` outlives the call.
         status_result(unsafe { elaris_ladybird_mouse_event(self.raw.as_ptr(), &raw) })

@@ -257,6 +257,8 @@ typedef struct {
      * "enabled","checked"}]}], each item after its parent. Null when there is none. */
     const char* extension_menus;
     const struct ElarisLadybirdClipboard* clipboard;
+    /* CONTEXT_MENU: the mouse event's press that opened the menu, or 0 when it is not known. */
+    uint64_t press;
 } ElarisLadybirdEvent;
 
 typedef void (*ElarisLadybirdEventCallback)(void* context, const ElarisLadybirdEvent* event);
@@ -365,6 +367,9 @@ typedef struct {
     int32_t locked;
     double locked_movement_x;
     double locked_movement_y;
+    /* DOWN only: names a press that can open a page menu, which its CONTEXT_MENU event carries back. The host never
+     * gives a view the same one twice; 0 leaves the press unnamed. */
+    uint64_t press;
 } ElarisLadybirdMouseEvent;
 
 /* A trackpad pinch, which zooms the page's visual viewport about the pointer as Ladybird's own UI does. */

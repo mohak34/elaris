@@ -105,7 +105,10 @@ extern "C" int32_t elaris_ladybird_mouse_event(ElarisLadybirdView* handle, Elari
     if (event->locked)
         mouse.locked_pointer_movement =
             Gfx::FloatPoint{static_cast<float>(event->locked_movement_x), static_cast<float>(event->locked_movement_y)};
-    handle->view->enqueue_input_event(AK::move(mouse));
+    if (event->press && type == Web::MouseEvent::Type::MouseDown)
+        handle->view->enqueue_menu_press(AK::move(mouse), event->press);
+    else
+        handle->view->enqueue_input_event(AK::move(mouse));
     return succeed();
 }
 

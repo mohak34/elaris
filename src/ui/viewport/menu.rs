@@ -24,7 +24,8 @@ pub(crate) const KEY: &str = "page-context-menu";
 
 #[derive(Default)]
 pub(crate) struct PageMenuState {
-    pub(super) anchor: Option<(TabId, PointerPress)>,
+    /// The press the engine has yet to answer, and the `MouseEvent::press` naming it.
+    pub(super) anchor: Option<(TabId, PointerPress, u64)>,
     current: Option<(TabId, PointerPress, PageMenu)>,
     /// A menu on a native page, which Elaris builds without asking the engine.
     internal: Option<(TabId, PointerPress)>,
@@ -32,9 +33,13 @@ pub(crate) struct PageMenuState {
     pub(super) point_in_page: [f32; 2],
 }
 impl PageMenuState {
-    /// Opens the menu the engine built for tab `id`, if it answers the pending press.
+    /// Opens the menu the engine built for tab `id`, if it answers the pending press. The menu of
+    /// any other press leaves the pending one waiting.
     pub(crate) fn receive(&mut self, id: TabId, menu: PageMenu) -> bool {
-        let Some((owner, point)) = self.anchor.take().filter(|(owner, _)| *owner == id) else {
+        let answered = self
+            .anchor
+            .take_if(|(owner, _, press)| *owner == id && *press == menu.press);
+        let Some((owner, point, _)) = answered else {
             return false;
         };
         self.current = Some((owner, point, menu));
@@ -48,7 +53,7 @@ impl PageMenuState {
     /// Whether tab `id` has a menu open, or a press the engine has yet to answer with one.
     pub(crate) fn belongs_to(&self, id: TabId) -> bool {
         [
-            self.anchor.map(|(owner, _)| owner),
+            self.anchor.map(|(owner, ..)| owner),
             self.current.as_ref().map(|(owner, ..)| *owner),
             self.internal.map(|(owner, _)| owner),
         ]

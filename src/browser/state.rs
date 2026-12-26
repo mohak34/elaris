@@ -31,7 +31,8 @@ pub(crate) struct Polled {
     pub(crate) clipboard_image: Option<elaris::engine_api::Favicon>,
     pub(crate) close_decisions: Vec<(TabId, bool)>,
     pub(crate) form_pickers: Vec<(TabId, Option<(u64, elaris::engine_api::FormPicker)>)>,
-    pub(crate) menu: Option<(TabId, elaris::engine_api::PageMenu)>,
+    /// Page menus of the active tab, each naming the press it answers.
+    pub(crate) menus: Vec<(TabId, elaris::engine_api::PageMenu)>,
     /// A visible tab showed a frame since the last poll, so it is likely animating.
     pub(crate) animating: bool,
     /// New preview handles. Pixel updates to existing handles wake Rune directly.

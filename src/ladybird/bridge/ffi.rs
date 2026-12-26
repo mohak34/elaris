@@ -89,6 +89,7 @@ pub(super) struct RawMouseEvent {
     pub(super) locked: i32,
     pub(super) locked_movement_x: f64,
     pub(super) locked_movement_y: f64,
+    pub(super) press: u64,
 }
 
 #[repr(C)]
