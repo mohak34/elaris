@@ -4,6 +4,7 @@ import json
 import os
 import runpy
 import shlex
+import shutil
 import signal
 import subprocess
 import sys
@@ -49,7 +50,7 @@ class LaunchTests(unittest.TestCase):
             client = {
                 "pid": pid,
                 "address": "test",
-                "stableId": 1,
+                "stableId": "abc",
                 "workspace": {"name": "special:agent"},
             }
             return json.dumps([client])
@@ -61,9 +62,65 @@ class LaunchTests(unittest.TestCase):
             with patch.object(signal, "pidfd_send_signal") as send:
                 harness["kill_if_current"](run.pid, run.start_tick - 1)
                 send.assert_not_called()
-            run.address = None
+            run.start_tick -= 1
+            with patch.dict(run.key.__globals__, hyprctl=Mock()) as env:
+                with self.assertRaises(RuntimeError):
+                    run.key("w", "CTRL")
+                env["hyprctl"].assert_not_called()
+            run.start_tick += 1
+            run.stable_id = None
             run.stop()
             self.assertEqual(child.wait(timeout=5), -signal.SIGKILL)
+
+    @unittest.skipUnless(shutil.which("lua"), "requires Lua")
+    def test_shortcuts_and_close_require_the_same_hidden_window(self) -> None:
+        harness = runpy.run_path(str(Path(__file__).with_name("many-tabs.py")))
+        run = harness["Run"](Namespace(out="."))
+        run.pid, run.start_tick, run.stable_id = 42, 1, "abc"
+        run.running = Mock(return_value=True)
+
+        def evaluate(action: str, code: str) -> str:
+            self.assertEqual(action, "eval")
+            # Run the actual dispatcher against a changing compositor view.
+            script = """
+                local ws = { name = "special:agent", visible = false }
+                local w = { pid = 42, mapped = true, workspace = ws, stable_id = "abc" }
+                local function target(s) return s == "stableid:" .. w.stable_id and w end
+                local function dispatch(args) assert(target(args.window)); print("sent") end
+                hl = { get_window = target, dispatch = dispatch,
+                       dsp = { send_shortcut = assert, window = { close = assert } } }
+            """
+            result = subprocess.run(
+                ["lua", "-"],
+                input=script + change + "\n" + code,
+                text=True,
+                capture_output=True,
+                check=False,
+            )
+            self.assertEqual(result.stdout, "" if change else "sent\n")
+            return "rejected" if result.returncode else "ok"
+
+        with patch.dict(
+            run.key.__globals__,
+            hyprctl=evaluate,
+            descendants=Mock(return_value={}),
+            kill_if_current=Mock(),
+            time=Mock(),
+        ):
+            for change in (
+                "",
+                'w.stable_id = "def"',
+                "w.pid = 43",
+                'ws.name = "special:other"',
+                "ws.visible = true",
+            ):
+                with self.subTest(change=change):
+                    if change:
+                        with self.assertRaises(RuntimeError):
+                            run.key("w", "CTRL")
+                    else:
+                        run.key("w", "CTRL")
+                    run.stop()
 
 
 class RetentionTests(unittest.TestCase):
