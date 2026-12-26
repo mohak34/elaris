@@ -17,6 +17,7 @@
 #include <LibWebView/ViewImplementation.h>
 
 #include <chrono>
+#include <cstdlib>
 #include <cstring>
 #include <filesystem>
 #include <fstream>
@@ -204,12 +205,10 @@ bool site_compatibility_loads() {
 
 bool pdf_opens_and_saves(ElarisLadybird* bridge, Events& events, std::filesystem::path const& fixture,
                          std::filesystem::path const& downloads) {
-    std::filesystem::create_directories(downloads);
     auto original = downloads / "sample.pdf";
     std::filesystem::copy_file(fixture, original);
     ElarisLadybirdView* raw = nullptr;
-    if (!check(elaris_ladybird_set_download_directory(bridge, downloads.c_str()), "isolate PDF downloads") ||
-        !check(elaris_ladybird_create_view(bridge, 1, &raw), "create view"))
+    if (!check(elaris_ladybird_create_view(bridge, 1, &raw), "create view"))
         return false;
     using View = std::unique_ptr<ElarisLadybirdView, decltype(&elaris_ladybird_destroy_view)>;
     View view(raw, elaris_ladybird_destroy_view);
@@ -984,6 +983,12 @@ int main(int argc, char** argv) {
     metadata.close();
     if (!metadata)
         return 1;
+    // Exercise Ladybird's default destination in a fresh folder even after an interrupted run.
+    auto downloads = profile_dir + "/Downloads-XXXXXX";
+    if (!mkdtemp(downloads.data()) || setenv("XDG_DOWNLOAD_DIR", downloads.c_str(), 1) != 0) {
+        std::cerr << "could not isolate the default Downloads directory\n";
+        return 1;
+    }
     if (!check(elaris_ladybird_create(argv[1], profile_dir.c_str(), on_event, &events, &bridge), "initialize"))
         return 1;
     // The fixture package is unsigned, and the pinned engine rejects those unless this is on. The setting is
@@ -991,7 +996,6 @@ int main(int argc, char** argv) {
     constexpr auto unsigned_extensions = WebView::ConfigVariableID::AllowUnsignedExtensions;
     WebView::Application::settings().set_config_variable(unsigned_extensions, JsonValue{true});
 
-    auto downloads = std::filesystem::path(profile_dir) / "Downloads";
     auto installed = WebView::Application::extension_registry().installed();
     bool restored = installed.size() == 1 && !installed.first().enabled && !installed.first().is_loaded;
     if (!restored)
