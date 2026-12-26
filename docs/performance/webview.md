@@ -149,8 +149,8 @@ on: its main device from the default dmabuf feedback, matched to a Vulkan device
 (`presentation_gpu_linux.cpp`).
 
 The window reports its Wayland output's registry name and nominal refresh rate to Ladybird,
-including moves between equal-rate monitors without a resize. Each page asks for
-`wp_presentation` feedback on one buffer commit at a time. The engine thread forwards a
+including moves between equal-rate monitors and refresh-only changes while chrome is idle.
+Each page asks for `wp_presentation` feedback on one buffer commit at a time. The engine thread forwards a
 VSYNC timestamp and nonzero interval only for `CLOCK_MONOTONIC` and the view's current output.
 Ladybird's timer keeps running without feedback, including on discarded frames and variable-rate
 outputs that report no interval. Feedback never releases a backing store.
