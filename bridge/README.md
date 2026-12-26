@@ -79,17 +79,14 @@ The bridge still waits for those children to exit before releasing or clearing t
 
 ## Focused local C++ checks
 
-On macOS, after Ladybird's vcpkg dependencies have been installed and built for the host architecture:
+On macOS, build the dependencies and tests through Elaris so the native library pins below apply:
 
 ```sh
-./elaris cpp-configure
-cmake --build build/cpp-ladybird --target elaris_ladybird_smoke \
-  WebContent RequestServer Hub ImageDecoder Compositor SystemProbe \
-  AudioServer MediaServer VideoDecoderServer ProcessReaper -j 8
+./elaris engine build --tests
 ctest --test-dir build/cpp-ladybird --output-on-failure -R elaris_ladybird_smoke
 ```
 
-`cpp-configure` selects the local vcpkg triplet and Ladybird's pinned Rust toolchain. The smoke test needs Ladybird's resources and helper executables. CMake wires the helper runtime paths to the build libraries and the installed vcpkg libraries.
+`cpp-configure` alone selects the installed vcpkg triplet and Ladybird's pinned Rust toolchain; it does not update native dependencies. The smoke test needs Ladybird's resources and helper executables. CMake wires the helper runtime paths to the build libraries and the installed vcpkg libraries.
 
 The smoke executable checks invalid arguments and a failed profile initialization, then creates three views in one application. Each view loads the deterministic `tests/smoke.html`, observes navigation, title, loading start/finish and ready-to-paint callbacks, pumps without blocking, resizes, waits with a timeout and until woken from another thread, and is closed and destroyed. It also destroys and reinitializes the application. The test verifies invalid dimensions and rejects a resize from a non-owner thread. CTest passes resource, profile and page paths to the executable.
 
@@ -194,6 +191,23 @@ cargo audit -f bridge/content-blocker/Cargo.lock
 
 Recheck both when updating Ladybird. Remove the patch and its staging block once the upstream
 lockfile includes the fixed versions of `serde_json`, `url` and `curve25519-dalek` (via `dtls`).
+
+`./elaris engine build` applies the [native dependencies patch](patches/native-dependencies.patch)
+to temporary copies of Ladybird's build scripts, manifests and ports. It updates FreeType,
+HarfBuzz, libdwarf, libvpx, D-Bus on Linux and Sparkle on macOS. Running `Meta/ladybird.py deps`
+directly would install the upstream versions instead. Elaris's own macOS updater uses the
+separately pinned [Sparkle SDK](../packaging/macos/sparkle.py).
+
+The build also patches temporary copies of three ports from the pinned vcpkg registry:
+
+- [Expat](vcpkg/expat.patch) uses a SHA-512 verified [upstream revision](https://github.com/libexpat/libexpat/commit/d2fde09e5503f8ff70750f92f37292be2748b15c) with fixes after 2.11.0.
+- [PCRE2](vcpkg/pcre2.patch) uses [vcpkg's 10.50 update](https://github.com/microsoft/vcpkg/commit/a12ffa608788dcb9e27f89666f50e78dff2d9cb7) for Ladybird's Qt host, without the Windows-only patch.
+- [SPIRV-Tools](vcpkg/spirv-tools.patch) carries [Khronos's constant folding fix](https://github.com/KhronosGroup/SPIRV-Tools/commit/9e470e2dd60ede8cbf2222cbe0e3a05e139ecf88) for the shader compiler used while building FFmpeg on Linux.
+
+`patches check` covers the Ladybird inputs; the dependency build checks the registry patches.
+Verify resolved sources in each installed port's `share/<port>/vcpkg.spdx.json`. Retire each
+override when the pin includes its fixes, checking font rendering and the Qt build before
+adopting new font library versions.
 
 Elaris also applies [disable-reporting.patch](patches/disable-reporting.patch) to LibWebView. It keeps Ladybird's crash capture running but never keeps or submits crash reports, and it makes web-compatibility report submissions fail before any network request. The two switches are `reporting_enabled` in `ReportSubmission.cpp` and the `crash_report_sending()` getter in `Settings.h`.
 
