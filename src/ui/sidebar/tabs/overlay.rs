@@ -61,7 +61,10 @@ pub(in crate::ui) fn drag_overlay(
                 visual,
                 theme,
                 reduced_motion,
-                DragPresentation::Local { settling: false },
+                DragPresentation::Local {
+                    settling: false,
+                    selected: false,
+                },
             )
             .opacity(card_opacity),
         );
@@ -149,6 +152,9 @@ fn tab_drag_visual(
         reduced_motion,
         DragPresentation::Local {
             settling: state.tab_drag.has_settle(),
+            selected: !state
+                .dragged_selection(state.tab_drag.card_members())
+                .is_empty(),
         },
     )
 }
@@ -276,7 +282,7 @@ fn split_drag_visual(
 }
 
 enum DragPresentation {
-    Local { settling: bool },
+    Local { settling: bool, selected: bool },
     Incoming,
     External,
 }
@@ -285,7 +291,7 @@ fn should_observe_landing(settling: bool, presentation: &DragPresentation) -> bo
     settling
         && matches!(
             presentation,
-            DragPresentation::Incoming | DragPresentation::Local { settling: true }
+            DragPresentation::Incoming | DragPresentation::Local { settling: true, .. }
         )
 }
 
@@ -299,6 +305,8 @@ fn single_drag_visual(
     presentation: DragPresentation,
 ) -> El {
     let incoming = matches!(presentation, DragPresentation::Incoming);
+    // Selected rows are filled, so a dragged selection's card lands filled and flat like them.
+    let selected = matches!(presentation, DragPresentation::Local { selected: true, .. });
     // A cross-section or incoming settle has no destination until the target row lays out.
     // Don't observe its initial, stationary source pose: that would finish the settle before
     // `record_tab_rect` can retarget the card to the destination.
@@ -344,10 +352,10 @@ fn single_drag_visual(
         row = row.fill(theme.tab_active);
     } else if tile {
         row = row.fill(theme.address_field);
-    } else if !visual.settling {
+    } else if selected || !visual.settling {
         row = row.fill(theme.tab_drag);
     }
-    if !incoming || !visual.settling {
+    if !(incoming || selected) || !visual.settling {
         row = row.shadow(
             theme::TAB_DRAG_SHADOW_Y,
             theme::TAB_DRAG_SHADOW_BLUR,
@@ -397,11 +405,17 @@ mod tests {
     fn landing_observer_waits_until_the_destination_is_ready() {
         assert!(!should_observe_landing(
             false,
-            &DragPresentation::Local { settling: true }
+            &DragPresentation::Local {
+                settling: true,
+                selected: false
+            }
         ));
         assert!(should_observe_landing(
             true,
-            &DragPresentation::Local { settling: true }
+            &DragPresentation::Local {
+                settling: true,
+                selected: false
+            }
         ));
         assert!(!should_observe_landing(false, &DragPresentation::Incoming));
         assert!(should_observe_landing(true, &DragPresentation::Incoming));
