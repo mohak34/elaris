@@ -7,7 +7,7 @@ use elaris_ui::{El, Key, ScrollSpec, col, row, text, text_input};
 use elaris_ui_kit::{Button, ButtonVariant, Dialog, ScrollBar, SegmentedControl, TextArea};
 
 use crate::app::AppState;
-use crate::ui::components::widgets::{dialog_footer, setting, setting_with};
+use crate::ui::components::widgets::{actions, dialog_footer, setting, setting_with};
 use crate::ui::internal::PageContext;
 use crate::ui::theme;
 use elaris_core::settings::ContentBlockList;
@@ -128,6 +128,9 @@ pub(super) fn content_blocking(cx: &mut PageContext) -> El {
 }
 
 pub(super) fn filter_lists(cx: &mut PageContext) -> Vec<El> {
+    if cx.state.browser.private {
+        return Vec::new();
+    }
     let mut lists = Vec::new();
     let mut regional = Vec::new();
     if blocking_on(cx.state) {
@@ -215,7 +218,7 @@ pub(super) fn custom_filters(cx: &mut PageContext) -> Option<El> {
                     })
                     .build(&cx.kit)
             });
-            let actions = row().gap(theme::GRID).child(update).child(remove);
+            let actions = actions(update.into_iter().chain([remove]));
             setting_with(cx, title, detail, actions)
                 .key(format!("custom-filter-list-{}", list.identifier))
         })
