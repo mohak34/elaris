@@ -50,7 +50,7 @@ pub(crate) fn reveal_tab(state: &AppState, tab: &Tab, tx: &mut elaris_ui::Tx) {
     if state.horizontal_tabs() {
         tx.scroll_into_view_in(
             crate::ui::horizontal_tabs::SCROLL,
-            crate::ui::horizontal_tabs::key(tab.id()),
+            crate::ui::horizontal_tabs::reveal_key(state, tab),
         );
         return;
     }

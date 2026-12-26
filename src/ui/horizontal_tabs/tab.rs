@@ -3,7 +3,9 @@
 //! The tabs of the strip: its sections, the dividers between them, and each tab.
 
 use std::collections::HashMap;
+use std::rc::Rc;
 
+use super::columns::{Columns, REGULAR};
 use super::folders::{Entry, Strip, chip, folder_slot, holder};
 use super::key;
 use super::widths::{CAPSULE_GAP, CAPSULE_INSET, Joined, joined, unit_width};
@@ -22,7 +24,7 @@ use crate::ui::sidebar::tabs::{
 use crate::ui::split_tabs::{self, SplitItem, Unit, units};
 use crate::ui::tab_name;
 use crate::ui::theme::{self, Theme};
-use elaris_ui::{El, Spring, Tx, el, row};
+use elaris_ui::{El, Tx, el, row};
 
 /// The hairline before `section`, which sets it apart from the one before, as in the sidebar.
 pub(super) fn divider(section: TabSection, theme: &Theme) -> El {
@@ -45,14 +47,14 @@ pub(super) fn section_view(
     items: &[PreviewItem],
     strip: &Strip,
     widths: &HashMap<TabId, f32>,
-    motion: Spring,
+    columns: Option<&Rc<Columns>>,
     theme: &Theme,
 ) -> El {
     let mut group = row()
         .key(match section {
             TabSection::Favourite => "horizontal-favourites",
             TabSection::Pinned => "horizontal-pinned",
-            TabSection::Regular => "horizontal-regular",
+            TabSection::Regular => REGULAR,
         })
         .h(theme::HORIZONTAL_TAB_HEIGHT)
         .min_w(theme::HORIZONTAL_EMPTY_SECTION)
@@ -78,6 +80,12 @@ pub(super) fn section_view(
             tx.live_only();
         });
 
+    let motion = theme::spatial_motion(state.reduced_motion(), theme::TAB_REORDER_MOTION);
+    if section == TabSection::Regular
+        && let Some(columns) = columns
+    {
+        return columns.mount(group, theme, motion);
+    }
     if items.is_empty() && strip.lines.is_empty() && state.tab_drag.has_preview() {
         group = group.child(
             el().size(theme::HORIZONTAL_EMPTY_SECTION / 2.0, theme::CLOSE_BUTTON)
@@ -388,7 +396,7 @@ pub(in crate::ui) fn icon_only(tab: &Tab, width: f32) -> bool {
     width < 2.0 * theme::HORIZONTAL_COMPACT_TAB + audio
 }
 
-fn tab_view(state: &AppState, tab: &Tab, width: f32, theme: &Theme) -> El {
+pub(super) fn tab_view(state: &AppState, tab: &Tab, width: f32, theme: &Theme) -> El {
     let id = tab.id();
     let active = state.browser.active_tab().is_some_and(|tab| tab.id() == id);
     let section = tab.section();

@@ -6,6 +6,7 @@ use std::rc::Rc;
 
 use elaris_ui::{Align, Cx, El, LiveText, ScrollPos, Side, icon, row, text};
 
+use super::columns::{Columns, REGULAR};
 use super::{CONTENT, SCROLL, key};
 use crate::app::AppState;
 use crate::tab::{FolderId, Tab, TabId, TabSection};
@@ -35,18 +36,23 @@ pub(super) fn view(
     theme: &Theme,
     overlays: &mut Vec<El>,
     covering: &HashMap<TabId, FolderId>,
+    columns: Option<&Columns>,
 ) -> (El, impl Fn(ScrollPos) + use<>) {
     let tabs = state.browser.shown_tabs();
     let start = cx.layout_with(CONTENT, |[x, ..]| x).unwrap_or_default();
+    let columns = columns.zip(cx.layout_with(REGULAR, |[x, ..]| x));
     let mut spans = Vec::with_capacity(tabs.len());
     for tab in tabs {
         let id = tab.id();
-        let target = covering
-            .get(&id)
-            .copied()
-            .map(folder_key)
-            .unwrap_or_else(|| key(id));
-        if let Some([x, w]) = cx.layout_with(&target, |[x, _, w, _]| [x, w]) {
+        let bounds = columns.and_then(|(cols, x)| cols.span(id, x)).or_else(|| {
+            let target = covering
+                .get(&id)
+                .copied()
+                .map(folder_key)
+                .unwrap_or_else(|| key(id));
+            cx.layout_with(&target, |[x, _, w, _]| [x, w])
+        });
+        if let Some([x, w]) = bounds {
             spans.push(Span {
                 id,
                 left: x - start,

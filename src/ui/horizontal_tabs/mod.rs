@@ -2,6 +2,7 @@
 
 //! Two-row browser chrome using the shared browser, tab actions and drag gesture.
 
+mod columns;
 mod folders;
 mod overflow;
 mod tab;
@@ -16,6 +17,7 @@ use super::theme::{self, Theme};
 use crate::app::AppState;
 use crate::tab::{TabId, TabSection};
 use crate::ui::toolbar::{self as areas, Bar};
+pub(in crate::ui) use columns::reveal_key;
 use elaris_core::settings::{ToolbarArea, ToolbarItem};
 pub(in crate::ui) use tab::{active_tab, icon_only};
 use tab::{divider, section_view};
@@ -115,7 +117,6 @@ pub(super) fn view(
     overlays: &mut Vec<El>,
     reduced: bool,
 ) -> El {
-    let motion = theme::spatial_motion(reduced, theme::TAB_REORDER_MOTION);
     #[cfg(elaris_ui = "macos")]
     let inset = cx.titlebar_inset();
     #[cfg(not(any(elaris_ui = "macos", elaris_ui = "linux")))]
@@ -379,6 +380,11 @@ pub(super) fn view(
         .collect();
     let minimum = measure(&fixed);
     let overflow = minimum > viewport_width + 0.5;
+    let columns = if overflow && !cx.system_screen_reader() {
+        columns::Columns::new(state, &regular)
+    } else {
+        None
+    };
     let reserve = if overflow {
         theme::ICON_BUTTON + theme::NAV_GAP + theme::ROW_HEIGHT
     } else {
@@ -404,13 +410,13 @@ pub(super) fn view(
             items,
             strip_for(*section),
             &widths,
-            motion,
+            columns.as_ref(),
             theme,
         ));
     }
     let scroll = state.tab_drag.scroll_live();
     let (overflow_button, update_badge) = overflow
-        .then(|| overflow::view(state, cx, theme, overlays, &hidden))
+        .then(|| overflow::view(state, cx, theme, overlays, &hidden, columns.as_deref()))
         .unzip();
     let mut new_tab = new_tab_button(theme);
     if state.connected_tabs() && !overflow {
