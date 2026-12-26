@@ -11,6 +11,7 @@ import signal
 import subprocess
 import sys
 import tempfile
+import termios
 import time
 from collections.abc import Generator
 from contextlib import contextmanager, suppress
@@ -155,22 +156,29 @@ def live(name: str, binary: Path, timeout: int) -> dict[str, str]:
     choices = ("pass", "fail", "consent", "inconclusive", "timeout")
     for task, (url, instruction) in TASKS.items():
         with launch(name, binary, url) as pid:
+            termios.tcflush(sys.stdin, termios.TCIFLUSH)
             print(f"{name} / {task}: {instruction}", file=sys.stderr)
             print("Enter " + " / ".join(choices), file=sys.stderr)
             deadline = time.monotonic() + timeout
             results[task] = "timeout"
-            while time.monotonic() < deadline:
+            while (remaining := deadline - time.monotonic()) > 0:
+                ready, _, _ = select.select([sys.stdin], [], [], min(remaining, 0.2))
+                # Read a terminal line without buffering input across prompts.
+                answer = os.read(sys.stdin.fileno(), 4096) if ready else None
                 if not ui_running(pid):
                     results[task] = "inconclusive"
                     break
-                if select.select([sys.stdin], [], [], 0.2)[0]:
-                    answer = sys.stdin.readline()
-                    if not answer:
-                        raise SystemExit("Input closed during signed-out checks")
-                    if answer.strip() in choices:
-                        results[task] = answer.strip()
-                        break
-                    print("Enter " + " / ".join(choices), file=sys.stderr)
+                if time.monotonic() >= deadline:
+                    break
+                if answer is None:
+                    continue
+                if not answer:
+                    raise SystemExit("Input closed during signed-out checks")
+                choice = answer.decode(errors="replace").strip()
+                if choice in choices:
+                    results[task] = choice
+                    break
+                print("Enter " + " / ".join(choices), file=sys.stderr)
     return results
 
 

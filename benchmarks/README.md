@@ -84,7 +84,8 @@ CI tests the runner and HTTP exchange with stand-in clients; running the actual 
 requires both browsers.
 
 For an optional interactive run, add `--live` before the redirection and save to `live.json`.
-Stay signed out. Follow the terminal prompts on GitHub, Wikipedia and YouTube, then enter
+Stay signed out. Wait for each prompt; the runner discards queued input before showing it.
+Follow the instructions on GitHub, Wikipedia and YouTube, then enter
 `pass` for a completed task or `fail` for an observed failure.
 Use `consent` for a consent wall without accepting it, and `inconclusive` for a login prompt,
 challenge, outage or uncertain result. Early exits and autoplay denials are inconclusive.
