@@ -30,6 +30,11 @@ import gpu_retention
 
 TICKS = os.sysconf("SC_CLK_TCK")
 RULE = "elaris-perf-hidden"
+IDLE_URL = (Path(__file__).resolve().parents[1] / "pages/idle.html").as_uri()
+
+
+def idle_sites(tabs: int) -> list[str]:
+    return [f"{IDLE_URL}#{i}" for i in range(1, tabs + 1)]
 
 
 def hyprctl(*args):
@@ -503,6 +508,24 @@ class Run:
 
     # Phases
 
+    def check_idle_tabs(
+        self, phase: str, loaded: int, tabs: int, active: int = 0
+    ) -> None:
+        session = json.loads((self.out / "data/session.json").read_text())
+        (window,) = session["windows"]
+        if [tab["url"] for tab in window["tabs"]] != idle_sites(tabs):
+            raise RuntimeError(f"{phase}: expected the first {tabs} idle URLs in order")
+        titles = [tab["title"] for tab in window["tabs"]]
+        if (
+            titles.count("Idle") != loaded
+            or titles[0] != "Idle"
+            or window["active_tab"] != active
+            or window.get("blank")
+        ):
+            raise RuntimeError(
+                f"{phase}: expected {loaded} loaded idle tabs with tab {active + 1} active"
+            )
+
     def retention_phase(self, phase: str, loaded: int, tabs: int) -> None:
         assert self.pid is not None
         start = time.monotonic()
@@ -511,19 +534,7 @@ class Run:
         with (self.out / "gpu-retention.jsonl").open("a") as output:
             for second in (0, 5, 15, 30):
                 self.wait(start + second - time.monotonic())
-                session = json.loads((self.out / "data" / "session.json").read_text())
-                (window,) = session["windows"]
-                titles = [tab["title"] for tab in window["tabs"]]
-                if (
-                    len(titles) != tabs
-                    or titles.count("Idle") != loaded
-                    or titles[0] != "Idle"
-                    or window["active_tab"] != 0
-                    or window.get("blank")
-                ):
-                    raise RuntimeError(
-                        f"{phase}: expected {loaded} loaded idle tabs with tab 1 active"
-                    )
+                self.check_idle_tabs(phase, loaded, tabs)
                 if not self.running():
                     raise RuntimeError(f"{phase}: Elaris exited")
                 pids = [self.pid, *descendants(self.pid)]
@@ -548,9 +559,10 @@ class Run:
         self.key("1", "CTRL")
         self.wait(1)
         self.retention_phase("hidden", tabs, tabs)
-        for _ in range(tabs - 1):
+        for remaining in range(tabs, 1, -1):
             self.key("9", "CTRL")
             self.wait(0.5)
+            self.check_idle_tabs("closing", remaining, remaining, active=remaining - 1)
             self.key("w", "CTRL")
             self.wait(0.5)
         self.retention_phase("closed", 1, 1)
@@ -700,7 +712,7 @@ def main():
         tabs = args.tabs if args.tabs is not None else 10
         if tabs < 2:
             parser.error("--gpu-retention needs at least two tabs")
-        sites = [(here.parent / "pages" / "idle.html").as_uri()] * tabs
+        sites = idle_sites(tabs)
     else:
         args.memory_saver = args.memory_saver or "balanced"
         tabs = args.tabs if args.tabs is not None else 52

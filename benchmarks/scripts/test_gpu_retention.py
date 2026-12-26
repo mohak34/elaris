@@ -200,19 +200,19 @@ class RetentionTests(unittest.TestCase):
         self.assertIn("no DRM clients observed", row["unavailable"])
 
     def test_unvisited_tabs_cannot_count_as_hidden(self) -> None:
-        run_type = runpy.run_path(str(Path(__file__).with_name("many-tabs.py")))["Run"]
-        run = run_type(Namespace(out=self.proc, memory_saver="off"))
+        harness = runpy.run_path(str(Path(__file__).with_name("many-tabs.py")))
+        run = harness["Run"](Namespace(out=self.proc, memory_saver="off"))
         run.pid = os.getpid()
         run.wait = Mock()
         idle = (Path(__file__).resolve().parents[1] / "pages/idle.html").as_uri()
-        run.write_profile([idle] * 2)
+        run.write_profile(harness["idle_sites"](2))
         self.assertTrue((run.out / "data/setup.started").is_file())
         self.assertFalse((run.out / "data/setup.pending").exists())
         path = self.proc / "data" / "session.json"
         session = json.loads(path.read_text())
         self.assertTrue(session["restore_on_launch"])
         tabs = session["windows"][0]["tabs"]
-        self.assertEqual(tabs, [{"url": idle, "title": ""}] * 2)
+        self.assertEqual(tabs, [{"url": f"{idle}#{i}", "title": ""} for i in (1, 2)])
         tabs[0]["title"] = "Idle"
         path.write_text(json.dumps(session))
         with self.assertRaisesRegex(RuntimeError, "expected 2 loaded"):
@@ -226,7 +226,7 @@ class RetentionTests(unittest.TestCase):
         run.pid = os.getpid()
         run.running = Mock(return_value=True)
         run.wait = Mock()
-        run.write_profile(["idle#1", "idle#2"])
+        run.write_profile(harness["idle_sites"](2))
         path = self.proc / "data/session.json"
         session = json.loads(path.read_text())
         for tab in session["windows"][0]["tabs"]:
@@ -248,6 +248,31 @@ class RetentionTests(unittest.TestCase):
                     run.retention_phase("hidden", 2, 2)
                 self.assertNotIn("private", str(error.exception))
                 self.assertEqual((self.proc / "gpu-retention.jsonl").read_text(), "")
+
+    def test_lost_last_tab_shortcut_cannot_close_first_tab(self) -> None:
+        harness = runpy.run_path(str(Path(__file__).with_name("many-tabs.py")))
+        run = harness["Run"](Namespace(out=self.proc, memory_saver="off", load_wait=0))
+        run.wait = Mock()
+        run.key = Mock()
+        run.retention_phase = Mock()
+        run.write_profile(harness["idle_sites"](2))
+        path = self.proc / "data/session.json"
+        session = json.loads(path.read_text())
+        window = session["windows"][0]
+        for tab in window["tabs"]:
+            tab["title"] = "Idle"
+        path.write_text(json.dumps(session))
+        with self.assertRaisesRegex(RuntimeError, "tab 2 active"):
+            run.retention(2)
+        run.key.assert_called_with("9", "CTRL")
+        window["active_tab"] = 1
+        path.write_text(json.dumps(session))
+        run.check_idle_tabs("closing", 2, 2, active=1)
+        window["active_tab"] = 0
+        window["tabs"].pop(0)
+        path.write_text(json.dumps(session))
+        with self.assertRaisesRegex(RuntimeError, "closed"):
+            run.check_idle_tabs("closed", 1, 1)
 
 
 if __name__ == "__main__":

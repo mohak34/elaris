@@ -108,13 +108,15 @@ jq -c '[.phase, .seconds, .hidden_tabs, .tree_pss_kib, .dmabuf_bytes, .unavailab
 ```
 
 This mode turns Memory Saver off and restores copies of [the local idle page](pages/idle.html)
-with empty titles. The baseline has one loaded page and the other tabs deferred. It visits
-each tab for `--load-wait` seconds (default 8), returns to tab 1, waits one second, then
-samples `hidden`. Finally it selects and closes tabs from the end and samples `closed` with
-one page left. Each phase samples at 0, 5, 15 and 30 seconds, recording actual elapsed time.
-Only the last tab visited was just hidden. The run fails if the saved session lacks the expected
-`Idle` titles or tab 1 is inactive. GPU runs set `ELARIS_LOG=off,engine=info` and abort if
-Elaris reports a page crash, an out-of-memory kill, or an engine stop or restart. Titles
+with empty titles and a distinct URL fragment per tab. The baseline has one loaded page and
+the other tabs deferred. It visits each tab for `--load-wait` seconds (default 8), returns
+to tab 1, waits one second, then
+samples `hidden`. Before each close it checks that the expected last tab is active and the
+remaining URLs are in order. It samples `closed` with only the original tab 1 left.
+Each phase samples at 0, 5, 15 and 30 seconds, recording actual elapsed time. Only the last
+tab visited was just hidden. Each sample requires the expected `Idle` titles and tab 1 active.
+GPU runs set `ELARIS_LOG=off,engine=info` and abort if Elaris reports a page crash,
+an out-of-memory kill, or an engine stop or restart. Titles
 establish navigation, not GPU presentation.
 
 Each JSON line covers the browser and its current descendants. Check `unavailable` first:
