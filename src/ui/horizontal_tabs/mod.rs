@@ -357,6 +357,9 @@ pub(super) fn view(
     let measure = |widths: &std::collections::HashMap<TabId, f32>| {
         let mut total = dividers as f32 * theme::HORIZONTAL_DIVIDER_SPACE + leading_edge + edge;
         for (section, items) in &sections {
+            if *section == TabSection::Pinned && pinned.only_holds_press() {
+                continue;
+            }
             let width = if *section == TabSection::Favourite {
                 crate::ui::split_tabs::units(state, *section, items)
                     .iter()

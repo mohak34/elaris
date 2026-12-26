@@ -448,6 +448,37 @@ fn every_pinned_tab_can_leave_together() {
     }
 }
 
+/// The press lives on in the emptied section, which takes no room but still takes the tabs back.
+#[test]
+fn the_strip_keeps_no_room_for_pins_that_all_leave() {
+    for full in [false, true] {
+        let mut tabs = Tabs::new("PQ", "ABCD", |state, _| {
+            state.set_tab_layout(TabLayout::Horizontal);
+            state.settings.horizontal_full_pinned_tabs = full;
+        });
+        let start = tabs.rect("horizontal-pinned");
+        let places = |tabs: &Tabs| ['A', 'B', 'C', 'D'].map(|name| tabs.rect(&tabs.key(name)));
+        tabs.select("PQ");
+
+        tabs.press('Q');
+        tabs.hold_past('B');
+        assert_eq!(tabs.rect("horizontal-pinned")[2], 0.0);
+        let back = [start[0] + 2.0, start[1] + start[3] / 2.0];
+        tabs.hold(back);
+        assert!(tabs.rect("horizontal-pinned")[2] > 0.0);
+        tabs.release(back);
+        assert_eq!(tabs.order(), ["PQ", "ABCD"]);
+
+        tabs.press('P');
+        let at = tabs.hold_past('B');
+        let held = places(&tabs);
+        assert_eq!(held[0][0], start[0]);
+        tabs.release(at);
+        assert_eq!(tabs.order(), ["", "ABPQCD"]);
+        assert!(cover(&places(&tabs), &held), "{held:?}");
+    }
+}
+
 #[test]
 fn a_selected_split_moves_whole_whichever_row_is_held() {
     for pressed in ['A', 'D'] {

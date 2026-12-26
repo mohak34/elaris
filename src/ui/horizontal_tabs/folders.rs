@@ -65,6 +65,13 @@ pub(super) struct Strip {
     pub(super) outgoing: Option<TabId>,
 }
 
+impl Strip {
+    /// Whether the section shows nothing and stays only for the held tab's press, without room.
+    pub(super) fn only_holds_press(&self) -> bool {
+        self.lines.is_empty() && self.outgoing.is_some()
+    }
+}
+
 /// The tabs hidden in closed folders, which take no room in the strip.
 pub(super) fn hidden_tabs(outline: &[Line]) -> HashMap<TabId, FolderId> {
     let mut hidden = HashMap::new();

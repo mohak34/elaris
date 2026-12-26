@@ -50,6 +50,7 @@ pub(super) fn section_view(
     columns: Option<&Rc<Columns>>,
     theme: &Theme,
 ) -> El {
+    let roomless = section == TabSection::Pinned && strip.only_holds_press();
     let mut group = row()
         .key(match section {
             TabSection::Favourite => "horizontal-favourites",
@@ -57,14 +58,22 @@ pub(super) fn section_view(
             TabSection::Regular => REGULAR,
         })
         .h(theme::HORIZONTAL_TAB_HEIGHT)
-        .min_w(theme::HORIZONTAL_EMPTY_SECTION)
-        .pr(if section != TabSection::Regular {
-            theme::TAB_GAP
-        } else {
+        .min_w(if roomless {
             0.0
+        } else {
+            theme::HORIZONTAL_EMPTY_SECTION
+        })
+        .pr(if section == TabSection::Regular || roomless {
+            0.0
+        } else {
+            theme::TAB_GAP
         })
         .gap(theme::TAB_GAP)
-        .on_layout_tx(move |state: &mut AppState, rect, tx| {
+        .on_layout_tx(move |state: &mut AppState, mut rect, tx| {
+            // Without room it still takes the tabs back, at the edge they left.
+            if roomless {
+                rect[2] = theme::HORIZONTAL_EMPTY_SECTION;
+            }
             state.tab_drag.set_section_rect(section, rect);
             // The Pinned section leaves the strip with its last tab; Regular then lays out again.
             if section == TabSection::Regular
@@ -86,7 +95,7 @@ pub(super) fn section_view(
     {
         return columns.mount(group, theme, motion);
     }
-    if items.is_empty() && strip.lines.is_empty() && state.tab_drag.has_preview() {
+    if items.is_empty() && strip.lines.is_empty() && !roomless && state.tab_drag.has_preview() {
         group = group.child(
             el().size(theme::HORIZONTAL_EMPTY_SECTION / 2.0, theme::CLOSE_BUTTON)
                 .radius(theme::HORIZONTAL_TAB_RADIUS)
