@@ -50,8 +50,13 @@ Keep identifiers and impact assessments out of public workflow logs.
 
 Numeric GitHub ranges are checked across the feed. Ambiguous ranges published or edited within seven days
 fail the check; the summary counts older ambiguous ranges for manual review. Review commit ranges, unmapped
-ports, vendored forks, backports and platform applicability by hand. A lockfile includes build and optional
-dependencies, and OSV's repository and tag coverage varies. A match alone cannot establish exposure.
+ports, vendored forks, backports and platform applicability by hand. OSV's repository and tag coverage varies.
+
+OSV counts include informational notices. Read the original record before assigning severity. Track a
+[RustSec unmaintained notice](https://github.com/RustSec/advisory-db/blob/main/CONTRIBUTING.md#unmaintained-advisories)
+as maintenance work; it alone does not establish a vulnerability or warrant an emergency release. Trace
+transitive dependencies through every parent and check which optional features each platform ships. Assess
+security advisories and soundness reports separately for impact on those builds, even for the same crate.
 
 ## Review cadence and records
 
