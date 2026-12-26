@@ -288,6 +288,15 @@ fn drop_boxes_move_as_one() {
         let axis = usize::from(!horizontal);
         let [list, start, pinned] = ['J', 'B', 'Q'].map(|name| tabs.center(&tabs.key(name)));
         tabs.press('G');
+        tabs.drag_to(list);
+        // Nothing of the rows picked up lingers over the boxes.
+        let lingers = |element: &elaris_ui::ElementInfo| {
+            element.exiting && element.opacity > 0.0
+                || ['A', 'C', 'E'].iter().any(|name| {
+                    element.key.as_deref() == Some(&tabs.key(*name)) && element.fill.a > 0.0
+                })
+        };
+        assert!(!tabs.runtime.elements().iter().any(lingers));
         let mut travelled = false;
         for frames in [1, 2, 5, 12] {
             for at in [list, start, pinned, start, list, pinned] {

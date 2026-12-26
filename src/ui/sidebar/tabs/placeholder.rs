@@ -50,7 +50,7 @@ pub(super) fn drop_placeholder(
         if same_section {
             slot = held_slot(slot, tab, members, Some(width));
         }
-        slot
+        clear_at_once(state, slot)
     } else {
         let mut slot = el()
             .key(match (same_section, section) {
@@ -81,7 +81,7 @@ pub(super) fn drop_placeholder(
         if same_section {
             slot = held_slot(slot, tab, members, width);
         }
-        slot
+        clear_at_once(state, slot)
     }
 }
 
@@ -123,6 +123,16 @@ pub(in crate::ui) fn slot_shows_box(state: &AppState) -> bool {
     state.tab_drag.box_shows() && state.tab_drag.selection().is_empty()
 }
 
+/// `slot` rid of its row's contents and colour as soon as a selection is picked up, so nothing fades
+/// over the [`drop_boxes`] that lie behind it.
+pub(in crate::ui) fn clear_at_once(state: &AppState, slot: El) -> El {
+    if state.tab_drag.selection().is_empty() {
+        slot
+    } else {
+        slot.motion(Spring::NONE).instant_changes()
+    }
+}
+
 /// The room another row of a dragged selection takes where it lands: `width` wide for a tile, or
 /// the full row of a list when it is 0.
 pub(super) fn peer_slot(state: &AppState, tab: TabId, section: TabSection, width: f32) -> El {
@@ -134,11 +144,14 @@ pub(super) fn peer_slot(state: &AppState, tab: TabId, section: TabSection, width
             theme::ROW_HEIGHT
         })
         .a11y_hidden();
-    if width > 0.0 {
-        slot.w(width)
-    } else {
-        slot.w_full()
-    }
+    clear_at_once(
+        state,
+        if width > 0.0 {
+            slot.w(width)
+        } else {
+            slot.w_full()
+        },
+    )
 }
 
 /// The spot a tab dragged over a window with no pinned tabs drops into to be pinned. It lights up

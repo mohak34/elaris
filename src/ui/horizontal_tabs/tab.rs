@@ -18,8 +18,8 @@ use crate::ui::components::surface;
 use crate::ui::sidebar::drag::{PreviewItem, RowKind};
 use crate::ui::sidebar::hover;
 use crate::ui::sidebar::tabs::{
-    Speaker, activate_pressed, close_pressed, dim_if_asleep, drop_boxes, end_button, line_key,
-    open_tab_menu, outgoing_slot, slot_shows_box, tab_drag_handler, tab_icon, with_audio,
+    Speaker, activate_pressed, clear_at_once, close_pressed, dim_if_asleep, drop_boxes, end_button,
+    line_key, open_tab_menu, outgoing_slot, slot_shows_box, tab_drag_handler, tab_icon, with_audio,
 };
 use crate::ui::split_tabs::{self, SplitItem, Unit, units};
 use crate::ui::tab_name;
@@ -220,7 +220,7 @@ fn item_view(
 ) -> Option<El> {
     Some(match item {
         PreviewItem::Tab(id) => tab_view(state, state.browser.tab(id)?, width, theme),
-        PreviewItem::PeerSlot(id) => el().key(key(id)).a11y_hidden(),
+        PreviewItem::PeerSlot(id) => clear_at_once(state, el().key(key(id)).a11y_hidden()),
         PreviewItem::SourceSlot(id) => held_slot(state, el().key(key(id)), id),
         PreviewItem::DropSlot(id, same_section) => {
             let slot = el()
@@ -240,11 +240,14 @@ fn item_view(
                     state.tab_drag.record_placeholder(section, rect);
                     tx.live_only();
                 });
-            if same_section {
-                held_slot(state, slot, id)
-            } else {
-                slot
-            }
+            clear_at_once(
+                state,
+                if same_section {
+                    held_slot(state, slot, id)
+                } else {
+                    slot
+                },
+            )
         }
     })
 }
