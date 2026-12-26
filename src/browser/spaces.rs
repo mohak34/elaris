@@ -14,8 +14,8 @@ use std::collections::HashMap;
 use elaris_core::context::ProfileId;
 use elaris_session::spaces::{SpaceId, Spaces};
 
-use super::{Browser, Error};
 use super::folders::Node;
+use super::{Browser, Error};
 use crate::tab::{Tab, TabId, TabSection};
 
 /// What a space keeps while another is on screen.
