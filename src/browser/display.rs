@@ -42,6 +42,10 @@ impl Browser {
         if self.window.selection_colors.replace(colors) == colors {
             return;
         }
+        let Some(engine) = &self.engine else {
+            return;
+        };
+        let pass = engine.batch();
         for tab in self
             .tabs
             .iter()
@@ -51,7 +55,7 @@ impl Browser {
             if let Some(engine) = tab.handle(&self.engines)
                 && let Some(command) = tab.selection_colors_command(colors)
             {
-                engine.send(command);
+                pass.through(&engine).send(command);
             }
         }
     }
