@@ -821,7 +821,8 @@ fn only_the_address_field_shows_a_tabs_container() {
         if layout == 1 {
             let chip = find(&window, "address-container").unwrap();
             assert_eq!(chip.label.as_deref(), Some("Mail container"));
-            window.update(|state, _| state.sidebar.pointer_inside = true);
+            let [x, y, width, height] = find(&window, "omnibox-launcher").unwrap().rect;
+            window.pointer_move(x + width / 2.0, y + height / 2.0);
             super::settle(&mut window);
             assert_eq!(find(&window, "address-container").unwrap().rect, chip.rect);
             let field = find(&window, "omnibox-launcher").unwrap().rect;
