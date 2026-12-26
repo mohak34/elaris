@@ -51,7 +51,8 @@ pub(in crate::ui) fn tab_drag_handler(
                 grab,
                 size,
             );
-            state.tab_drag.press_selection(&selection);
+            let landing = state.browser.joined_rows(&selection);
+            state.tab_drag.press_selection(&selection, landing);
             if state.settings.new_tab_position != NewTabPosition::Bottom {
                 state.tab_drag.set_new_tab_rect(None);
             }

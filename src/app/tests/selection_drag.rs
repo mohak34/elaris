@@ -79,6 +79,8 @@ impl Tabs {
         let id = self.id(name);
         if self.horizontal() {
             horizontal_tabs::key(id)
+        } else if self.section(TabSection::Favourite).contains(name) {
+            format!("favourite-{}", id.raw())
         } else {
             format!("tab-{}", id.raw())
         }
@@ -522,6 +524,98 @@ fn a_selection_leaves_an_unselected_partner_of_a_scattered_split() {
         let browser = &tabs.runtime.state.browser;
         assert_eq!(browser.split_members(split[0]), split);
     }
+}
+
+/// Tabs A to H with A and B in one split, where A, G and H are in `section` and the rest are regular.
+/// P is pinned, as a drag shows the pin spot over the regular tabs when none is.
+fn split_between(section: TabSection, arrange: impl FnOnce(&mut AppState)) -> Tabs {
+    Tabs::new("P", "DABCEFGH", |state, id| {
+        state.activate(id('A'));
+        state.place_split_tab(id('B'), 1);
+        state.activate(id('D'));
+        for (index, name) in ['A', 'G', 'H'].into_iter().enumerate() {
+            state.browser.move_tab_to(id(name), section, index).unwrap();
+        }
+        arrange(state);
+    })
+}
+
+/// The split shows as one item where all its tabs land together, so it gets one box there.
+#[test]
+fn a_split_that_a_selection_brings_together_lands_in_one_box() {
+    use TabSection::{Favourite, Pinned, Regular};
+    let layouts: [(&str, fn(&mut AppState)); 3] = [
+        ("list", |_| {}),
+        ("grid", |state| state.set_pinned_tabs_grid(true)),
+        ("strip", |state| state.set_tab_layout(TabLayout::Horizontal)),
+    ];
+    for (layout, arrange) in layouts {
+        for (from, onto, rest) in [
+            (Favourite, 'H', "GH"),
+            (Favourite, 'E', "DEF"),
+            (Pinned, 'H', "GH"),
+            (Pinned, 'E', "DEF"),
+        ] {
+            for pressed in ['A', 'B', 'C'] {
+                let case = format!("{layout}: {pressed} from {from:?} onto {onto}");
+                let mut tabs = split_between(from, arrange);
+                tabs.select("ABC");
+                tabs.press(pressed);
+                let at = if layout != "strip" && (from, onto) == (Favourite, 'H') {
+                    // Favourites pick the nearest place in a grid that stays put, where following
+                    // H would never rest.
+                    let at = tabs.center(&tabs.key(onto));
+                    tabs.hold(at);
+                    at
+                } else {
+                    tabs.hold_past(onto)
+                };
+                let places = |tabs: &Tabs| -> Vec<_> {
+                    let rects = rest.chars().map(|name| tabs.rect(&tabs.key(name)));
+                    rects.collect()
+                };
+                let held = places(&tabs);
+                let boxes: Vec<_> = tabs.boxes().into_iter().map(|(rect, _)| rect).collect();
+                assert_eq!(boxes.len(), 2, "{case}");
+
+                tabs.runtime.pointer_up(at[0], at[1]);
+                for _ in 0..60 {
+                    tabs.runtime.frame(1.0 / 60.0);
+                    let now = places(&tabs);
+                    assert!(cover(&now, &held), "{case}: {held:?} then {now:?}");
+                }
+                let section = if onto == 'E' { Regular } else { from };
+                let shown = tabs.section(section);
+                assert!(shown.contains("ABC"), "{case}: {shown}");
+                let split = crate::ui::split_tabs::group_key(tabs.id('A'));
+                let slots = [tabs.rect(&split), tabs.rect(&tabs.key('C'))];
+                assert!(cover(&boxes, &slots), "{case}: {boxes:?} {slots:?}");
+            }
+        }
+    }
+}
+
+#[test]
+fn a_split_that_stays_scattered_keeps_a_box_for_each_tab() {
+    let mut tabs = split_between(TabSection::Favourite, |_| {});
+    let browser = &mut tabs.runtime.state.browser;
+    browser.split_view_limit = 3;
+    let [a, b, f] =
+        ['A', 'B', 'F'].map(|name| tabs.ids.iter().find(|(other, _)| *other == name).unwrap().1);
+    browser.activate_tab(a);
+    assert!(browser.add_split_pane(false));
+    browser.place_split(f, 2);
+    assert_eq!(browser.split_members(a), [a, b, f]);
+    settle(&mut tabs.runtime);
+
+    tabs.select("ABC");
+    tabs.press('C');
+    let at = tabs.hold_past('H');
+    assert_eq!(tabs.boxes().len(), 3);
+    tabs.release(at);
+    assert!(tabs.section(TabSection::Favourite).contains("ABC"));
+    assert_eq!(tabs.section(TabSection::Regular), "DEF");
+    assert_eq!(tabs.runtime.state.browser.split_members(a), [a, b, f]);
 }
 
 #[test]

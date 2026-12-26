@@ -90,8 +90,8 @@ pub(super) struct Pressed {
     /// The whole selection a drop moves, `members` included, in displayed order. Empty when the
     /// pressed row moves alone.
     pub(super) selection: Vec<TabId>,
-    /// The first tab of each row `selection` fills, in displayed order.
-    pub(super) rows: Vec<TabId>,
+    /// The tabs of each row `selection` fills where it lands, in displayed order.
+    pub(super) rows: Vec<Vec<TabId>>,
     /// Everything a drop moves: `selection`, or `members` when that is empty.
     pub(super) moving: HashSet<TabId>,
     /// The folder pressed by its header, which drags whole with `members` as its tabs.
@@ -483,6 +483,19 @@ impl TabDragState {
             }
             _ => vec![tab],
         }
+    }
+
+    /// The section a dragged selection opens its slots in, and the tabs of each.
+    pub(crate) fn landing_rows(&self) -> Option<(TabSection, &[Vec<TabId>])> {
+        let (drag, target) = self.gathered()?;
+        Some((target.section, &drag.pressed.rows))
+    }
+
+    /// The tabs that show as one row or tile in the slot of `tab`, which a drag opens.
+    pub(crate) fn slot_members(&self, tab: TabId) -> Vec<TabId> {
+        self.landing_rows()
+            .and_then(|(_, rows)| rows.iter().find(|row| row.contains(&tab)))
+            .map_or_else(|| self.members(tab), Clone::clone)
     }
 
     /// The tabs the floating card stands for, in pane order, while it is dragged or lands.

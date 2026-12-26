@@ -30,20 +30,30 @@ pub(super) fn joined(state: &AppState) -> HashMap<TabId, Joined> {
             let Unit::Split(item) = unit else {
                 continue;
             };
-            let fold = strip_fold(state, &item);
-            for id in item.panes.iter().copied() {
-                let layout = if full_tab(state, section) {
-                    Joined::Segment {
-                        folded: fold.folds(id, item.focus) && state.renaming_tab != Some(id),
-                    }
-                } else {
-                    Joined::Capsule
-                };
-                joined.insert(id, layout);
+            if full_tab(state, section) {
+                joined.extend(segments(state, &item));
+            } else {
+                joined.extend(item.panes.iter().map(|id| (*id, Joined::Capsule)));
             }
         }
     }
+    // A split that a dragged selection brings to full tabs already takes the room it has there.
+    if let Some((section, rows)) = state.tab_drag.landing_rows()
+        && full_tab(state, section)
+    {
+        for row in rows.iter().filter(|row| row.len() > 1) {
+            joined.extend(segments(state, &SplitItem::of(state, row.clone())));
+        }
+    }
     joined
+}
+
+fn segments(state: &AppState, item: &SplitItem) -> impl Iterator<Item = (TabId, Joined)> {
+    let fold = strip_fold(state, item);
+    item.panes.iter().map(move |&id| {
+        let folded = fold.folds(id, item.focus) && state.renaming_tab != Some(id);
+        (id, Joined::Segment { folded })
+    })
 }
 
 /// How a split's segments fold in the strip: the pointer never wakes a resting split there, only
@@ -169,16 +179,12 @@ pub(super) fn item_width(
         slot => {
             // A dragged split's slot keeps the room of all its panes.
             let (id, members) = match slot {
-                PreviewItem::PeerSlot(id) => {
-                    let members = state
-                        .browser
-                        .tab(id)
-                        .and_then(|tab| crate::ui::split_tabs::members(state, tab.section(), id));
-                    (id, members.unwrap_or_else(|| vec![id]))
+                PreviewItem::PeerSlot(id) | PreviewItem::DropSlot(id, _) => {
+                    (id, state.tab_drag.slot_members(id))
                 }
-                PreviewItem::Tab(id)
-                | PreviewItem::SourceSlot(id)
-                | PreviewItem::DropSlot(id, _) => (id, state.tab_drag.members(id)),
+                PreviewItem::Tab(id) | PreviewItem::SourceSlot(id) => {
+                    (id, state.tab_drag.members(id))
+                }
             };
             if members.len() > 1 {
                 return members

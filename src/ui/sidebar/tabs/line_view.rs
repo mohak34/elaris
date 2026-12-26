@@ -17,7 +17,6 @@ use crate::app::AppState;
 use crate::tab::{TabId, TabSection};
 use crate::ui::components::hover_highlight::hovered;
 use crate::ui::sidebar::drag::{PreviewItem, RowKind, pinned_tiles};
-use crate::ui::split_tabs;
 use crate::ui::tab_name;
 use crate::ui::theme::{self, Theme};
 
@@ -39,12 +38,12 @@ fn is_tile(state: &AppState, section: TabSection, line: &Line) -> bool {
     line.split.is_none()
         && match item {
             PreviewItem::Tab(_) => true,
-            PreviewItem::PeerSlot(id) => split_tabs::pane_count(state, id) == 1,
+            PreviewItem::PeerSlot(id) => state.tab_drag.slot_members(id).len() == 1,
             PreviewItem::SourceSlot(id) | PreviewItem::DropSlot(id, _) => {
                 state.tab_drag.dragged_folder().is_none()
                     && (matches!(item, PreviewItem::DropSlot(..))
                         || state.tab_drag.outgoing_tab(section).is_none())
-                    && state.tab_drag.members(id).len() == 1
+                    && state.tab_drag.slot_members(id).len() == 1
             }
         }
 }
@@ -345,11 +344,13 @@ impl Layout {
     }
     fn row(&self, state: &AppState, index: usize, theme: &Theme) -> El {
         let line = &self.lines.rows[index];
+        // A row of tiles has no key, so neither has what holds the press of one of them.
+        let holds_tile =
+            |tab| self.section == TabSection::Pinned && state.tab_drag.pinned_tile(tab);
         if self.lines.held == Some(index)
             && let Some(tab) = state.tab_drag.outgoing_tab(self.section)
         {
-            // A row of tiles has no key, so neither has what holds the press of one of them.
-            let holder = if self.section == TabSection::Pinned && state.tab_drag.pinned_tile(tab) {
+            let holder = if holds_tile(tab) {
                 el()
             } else {
                 el().key(line.key(state, self.section))
@@ -369,6 +370,12 @@ impl Layout {
         {
             return holder.hold_tab(&look, theme, self.colours);
         }
-        holder.hold(self.content(state, index, width, next_depth, theme), theme)
+        let content = self.content(state, index, width, next_depth, theme);
+        match line.kind {
+            RowKind::Item(PreviewItem::DropSlot(tab, true)) if holds_tile(tab) => {
+                holder.hold_grid(content, theme)
+            }
+            _ => holder.hold(content, theme),
+        }
     }
 }

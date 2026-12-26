@@ -40,7 +40,7 @@ fn slot_row(lines: &[Line], target: TabDropTarget, item: PreviewItem) -> (usize,
 impl TabDragState {
     /// The drag and the slot the list opens for a whole selection, whose rows then leave their
     /// old places. Without a slot they all stay where they are.
-    fn gathered(&self) -> Option<(&Dragging, TabDropTarget)> {
+    pub(super) fn gathered(&self) -> Option<(&Dragging, TabDropTarget)> {
         match &self.gesture {
             Some(Gesture::Dragging(drag))
                 if drag.valid && !self.outside && !drag.pressed.rows.is_empty() =>
@@ -66,15 +66,14 @@ impl TabDragState {
 
     /// The slots of a dragged selection, one for each row or tile it fills.
     fn selection_slots(&self, pressed: &Pressed, target: TabDropTarget) -> Vec<PreviewItem> {
-        let held = pressed.members[0];
         pressed
             .rows
             .iter()
-            .map(|&row| {
-                if row == held {
+            .map(|row| {
+                if row.contains(&pressed.tab) {
                     PreviewItem::DropSlot(pressed.tab, self.held_in_slot(pressed, target))
                 } else {
-                    PreviewItem::PeerSlot(row)
+                    PreviewItem::PeerSlot(row[0])
                 }
             })
             .collect()

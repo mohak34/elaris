@@ -80,13 +80,14 @@ impl TabDragState {
         }));
     }
 
-    /// Makes the pressed row carry the rows of a selection, which hold it. None change nothing.
-    pub(crate) fn press_selection(&mut self, rows: &[Vec<TabId>]) {
+    /// Makes the pressed row carry the rows of a selection, which hold it and fill `landing` where
+    /// they drop. None change nothing.
+    pub(crate) fn press_selection(&mut self, rows: &[Vec<TabId>], landing: Vec<Vec<TabId>>) {
         if let Some(Gesture::Pressed(pressed)) = &mut self.gesture
             && !rows.is_empty()
         {
             pressed.selection = rows.concat();
-            pressed.rows = rows.iter().map(|row| row[0]).collect();
+            pressed.rows = landing;
             pressed.moving = pressed.selection.iter().copied().collect::<HashSet<_>>();
         }
     }
