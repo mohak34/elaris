@@ -232,9 +232,10 @@ fn configure_app(app: App<app::AppState>, onboarding: bool) -> App<app::AppState
             });
         })
     };
-    // Forward per-frame display changes so each window's pages follow its current monitor cadence.
+    // Linux follows the window's output even when only the page subsurface is drawing.
     #[cfg(all(
         any(elaris_ui = "linux", elaris_ui = "macos"),
+        not(target_os = "linux"),
         feature = "ladybird-bridge"
     ))]
     let app = {

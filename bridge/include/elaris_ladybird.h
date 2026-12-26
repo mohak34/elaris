@@ -555,6 +555,9 @@ int32_t elaris_ladybird_reset_private_session(ElarisLadybird*);
 int32_t elaris_ladybird_set_display_refresh_rate(ElarisLadybirdView* view, double refresh_rate);
 /* A display ID of zero uses timer-based pacing. */
 int32_t elaris_ladybird_set_display_metadata(ElarisLadybirdView* view, uint32_t display_id, double refresh_rate);
+/* A vsynced page presentation on CLOCK_MONOTONIC. Ignored if the view has changed displays. */
+void elaris_ladybird_did_refresh_display(ElarisLadybirdView* view, uint32_t display_id, int64_t time_ns,
+                                         uint32_t interval_ns);
 int32_t elaris_ladybird_load(ElarisLadybirdView* view, const char* url);
 /* Formats an HTTP(S) URL with Ladybird's spoof checks. Free the result with elaris_ladybird_free_string(). */
 char* elaris_ladybird_display_address(const char* url, int32_t compact);

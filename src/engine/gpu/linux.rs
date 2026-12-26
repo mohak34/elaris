@@ -14,6 +14,8 @@ pub(in crate::engine) struct Feedback {
     pub host_failed: bool,
     pub rune_failed: bool,
     pub buffer_ready: Option<bool>,
+    #[cfg(feature = "ladybird-bridge")]
+    pub refresh: Option<wayland::Refresh>,
 }
 
 impl Linux {
@@ -40,8 +42,8 @@ impl GpuSurface {
         let completed = linux.completion.completed();
         let rune_failed = linux.rune_failed.load(Ordering::Acquire)
             && linux.rune_failed.swap(false, Ordering::AcqRel);
-        let buffer_ready = linux.page.get().and_then(|page| {
-            let page = page.as_ref()?;
+        let page = linux.page.get().and_then(Option::as_ref);
+        let buffer_ready = page.and_then(|page| {
             let pending = *linux
                 .pending_buffer
                 .lock()
@@ -53,6 +55,8 @@ impl GpuSurface {
             host_failed,
             rune_failed,
             buffer_ready,
+            #[cfg(feature = "ladybird-bridge")]
+            refresh: page.and_then(|page| page.take_refresh()),
         }
     }
 

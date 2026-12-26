@@ -32,6 +32,17 @@ impl Runtime {
             #[cfg(target_os = "linux")]
             {
                 view.gpu_waiting |= feedback.host_failed;
+                if let Some(refresh) = feedback.refresh
+                    && view.visible
+                    && view.hosted
+                    && gpu.subsurface_shown()
+                {
+                    view.view.did_refresh_display(
+                        refresh.output,
+                        refresh.time_ns,
+                        refresh.interval_ns,
+                    );
+                }
                 // Rune accepted a buffer it then could not import: the page stays blank until it
                 // shows bitmaps, which the Compositor paints next. A subsurface already showing the
                 // page covers for it.
