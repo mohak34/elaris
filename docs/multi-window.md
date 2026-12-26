@@ -26,9 +26,10 @@ to stay, the entire change is cancelled.
 
 **Move to Space** in a tab's menu, and its shortcuts, move the tab to the end of its section in
 that Space, still open and in its own profile. A split moves whole, with its layout, whichever
-of its tabs was picked, and so does every selected tab. Favourites stay. A split with more
-panes than that Space allows stays where it is, along with anything selected with it, and a
-message says why.
+of its tabs was picked. When the picked tab, or one it is split with, is among the selected
+tabs, the rest of the selection moves too. Otherwise the selection stays. Favourites stay. A
+split with more panes than that Space allows stays where it is, along with anything selected
+with it, and a message says why.
 
 A named container follows its opener, including into a new tab, a popup, Peek or a mini
 window. **Open in Container** opens a separate copy of the address in the selected
