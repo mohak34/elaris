@@ -139,7 +139,6 @@ class Run:
         self.out = Path(args.out)
         self.pid = None
         self.start_tick = None
-        self.address = None
         self.stable_id = None
         self.phases = {}
         self.samples = []
@@ -228,14 +227,10 @@ class Run:
             clients = json.loads(hyprctl("clients", "-j"))
             mine = [client for client in clients if client["pid"] == self.pid]
             if mine:
-                self.address = mine[0]["address"]
                 self.stable_id = mine[0]["stableId"]
                 workspace = mine[0]["workspace"]["name"]
-                if (
-                    not workspace.startswith("special:")
-                    or workspace in self.special_shown()
-                ):
-                    raise RuntimeError("Elaris window is visible; stopping")
+                if workspace != "special:agent" or workspace in self.special_shown():
+                    raise RuntimeError("Elaris must be hidden on special:agent")
                 return
             time.sleep(0.1)
         raise RuntimeError("Elaris window did not appear")
@@ -255,15 +250,12 @@ class Run:
         helpers = descendants(self.pid)
         if not self.running():
             return
-        if self.address:
+        if self.stable_id:
             try:
-                hyprctl(
-                    "dispatch",
-                    f'hl.dsp.window.close({{ window = "address:{self.address}" }})',
-                )
-            except subprocess.CalledProcessError:
+                self.dispatch("hl.dsp.window.close({ window = target })")
+                time.sleep(2)
+            except (RuntimeError, subprocess.CalledProcessError):
                 pass
-            time.sleep(2)
         kill_if_current(self.pid, self.start_tick)
         for pid, start in helpers.items():
             kill_if_current(pid, start)
@@ -341,10 +333,24 @@ class Run:
 
     # Input
 
+    def dispatch(self, action: str) -> None:
+        if not self.stable_id or not self.running():
+            raise RuntimeError("Elaris exited or lost its window")
+        # Check and dispatch in one compositor call: window addresses can be reused.
+        reply = hyprctl(
+            "eval",
+            f"local target = {lua('stableid:' + str(self.stable_id))}; "
+            "local w = hl.get_window(target); "
+            f"assert(w and w.mapped and w.pid == {self.pid} and w.workspace "
+            'and w.workspace.name == "special:agent" and w.workspace.visible == false); '
+            f"hl.dispatch({action})",
+        )
+        if reply.strip() != "ok":
+            raise RuntimeError("Could not target the hidden Elaris window")
+
     def key(self, key, mods=""):
-        hyprctl(
-            "dispatch",
-            f'hl.dsp.send_shortcut({{ mods = {lua(mods)}, key = {lua(key)}, window = "address:{self.address}" }})',
+        self.dispatch(
+            f"hl.dsp.send_shortcut({{ mods = {lua(mods)}, key = {lua(key)}, window = target }})"
         )
 
     def next_tab(self):

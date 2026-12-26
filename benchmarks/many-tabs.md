@@ -26,8 +26,9 @@ four changes:
 
 1. It writes a saved session of the sites in [`many-tabs-sites.txt`](data/many-tabs-sites.txt) into a
    fresh profile with `setup.started` present so first-run setup skips straight to the session.
-2. It starts Elaris hidden on the `special:agent` workspace and sends keys straight to its window.
-   The screen, cursor and focus are never touched. It stops if that workspace is open on a monitor. For the run, the window gets Hyprland's `render_unfocused`
+2. It starts Elaris hidden on the `special:agent` workspace. Before each shortcut and graceful
+   close it checks the process start tick, then Hyprland verifies the stable window ID, PID and
+   hidden workspace in the same call that sends the command. For the run, the window gets Hyprland's `render_unfocused`
    rule and `misc:render_unfocused_fps` is raised to 60, so a hidden window still draws at 60 Hz.
    Both are put back at the end.
 3. It loads the tabs one at a time, 8 seconds each. The last tab, a 60 fps YouTube video, stays
