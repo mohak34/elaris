@@ -70,19 +70,6 @@ pub(in crate::ui) fn drag_overlay(
         && let Some(visual) = state.tab_drag.visual()
         && let Some(tab) = state.browser.tab(visual.tab)
     {
-        if let Some([x, y, w, h]) = state.tab_drag.drop_line() {
-            overlays.push(
-                el().key("tab-drop-line")
-                    .absolute(x, y)
-                    .size(w, h)
-                    .radius(theme::TAB_DROP_LINE / 2.0)
-                    .fill(theme.tab_drop_indicator)
-                    .inert()
-                    .a11y_hidden()
-                    .instant_changes()
-                    .transition(Transition::none()),
-            );
-        }
         // The drag lists a split's panes in pane order, whichever of them was pressed.
         let members: Vec<&Tab> = state
             .tab_drag
@@ -112,6 +99,20 @@ pub(in crate::ui) fn drag_overlay(
             overlays.push(
                 tab_drag_visual(state, tab, &members, active, visual, theme, reduced_motion)
                     .opacity(card_opacity),
+            );
+        }
+        // Over the card, which can cover the place it lands in.
+        if let Some([x, y, w, h]) = state.tab_drag.drop_line() {
+            overlays.push(
+                el().key("tab-drop-line")
+                    .absolute(x, y)
+                    .size(w, h)
+                    .radius(theme::TAB_DROP_LINE / 2.0)
+                    .fill(theme.tab_drop_indicator)
+                    .inert()
+                    .a11y_hidden()
+                    .instant_changes()
+                    .transition(Transition::none()),
             );
         }
     }
