@@ -565,6 +565,40 @@ fn reloading_and_resetting_leave_shared_and_own_settings_apart() {
     assert!(!desk.state.shared_groups().is_empty());
 }
 
+/// Resetting before there is anything to share must not count as choosing to share nothing, while
+/// that choice itself outlives a reset.
+#[test]
+fn a_reset_leaves_the_choice_of_what_profiles_share_as_it_was() {
+    for opted_out in [false, true] {
+        let root = tempfile::tempdir().unwrap();
+        let paths = Paths::for_profile_root(root.path());
+        let file = paths.config_file.with_file_name("shared-settings.toml");
+        let host = crate::profiles::host(paths.clone()).unwrap();
+        let mut state = AppState::new(None);
+        if opted_out {
+            state.stop_sharing();
+            state.storage.as_ref().unwrap().flush_on_close().unwrap();
+        }
+        assert_eq!(file.exists(), opted_out);
+
+        state.reset_settings();
+        finish_config_load(&mut state);
+
+        assert_eq!(file.exists(), opted_out);
+        crate::app::unregister_window(state.window_id);
+        drop(state);
+        drop(host);
+        let host = crate::profiles::host(paths).unwrap();
+        let work = host.create("Work").unwrap();
+        let shared = host.services(work).unwrap().shared().sharing().groups();
+        if opted_out {
+            assert!(shared.is_empty(), "{shared:?}");
+        } else {
+            assert_eq!(shared, SettingsGroup::BY_DEFAULT.into());
+        }
+    }
+}
+
 /// The accent and focus colours a window on the space on screen is drawn with.
 fn drawn(state: &AppState) -> [elaris_ui::Color; 2] {
     let theme = crate::ui::theme::for_window(state, false);

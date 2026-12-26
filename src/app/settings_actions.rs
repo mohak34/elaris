@@ -1191,6 +1191,10 @@ impl super::AppState {
         let shared = std::sync::Arc::clone(&self.shared);
         self.queue_config_change(|storage| {
             storage.reset_settings(scope)?;
+            // The file records a choice of what to share, so resetting must not create one.
+            if shared.sharing().groups().is_empty() {
+                return Ok(());
+            }
             shared.sharing().reset();
             shared.save_sharing(Some(storage))
         });
