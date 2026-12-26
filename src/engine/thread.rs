@@ -100,6 +100,14 @@ fn wake(wake_handle: &Wake) {
     }
 }
 
+/// Recheck every view when the shared Wayland buffer queue fails between frames.
+#[cfg(target_os = "linux")]
+pub(super) fn wake_running() {
+    if let Some(running) = RUNNING.lock().unwrap_or_else(|e| e.into_inner()).as_ref() {
+        wake(&running.wake);
+    }
+}
+
 fn request_shutdown(commands: &Sender<Command>, wake_handle: &Wake) {
     if commands.send(Command::Shutdown).is_ok() {
         wake(wake_handle);
@@ -201,7 +209,7 @@ fn run<B: Backend>(
                     report(Update::ExtensionIcon(None));
                     report(Update::ExtensionBindings(Default::default()));
                 }
-                startup.restore_session_cookies = true;
+                startup.options.restore_session_cookies = true;
                 // Read here, as a lock taken among the arguments would be held while it serves.
                 let generation = *shared.restarts();
                 let outcome = catch_unwind(AssertUnwindSafe(|| {
@@ -488,7 +496,7 @@ mod tests {
             SCRIPT.with_borrow_mut(|script| {
                 script
                     .restored_cookies
-                    .push(startup.restore_session_cookies);
+                    .push(startup.options.restore_session_cookies);
                 match script.restored_cookies.len() {
                     1 => Err("no launch".to_owned()),
                     _ => Ok((Self, None)),
@@ -570,7 +578,7 @@ mod tests {
         let startup = crate::engine::backend::Startup {
             profile: Default::default(),
             download_directory: None,
-            restore_session_cookies: false,
+            options: Default::default(),
             cookie_sessions: Default::default(),
             interrupted: engine.updates.interrupted.clone(),
         };

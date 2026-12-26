@@ -9,7 +9,7 @@ use crate::tab::TabId;
 use elaris_core::address::SearchEngine;
 #[cfg(not(elaris_ui = "linux"))]
 use elaris_core::appearance::GlassStyle;
-use elaris_core::config::ConfigLoad;
+use elaris_core::config::{ConfigLoad, ResetScope};
 use elaris_core::context::ProfileId;
 use elaris_core::permissions::{AutoplayPolicy, PermissionKind, PermissionState, PermissionStore};
 #[cfg(elaris_ui = "linux")]
@@ -23,6 +23,37 @@ use elaris_core::shared_settings::SettingsGroup;
 use elaris_session::internal::InternalPage;
 
 impl super::AppState {
+    pub(crate) fn global_privacy_control(&self) -> bool {
+        self._profile
+            .as_ref()
+            .map_or(self.settings.global_privacy_control, |profile| {
+                profile.global_privacy_control()
+            })
+    }
+
+    /// Editable switches follow the latest click. Read-only views and the engine use the saved choice.
+    pub(crate) fn gpc_switch_value(&self) -> bool {
+        if self.engine_owner().default_session()
+            && let Some(requested) = self
+                .storage
+                .as_ref()
+                .and_then(|storage| storage.pending_gpc())
+        {
+            return requested;
+        }
+        self.global_privacy_control()
+    }
+
+    pub(crate) fn set_global_privacy_control(&mut self, enabled: bool) {
+        if !self.engine_owner().default_session() {
+            return;
+        }
+        self.displayed_gpc = None;
+        self.queue_config_change(|storage| {
+            storage.save_setting(SettingsChange::GlobalPrivacyControl(enabled))
+        });
+    }
+
     pub(crate) fn set_confirm_quit(&mut self, enabled: bool) {
         if self.settings.confirm_quit != enabled {
             self.settings.confirm_quit = enabled;
@@ -1091,33 +1122,40 @@ impl super::AppState {
         }
     }
 
-    pub(crate) fn reload_configuration(&mut self) {
+    fn queue_config_change(
+        &mut self,
+        change: impl FnOnce(&crate::storage::Storage) -> Result<(), String>,
+    ) {
         let result = self
             .storage
-            .as_ref()
+            .as_deref()
             .ok_or_else(|| "Configuration storage is unavailable".to_owned())
-            .and_then(|storage| storage.reload_configuration());
+            .and_then(change);
         if let Err(error) = result {
             self.configuration_issue = Some(error);
         }
     }
 
+    pub(crate) fn reload_configuration(&mut self) {
+        self.queue_config_change(crate::storage::Storage::reload_configuration);
+    }
+
     /// Puts every setting back to its default, shared ones for every profile, keeping site
-    /// permissions and custom search providers, then loads the result.
+    /// permissions and custom search providers, then loads the result. Queued behind earlier saves
+    /// so none can overwrite the restored defaults.
     pub(crate) fn reset_settings(&mut self) {
         self.settings_reset_confirm = false;
-        let result = self
-            .storage
-            .as_ref()
-            .ok_or_else(|| "Configuration storage is unavailable".to_owned())
-            .and_then(|storage| {
-                storage.reset_configuration()?;
-                self.shared.sharing().reset();
-                self.shared.save_sharing(Some(storage))
-            });
-        if let Err(error) = result {
-            self.configuration_issue = Some(error);
-        }
+        let scope = if self.engine_owner().default_session() {
+            ResetScope::All
+        } else {
+            ResetScope::KeepGlobalPrivacyControl
+        };
+        let shared = std::sync::Arc::clone(&self.shared);
+        self.queue_config_change(|storage| {
+            storage.reset_settings(scope)?;
+            shared.sharing().reset();
+            shared.save_sharing(Some(storage))
+        });
     }
 
     pub(crate) fn open_config_file(&mut self) {

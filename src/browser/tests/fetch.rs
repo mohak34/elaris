@@ -64,3 +64,33 @@ fn fetches_are_limited_and_private_windows_make_none() {
     private.private = true;
     assert!(!private.fetch_page("https://one.example/"));
 }
+
+#[test]
+fn background_fetches_only_open_web_addresses_without_credentials() {
+    let (mut browser, fake) = ready();
+    for url in [
+        "file:///example.txt",
+        "about:blank",
+        "data:text/plain,example",
+        "javascript:void(0)",
+        "elaris://settings",
+        "example.com",
+        "https://",
+        "https://user@example.com/",
+        "https://:pass@example.com/",
+        "https://example.com/\0",
+    ] {
+        assert!(!browser.fetch_page(url), "{url:?}");
+    }
+    assert!(sent(&fake).is_empty());
+    assert!(browser.fetch_page("HTTP://EXAMPLE.COM:80"));
+    assert!(browser.fetch_page("https://example.com/"));
+    let commands = sent(&fake);
+    let ids = opened(&commands);
+    assert_eq!(ids.len(), 2);
+    assert!(commands.contains(&view(
+        ids[0],
+        ViewCommand::Load("http://example.com/".into())
+    )));
+    assert_eq!(browser.fetch_urls().next(), Some("HTTP://EXAMPLE.COM:80"));
+}

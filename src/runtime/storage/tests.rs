@@ -4,6 +4,7 @@ use super::history_cache::HISTORY_SEARCH_CACHE_LIMIT;
 use super::session::{load_session, load_sessions, write_session_atomic, write_sessions_atomic};
 use super::session_saves::{SessionSaves, Snapshot};
 use super::*;
+use elaris_core::config::ResetScope;
 use elaris_core::downloads::{Download, Status};
 use elaris_core::history::History;
 use elaris_core::paths::Platform;
@@ -835,13 +836,8 @@ fn configuration_reload_runs_on_storage_worker_and_returns_typed_values() {
         notifications
             .recv_timeout(deadline.saturating_duration_since(std::time::Instant::now()))
             .expect("storage worker wakes the UI");
-        if let Some(event) = storage.take_config_events().into_iter().next() {
-            match event {
-                ConfigEvent::Reloaded(result, _) => {
-                    break result.expect("configuration reload succeeds");
-                }
-                ConfigEvent::Saved(_) => continue,
-            }
+        if let Some((result, _)) = storage.take_config_updates().reloads.into_iter().next() {
+            break result.expect("configuration reload succeeds");
         }
         assert!(
             std::time::Instant::now() < deadline,
@@ -1491,13 +1487,11 @@ fn layout_adoption_retries_without_rewriting_legacy_files() {
     assert_eq!(fs::read_to_string(marker).unwrap(), "version = 99");
 }
 
-fn wait_for_reload(storage: &Storage) -> Box<elaris_core::config::ConfigLoad> {
+fn wait_for_reload(storage: &Storage) -> elaris_core::config::ConfigLoad {
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
     loop {
-        for event in storage.take_config_events() {
-            if let ConfigEvent::Reloaded(result, _) = event {
-                return result.expect("configuration reload succeeds");
-            }
+        if let Some((result, _)) = storage.take_config_updates().reloads.into_iter().next() {
+            return result.expect("configuration reload succeeds");
         }
         assert!(
             std::time::Instant::now() < deadline,
@@ -1518,17 +1512,9 @@ fn failed_configuration_changes_are_saved_before_the_file_is_loaded_again() {
     paths.create_directories().expect("create profile");
     let config = paths.config_file.clone();
     let storage = Storage::open(paths).expect("open profile storage");
-    let events = || {
+    let updates = || {
         storage.flush_on_close().unwrap();
-        storage.take_config_events()
-    };
-    let failed = |events: &[ConfigEvent]| {
-        events.iter().all(|event| {
-            matches!(
-                event,
-                ConfigEvent::Saved(Err(_)) | ConfigEvent::Reloaded(Err(_), _)
-            )
-        })
+        storage.take_config_updates()
     };
 
     let original = fs::read(&config).unwrap();
@@ -1542,10 +1528,14 @@ fn failed_configuration_changes_are_saved_before_the_file_is_loaded_again() {
         storage.save_setting(change).unwrap();
     }
     storage.reload_configuration().unwrap();
-    storage.reset_configuration().unwrap();
-    let refused = events();
-    assert_eq!(refused.len(), 5);
-    assert!(failed(&refused), "nothing is loaded over unsaved changes");
+    storage.reset_settings(ResetScope::All).unwrap();
+    let refused = updates();
+    assert!(refused.save_issue.is_some());
+    assert_eq!(refused.reloads.len(), 2);
+    assert!(
+        refused.reloads.iter().all(|(load, _)| load.is_err()),
+        "nothing is loaded over unsaved changes"
+    );
 
     fs::remove_dir(&config).unwrap();
     fs::write(&config, original).unwrap();
@@ -1553,7 +1543,7 @@ fn failed_configuration_changes_are_saved_before_the_file_is_loaded_again() {
     storage
         .save_setting(SettingsChange::ReduceMotion(true))
         .unwrap();
-    assert!(matches!(events()[..], [ConfigEvent::Saved(Ok(()))]));
+    assert!(updates().save_issue.is_none());
     storage.reload_configuration().unwrap();
     let loaded = wait_for_reload(&storage);
     assert_eq!(loaded.settings.page_zoom, 90);
@@ -1561,11 +1551,9 @@ fn failed_configuration_changes_are_saved_before_the_file_is_loaded_again() {
 
     let gone = SettingsChange::SearchKeyword("gone".to_owned(), Some("g".to_owned()));
     storage.save_setting(gone).unwrap();
+    assert!(updates().save_issue.is_some());
     storage.save_setting(SettingsChange::PageZoom(110)).unwrap();
-    assert!(matches!(
-        events()[..],
-        [ConfigEvent::Saved(Err(_)), ConfigEvent::Saved(Ok(()))]
-    ));
+    assert!(updates().save_issue.is_none());
     storage.reload_configuration().unwrap();
     let loaded = wait_for_reload(&storage);
     assert_eq!(loaded.settings.page_zoom, 110);
@@ -1575,7 +1563,7 @@ fn failed_configuration_changes_are_saved_before_the_file_is_loaded_again() {
         "the refused change is still reported"
     );
 
-    storage.reset_configuration().unwrap();
+    storage.reset_settings(ResetScope::All).unwrap();
     let loaded = wait_for_reload(&storage);
     assert_eq!(loaded.settings.page_zoom, 100);
     assert!(loaded.issues.is_empty());
@@ -1604,14 +1592,9 @@ fn a_blocked_site_decision_outlasts_the_broken_permissions_of_the_file() {
     storage.save_setting(SettingsChange::PageZoom(90)).unwrap();
     storage.reload_configuration().unwrap();
     storage.flush_on_close().unwrap();
-    assert!(matches!(
-        storage.take_config_events()[..],
-        [
-            ConfigEvent::Saved(Err(_)),
-            ConfigEvent::Saved(Err(_)),
-            ConfigEvent::Reloaded(Err(_), _)
-        ]
-    ));
+    let updates = storage.take_config_updates();
+    assert!(updates.save_issue.is_some());
+    assert!(matches!(updates.reloads[..], [(Err(_), _)]));
     let written = elaris_core::config::load_or_create(&config).unwrap();
     assert_eq!(written.settings.page_zoom, 90);
 
@@ -1648,7 +1631,7 @@ fn a_configuration_reload_belongs_to_one_profile_and_survives_another_closing() 
         elaris_core::address::SearchEngine::Brave
     );
     assert!(
-        second.take_config_events().is_empty(),
+        second.take_config_updates().reloads.is_empty(),
         "another profile's reload never reaches this one"
     );
 

@@ -31,6 +31,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             event,
             Event::PermissionPrompt(_)
                 | Event::Title(_)
+                | Event::ContextMenu(_)
                 | Event::ExternalUrl(_)
                 | Event::BrowsingDataCleared { .. }
                 | Event::Accessibility(_)
@@ -186,7 +187,22 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     view.set_focus(true)?;
     view.load(&format!("{external}?missing"))?;
     wait_for_title(&mut browser, &events, "External link test")?;
-    click(&mut view)?;
+    click(&mut view, button::PRIMARY)?;
+    click(&mut view, button::SECONDARY)?;
+    let menu = wait_for(
+        &mut browser,
+        &events,
+        "the external link menu",
+        |event| match event {
+            Event::ContextMenu(menu) => Some(menu),
+            Event::ExternalUrl(Some(_)) => {
+                panic!("Page requests must not show a missing handler dialog")
+            }
+            _ => None,
+        },
+    )?;
+    assert_eq!(menu.url, "elaris-test-missing-handler:hello");
+    view.open_context_target(menu.request, true)?;
     let notice = wait_for_external(&mut browser, &events, "a missing handler notice")?;
     assert!(notice.unavailable && notice.url.contains("elaris-test-missing-handler"));
     view.reply_to_external_url(notice.request_id, false)?;
@@ -194,13 +210,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     if cfg!(target_os = "macos") {
         view.load(&format!("{external}?known"))?;
         wait_for_title(&mut browser, &events, "External link test")?;
-        click(&mut view)?;
+        click(&mut view, button::PRIMARY)?;
         let request = wait_for_external(&mut browser, &events, "an external link prompt")?;
         assert!(!request.unavailable && request.origin == origin);
         assert!(!request.application.is_empty());
         view.reply_to_external_url(request.request_id, false)?;
 
-        click(&mut view)?;
+        click(&mut view, button::PRIMARY)?;
         let stale = wait_for_external(&mut browser, &events, "a second external link prompt")?;
         view.load(&page)?;
         wait_for(
@@ -292,13 +308,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     Ok(())
 }
 
-fn click(view: &mut WebView) -> TestResult<()> {
-    for (kind, buttons) in [(MouseKind::Down, button::PRIMARY), (MouseKind::Up, 0)] {
+fn click(view: &mut WebView, button: i32) -> TestResult<()> {
+    for (kind, buttons) in [(MouseKind::Down, button), (MouseKind::Up, 0)] {
         view.mouse_event(MouseEvent {
             kind,
             x: 100,
             y: 100,
-            button: button::PRIMARY,
+            button,
             buttons,
             modifiers: 0,
             wheel: (0.0, 0.0),

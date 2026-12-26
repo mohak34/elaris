@@ -149,6 +149,7 @@ pub struct VisualCold {
     pub(crate) press_motion: Option<Rc<(Anim, Anim)>>,
     /// Opacity factor (rest, hovered) following the nearest ancestor group's hover.
     pub group_opacity: Option<[f32; 2]>,
+    pub(crate) group_scale: Option<[f32; 2]>,
     /// Text or icon colour while the nearest ancestor group is hovered.
     pub group_color: Option<Color>,
     /// `El::hover_alone`: while the pointer is on this element, the hover tracks of the
@@ -281,6 +282,7 @@ impl Empty for VisualCold {
         hover_within: None,
         press_motion: None,
         group_opacity: None,
+        group_scale: None,
         group_color: None,
         hover_alone: false,
         hover_share: None,

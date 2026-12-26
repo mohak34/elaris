@@ -228,6 +228,7 @@ impl Browser {
         let id = TabId::next();
         let mut page = Box::new(Tab::new(id, "about:blank".into()));
         page.engine.pending_load = None;
+        page.surface.extension_popup = true;
         page.zoom_override = Some(100);
         page.set_profile(profile);
         page.set_space(self.active_space);

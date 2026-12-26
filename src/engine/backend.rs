@@ -16,7 +16,7 @@ pub(super) struct Startup {
     pub profile: PathBuf,
     pub download_directory: Option<PathBuf>,
     /// For the engine's own session. Every other one goes by `cookie_sessions`.
-    pub restore_session_cookies: bool,
+    pub options: elaris::ladybird::StartupOptions,
     pub cookie_sessions: CookieSessions,
     pub interrupted: Interrupted,
 }
@@ -120,7 +120,7 @@ pub(super) trait Backend: Sized {
         Self::launch(&Startup {
             profile,
             download_directory,
-            restore_session_cookies: false,
+            options: Default::default(),
             cookie_sessions: CookieSessions::default(),
             interrupted: Interrupted::default(),
         })

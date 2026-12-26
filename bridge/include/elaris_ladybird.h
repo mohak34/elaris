@@ -453,6 +453,10 @@ int32_t elaris_ladybird_create(const char* resource_dir, const char* profile_dir
 int32_t elaris_ladybird_create_with_session(const char* resource_dir, const char* profile_dir,
                                             int32_t restore_session_cookies, ElarisLadybirdEventCallback callback,
                                             void* context, ElarisLadybird** out_bridge);
+int32_t elaris_ladybird_create_with_options(const char* resource_dir, const char* profile_dir,
+                                            int32_t restore_session_cookies, int32_t global_privacy_control,
+                                            ElarisLadybirdEventCallback callback, void* context,
+                                            ElarisLadybird** out_bridge);
 /* An optional destination override for the default profile's sessions. NULL restores the operating system Downloads
  * directory. */
 int32_t elaris_ladybird_set_download_directory(ElarisLadybird* bridge, const char* path);
@@ -561,6 +565,9 @@ int32_t elaris_ladybird_reset_private_session(ElarisLadybird*);
 int32_t elaris_ladybird_set_display_refresh_rate(ElarisLadybirdView* view, double refresh_rate);
 /* A display ID of zero uses timer-based pacing. */
 int32_t elaris_ladybird_set_display_metadata(ElarisLadybirdView* view, uint32_t display_id, double refresh_rate);
+/* A vsynced page presentation on CLOCK_MONOTONIC. Ignored if the view has changed displays. */
+void elaris_ladybird_did_refresh_display(ElarisLadybirdView* view, uint32_t display_id, int64_t time_ns,
+                                         uint32_t interval_ns);
 int32_t elaris_ladybird_load(ElarisLadybirdView* view, const char* url);
 /* Formats an HTTP(S) URL with Ladybird's spoof checks. Free the result with elaris_ladybird_free_string(). */
 char* elaris_ladybird_display_address(const char* url, int32_t compact);
@@ -617,8 +624,8 @@ typedef enum {
 } ElarisLadybirdFileDragType;
 
 /* A file drag from another app, at device pixels from the view's top-left. paths holds the dragged local paths, each
- * ended by a NUL byte, as the file picker's reply does. Ladybird's drag protocol needs the files on START, so a DROP
- * or a MOVE that arrives without one starts the drag first. */
+ * ended by a NUL byte, as the file picker's reply does. START previews only the file count. DROP must supply the
+ * files the user dropped, whether or not a preview is still active. */
 int32_t elaris_ladybird_file_drag_event(ElarisLadybirdView* view, ElarisLadybirdFileDragType type, int32_t x, int32_t y,
                                         int32_t modifiers, const uint8_t* paths, size_t length);
 

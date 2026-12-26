@@ -8,10 +8,11 @@ use std::sync::{Arc, Mutex, Once};
 use std::thread::JoinHandle;
 
 use elaris_core::bookmarks::Bookmarks;
-use elaris_core::config::ConfigChange;
+use elaris_core::config::{ConfigChange, ResetScope};
 use elaris_core::downloads::{Download, DownloadList};
 use elaris_core::history::{Cursor, History};
 use elaris_core::paths::{Paths, display_path};
+use elaris_core::settings::SettingsChange;
 
 use super::bookmarks::{BookmarkFile, SaveError};
 use super::browsing_data;
@@ -24,7 +25,7 @@ use super::history_titles::HistoryTitles;
 use super::queue::QueueMetrics;
 use super::session;
 use super::session_saves::{SessionSaves, Snapshot};
-use super::store::{ConfigEvent, StartupData, load_passport};
+use super::store::{ConfigState, StartupData, load_passport};
 
 pub(super) static WORKERS: Mutex<Vec<Worker>> = Mutex::new(Vec::new());
 static REGISTER_EXIT: Once = Once::new();
@@ -60,10 +61,9 @@ pub(super) enum Command {
     SavePassport(String),
     RecordLaunch(&'static str, Box<dyn FnOnce() + Send>),
     MeasureBrowsingData,
-    /// Loads the configuration, and answers with how many changes had been queued by then.
-    ReloadConfig(u64),
-    /// Restores the default settings, then answers like `ReloadConfig`.
-    ResetConfig(u64),
+    /// Restores the default settings in a scope if asked, loads the configuration, and answers with
+    /// how many changes had been queued by then.
+    ReloadConfig(u64, Option<ResetScope>),
     ClearOnQuit(bool, bool, Sender<Result<(), String>>),
     /// Reports whether every ordinary session snapshot is saved.
     Flush(Sender<Result<(), String>>),
@@ -125,6 +125,7 @@ extern "C" fn finish_workers_at_exit() {
 pub(super) struct ProfileFiles {
     pub(super) paths: Paths,
     pub(super) config_saves: ConfigSaves,
+    pub(super) global_privacy_control: Option<Arc<AtomicBool>>,
     pub(super) startup_data: Arc<Mutex<Option<StartupData>>>,
     pub(super) bookmarks_save_error: SaveError,
     pub(super) session_writable: Arc<AtomicBool>,
@@ -134,7 +135,7 @@ pub(super) fn run_worker(
     receiver: mpsc::Receiver<Command>,
     shared: Arc<SharedHistory>,
     files: ProfileFiles,
-    config_events: Arc<Mutex<Vec<ConfigEvent>>>,
+    config: Arc<Mutex<ConfigState>>,
     metrics: Arc<QueueMetrics>,
     browsing_data_size: Arc<Mutex<Option<u64>>>,
     browsing_data_measurement_pending: Arc<AtomicBool>,
@@ -142,6 +143,7 @@ pub(super) fn run_worker(
     let ProfileFiles {
         paths,
         mut config_saves,
+        global_privacy_control,
         startup_data,
         bookmarks_save_error,
         session_writable,
@@ -207,13 +209,6 @@ pub(super) fn run_worker(
     }
     let mut session_saves = SessionSaves::new(session_file, session_writable, Arc::clone(&metrics));
     let mut history_titles = HistoryTitles::default();
-    let publish_config = |event| {
-        config_events
-            .lock()
-            .expect("configuration event lock poisoned")
-            .push(event);
-        notify(&shared);
-    };
     let mut pending_command = None;
     loop {
         // Checked before every command, so a busy queue cannot hold up a due write.
@@ -407,10 +402,31 @@ pub(super) fn run_worker(
                 let _ = finished.send(session_saves.commit(&snapshot));
             }
             Command::SaveConfig(change) => {
-                publish_config(ConfigEvent::Saved(config_saves.save(change)));
+                let privacy_control = matches!(
+                    change,
+                    ConfigChange::Setting(SettingsChange::GlobalPrivacyControl(_))
+                );
+                let result = config_saves.save(change);
+                let mut state = config.lock().expect("configuration lock poisoned");
+                if privacy_control {
+                    state.pending_gpc_writes -= 1;
+                    if let (Some(enabled), Some(choice)) =
+                        (config_saves.take_saved_gpc(), &global_privacy_control)
+                    {
+                        choice.store(enabled, Ordering::Relaxed);
+                    }
+                }
+                state.save_issue = result.err().map(Into::into);
+                drop(state);
+                notify(&shared);
             }
             Command::SaveSharing(sharing) => {
-                publish_config(ConfigEvent::Saved(sharing.save()));
+                let result = sharing.save();
+                config
+                    .lock()
+                    .expect("configuration lock poisoned")
+                    .sharing_issue = result.err().map(Into::into);
+                notify(&shared);
             }
             Command::SaveBookmarks(encoded, finished) => {
                 let result = bookmark_file.save(encoded, finished.is_some());
@@ -508,13 +524,21 @@ pub(super) fn run_worker(
                     );
                 }
             }
-            Command::ReloadConfig(writes) => {
-                let result = config_saves.load().map(Box::new);
-                publish_config(ConfigEvent::Reloaded(result, writes));
-            }
-            Command::ResetConfig(writes) => {
-                let result = config_saves.reset().map(Box::new);
-                publish_config(ConfigEvent::Reloaded(result, writes));
+            Command::ReloadConfig(writes, reset) => {
+                let result = match reset {
+                    Some(scope) => config_saves.reset(scope),
+                    None => config_saves.load(),
+                };
+                if let (Ok(load), Some(choice)) = (&result, &global_privacy_control) {
+                    choice.store(load.settings.global_privacy_control, Ordering::Relaxed);
+                }
+                let mut state = config.lock().expect("configuration lock poisoned");
+                if result.is_ok() {
+                    state.save_issue = None;
+                }
+                state.reloads.push((result, writes));
+                drop(state);
+                notify(&shared);
             }
             Command::StartupApplied => startup_downloads = Arc::default(),
             Command::ClearOnQuit(clear_history, clear_downloads, finished) => {

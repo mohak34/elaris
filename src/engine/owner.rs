@@ -44,7 +44,7 @@ impl Owner {
 
     /// Whether this is the default profile's ordinary session, whose data and settings the
     /// engine-wide commands change. A private window of that profile is not.
-    pub(super) fn default_session(self) -> bool {
+    pub(crate) fn default_session(self) -> bool {
         self.is_engine_default() && !self.private
     }
 
@@ -86,7 +86,9 @@ impl Command {
             Self::ColorScheme(_) | Self::SelectionColors { .. } => Scope::Appearance,
             #[cfg(feature = "ladybird-bridge")]
             Self::ClearOnQuit(..) => Scope::Application,
-            Self::Processes(_) | Self::EndProcess(..) | Self::Shutdown => Scope::Diagnostic,
+            #[cfg(any(test, feature = "ladybird-bridge"))]
+            Self::Shutdown => Scope::Diagnostic,
+            Self::Processes(_) | Self::EndProcess(..) => Scope::Diagnostic,
             Self::Extensions(..) | Self::SetSpareRenderer(_) => Scope::DefaultApplication,
             Self::StartDownload(..)
             | Self::DownloadAction(..)

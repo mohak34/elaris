@@ -217,8 +217,8 @@ impl Runtime {
             tab,
             View {
                 view,
+                gate: FrameGate::new(surface.extension_popup),
                 surface,
-                gate: FrameGate::default(),
                 visible: true,
                 showing_fallback: false,
                 preview_revision,
@@ -242,8 +242,8 @@ impl Runtime {
     /// A request id for a browsing-data clear that nothing else is waiting on.
     pub(super) fn next_clear_request(&mut self) -> u64 {
         loop {
-            let request = self.next_cache_clear_request;
-            self.next_cache_clear_request = request.wrapping_add(1).max(1);
+            let request = self.next_clear_request;
+            self.next_clear_request = request.wrapping_add(1).max(1);
             if !self.cache_reloads.contains_key(&request)
                 && !self.data_clears.contains_key(&request)
             {

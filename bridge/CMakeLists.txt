@@ -5,6 +5,17 @@ set(ELARIS_BRIDGE_DIR "${CMAKE_CURRENT_LIST_DIR}")
 
 include("${ELARIS_BRIDGE_DIR}/Peek.cmake")
 
+set(ELARIS_RUST_DIR "${CMAKE_BINARY_DIR}/elaris-rust-dependencies")
+elaris_stage_ladybird("${ELARIS_RUST_DIR}"
+    "Cargo.lock;Meta/CMake/rust_crate.cmake;Meta/CMake/licenses.cmake" rust-dependencies)
+set(ELARIS_LADYBIRD_LOCKFILE "${ELARIS_RUST_DIR}/compiled/Cargo.lock")
+set(ELARIS_RUST_MODULES "${ELARIS_RUST_DIR}/compiled/Meta/CMake")
+foreach(helper IN ITEMS run_quiet.cmake sync_rust_ffi_header.cmake start_sccache_server.cmake
+        RustCrateInit.cpp.in rust_crate_symbols.map)
+    configure_file("${CMAKE_SOURCE_DIR}/Meta/CMake/${helper}" "${ELARIS_RUST_MODULES}/${helper}" COPYONLY)
+endforeach()
+list(PREPEND CMAKE_MODULE_PATH "${ELARIS_RUST_MODULES}")
+
 # Links LibFetch against Elaris's build of its Rust archive, which can save and restore a content blocker.
 function(elaris_replace_fetch_archive)
     get_target_property(fetch_binary_dir LibFetch BINARY_DIR)
@@ -64,7 +75,8 @@ function(elaris_add_ladybird_bridge)
     # Reports name the Elaris version that sent them.
     file(STRINGS "${ELARIS_BRIDGE_DIR}/../Cargo.toml" elaris_version_line REGEX "^version = " LIMIT_COUNT 1)
     string(REGEX REPLACE "^version = \"([^\"]+)\".*" "\\1" elaris_version "${elaris_version_line}")
-    target_compile_definitions(LibWebView PRIVATE "ELARIS_APPLICATION_VERSION=\"${elaris_version}\"")
+    set_property(SOURCE "${CMAKE_BINARY_DIR}/elaris-disable-reporting/compiled/Libraries/LibWebView/ReportSubmission.cpp"
+        TARGET_DIRECTORY LibWebView APPEND PROPERTY COMPILE_DEFINITIONS "ELARIS_APPLICATION_VERSION=\"${elaris_version}\"")
     target_include_directories(LibWebView PRIVATE "${ELARIS_BRIDGE_DIR}/src")
     elaris_patch_ladybird(private-request-servers
         Libraries/LibWebView/Application.cpp
@@ -337,7 +349,7 @@ function(elaris_add_ladybird_bridge)
 
         add_executable(elaris_ladybird_engine_features "${ELARIS_BRIDGE_DIR}/tests/engine_features.cpp")
         target_compile_features(elaris_ladybird_engine_features PRIVATE cxx_std_20)
-        target_link_libraries(elaris_ladybird_engine_features PRIVATE elaris_ladybird AK LibWebView LibWebCommon LibURL)
+        target_link_libraries(elaris_ladybird_engine_features PRIVATE elaris_ladybird AK LibWebView LibWebCommon LibIPC LibURL)
         if(ELARIS_VCPKG_PREFIX)
             set_property(TARGET elaris_ladybird_engine_features APPEND PROPERTY BUILD_RPATH "${ELARIS_VCPKG_PREFIX}/lib")
             target_link_options(elaris_ladybird_engine_features PRIVATE "-Wl,-rpath,${ELARIS_VCPKG_PREFIX}/lib")

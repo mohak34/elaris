@@ -18,7 +18,7 @@ mod backend;
 mod bitmap;
 mod commands;
 mod frames;
-#[cfg(any(target_os = "macos", target_os = "linux"))]
+#[cfg(any(test, target_os = "macos", target_os = "linux"))]
 mod gpu;
 mod owner;
 #[cfg(feature = "ladybird-bridge")]
@@ -45,7 +45,7 @@ use std::collections::{HashMap, HashSet, VecDeque};
 use std::fmt;
 use std::rc::Rc;
 use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
-use std::sync::mpsc::{Receiver, Sender, TryRecvError};
+use std::sync::mpsc::{Receiver, Sender};
 use std::sync::{Arc, Mutex, OnceLock};
 
 use elaris_core::context::{ContextKey, ProfileId};
@@ -79,9 +79,9 @@ pub(crate) fn unregister_window_waker(window: u64) {
 
 /// Whether pages are painted on the CPU because the GPU path failed (Linux).
 pub(crate) fn cpu_fallback() -> bool {
-    #[cfg(any(target_os = "macos", target_os = "linux"))]
+    #[cfg(any(test, target_os = "macos", target_os = "linux"))]
     return gpu::cpu_fallback();
-    #[cfg(not(any(target_os = "macos", target_os = "linux")))]
+    #[cfg(not(any(test, target_os = "macos", target_os = "linux")))]
     false
 }
 
@@ -121,8 +121,9 @@ type Wake = Arc<OnceLock<Box<dyn Fn() + Send + Sync>>>;
 pub(crate) struct Surface {
     /// The latest frame. The engine thread replaces it; Rune draws it.
     pub(crate) pixels: Pixels,
+    pub(crate) extension_popup: bool,
     /// Where GPU frames go instead of `pixels`, on platforms that share them with Rune's GPU.
-    #[cfg(any(target_os = "macos", target_os = "linux"))]
+    #[cfg(any(test, target_os = "macos", target_os = "linux"))]
     pub(crate) gpu: Option<gpu::GpuSurface>,
     /// Frames shown so far, which rises while the page animates.
     frames: Arc<AtomicU64>,
@@ -137,7 +138,8 @@ impl Default for Surface {
     fn default() -> Self {
         Self {
             pixels: Pixels::default(),
-            #[cfg(any(target_os = "macos", target_os = "linux"))]
+            extension_popup: false,
+            #[cfg(any(test, target_os = "macos", target_os = "linux"))]
             gpu: gpu::enabled().then(gpu::GpuSurface::new),
             frames: Arc::default(),
             background: Arc::default(),
@@ -458,14 +460,14 @@ impl Engine {
         profile: std::path::PathBuf,
         download_directory: Option<std::path::PathBuf>,
     ) -> Result<Self, String> {
-        Self::launch(notify, profile, download_directory, false)
+        Self::launch(notify, profile, download_directory, Default::default())
     }
 
     fn launch(
         notify: Notify,
         profile: std::path::PathBuf,
         download_directory: Option<std::path::PathBuf>,
-        restore_session_cookies: bool,
+        options: elaris::ladybird::StartupOptions,
     ) -> Result<Self, String> {
         #[cfg(feature = "ladybird-bridge")]
         return thread::start::<runtime::Runtime>(
@@ -473,7 +475,7 @@ impl Engine {
             backend::Startup {
                 profile,
                 download_directory,
-                restore_session_cookies,
+                options,
                 cookie_sessions: Default::default(),
                 interrupted: Default::default(),
             },
@@ -483,7 +485,7 @@ impl Engine {
             let _ = notify;
             let _ = profile;
             let _ = download_directory;
-            let _ = restore_session_cookies;
+            let _ = options;
             Err("This build has no web engine. Rebuild with --features ladybird-bridge.".to_owned())
         }
     }
@@ -494,16 +496,11 @@ impl Engine {
         notify: Notify,
         profile: std::path::PathBuf,
         download_directory: Option<std::path::PathBuf>,
-        restore_session_cookies: bool,
+        options: elaris::ladybird::StartupOptions,
     ) -> Result<Self, String> {
         match PROCESS_ENGINE.get_or_init(|| {
-            Self::launch(
-                notify,
-                profile.clone(),
-                download_directory,
-                restore_session_cookies,
-            )
-            .map(|engine| (profile.clone(), engine))
+            Self::launch(notify, profile.clone(), download_directory, options)
+                .map(|engine| (profile.clone(), engine))
         }) {
             Ok((owner, engine)) if owner == &profile => Ok(Self {
                 generation: Arc::new(AtomicU64::new(engine.restarts())),
@@ -816,29 +813,45 @@ impl Engine {
         }
     }
 
-    /// Takes only updates owned by this window's tabs. Other windows' notifications remain queued.
     #[cfg(test)]
     pub(crate) fn updates_for(
         &self,
         tabs: impl FnOnce() -> Vec<TabId>,
         private: bool,
     ) -> Vec<Update> {
-        self.take_updates(tabs, private, false)
+        self.updates_matching(
+            || {
+                let tabs = tabs();
+                move |id| tabs.contains(&id)
+            },
+            private,
+        )
     }
 
-    /// A browser lists transfers from every persistent context of the owning profile,
-    /// including transfers whose final tab has closed.
-    pub(crate) fn profile_updates(
+    /// Takes only updates owned by this window's tabs. Other windows' notifications remain queued.
+    #[cfg(test)]
+    pub(crate) fn updates_matching<F: Fn(TabId) -> bool>(
         &self,
-        tabs: impl FnOnce() -> Vec<TabId>,
+        membership: impl FnOnce() -> F,
         private: bool,
     ) -> Vec<Update> {
-        self.take_updates(tabs, private, true)
+        self.take_updates(membership, private, false)
     }
 
-    fn take_updates(
+    /// Takes the updates owned by this window's tabs, and the transfers of every persistent
+    /// context of the owning profile, including those whose final tab has closed. Other windows'
+    /// notifications remain queued.
+    pub(crate) fn profile_updates<F: Fn(TabId) -> bool>(
         &self,
-        tabs: impl FnOnce() -> Vec<TabId>,
+        membership: impl FnOnce() -> F,
+        private: bool,
+    ) -> Vec<Update> {
+        self.take_updates(membership, private, true)
+    }
+
+    fn take_updates<F: Fn(TabId) -> bool>(
+        &self,
+        membership: impl FnOnce() -> F,
         private: bool,
         profile_wide: bool,
     ) -> Vec<Update> {
@@ -856,7 +869,7 @@ impl Engine {
         if pending.is_empty() {
             return Vec::new();
         }
-        let tabs = tabs();
+        let owns = membership();
         let window = Owner {
             private,
             ..self.owner
@@ -865,7 +878,7 @@ impl Engine {
         let mut owned = Vec::new();
         let mut retained = VecDeque::new();
         // The window's tab list is fixed for this batch. Page events often
-        // arrive together, so only scan it once per run of the same tab.
+        // arrive together, so only look up each run of the same tab once.
         let mut last_owned = None;
         let deleted = self.updates.deleted();
         while let Some(update) = pending.pop_front() {
@@ -948,7 +961,7 @@ impl Engine {
                 }
             }
             match update_tab(&update) {
-                Some(id) if last_owned == Some(id) || tabs.contains(&id) => {
+                Some(id) if last_owned == Some(id) || owns(id) => {
                     last_owned = Some(id);
                     owned.push(update);
                 }
@@ -1077,6 +1090,7 @@ impl Engine {
 
     /// Asks the engine to close every view and stop, without waiting for it; the process waits
     /// for it as it exits.
+    #[cfg(test)]
     pub(crate) fn shut_down(&self) {
         self.application().send(Command::Shutdown);
     }
@@ -1101,8 +1115,10 @@ pub(crate) fn drain_for_runtime(
 /// after the rest. A live resize sends a size every UI frame, and laying out only the newest keeps
 /// Ladybird on the size the window has now rather than working through old ones. Returns false
 /// once the engine should stop, without applying anything queued after that.
-#[cfg_attr(not(feature = "ladybird-bridge"), allow(dead_code))]
+#[cfg(any(test, feature = "ladybird-bridge"))]
 fn drain(commands: &Receiver<Command>, mut apply: impl FnMut(Command)) -> bool {
+    use std::sync::mpsc::TryRecvError;
+
     let mut resizes: Vec<(TabId, ViewCommand)> = Vec::new();
     loop {
         match commands.try_recv() {

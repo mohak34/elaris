@@ -416,6 +416,7 @@ impl Browser {
     }
 
     /// Asks the engine to close every page and stop, without waiting for it.
+    #[cfg(test)]
     pub(crate) fn shut_down(&mut self) {
         if let Some(engine) = &self.engine {
             engine.shut_down();
@@ -427,8 +428,10 @@ impl Browser {
         if let Some(tab) = self.page(id)
             && let Some(engine) = tab.handle(&self.engines)
         {
-            if command.invalidates_preview() {
-                tab.surface.request_preview_invalidation();
+            if command.invalidates_preview()
+                && let Some(surface) = tab.surface.current()
+            {
+                surface.request_preview_invalidation();
             }
             engine.send(Command::View(id, command));
         }

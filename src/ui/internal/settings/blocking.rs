@@ -7,7 +7,7 @@ use elaris_ui::{El, Key, ScrollSpec, col, row, text, text_input};
 use elaris_ui_kit::{Button, ButtonVariant, Dialog, ScrollBar, SegmentedControl, TextArea};
 
 use crate::app::AppState;
-use crate::ui::components::widgets::{dialog_footer, setting, setting_with};
+use crate::ui::components::widgets::{actions, dialog_footer, setting, setting_with};
 use crate::ui::internal::PageContext;
 use crate::ui::theme;
 use elaris_core::settings::ContentBlockList;
@@ -128,31 +128,36 @@ pub(super) fn content_blocking(cx: &mut PageContext) -> El {
 }
 
 pub(super) fn filter_lists(cx: &mut PageContext) -> Vec<El> {
-    if !blocking_on(cx.state) {
+    if cx.state.browser.private {
         return Vec::new();
     }
     let mut lists = Vec::new();
     let mut regional = Vec::new();
-    for list in ContentBlockList::ALL {
-        let entry = filter(list);
-        let control = cx.switch(
-            entry.id,
-            entry.title,
-            move |s| s.settings.content_blocking.lists.contains(&list),
-            move |state, next, _| state.set_content_blocking_list(list, next),
-        );
-        let group = match list {
-            ContentBlockList::German | ContentBlockList::French | ContentBlockList::Spanish => {
-                &mut regional
-            }
-            _ => &mut lists,
-        };
-        group.push(toggle(cx, &entry, control));
+    if blocking_on(cx.state) {
+        for list in ContentBlockList::ALL {
+            let entry = filter(list);
+            let control = cx.switch(
+                entry.id,
+                entry.title,
+                move |s| s.settings.content_blocking.lists.contains(&list),
+                move |state, next, _| state.set_content_blocking_list(list, next),
+            );
+            let group = match list {
+                ContentBlockList::German | ContentBlockList::French | ContentBlockList::Spanish => {
+                    &mut regional
+                }
+                _ => &mut lists,
+            };
+            group.push(toggle(cx, &entry, control));
+        }
     }
-    let mut sections = vec![
-        section("What to block", cx.theme, lists),
-        section("Regional filters", cx.theme, regional),
-    ];
+    let mut sections = Vec::new();
+    if blocking_on(cx.state) {
+        sections.extend([
+            section("What to block", cx.theme, lists),
+            section("Regional filters", cx.theme, regional),
+        ]);
+    }
     let exceptions = &cx.state.settings.content_blocking.disabled_sites;
     if !exceptions.is_empty() {
         sections.push(section(
@@ -204,7 +209,17 @@ pub(super) fn custom_filters(cx: &mut PageContext) -> Option<El> {
                     state.remove_custom_content_blocker_list(identifier.clone(), tx)
                 })
                 .build(&cx.kit);
-            setting_with(cx, title, detail, remove)
+            let update = list.url.as_ref().map(|_| {
+                let identifier = list.identifier.clone();
+                Button::new("Update")
+                    .variant(ButtonVariant::Neutral)
+                    .on_press_tx(move |state: &mut AppState, tx| {
+                        state.update_custom_content_blocker_list(identifier.clone(), tx)
+                    })
+                    .build(&cx.kit)
+            });
+            let actions = actions(update.into_iter().chain([remove]));
+            setting_with(cx, title, detail, actions)
                 .key(format!("custom-filter-list-{}", list.identifier))
         })
         .chain([

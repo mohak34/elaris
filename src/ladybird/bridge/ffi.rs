@@ -153,10 +153,11 @@ unsafe extern "C" {
         modifiers: *const u64,
         count: usize,
     );
-    pub(super) fn elaris_ladybird_create_with_session(
+    pub(super) fn elaris_ladybird_create_with_options(
         resource_dir: *const c_char,
         profile_dir: *const c_char,
         restore_session_cookies: i32,
+        global_privacy_control: i32,
         callback: Option<EventCallback>,
         context: *mut c_void,
         out_bridge: *mut *mut RawBridge,
@@ -195,6 +196,13 @@ unsafe extern "C" {
         display_id: u32,
         refresh_rate: f64,
     ) -> i32;
+    #[cfg(target_os = "linux")]
+    pub(super) fn elaris_ladybird_did_refresh_display(
+        view: *mut RawView,
+        display_id: u32,
+        time_ns: i64,
+        interval_ns: u32,
+    );
     pub(super) fn elaris_ladybird_load(view: *mut RawView, url: *const c_char) -> i32;
     pub(super) fn elaris_ladybird_display_address(url: *const c_char, compact: i32) -> *mut c_char;
     pub(super) fn elaris_ladybird_check_search_host(

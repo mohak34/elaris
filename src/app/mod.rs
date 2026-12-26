@@ -59,7 +59,7 @@ use std::path::PathBuf;
 use window_sessions::{remove_window_session, save_closed_final_session, store_window_session};
 
 mod clear_data;
-pub(crate) use clear_data::{ClearDataDialog, ClearRange};
+pub(crate) use clear_data::{ClearDataDialog, ClearRange, clear_browsing_data_on_quit};
 mod content_blocking;
 mod shields;
 pub(crate) use content_blocking::Dialog as ContentBlockingDialog;
@@ -110,7 +110,7 @@ mod profile_harness;
 mod tests;
 
 pub(crate) use bookmarks::{BookmarkEditorOrigin, open_bookmarks};
-pub(crate) use extensions::open_extensions;
+pub(crate) use extensions::{CatalogAddon, ExtensionFilter, open_extensions};
 pub(crate) use lifecycle::{
     new_tab, omnibox_input_change, omnibox_input_key, on_reopen, on_window_focus,
     open_from_launcher, open_history, open_new_tab_menu, open_new_tab_omnibox, open_privacy_notice,

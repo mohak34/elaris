@@ -8,6 +8,8 @@ mod catalog;
 mod mozilla;
 mod pins;
 
+pub(crate) use mozilla::Addon as CatalogAddon;
+
 use std::collections::{BTreeMap, BTreeSet};
 
 use elaris::ladybird::{
@@ -15,17 +17,31 @@ use elaris::ladybird::{
 };
 use elaris_core::context::ProfileId;
 use elaris_session::internal::{InternalPage, InternalRoute};
-use elaris_ui::Tx;
+use elaris_ui::{TextEdit, Tx};
 
 use super::AppState;
 use crate::browser::Polled;
 use crate::engine::ExtensionTarget;
 use crate::tab::{ExtensionPageWait, TabId};
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) enum ExtensionFilter {
+    #[default]
+    All,
+    Enabled,
+    Disabled,
+    Pinned,
+    Private,
+    Attention,
+}
+
 #[derive(Default)]
 pub(crate) struct ExtensionsPage {
     pub(crate) pin_launch: Option<(TabId, String)>,
     pub(crate) catalog: catalog::Catalog,
+    pub(crate) search: TextEdit,
+    pub(crate) filter: ExtensionFilter,
+    pub(crate) removing: Option<String>,
     /// The installed extensions, once the engine has listed them.
     pub(crate) list: Option<Vec<InstalledExtension>>,
     /// Why they could not be listed.
@@ -79,7 +95,7 @@ impl AppState {
         }
     }
 
-    fn active_extensions_tab(&self) -> Option<TabId> {
+    pub(super) fn active_extensions_tab(&self) -> Option<TabId> {
         let tab = self.browser.active_tab()?;
         (tab.internal == Some(InternalRoute::Page(InternalPage::Extensions))).then(|| tab.id())
     }
@@ -96,6 +112,16 @@ impl AppState {
             || self.engine_owner().is_engine_default(),
             crate::tab::Tab::default_context,
         )
+    }
+
+    pub(crate) fn extension_actions_loading(&self) -> bool {
+        self.extension_actions_allowed()
+            && (self.browser.engine_ready() || cfg!(feature = "ladybird-bridge"))
+            && self.browser.engine_error().is_none()
+            && self
+                .browser
+                .active_tab()
+                .is_some_and(|tab| !tab.is_internal() && tab.extensions.is_none())
     }
 
     /// Whether the page on screen can manage the installed extensions now.
@@ -123,6 +149,7 @@ impl AppState {
         if let Some(error) = self.browser.engine_error() {
             polled.extensions.clear();
             let page = &mut self.extensions_page;
+            page.removing = None;
             if page.list.is_none() && page.load_error.as_deref() == Some(error) {
                 return false;
             }
@@ -133,6 +160,7 @@ impl AppState {
         if polled.engine_restarted {
             polled.extensions.clear();
             self.extensions_page.list = None;
+            self.extensions_page.removing = None;
         }
         let active = self.active_extensions_tab();
         // Navigation can leave and return to the same tab between polls.
@@ -143,6 +171,7 @@ impl AppState {
                 .is_some_and(|tab| tab.is_internal() && tab.extension_review.is_none());
         let mut changed = active != self.extensions_page.active || (active.is_some() && needs_list);
         if changed {
+            self.extensions_page.removing = None;
             self.extensions_page.active = active;
             if active.is_some() {
                 self.extensions_page.load_error = None;
@@ -198,6 +227,12 @@ impl AppState {
                     page.load_error = None;
                     page.expanded
                         .retain(|id| list.extensions.iter().any(|extension| extension.id == *id));
+                    page.removing.take_if(|id| {
+                        !list
+                            .extensions
+                            .iter()
+                            .any(|e| e.id == *id && !e.removal_pending)
+                    });
                     page.list = Some(list.extensions);
                     if let Some(prompt) = list.prompt {
                         review.prompts.push_back(prompt.into_prompt());
@@ -237,6 +272,15 @@ impl AppState {
         else {
             return;
         };
+        if !self.browser.engine_ready() {
+            #[cfg(feature = "ladybird-bridge")]
+            if self.shields.starting {
+                return;
+            }
+            self.extensions_page.load_error =
+                Some("Extensions require a build with Ladybird.".into());
+            return;
+        }
         if !self.browser.extensions_allowed(tab) {
             self.extensions_page.load_error =
                 Some("Manage extensions in a non-private window of the default profile.".into());
@@ -265,6 +309,23 @@ impl AppState {
 
     pub(crate) fn set_extension_enabled(&mut self, id: &str, enabled: bool) {
         self.send_extension_action(ExtensionManagement::SetEnabled(id.to_owned(), enabled));
+    }
+
+    pub(crate) fn retry_extensions(&mut self) {
+        self.extensions_page.load_error = None;
+        self.send_extension_action(ExtensionManagement::List);
+    }
+
+    pub(crate) fn reset_extension_filters(&mut self, tx: &mut Tx) {
+        self.extensions_page.search.clear();
+        self.extensions_page.filter = ExtensionFilter::All;
+        tx.scroll_to_instant(crate::ui::EXTENSIONS_SCROLL, 0.0, 0.0);
+    }
+
+    pub(crate) fn show_extension_details(&mut self, id: &str, tx: &mut Tx) {
+        open_extensions(self, tx);
+        self.extensions_page.expanded.insert(id.to_owned());
+        tx.focus_when_shown(format!("extension-permissions-{id}"), true);
     }
 
     pub(crate) fn set_extension_private_browsing_allowed(&mut self, id: &str, allowed: bool) {
@@ -399,6 +460,9 @@ fn notice(error: &str) -> ExtensionPrompt {
 pub(crate) fn open_extensions(state: &mut AppState, tx: &mut Tx) {
     state.dismiss_find();
     state.omnibox.close();
+    state.extensions_page.catalog.open = false;
+    state.extensions_page.removing = None;
+    state.reset_extension_filters(tx);
     let page = InternalPage::Extensions;
     let (existing, owner) = if state.extension_controls_allowed() {
         let owner = ProfileId::DEFAULT;
@@ -413,4 +477,5 @@ pub(crate) fn open_extensions(state: &mut AppState, tx: &mut Tx) {
             .expect("valid built-in Extensions route")
     });
     state.activate_internal_tab(tab, tx);
+    tx.focus_when_shown(crate::ui::EXTENSIONS_SEARCH, false);
 }

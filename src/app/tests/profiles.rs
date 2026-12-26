@@ -9,6 +9,199 @@ use elaris_session::{Session, SessionTab};
 
 const ORIGIN: &str = "https://example.test";
 
+fn profile_window(services: std::sync::Arc<crate::profiles::ProfileServices>) -> AppState {
+    AppState::launch(services, None).swap_remove(0)
+}
+
+fn privacy_page(
+    services: std::sync::Arc<crate::profiles::ProfileServices>,
+) -> elaris_ui::Runtime<AppState> {
+    let mut state = profile_window(services);
+    state.settings.content_blocking.enabled = false;
+    state
+        .open_tab_in_front("elaris://settings/privacy")
+        .unwrap();
+    state.omnibox.close();
+    let mut ui = elaris_ui::Runtime::new(
+        state,
+        crate::ui::view,
+        (1280.0, 860.0),
+        elaris_ui::Env::new(false, 1.0),
+    );
+    settle(&mut ui);
+    ui
+}
+
+fn click_gpc(ui: &mut elaris_ui::Runtime<AppState>) {
+    let [x, y, w, h] = ui
+        .presented("page-switch-0-global-privacy-control")
+        .unwrap()
+        .0;
+    let (x, y) = (x + w / 2.0, y + h / 2.0);
+    ui.pointer_move(x, y);
+    ui.pointer_down(x, y);
+    ui.pointer_up(x, y);
+    ui.frame(0.016);
+}
+
+#[test]
+fn global_privacy_control_keeps_the_last_click_during_a_save() {
+    let _guard = session_registry_guard();
+    let root = tempfile::tempdir().unwrap();
+    let paths = elaris_core::paths::Paths::for_profile_root(root.path());
+    let host = crate::profiles::Profiles::open(paths.clone()).unwrap();
+    let profile = host
+        .services(elaris_core::context::ProfileId::DEFAULT)
+        .unwrap();
+    let mut ui = privacy_page(profile.clone());
+    // Hold the worker at the reload notification until both clicks are queued.
+    let caller = std::thread::current().id();
+    let (pause, release) = std::sync::mpsc::sync_channel(0);
+    profile.storage().set_notify(std::sync::Arc::new(move || {
+        if std::thread::current().id() != caller {
+            let _ = pause.send(());
+        }
+    }));
+    profile.storage().reload_configuration().unwrap();
+    click_gpc(&mut ui);
+    assert!(!ui.state.gpc_switch_value());
+    assert!(
+        ui.state.global_privacy_control(),
+        "the saved choice is still on"
+    );
+    click_gpc(&mut ui);
+    assert!(ui.state.gpc_switch_value());
+    drop(release);
+    profile.storage().flush_on_close().unwrap();
+    assert!(
+        elaris_core::config::load_or_create(&paths.config_file)
+            .unwrap()
+            .settings
+            .global_privacy_control
+    );
+}
+
+#[test]
+fn global_privacy_control_refreshes_an_inactive_other_profile() {
+    let _guard = session_registry_guard();
+    let root = tempfile::tempdir().unwrap();
+    let host =
+        crate::profiles::Profiles::open(elaris_core::paths::Paths::for_profile_root(root.path()))
+            .unwrap();
+    let profile = host
+        .services(elaris_core::context::ProfileId::DEFAULT)
+        .unwrap();
+    let mut ui = privacy_page(profile.clone());
+    let mut other = privacy_page(host.services(host.create("Work").unwrap()).unwrap());
+    let settings = other.state.browser.active_tab().unwrap().id();
+    let web = other.state.browser.open_tab("example.org").unwrap();
+    other.state.begin_split_picker(settings, 0);
+    other.state.place_split_tab(web, 1);
+    assert_eq!(other.state.browser.active_tab().unwrap().id(), web);
+    assert_eq!(
+        other.state.browser.visible_tabs(),
+        [Some(settings), Some(web)]
+    );
+    other.set_live_visible(false);
+    other.update(|state, tx| {
+        lifecycle::poll(state, 0.0, tx);
+        assert_eq!(state.window_active, Some(false));
+        assert!(!lifecycle::poll(state, 0.1, tx));
+    });
+    assert!(
+        other
+            .presented("page-switch-0-global-privacy-control")
+            .is_none()
+    );
+    for enabled in [false, true] {
+        click_gpc(&mut ui);
+        profile.storage().flush_on_close().unwrap();
+        assert_eq!(ui.state.global_privacy_control(), enabled);
+        other.update(|state, tx| {
+            assert!(lifecycle::poll(state, 0.2, tx));
+            assert_eq!(state.global_privacy_control(), enabled);
+            assert!(!lifecycle::poll(state, 0.3, tx));
+        });
+        ui.update(|state, tx| {
+            lifecycle::poll(state, 0.4, tx);
+        });
+        settle(&mut ui);
+    }
+}
+
+#[test]
+fn global_privacy_control_only_reports_successful_writes_and_can_retry() {
+    let _guard = session_registry_guard();
+    let root = tempfile::tempdir().unwrap();
+    let paths = elaris_core::paths::Paths::for_profile_root(root.path());
+    let host = crate::profiles::Profiles::open(paths.clone()).unwrap();
+    let config = &paths.config_file;
+    std::fs::write(config, "[privacy]\nglobal_privacy_control = false\n[").unwrap();
+    let profile = host
+        .services(elaris_core::context::ProfileId::DEFAULT)
+        .unwrap();
+    let mut window = profile_window(profile.clone());
+    let load_issue = window.configuration_issue.clone().unwrap();
+    assert!(
+        !window.global_privacy_control(),
+        "cannot read the saved choice"
+    );
+    window.set_global_privacy_control(true);
+    profile.storage().flush_on_close().unwrap();
+    lifecycle::poll(&mut window, 0.0, &mut Tx::default());
+    assert!(window.configuration_save_issue.is_some());
+    assert!(!window.gpc_switch_value());
+    assert!(!window.global_privacy_control(), "the write failed");
+
+    std::fs::write(config, "[privacy]\nglobal_privacy_control = false\n").unwrap();
+    window.set_global_privacy_control(true);
+    profile.storage().flush_on_close().unwrap();
+    lifecycle::poll(&mut window, 0.1, &mut Tx::default());
+    assert!(window.configuration_save_issue.is_none());
+    assert_eq!(window.configuration_issue, Some(load_issue));
+    assert!(window.global_privacy_control());
+    assert!(
+        elaris_core::config::load_or_create(config)
+            .unwrap()
+            .settings
+            .global_privacy_control
+    );
+}
+
+#[test]
+fn global_privacy_control_resets_in_write_order_only_from_a_regular_window() {
+    let _guard = session_registry_guard();
+    let root = tempfile::tempdir().unwrap();
+    let paths = elaris_core::paths::Paths::for_profile_root(root.path());
+    let host = crate::profiles::Profiles::open(paths.clone()).unwrap();
+    let profile = host
+        .services(elaris_core::context::ProfileId::DEFAULT)
+        .unwrap();
+    let mut window = profile_window(profile.clone());
+    let mut private = window
+        .related_window(Some("elaris://settings/privacy"), true)
+        .unwrap();
+    let saved = || {
+        profile.storage().flush_on_close().unwrap();
+        elaris_core::config::load_or_create(&paths.config_file)
+            .unwrap()
+            .settings
+            .global_privacy_control
+    };
+    window.set_global_privacy_control(false);
+    assert!(!saved());
+    private.set_global_privacy_control(true);
+    private.reset_settings();
+    assert!(!saved(), "private reset must preserve the opt-out");
+    assert!(!private.global_privacy_control());
+    window.set_global_privacy_control(true);
+    assert!(saved());
+    window.set_global_privacy_control(false);
+    window.reset_settings();
+    assert!(saved(), "reset must run after the queued opt-out");
+    assert!(private.global_privacy_control());
+}
+
 #[test]
 fn switching_moves_the_space_on_screen_and_keeps_permissions_and_dialogs_apart() {
     use elaris_core::context::ProfileId;
@@ -430,6 +623,66 @@ fn windows_of_another_profile_do_not_follow_them() {
     first.set_confirm_quit(!first.settings.confirm_quit);
     assert!(!other.sync_shared_settings());
     assert_eq!(other.settings.confirm_quit, original);
+}
+
+#[test]
+fn quitting_clears_history_once_for_each_opted_in_profile() {
+    use elaris_core::context::ProfileId;
+    use elaris_core::history::History;
+    use elaris_core::settings::BrowsingDataKind;
+
+    let _guard = session_registry_guard();
+    let root = tempfile::tempdir().unwrap();
+    let host =
+        crate::profiles::Profiles::open(elaris_core::paths::Paths::for_profile_root(root.path()))
+            .unwrap();
+    let window = |id| {
+        let services = host.services(id).unwrap();
+        let history = History::open(&services.paths().history_file).unwrap();
+        history.record_visit(ORIGIN, "Example").unwrap();
+        (profile_window(services), history)
+    };
+    let (mut personal, personal_history) = window(ProfileId::DEFAULT);
+    let mut other = profile_window(host.services(ProfileId::DEFAULT).unwrap());
+    let (mut work, work_history) = window(host.create("Work").unwrap());
+    let (mut keep, kept_history) = window(host.create("Keep").unwrap());
+    let (mut closed, closed_history) = window(host.create("Closed").unwrap());
+    personal.toggle_clear_on_quit(BrowsingDataKind::History);
+    work.toggle_clear_on_quit(BrowsingDataKind::History);
+    closed.toggle_clear_on_quit(BrowsingDataKind::History);
+    let mut tx = Tx::default();
+    window_closed(&mut closed, &mut tx);
+    drop(closed);
+    assert_eq!(closed_history.recent(10).unwrap().len(), 1);
+    for state in [&mut other, &mut work, &mut personal, &mut keep] {
+        shut_down(state, &mut tx);
+    }
+    clear_browsing_data_on_quit(&host);
+    assert!(personal_history.recent(10).unwrap().is_empty());
+    assert!(work_history.recent(10).unwrap().is_empty());
+    assert!(closed_history.recent(10).unwrap().is_empty());
+    assert_eq!(kept_history.recent(10).unwrap().len(), 1);
+    personal_history.record_visit(ORIGIN, "After").unwrap();
+    clear_browsing_data_on_quit(&host);
+    assert_eq!(personal_history.recent(10).unwrap().len(), 1);
+}
+
+#[test]
+fn quitting_one_window_does_not_stop_the_shared_engine() {
+    let _guard = session_registry_guard();
+    let (engine, fake) = crate::engine::Engine::fake();
+    let mut first = AppState::new(None);
+    let mut second = AppState::new(None);
+    first.browser.connect(engine.clone());
+    second.browser.connect(engine);
+    shut_down(&mut first, &mut Tx::default());
+    assert!(
+        !fake
+            .commands
+            .try_iter()
+            .any(|command| matches!(command, crate::engine::Command::Shutdown))
+    );
+    shut_down(&mut second, &mut Tx::default());
 }
 
 #[test]
@@ -1538,11 +1791,8 @@ fn a_configuration_reload_never_undoes_a_decision_made_since_it_was_asked_for() 
     let storage = std::sync::Arc::new(crate::storage::Storage::open(paths).unwrap());
     let reloaded = || {
         storage.flush_on_close().unwrap();
-        let mut events = storage.take_config_events().into_iter();
-        events.find_map(|event| match event {
-            crate::storage::ConfigEvent::Reloaded(load, writes) => Some((*load.unwrap(), writes)),
-            crate::storage::ConfigEvent::Saved(_) => None,
-        })
+        let mut reloads = storage.take_config_updates().reloads.into_iter();
+        reloads.next().map(|(load, writes)| (load.unwrap(), writes))
     };
     let shared = ProfileShared::detached();
     let (mut state, tab, fake) = asking_for_the_camera(&shared, false);
@@ -1612,13 +1862,13 @@ fn a_configuration_reload_never_undoes_a_decision_that_failed_to_save() {
     state.reset_origin_permissions(ORIGIN.into());
     poll(&mut state);
     assert_eq!(camera(&mut state), PermissionState::Ask);
-    assert!(state.configuration_issue.is_some());
+    assert!(state.configuration_save_issue.is_some());
     // The stale reload was asked for again, and so is one by hand.
     poll(&mut state);
     state.reload_configuration();
     poll(&mut state);
     assert_eq!(camera(&mut state), PermissionState::Ask);
-    assert!(state.configuration_issue.is_some());
+    assert!(state.configuration_save_issue.is_some());
 
     std::fs::remove_dir(&config).unwrap();
     std::fs::write(&config, allowed).unwrap();
@@ -1626,6 +1876,7 @@ fn a_configuration_reload_never_undoes_a_decision_that_failed_to_save() {
     poll(&mut state);
     assert_eq!(camera(&mut state), PermissionState::Ask);
     assert_eq!(state.configuration_issue, None);
+    assert_eq!(state.configuration_save_issue, None);
     let saved = std::fs::read_to_string(&config).unwrap();
     assert!(!saved.contains("camera = \"allow\""), "{saved}");
 }

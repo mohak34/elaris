@@ -132,8 +132,11 @@ GPU can render into and export one of the desktop's explicit tiled layouts
 (`nvidia_takes_gpu_frames` in `src/engine/gpu.rs`).
 
 **Wayland**, as Ladybird's own Linux UI does (`UI/Qt/WaylandPageSurface.cpp`): each tab's frames
-go to a `wl_surface` of its own (`src/engine/wayland.rs`), on the windows' display connection in a
-queue a thread of Elaris's dispatches. Rune makes it a desynchronized subsurface below the window,
+go to a `wl_surface` of its own (`src/engine/wayland.rs`) on the windows' display connection.
+The UI thread dispatches surface and presentation events alongside winit's output changes.
+A separate thread handles buffer imports and releases while the UI is busy. If it reads
+page events from the shared socket, it wakes the UI to dispatch them without requesting a frame.
+Rune makes it a desynchronized subsurface below the window,
 at the page's place, punches that place out of its pixels, and switches the window to
 premultiplied alpha with no opaque region (`NativeSurface::set_wayland_surface`). Each frame is
 attached and committed as it arrives: the desktop's compositor shows it, or scans it out, with no
@@ -145,6 +148,13 @@ compositor refuses fails only that tab, which then goes back to Rune. A store st
 compositor releases its buffer. Ladybird's Compositor paints on the GPU the compositor presents
 on: its main device from the default dmabuf feedback, matched to a Vulkan device by its DRM node
 (`presentation_gpu_linux.cpp`).
+
+The window reports its Wayland output's registry name and nominal refresh rate to Ladybird,
+including moves between equal-rate monitors and refresh-only changes while chrome is idle.
+Each page asks for `wp_presentation` feedback on one buffer commit at a time. The engine thread forwards a
+VSYNC timestamp and nonzero interval only for `CLOCK_MONOTONIC` and the view's current output.
+Ladybird's timer keeps running without feedback, including on discarded frames and variable-rate
+outputs that report no interval. Feedback never releases a backing store.
 
 Settings → Advanced → **Draw pages in Rune** switches live to Rune's GPU drawing path instead
 of the Wayland layer. This is useful when the layer path misbehaves; both paths still use dmabuf

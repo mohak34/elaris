@@ -357,7 +357,13 @@ impl Runtime {
                 let was_visible = view.visible;
                 let sleep = matches!(command, ViewCommand::Sleep { .. });
                 let handoff = matches!(command, ViewCommand::HostLayer(_));
+                let popup_layout = matches!(command, ViewCommand::PopupLayout(_));
                 let result = apply_to_view(view, command, &mut self.bitmap_spare);
+                if popup_layout && view.gate.popup_laid_out() {
+                    self.events
+                        .borrow_mut()
+                        .push((tab.raw(), super::Event::ReadyToPaint));
+                }
                 self.hidden_frames_dirty |= handoff && !view.visible && view.holds_full_frame();
                 if screenshot && let Err(error) = result {
                     return Some(Update::Screenshot(tab, Err(error)));

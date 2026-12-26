@@ -277,6 +277,24 @@ fn search_groups_reveal_all_matches_and_reset_for_a_new_query() {
 }
 
 #[test]
+fn global_privacy_control_is_searchable_independent_of_shields_and_read_only_in_private() {
+    let mut state = settings_state("settings-privacy");
+    state.settings.content_blocking.enabled = false;
+    let ui = runtime(state);
+    let key = "page-switch-0-global-privacy-control";
+    let hit = search("gpc", &ui.state, CATEGORIES).remove(0);
+    assert_eq!(hit.target, "setting-global-privacy-control");
+    assert!(ui.state.global_privacy_control());
+    assert!(rect(&ui, key).is_some());
+    let private = runtime(AppState::new_private_window_with_url(
+        "elaris://settings/privacy",
+    ));
+    assert!(rect(&private, &hit.target).is_some());
+    assert!(rect(&private, key).is_none());
+    assert!(private.state.global_privacy_control());
+}
+
+#[test]
 fn privacy_exposes_filter_matches_and_only_clears_on_quit_by_choice() {
     let mut ui = runtime(settings_state("settings-privacy"));
     let saved = ui.state.settings.clear_on_quit.clone();
@@ -469,6 +487,28 @@ fn results_and_the_page_they_cover_each_start_at_their_top() {
             assert!(below_top(&ui, KEYBOARD_CATEGORY) >= 0.0, "{size:?}: page");
         }
     }
+}
+
+#[test]
+fn shortcut_filter_keeps_whole_matching_groups_and_only_matching_titles() {
+    let mut state = settings_state(KEYBOARD_CATEGORY);
+    state.shortcut_filter.text = "  nAVigation  ".into();
+    let mut ui = runtime(state);
+    assert!(rect(&ui, "settings-section-Navigation").is_some());
+    assert!(rect(&ui, "shortcut-keys-reload").is_some());
+    assert!(rect(&ui, "shortcut-keys-reload_bypassing_cache").is_some());
+    assert!(rect(&ui, "settings-section-Page").is_none());
+
+    ui.update(|state, _| state.shortcut_filter.text = "without cache".into());
+    ui.frame(0.016);
+    assert!(rect(&ui, "settings-section-Navigation").is_some());
+    assert!(rect(&ui, "shortcut-keys-reload").is_none());
+    assert!(rect(&ui, "shortcut-keys-reload_bypassing_cache").is_some());
+
+    ui.update(|state, _| state.shortcut_filter.text = "zzzz-no-match".into());
+    ui.frame(0.016);
+    assert!(rect(&ui, "settings-section-Navigation").is_none());
+    assert!(rect(&ui, "settings-section-Results").is_some());
 }
 
 #[test]

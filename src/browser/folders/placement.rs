@@ -190,13 +190,13 @@ impl Browser {
             }
         }
         if section == TabSection::Favourite {
-            let source = self.tabs.iter().position(|tab| tab.id() == id).unwrap_or(0);
-            let mut tab = self.tabs.remove(source);
+            let source = self.tab_slot(id).unwrap_or(0);
+            let mut tab = self.take_from_order(source);
             if tab.favourite_space().is_none() {
                 self.keep_favourite_in(&mut tab, space);
             }
             // The favourites on screen lead the list, so their index is the list's.
-            self.tabs.insert(index, tab);
+            self.insert_in_order(index, tab);
             if !self.shows(&self.tabs[index]) {
                 self.remove_from_split(id);
             }

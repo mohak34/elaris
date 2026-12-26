@@ -4,7 +4,7 @@
 
 use super::*;
 use crate::profiles::Profiles;
-use crate::storage::{ConfigEvent, Paths};
+use crate::storage::Paths;
 use crate::tab::TabSection;
 use elaris_core::address::{CustomSearchEngine, SearchEngine};
 use elaris_core::appearance::AccentColor;
@@ -460,12 +460,10 @@ fn finish_config_load(state: &mut AppState) {
     let storage = state.storage.clone().unwrap();
     storage.flush_on_close().unwrap();
     let loaded = storage
-        .take_config_events()
+        .take_config_updates()
+        .reloads
         .into_iter()
-        .find_map(|event| match event {
-            ConfigEvent::Reloaded(Ok(load), writes) => Some((*load, writes)),
-            _ => None,
-        });
+        .find_map(|(load, writes)| Some((load.ok()?, writes)));
     let (load, writes) = loaded.expect("a loaded configuration");
     state.apply_config_load(load, writes, &mut Tx::default());
 }

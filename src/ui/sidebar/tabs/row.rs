@@ -555,10 +555,11 @@ impl<'a> TabLook<'a> {
         } else {
             row
         };
-        row.children(
-            self.marked
-                .then(|| split::marker(self.id, self.active, false, theme)),
-        )
+        row.children(self.active.then(|| active_marker(self.id, theme)))
+            .children(
+                self.marked
+                    .then(|| split::marker(self.id, self.active, false, theme)),
+            )
     }
 }
 
@@ -670,4 +671,30 @@ pub(in crate::ui) fn with_owner_mark(
         .inert()
         .child(owner.disc(OWNER_MARK, theme));
     el().size(size, size).child(icon).child(mark)
+}
+
+/// A small leading accent mark gives the selected tab a shape cue in addition to its raised
+/// surface. This remains visible when the sidebar tint and the active-tab fill are close together.
+fn active_marker(id: TabId, theme: &Theme) -> El {
+    elaris_ui::col()
+        .key(format!("active-tab-marker-{}", id.raw()))
+        .pin(
+            Some(theme::ACTIVE_TAB_MARKER_INSET),
+            Some(0.0),
+            None,
+            Some(0.0),
+        )
+        .justify_center()
+        .child(
+            elaris_ui::el()
+                .size(
+                    theme::ACTIVE_TAB_MARKER_WIDTH,
+                    theme::ACTIVE_TAB_MARKER_HEIGHT,
+                )
+                .radius(theme::ACTIVE_TAB_MARKER_WIDTH / 2.0)
+                .continuous_corners()
+                .fill(theme.accent)
+                .inert(),
+        )
+        .a11y_hidden()
 }

@@ -82,6 +82,11 @@ pub(super) fn show_frame(
         return Ok(None);
     }
     let frame = view.view.frame()?;
+    if let Some(frame) = &frame
+        && !view.gate.accepts_size([frame.width, frame.height])
+    {
+        return Ok(None);
+    }
     let sample = sample && view.visible && view.sample_layout_ready(frame.as_ref());
     if sample {
         view.thumbnail_capture.begin_paint();

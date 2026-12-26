@@ -150,11 +150,26 @@ pub(super) fn overlay(document: &mut DocumentMut, changes: &[ConfigChange]) {
     }
 }
 
+pub enum ResetScope {
+    All,
+    KeepGlobalPrivacyControl,
+}
+
 /// Restores preferences to their defaults, keeping the user's permissions, custom search
 /// providers and custom content filters, which are data rather than preferences.
-pub fn reset_settings(path: &Path) -> Result<(), WriteError> {
+pub fn reset_settings(path: &Path, scope: ResetScope) -> Result<(), WriteError> {
     let mut document = editable_document(DEFAULT_CONFIG)?;
     if let Some(previous) = read_document(path)? {
+        if matches!(scope, ResetScope::KeepGlobalPrivacyControl)
+            && let Some(privacy) = previous.get("privacy")
+        {
+            let table = privacy
+                .as_table()
+                .ok_or_else(|| WriteError::not_a_table("[privacy]"))?;
+            if let Some(choice) = table.get("global_privacy_control") {
+                document["privacy"]["global_privacy_control"] = choice.clone();
+            }
+        }
         if let Some(permissions) = previous.get("permissions") {
             document["permissions"] = permissions.clone();
         }
@@ -313,6 +328,14 @@ fn set_setting(document: &mut DocumentMut, change: &SettingsChange) -> Result<()
     if let SettingsChange::ConfirmQuit(enabled) = change {
         return set(document, "general", "confirm_quit", Value::from(*enabled));
     }
+    if let SettingsChange::GlobalPrivacyControl(enabled) = change {
+        return set(
+            document,
+            "privacy",
+            "global_privacy_control",
+            Value::from(*enabled),
+        );
+    }
     if let SettingsChange::ClearOnQuit(kinds) = change {
         let kinds: toml_edit::Array = kinds.iter().map(|kind| kind.key()).collect();
         return set(document, "privacy", "clear_on_quit", Value::Array(kinds));
@@ -412,6 +435,7 @@ fn set_setting(document: &mut DocumentMut, change: &SettingsChange) -> Result<()
     let (section, key, value) = match change {
         SettingsChange::AutomaticUpdate { .. }
         | SettingsChange::ConfirmQuit(_)
+        | SettingsChange::GlobalPrivacyControl(_)
         | SettingsChange::ClearOnQuit(_)
         | SettingsChange::KeepAwakeSites(_)
         | SettingsChange::LinkRoutes(_)

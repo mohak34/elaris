@@ -827,6 +827,63 @@ fn extension_menu_pins_and_unpins_the_selected_address_button() {
 }
 
 #[test]
+fn extension_shortcut_confirms_removal_and_keeps_the_selected_load() {
+    use crate::engine::{Command, Engine, ViewCommand};
+    use elaris::ladybird::ExtensionCommand;
+    let mut state = extension_site(2);
+    let (engine, fake) = Engine::fake();
+    state.browser.connect(engine);
+    state.site_permissions_open = true;
+    let mut panel = runtime(state);
+    let request = |panel: &mut Runtime<AppState>| {
+        let (x, y) = panel.find("extension-2").unwrap();
+        panel.secondary_down(x, y);
+        panel.secondary_up(x, y);
+        panel.frame(1.0);
+        press(panel, "extension-menu-1");
+        assert_eq!(
+            panel.state.site_controls_page,
+            SiteControlsPage::ConfirmExtensionRemoval(2)
+        );
+        let elements = panel.elements();
+        assert!(
+            elements
+                .iter()
+                .any(|el| { el.focused && el.key.as_deref() == Some("site-extension-cancel") })
+        );
+        assert!(elements.iter().any(|el| {
+            el.text.as_deref() == Some("This also deletes its saved data. This can’t be undone.")
+                && !el.text_cut
+        }));
+        let site = SiteControlPresentation::from_state(&panel.state);
+        assert_eq!(
+            panel.presented("measured").unwrap().0[3],
+            crate::ui::site_permissions::size(&site, panel.state.site_controls_page.clone()).1
+                - 2.0 * crate::ui::site_control_style::PADDING
+        );
+    };
+    let removals = || {
+        fake.commands
+            .try_iter()
+            .filter_map(|command| match command {
+                Command::View(_, ViewCommand::Extension(ExtensionCommand::Remove(serial))) => {
+                    Some(serial)
+                }
+                _ => None,
+            })
+            .collect::<Vec<_>>()
+    };
+    request(&mut panel);
+    press(&mut panel, "site-extension-cancel");
+    assert_eq!(panel.state.site_controls_page, SiteControlsPage::Main);
+    request(&mut panel);
+    assert!(removals().is_empty());
+    press(&mut panel, "site-extension-remove");
+    assert_eq!(removals(), [2]);
+    assert!(!panel.state.site_permissions_open);
+}
+
+#[test]
 fn removing_an_extension_from_site_controls_clears_only_its_pin() {
     check_site_removal(false);
 }

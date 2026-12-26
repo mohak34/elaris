@@ -5,9 +5,9 @@
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
-use elaris_core::config::{self, ConfigChange, ConfigLoad, WriteError};
+use elaris_core::config::{self, ConfigChange, ConfigLoad, ResetScope, WriteError};
 use elaris_core::permissions::PermissionStore;
-use elaris_core::settings::Settings;
+use elaris_core::settings::{Settings, SettingsChange};
 
 /// What a profile's configuration file could not take yet. The profile keeps it from one storage
 /// worker to the next, so closing the profile never brings back what the file still says.
@@ -57,6 +57,7 @@ pub(super) struct ConfigSaves {
     unsaved: Arc<UnsavedConfig>,
     /// Why the last change that can never be saved was dropped, until a reload reports it.
     refused: Option<String>,
+    saved_gpc: Option<bool>,
 }
 
 impl ConfigSaves {
@@ -65,6 +66,7 @@ impl ConfigSaves {
             path,
             unsaved,
             refused: None,
+            saved_gpc: None,
         }
     }
 
@@ -84,8 +86,10 @@ impl ConfigSaves {
     }
 
     /// Saves a change after every unsaved one. A failed change is kept, so the file is never
-    /// loaded over it.
+    /// loaded over it. A Global Privacy Control choice that failed is dropped instead: its switch
+    /// goes back to what is in effect, so a later write must not turn it over unseen.
     pub(super) fn save(&mut self, change: ConfigChange) -> Result<(), String> {
+        let gpc = global_privacy_control(&change);
         {
             let mut unsaved = self.unsaved.lock();
             unsaved.changes.retain(|older| !change.replaces(older));
@@ -93,6 +97,15 @@ impl ConfigSaves {
         }
         let earlier = self.refused.take();
         let saved = self.save_unsaved();
+        if let Some(enabled) = gpc {
+            let mut unsaved = self.unsaved.lock();
+            let kept = unsaved.changes.len();
+            unsaved
+                .changes
+                .retain(|change| global_privacy_control(change).is_none());
+            let written = unsaved.changes.len() == kept && self.refused.is_none();
+            self.saved_gpc = written.then_some(enabled);
+        }
         match &self.refused {
             Some(refusal) => saved.and(Err(refusal.clone())),
             None => {
@@ -100,6 +113,11 @@ impl ConfigSaves {
                 saved
             }
         }
+    }
+
+    /// The Global Privacy Control choice the last save wrote, once.
+    pub(super) fn take_saved_gpc(&mut self) -> Option<bool> {
+        self.saved_gpc.take()
     }
 
     /// Writes the unsaved changes, keeping all of them while the file cannot be written. One the file
@@ -145,10 +163,17 @@ impl ConfigSaves {
         Ok(load)
     }
 
-    /// Restores the default settings and loads the result.
-    pub(super) fn reset(&mut self) -> Result<ConfigLoad, String> {
+    /// Restores the default settings in `scope` and loads the result.
+    pub(super) fn reset(&mut self, scope: ResetScope) -> Result<ConfigLoad, String> {
         self.save_unsaved()?;
-        config::reset_settings(&self.path).map_err(WriteError::into_message)?;
+        config::reset_settings(&self.path, scope).map_err(WriteError::into_message)?;
         self.load()
+    }
+}
+
+fn global_privacy_control(change: &ConfigChange) -> Option<bool> {
+    match change {
+        ConfigChange::Setting(SettingsChange::GlobalPrivacyControl(enabled)) => Some(*enabled),
+        _ => None,
     }
 }

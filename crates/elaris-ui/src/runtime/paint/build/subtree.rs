@@ -504,13 +504,9 @@ impl RuntimeCore {
             let n = &self.tree.nodes[i];
             let mark = if n.vis.mark != 0 { n.vis.mark } else { pinh.mark };
             let mut own = p.opacity;
-            let g_now = group_factor(
-                &self.scene,
-                self.kbd.focus.keyboard(),
-                self.kbd.focus.path(),
-                n,
-                group_lit(&self.scene, n, pinh.group),
-            );
+            let lit = group_lit(&self.scene, n, pinh.group);
+            let g_now = group_factor(&self.scene, self.kbd.focus.keyboard(), self.kbd.focus.path(), n, lit);
+            let (group_k, _) = group_scale(n, lit, self.kbd.focus.keyboard(), self.kbd.focus.path());
             own *= g_now;
             let base_opacity = (own * pinh.opacity).clamp(0.0, 1.0);
             let hover_owner = n.vis.tracks_hover_paint() || n.vis_flags.hover_group();
@@ -568,6 +564,7 @@ impl RuntimeCore {
             let static_k = if n.scale_track { self.scene.get(n.id, P_SCALE).unwrap_or(n.static_scale) } else { n.static_scale };
             let own_sc_rest = p.transform.scale.x
                 * press_k
+                * group_k
                 * sequence.and_then(|l| l.pose(lnow, self.reduced_motion)).map_or(1.0, |p| p.scale);
             let own_sc = own_sc_rest * static_k;
             let sc = pinh.scale * own_sc;

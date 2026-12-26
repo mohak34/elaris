@@ -34,6 +34,22 @@ impl AppState {
         self.app_setting(|settings| settings.pinned_extensions.is_pinned(id))
     }
 
+    pub(crate) fn extension_popup_pin(&self) -> Option<&str> {
+        let (source, id) = self.extensions_page.pin_launch.as_ref()?;
+        let popup = self.browser.extension_popup()?;
+        let tab = self.browser.active_tab()?;
+        (tab.id() == *source
+            && self.is_extension_pinned(id)
+            && (self.toolbar().contains(ToolbarItem::Extensions)
+                || (!self.horizontal_tabs() && self.settings.pinned_extensions.in_address_bar(id)))
+            && tab
+                .extensions
+                .iter()
+                .flatten()
+                .any(|button| button.id == *id && button.name == popup.name))
+        .then_some(id)
+    }
+
     /// Pins an installed extension to the toolbar, or takes it off. The first pin also puts the
     /// Pinned Extensions button on the toolbar if the user had removed it.
     pub(crate) fn set_extension_pinned(&mut self, id: &str, pinned: bool) {

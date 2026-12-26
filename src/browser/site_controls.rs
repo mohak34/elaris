@@ -24,6 +24,7 @@ pub(crate) enum SiteControlsPage {
     /// The site's less common actions.
     More,
     Extension(u64),
+    ConfirmExtensionRemoval(u64),
     InstalledExtension(String),
 }
 

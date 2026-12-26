@@ -106,7 +106,7 @@ pub(crate) const COMPACT_CLOSE_BUTTON: f32 = 18.0;
 pub(crate) const COMPACT_CLOSE_ICON: f32 = 12.0;
 pub(crate) const BOOKMARKS_MENU_WIDTH: f32 = 240.0;
 pub(crate) const BOOKMARKS_BAR_MENU_WIDTH: f32 = 336.0;
-pub(crate) const BOOKMARKS_BAR_HEIGHT: f32 = 24.0;
+pub(crate) const BOOKMARKS_BAR_HEIGHT: f32 = 24.0 + space::S1;
 pub(crate) const BOOKMARKS_BAR_ITEM_MAX: f32 = 168.0;
 /// The bookmark editor's fields and the space around its body.
 pub(crate) const BOOKMARK_EDITOR_WIDTH: f32 = 290.0;
@@ -689,6 +689,10 @@ pub(crate) const MENU_NAV_HEIGHT: f32 = 30.0;
 pub(crate) const MENU_NAV_GAP: f32 = space::S1;
 /// Concentric with the body card, which is concentric with the panel.
 pub(crate) const MENU_NAV_RADIUS: f32 = MENU_ITEM_RADIUS - MENU_INSET;
+/// The leading accent mark that makes the active sidebar tab legible without relying on its fill.
+pub(crate) const ACTIVE_TAB_MARKER_WIDTH: f32 = 3.0;
+pub(crate) const ACTIVE_TAB_MARKER_HEIGHT: f32 = 14.0;
+pub(crate) const ACTIVE_TAB_MARKER_INSET: f32 = space::S1;
 
 /// Emphasise the current item without changing text size or row height.
 pub(crate) fn row_type(current: bool) -> elaris_ui::TextStyle {

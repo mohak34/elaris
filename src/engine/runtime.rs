@@ -92,7 +92,7 @@ pub(super) struct Runtime {
     cache_reloads: HashMap<u64, TabId>,
     /// Clears a window asked for and waits on, by request, with the session each is in.
     data_clears: HashMap<u64, (ContextKey, ClearReply)>,
-    next_cache_clear_request: u64,
+    next_clear_request: u64,
     /// Ladybird identifiers are private to the engine; browser IDs stay stable across commands.
     /// A transfer is named by the session it runs in as well as Ladybird's number, because each
     /// session numbers its own. `None` is the engine's own session.
@@ -179,7 +179,7 @@ impl Backend for Runtime {
         let super::backend::Startup {
             profile,
             download_directory,
-            restore_session_cookies,
+            options,
             cookie_sessions,
             interrupted,
         } = startup;
@@ -195,10 +195,10 @@ impl Backend for Runtime {
         let sink = Rc::clone(&events);
         #[cfg(target_os = "linux")]
         elaris::ladybird::request_gpu_frames(super::gpu::enabled());
-        let mut ladybird = Ladybird::new_with_session(
+        let mut ladybird = Ladybird::new_with_options(
             resources.as_deref(),
             profile,
-            *restore_session_cookies,
+            *options,
             move |view, event| {
                 sink.borrow_mut().push((view, event));
             },
@@ -216,7 +216,7 @@ impl Backend for Runtime {
                 events,
                 cache_reloads: HashMap::new(),
                 data_clears: HashMap::new(),
-                next_cache_clear_request: 1,
+                next_clear_request: 1,
                 native_download_ids: HashMap::new(),
                 native_ids_by_download: HashMap::new(),
                 download_dirs: HashMap::new(),

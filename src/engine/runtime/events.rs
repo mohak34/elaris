@@ -2,6 +2,14 @@
 
 use super::{Event, FindResult, Runtime, TabId, TabUpdate, Update, perf, show_frame, thumbnails};
 
+fn queue_frame(painted: &mut Vec<(TabId, bool)>, tab: TabId, sample: bool) {
+    if let Some((_, queued)) = painted.iter_mut().find(|(id, _)| *id == tab) {
+        *queued = sample;
+    } else {
+        painted.push((tab, sample));
+    }
+}
+
 impl Runtime {
     /// Frees the surfaces Rune's GPU has finished with, and shows the frames that waited for one.
     #[cfg(any(target_os = "macos", target_os = "linux"))]
@@ -12,36 +20,50 @@ impl Runtime {
                 continue;
             };
             #[cfg(target_os = "linux")]
-            if gpu.take_host_failure() {
-                view.gpu_waiting = true;
-            }
+            let feedback = gpu.feedback();
+            #[cfg(target_os = "linux")]
+            let completed = feedback.completed;
+            #[cfg(target_os = "macos")]
             let completed = gpu.completed();
             if completed > view.released_serial {
                 view.released_serial = completed;
                 let _ = view.view.release_frames(completed);
             }
-            // Rune accepted a buffer it then could not import: the page stays blank until it
-            // shows bitmaps, which the Compositor paints next. A subsurface already showing the
-            // page covers for it.
-            #[cfg(target_os = "linux")]
-            if gpu.take_rune_failure()
-                && !view.bitmap_requested
-                && !(view.hosted && gpu.subsurface_shown())
-            {
-                if let Err(error) = view.view.set_gpu_frames(false) {
-                    updates.push(Update::Tab(tab, TabUpdate::Error(error)));
-                    continue;
-                }
-                view.bitmap_requested = true;
-                view.gpu_waiting = false;
-            }
-            // A frame waits for a surface to come free, or for its subsurface buffer to be made.
             #[cfg(target_os = "linux")]
             {
-                if view.gpu_waiting && gpu.waiting_for_buffer() {
-                    continue;
+                view.gpu_waiting |= feedback.host_failed;
+                if let Some(refresh) = feedback.refresh
+                    && view.visible
+                    && view.hosted
+                    && gpu.subsurface_shown()
+                {
+                    view.view.did_refresh_display(
+                        refresh.output,
+                        refresh.time_ns,
+                        refresh.interval_ns,
+                    );
                 }
-                view.gpu_waiting |= gpu.buffer_ready();
+                // Rune accepted a buffer it then could not import: the page stays blank until it
+                // shows bitmaps, which the Compositor paints next. A subsurface already showing the
+                // page covers for it.
+                if feedback.rune_failed
+                    && !view.bitmap_requested
+                    && !(view.hosted && gpu.subsurface_shown())
+                {
+                    if let Err(error) = view.view.set_gpu_frames(false) {
+                        updates.push(Update::Tab(tab, TabUpdate::Error(error)));
+                        continue;
+                    }
+                    view.bitmap_requested = true;
+                    view.gpu_waiting = false;
+                }
+                // A frame waits for a surface to come free, or for its subsurface buffer to be made.
+                if let Some(ready) = feedback.buffer_ready {
+                    if !ready {
+                        continue;
+                    }
+                    view.gpu_waiting = true;
+                }
             }
             if std::mem::take(&mut view.gpu_waiting) {
                 #[cfg(target_os = "linux")]
@@ -197,11 +219,14 @@ impl Runtime {
                     height,
                     ready,
                 } => {
-                    updates.push(if ready {
-                        Update::ExtensionSize(tab, [width, height])
+                    let size = [width, height];
+                    if ready && !view.gate.wait_for_popup_frame(size) {
+                        updates.push(Update::ExtensionSize(tab, size));
+                    } else if ready && view.gate.popup_laid_out() {
+                        queue_frame(&mut painted, tab, view.preview_committed);
                     } else {
-                        Update::ExtensionMeasure(tab, [width, height])
-                    });
+                        updates.push(Update::ExtensionMeasure(tab, size));
+                    }
                     continue;
                 }
                 Event::ExtensionPopup { request, name } => {
@@ -373,11 +398,7 @@ impl Runtime {
                     unreachable!("browser-level events are handled above")
                 }
                 Event::ReadyToPaint => {
-                    if let Some((_, sample)) = painted.iter_mut().find(|(id, _)| *id == tab) {
-                        *sample = view.preview_committed;
-                    } else {
-                        painted.push((tab, view.preview_committed));
-                    }
+                    queue_frame(&mut painted, tab, view.preview_committed);
                     continue;
                 }
             };
@@ -409,9 +430,12 @@ impl Runtime {
                 previous_size.is_some_and(|size| size != view.surface.pixels.size());
         }
         self.previews.refresh(&mut self.views, &mut updates);
-        // With the page's first frame in its new layout, so the window switches to both at once.
-        #[cfg(any(target_os = "macos", target_os = "linux"))]
         for (&tab, view) in &mut self.views {
+            if let Some(size) = view.gate.take_painted_popup() {
+                updates.push(Update::ExtensionSize(tab, size));
+            }
+            // With the page's first frame in its new layout, so the window switches to both at once.
+            #[cfg(any(target_os = "macos", target_os = "linux"))]
             if !view.gpu_waiting
                 && let Some(active) = view.laid_out.take()
             {

@@ -96,7 +96,10 @@ pub(super) fn start_engine(state: &mut AppState) {
         std::sync::Arc::new(crate::engine::wake_all_windows),
         profile_dir,
         state.engine_download_directory(),
-        state.restores_default_cookies(),
+        elaris::ladybird::StartupOptions {
+            restore_session_cookies: state.restores_default_cookies(),
+            global_privacy_control: state.global_privacy_control(),
+        },
     ) {
         Ok(engine) => {
             // The window's views belong to its profile and browsing mode, whichever others share
@@ -450,8 +453,6 @@ pub(crate) fn shut_down(state: &mut AppState, _: &mut Tx) {
     #[cfg(target_os = "macos")]
     crate::platform::macos::menu::unregister_window(state.window_id);
     state.persist_session();
-    state.clear_browsing_data_on_quit();
-    state.browser.shut_down();
     for storage in closing_stores(state) {
         let Err(error) = storage.flush_on_close() else {
             continue;

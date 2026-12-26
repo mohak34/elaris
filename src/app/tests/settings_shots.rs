@@ -105,6 +105,7 @@ fn settings_screenshots() {
                 "quit",
                 "peek",
                 "extension-popup",
+                "extension-opening",
                 "extension-install",
                 "http-authentication",
                 "form-suggestions",
@@ -143,6 +144,9 @@ fn settings_screenshots() {
                 "page-gallery",
                 "page-processes",
                 "page-extensions",
+                "page-extensions-list",
+                "page-extensions-filter",
+                "page-extensions-removal",
                 "page-extensions-empty",
                 "page-extensions-discover",
                 "page-extensions-install",
@@ -465,6 +469,9 @@ pub(super) fn fixture(key: &'static str) -> AppState {
         "page-gallery" => "elaris://gallery",
         "page-processes" => "elaris://processes",
         "page-extensions"
+        | "page-extensions-list"
+        | "page-extensions-filter"
+        | "page-extensions-removal"
         | "page-extensions-empty"
         | "page-extensions-install"
         | "page-extensions-discover" => "elaris://extensions",
@@ -474,9 +481,8 @@ pub(super) fn fixture(key: &'static str) -> AppState {
         "site-shields-summary" | "site-shields" => "https://news.example.com/",
         "http-authentication" => "https://accounts.example.com/",
         "form-suggestions" | "extension-sidebar" => "example.com",
-        "peek" | "extension-popup" | "extension-install" | "address-idle" | "address-loading" => {
-            "example.com"
-        }
+        "peek" | "extension-popup" | "extension-opening" | "extension-install" | "address-idle"
+        | "address-loading" => "example.com",
         "private" | "transfers" | "commands" | "omnibox-links" | "commands-inline" | "folders"
         | "folders-nested" | "folders-unloaded" | "folders-panel" | "folders-search"
         | "folders-split" | "tab-name-card" | "folders-style" | "spaces" | "spaces-new"
@@ -618,7 +624,7 @@ pub(super) fn fixture(key: &'static str) -> AppState {
                 origin: [120., 100.],
             })
         }
-        "extension-popup" => {
+        "extension-popup" | "extension-opening" => {
             let mut page = crate::tab::Tab::new(crate::tab::TabId::next(), "about:blank".into());
             page.zoom_override = Some(100);
             state.browser.peek = Some(crate::browser::peek::PeekState {
@@ -626,12 +632,16 @@ pub(super) fn fixture(key: &'static str) -> AppState {
                     name: "Example extension".into(),
                     preferred: [320.0, 280.0],
                     bounds: None,
-                    ready: true,
+                    ready: key == "extension-popup",
                 }),
                 page: Box::new(page),
                 source: state.browser.active_tab().unwrap().id(),
                 origin: [0.0; 2],
-            })
+            });
+            if key == "extension-opening" {
+                state.peek_presentation.open_extension(0.0);
+                crate::ui::peek::advance(&mut state, 0.2, &mut elaris_ui::Tx::default());
+            }
         }
         "sidebar-player" | "sidebar-player-live" => {
             let active = state.browser.active_tab().unwrap().id();
@@ -814,7 +824,11 @@ pub(super) fn fixture(key: &'static str) -> AppState {
         | "page-privacy"
         | "page-unknown" => (),
         "page-processes" => seed_processes(&mut state),
-        "page-extensions" | "page-extensions-install" => seed_extensions(&mut state, key),
+        "page-extensions"
+        | "page-extensions-install"
+        | "page-extensions-list"
+        | "page-extensions-filter"
+        | "page-extensions-removal" => seed_extensions(&mut state, key),
         "page-extensions-empty" => state.extensions_page.list = Some(Vec::new()),
         "page-extensions-discover" => {
             state.extensions_page.list = Some(Vec::new());
@@ -1299,7 +1313,6 @@ fn seed_bookmarks(state: &mut AppState) {
         .unwrap();
 }
 
-/// A browser process, two sites (one shared by two tabs) and a spare, as the engine reports them.
 fn seed_extensions(state: &mut AppState, key: &str) {
     use elaris::ladybird::{ExtensionPermissions, ExtensionPrompt, ExtensionPromptKind};
     let extension = |id: &str, name: &str, version: &str| elaris::ladybird::InstalledExtension {
@@ -1366,6 +1379,28 @@ fn seed_extensions(state: &mut AppState, key: &str) {
         .extensions_page
         .expanded
         .insert("bitwarden@example.com".into());
+    if matches!(key, "page-extensions-list" | "page-extensions-filter") {
+        state.extensions_page.expanded.clear();
+        state.set_address_pin("bitwarden@example.com", "Bitwarden Password Manager", true);
+        let mut reader = extension("reader@example.com", "Reader View", "3.2");
+        reader.private_browsing_allowed = true;
+        let mut review = extension("focus@example.com", "Focus Mode", "1.2");
+        review.loaded = false;
+        review.can_review = true;
+        state
+            .extensions_page
+            .list
+            .as_mut()
+            .unwrap()
+            .extend([reader, review]);
+        if key == "page-extensions-filter" {
+            state.extensions_page.filter = crate::app::ExtensionFilter::Attention;
+            state.open_keyed_dropdown("extensions-filter");
+        }
+    }
+    if key == "page-extensions-removal" {
+        state.extensions_page.removing = Some("bitwarden@example.com".into());
+    }
     if key == "page-extensions-install" {
         let id = state.browser.active_tab().expect("a tab").id();
         state.browser.page_mut(id).expect("the tab").extension_prompt = Some(ExtensionPrompt {
@@ -1376,6 +1411,7 @@ fn seed_extensions(state: &mut AppState, key: &str) {
     }
 }
 
+/// A browser process, two sites (one shared by two tabs) and a spare, as the engine reports them.
 fn seed_processes(state: &mut AppState) {
     use elaris_core::processes::{Overview, Process, ProcessTab};
     let process = |id: u64, kind: &str, site: &str, cpu: f64, mib: u64| Process {

@@ -13,16 +13,15 @@ use elaris_core::profiles::ProfileLease;
 use elaris_core::settings::{BrowsingDataKind, SettingsChange};
 use elaris_ui::Tx;
 
+use super::space_profiles::preferences;
 use crate::engine::{Engine, SessionScope};
+use crate::profiles::{ProfileServices, ProfileShared, Profiles};
 use crate::storage::{DownloadClear, Storage};
 
 const HISTORY_NOT_CLEARED: &str = "Could not clear browsing history.";
 const DOWNLOADS_NOT_CLEARED: &str =
     "Could not clear the download history. Only All time clears a damaged one.";
 const ENGINE_DATA_NOT_CLEARED: &str = "Could not clear all browsing data. Try again.";
-
-static QUIT_CLEANUP: Once = Once::new();
-static QUIT_CLEANUP_NOTICE: Once = Once::new();
 
 fn clear_once(
     on_quit: &Once,
@@ -123,33 +122,112 @@ impl ClearDataDialog {
     }
 }
 
+/// Clears what each profile used this run asks for by its own settings, in its own storage and its
+/// own engine sessions. Call it once every window has gone.
+pub(crate) fn clear_browsing_data_on_quit(profiles: &Profiles) {
+    let (used, missed) = profiles.used();
+    for (profile, error) in missed {
+        elaris_core::log::warn!(
+            "storage",
+            "cannot open profile {} for quit cleanup: {error}",
+            profile.raw()
+        );
+        if let Ok(lease) = profiles.registry().acquire(profile)
+            && let Err(error) = Storage::mark_missed_quit_cleanup(lease.paths())
+        {
+            elaris_core::log::warn!("storage", "cannot mark missed quit cleanup: {error}");
+        }
+    }
+    for services in used {
+        // The reason is logged on load, and can quote the file.
+        let unread = matches!(services.storage().take_config_load(), Some(Err(_)));
+        let cleanup = QuitCleanup {
+            profile: services.id(),
+            selected: preferences(&services).0.clear_on_quit,
+            storage: Arc::clone(services.storage()),
+            lease: services.lease(),
+        };
+        clear_once(services.quit_cleanup(), &cleanup.selected, unread, || {
+            let mut failures = Vec::new();
+            if unread {
+                failures.push("its settings could not be read".to_owned());
+            }
+            clear_profile_on_quit(profiles, &cleanup, failures);
+        });
+    }
+}
+
+fn clear_profile_on_quit(profiles: &Profiles, cleanup: &QuitCleanup, mut failures: Vec<String>) {
+    let storage = &cleanup.storage;
+    if let Err(error) = storage.mark_quit_cleanup_pending() {
+        elaris_core::log::warn!("storage", "could not mark quit cleanup pending: {error}");
+    }
+    let engine_data = quit_engine_data(std::slice::from_ref(cleanup), &mut failures);
+    if !engine_data.is_empty()
+        && let Err(error) = Engine::clear_on_quit(engine_data)
+    {
+        failures.push(error);
+    }
+    failures.extend(clear_profiles_on_quit(std::slice::from_ref(cleanup)));
+    // The default profile holds every window's saved tabs.
+    if cleanup.selected.contains(&BrowsingDataKind::History)
+        && let Err(error) = profiles
+            .services(ProfileId::DEFAULT)
+            .map_err(|error| error.to_string())
+            .and_then(|home| clear_saved_history(home.storage(), home.shared(), cleanup.profile))
+    {
+        failures.push(format!("saved tabs: {error}"));
+    }
+
+    if failures.is_empty() {
+        if let Err(error) = storage.mark_quit_cleanup_complete() {
+            elaris_core::log::warn!("storage", "could not mark quit cleanup complete: {error}");
+        }
+    } else {
+        elaris_core::log::warn!(
+            "storage",
+            "browsing data cleanup of profile {} on quit was incomplete: {}",
+            cleanup.profile.raw(),
+            failures.join("; ")
+        );
+    }
+}
+
+/// Takes `profile`'s browsing out of every window saved in `storage`. The windows in `shared` and
+/// the cutoff that keeps its open pages out of later saves change only once the file is written.
+fn clear_saved_history(
+    storage: &Storage,
+    shared: &ProfileShared,
+    profile: ProfileId,
+) -> Result<(), String> {
+    let mut windows = shared.sessions();
+    let mut staged = windows.clone();
+    staged.clear_history(profile.raw());
+    // Taken before the write, so a page reached during it still counts as new.
+    let cutoff = std::time::Instant::now();
+    // Recorded first: once the clear succeeds, losing the merged file must not bring the
+    // pages back from the older ones.
+    storage.ensure_session_writable()?;
+    storage
+        .record_history_cleared(profile.raw())
+        .map_err(|error| format!("cannot record the history clear: {error}"))?;
+    storage.commit_merged_session(&staged)?;
+    shared
+        .history_cleared
+        .write()
+        .expect("history cutoff lock poisoned")
+        .insert(profile.raw(), cutoff);
+    *windows = staged;
+    Ok(())
+}
+
 impl super::AppState {
-    /// Takes `profile`'s browsing out of every saved window. The windows and the cutoff that
-    /// keeps its open pages out of later saves change only once the file is written.
+    /// Takes `profile`'s browsing out of every saved window.
     pub(super) fn clear_saved_history(&self, profile: ProfileId) -> Result<(), String> {
         let storage = self
             .session_storage()
             .ok_or("Session storage unavailable")?;
-        let shared = self.session_shared();
-        let mut windows = shared.sessions();
-        let mut staged = windows.clone();
-        staged.clear_history(profile.raw());
-        // Taken before the write, so a page reached during it still counts as new.
-        let cutoff = std::time::Instant::now();
-        // Recorded first: once the clear succeeds, losing the merged file must not bring the
-        // pages back from the older ones.
-        storage.ensure_session_writable()?;
-        storage
-            .record_history_cleared(profile.raw())
-            .map_err(|error| format!("cannot record the history clear: {error}"))?;
-        storage.commit_merged_session(&staged)?;
-        shared
-            .history_cleared
-            .write()
-            .expect("history cutoff lock poisoned")
-            .insert(profile.raw(), cutoff);
-        *windows = staged;
-        Ok(())
+        clear_saved_history(&storage, &self.session_shared(), profile)
     }
 
     pub(crate) fn toggle_clear_on_quit(&mut self, kind: BrowsingDataKind) {
@@ -162,74 +240,30 @@ impl super::AppState {
         ));
     }
 
+    /// The profiles this window has open, and the default one, whose last cleanup did not finish.
+    fn unfinished_quit_cleanups(&self) -> impl Iterator<Item = Arc<ProfileServices>> {
+        self.home()
+            .into_iter()
+            .chain(self._profile.clone())
+            .chain(self.represented.values().cloned())
+            .filter(|services| services.storage().previous_quit_cleanup_incomplete())
+    }
+
     pub(crate) fn previous_quit_cleanup_incomplete(&self) -> bool {
-        self.session_storage()
-            .is_some_and(|storage| storage.previous_quit_cleanup_incomplete())
+        self.unfinished_quit_cleanups().next().is_some()
     }
 
     pub(super) fn report_incomplete_quit_cleanup(&mut self, tx: &mut Tx) {
-        if self.previous_quit_cleanup_incomplete() {
-            QUIT_CLEANUP_NOTICE.call_once(|| {
-                self.toasts
-                    .show(tx, "The last browsing data cleanup may not have finished.");
-            });
+        let mut unreported = false;
+        for services in self.unfinished_quit_cleanups() {
+            services
+                .quit_cleanup_notice()
+                .call_once(|| unreported = true);
         }
-    }
-
-    /// Clears what each profile's own settings ask for when the browser quits, in its own
-    /// storage and its own engine session.
-    pub(super) fn clear_browsing_data_on_quit(&mut self) {
-        self.sync_shared_settings();
-        let (profiles, unread) = self.quit_cleanup_profiles();
-        let selected: BTreeSet<_> = profiles
-            .iter()
-            .flat_map(|profile| profile.selected.iter().copied())
-            .collect();
-        clear_once(&QUIT_CLEANUP, &selected, !unread.is_empty(), || {
-            let session_storage = self.session_storage();
-            let storage = session_storage.as_deref();
-            if let Some(storage) = storage
-                && let Err(error) = storage.mark_quit_cleanup_pending()
-            {
-                elaris_core::log::warn!("storage", "could not mark quit cleanup pending: {error}");
-            }
-
-            let mut failures = unread;
-            let engine_data = quit_engine_data(&profiles, &mut failures);
-            if !engine_data.is_empty()
-                && let Err(error) = Engine::clear_on_quit(engine_data)
-            {
-                failures.push(error);
-            }
-            failures.extend(clear_profiles_on_quit(&profiles));
-            for profile in &profiles {
-                if profile.selected.contains(&BrowsingDataKind::History)
-                    && let Err(error) = self.clear_saved_history(profile.profile)
-                {
-                    failures.push(format!(
-                        "profile {} saved tabs: {error}",
-                        profile.profile.raw()
-                    ));
-                }
-            }
-
-            if failures.is_empty() {
-                if let Some(storage) = storage
-                    && let Err(error) = storage.mark_quit_cleanup_complete()
-                {
-                    elaris_core::log::warn!(
-                        "storage",
-                        "could not mark quit cleanup complete: {error}"
-                    );
-                }
-            } else {
-                elaris_core::log::warn!(
-                    "storage",
-                    "browsing data cleanup on quit was incomplete: {}",
-                    failures.join("; ")
-                );
-            }
-        });
+        if unreported {
+            self.toasts
+                .show(tx, "The last browsing data cleanup may not have finished.");
+        }
     }
 
     /// Whether a clear of the window's profile is still going. It takes one at a time, so a failure
@@ -426,11 +460,11 @@ fn clear_result(answer: &Receiver<Result<(), String>>) -> Option<Result<(), Stri
 }
 
 /// One profile's cleanup at quit: what its settings ask for, its storage and its lease.
-pub(super) struct QuitCleanup {
-    pub(super) profile: ProfileId,
-    pub(super) selected: BTreeSet<BrowsingDataKind>,
-    pub(super) storage: Arc<Storage>,
-    pub(super) lease: Option<Arc<ProfileLease>>,
+struct QuitCleanup {
+    profile: ProfileId,
+    selected: BTreeSet<BrowsingDataKind>,
+    storage: Arc<Storage>,
+    lease: Arc<ProfileLease>,
 }
 
 impl QuitCleanup {
@@ -450,7 +484,7 @@ impl QuitCleanup {
         }
         let scope = SessionScope {
             key: ContextKey::Persistent(self.profile, ContainerId::DEFAULT),
-            lease: Arc::clone(self.lease.as_ref()?),
+            lease: Arc::clone(&self.lease),
         };
         Some((Some(scope), data))
     }
@@ -468,10 +502,7 @@ fn quit_engine_data(
             continue;
         };
         engine_data.push((scope, data));
-        let Some(lease) = &profile.lease else {
-            continue;
-        };
-        match lease.container_leases() {
+        match profile.lease.container_leases() {
             Ok(leases) => {
                 for lease in leases {
                     let lease = match lease {
@@ -541,7 +572,7 @@ mod tests {
                 profile: ProfileId::DEFAULT,
                 selected: BTreeSet::from([BrowsingDataKind::SiteData]),
                 storage: Arc::clone(services.storage()),
-                lease: Some(Arc::clone(&lease)),
+                lease: Arc::clone(&lease),
             }],
             &mut failures,
         );
@@ -582,11 +613,14 @@ mod tests {
         };
         let (personal, work) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
         let ((personal, personal_paths), (work, work_paths)) = (open(&personal), open(&work));
+        let host = tempfile::tempdir().unwrap();
+        let host = Profiles::open(Paths::for_profile_root(host.path())).unwrap();
+        let lease = host.services(ProfileId::DEFAULT).unwrap().lease();
         let cleanup = |selected, storage| QuitCleanup {
             profile: ProfileId::DEFAULT,
             selected,
             storage,
-            lease: None,
+            lease: Arc::clone(&lease),
         };
         let failures = clear_profiles_on_quit(&[
             cleanup(BTreeSet::new(), personal),
@@ -617,7 +651,7 @@ mod tests {
             profile,
             selected: selected.iter().copied().collect(),
             storage: Arc::clone(services.storage()),
-            lease: Some(services.lease()),
+            lease: services.lease(),
         };
         assert!(
             cleanup(ProfileId::DEFAULT, &[BrowsingDataKind::History])

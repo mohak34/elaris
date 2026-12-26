@@ -15,8 +15,9 @@ mod sharing;
 use std::collections::HashMap;
 use std::convert::Infallible;
 use std::io;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, TryRecvError};
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
+use std::sync::{Arc, Mutex, MutexGuard, Once, PoisonError, Weak};
 use std::time::Duration;
 
 use elaris_core::context::ProfileId;
@@ -45,8 +46,11 @@ struct OpenProfile {
     // nothing here holds it either.
     lease: Arc<ProfileLease>,
     storage: Arc<Storage>,
+    global_privacy_control: Arc<AtomicBool>,
     shared: Arc<ProfileShared>,
     unsaved: Arc<UnsavedConfig>,
+    quit_cleanup: Once,
+    quit_cleanup_notice: Once,
 }
 
 impl Drop for OpenProfile {
@@ -63,6 +67,20 @@ impl Drop for ProfileServices {
 }
 
 impl ProfileServices {
+    pub(crate) fn global_privacy_control(&self) -> bool {
+        self.open.global_privacy_control.load(Ordering::Relaxed)
+    }
+
+    /// Runs the profile's cleanup as the browser quits, once.
+    pub(crate) fn quit_cleanup(&self) -> &Once {
+        &self.open.quit_cleanup
+    }
+
+    /// Tells the user of an unfinished earlier cleanup, once.
+    pub(crate) fn quit_cleanup_notice(&self) -> &Once {
+        &self.open.quit_cleanup_notice
+    }
+
     #[cfg_attr(not(feature = "ladybird-bridge"), allow(dead_code))]
     pub(crate) fn id(&self) -> ProfileId {
         self.open.lease.id()
@@ -127,6 +145,8 @@ pub(crate) struct Profiles {
     default_paths: Paths,
     sharing: Arc<Sharing>,
     slots: Mutex<HashMap<ProfileId, Slot>>,
+    /// All profiles read the last confirmed choice. Only the default storage worker updates it.
+    global_privacy_control: Arc<AtomicBool>,
 }
 
 impl Profiles {
@@ -145,6 +165,7 @@ impl Profiles {
             default_paths,
             sharing: Arc::new(sharing),
             slots: Mutex::default(),
+            global_privacy_control: Arc::default(),
         })
     }
 
@@ -185,14 +206,22 @@ impl Profiles {
         let (retiring, retired) = mpsc::channel();
         // Fields drop in order, so the lease is released before the slot hears of it.
         let held = (Arc::clone(&lease), retiring);
-        let storage = Storage::open_holding(paths, Arc::clone(&unsaved), held)?;
+        let storage = Storage::open_holding(
+            paths,
+            Arc::clone(&unsaved),
+            held,
+            (id == ProfileId::DEFAULT).then(|| Arc::clone(&self.global_privacy_control)),
+        )?;
         let shared =
             ProfileShared::starting_with(unsaved.take_last_seen(), Arc::clone(&self.sharing));
         let services = self.handle(Arc::new(OpenProfile {
             lease,
             storage: Arc::new(storage),
+            global_privacy_control: Arc::clone(&self.global_privacy_control),
             shared: Arc::new(shared),
             unsaved: Arc::clone(&unsaved),
+            quit_cleanup: Once::new(),
+            quit_cleanup_notice: Once::new(),
         }));
         let slot = if id == ProfileId::DEFAULT {
             Slot::Resident(Arc::clone(&services))
@@ -227,14 +256,14 @@ impl Profiles {
 
     /// The services of every profile opened during this run, opened again if no one holds them
     /// now, and why each one that would not open failed. A profile deleted since is left out.
-    pub(crate) fn used(&self) -> (Vec<Arc<ProfileServices>>, Vec<String>) {
+    pub(crate) fn used(&self) -> (Vec<Arc<ProfileServices>>, Vec<(ProfileId, io::Error)>) {
         let ids: Vec<ProfileId> = self.slots().keys().copied().collect();
         let mut failures = Vec::new();
         let used = ids
             .into_iter()
             .filter_map(|id| {
                 self.services(id)
-                    .map_err(|error| failures.push(format!("profile {}: {error}", id.raw())))
+                    .map_err(|error| failures.push((id, error)))
                     .ok()
             })
             .collect();

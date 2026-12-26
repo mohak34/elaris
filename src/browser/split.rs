@@ -126,7 +126,7 @@ impl Browser {
                     .tabs()
                     .filter(|other| !leaving.contains(other) || placed.contains(other))
                     .filter(|other| self.tab(*other).map(|tab| tab.section()) == section)
-                    .max_by_key(|other| self.tabs.iter().position(|tab| tab.id() == *other));
+                    .max_by_key(|other| self.tab_slot(*other));
                 if anchor.is_none_or(|after| self.place_after(tab, after)) {
                     placed.push(tab);
                 }
@@ -206,14 +206,7 @@ impl Browser {
     pub(crate) fn visible_tabs(&self) -> Vec<Option<TabId>> {
         self.displayed_split().map_or_else(
             || vec![self.selection.active(), None],
-            |split| {
-                let visible = split.panes();
-                if visible.contains(&None) || visible.contains(&self.selection.active()) {
-                    visible.to_vec()
-                } else {
-                    vec![self.selection.active(), None]
-                }
-            },
+            |split| split.panes().to_vec(),
         )
     }
 

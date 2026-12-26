@@ -1288,17 +1288,21 @@ fn pinned_extension_button(state: &AppState, theme: &Theme, pin: &PinnedExtensio
     };
     let glyph = match image {
         Some(icon) => el().size(theme::ICON, theme::ICON).pixels(icon),
-        None => icon(&icons::EXTENSION, theme::ICON).color(theme.icon),
+        None => {
+            crate::ui::components::identity::monogram(&pin.name, theme::ICON + space::S1, theme)
+        }
     };
     let button =
         controls::icon_button_frame(&key, &pin.name, theme::ICON_BUTTON, theme).child(glyph);
-    if inactive {
+    if inactive || state.extension_actions_loading() {
         return crate::ui::components::widgets::block_pointer(button.disabled(true)).opacity(0.65);
     }
     let id = pin.id.clone();
     let button = crate::ui::components::hover_highlight::attach(button)
         .on_press_tx(move |state: &mut AppState, tx| state.press_pinned_extension(&id, tx));
-    if live.is_some_and(|button| !button.enabled) {
+    if state.extension_popup_pin() == Some(&pin.id) {
+        button.fill(theme.press).expanded(true)
+    } else if live.is_some_and(|button| !button.enabled) {
         button.opacity(theme.disabled_opacity)
     } else {
         button

@@ -65,7 +65,7 @@ impl AppState {
 
     /// The default profile's services, which hold every window's saved session. None before
     /// profiles open, as in tests, where the window's own storage stands in.
-    fn home(&self) -> Option<Arc<ProfileServices>> {
+    pub(super) fn home(&self) -> Option<Arc<ProfileServices>> {
         crate::profiles::opened()?
             .services(ProfileId::DEFAULT)
             .inspect_err(|error| {
@@ -416,51 +416,6 @@ impl AppState {
             .or_else(|| crate::profiles::opened()?.services(profile).ok())
     }
 
-    /// What each profile used this run clears when the browser quits, by its own settings, and
-    /// which profiles could not say: one that would not open, or whose settings failed to load.
-    pub(super) fn quit_cleanup_profiles(
-        &self,
-    ) -> (Vec<super::clear_data::QuitCleanup>, Vec<String>) {
-        use super::clear_data::QuitCleanup;
-        let Some(host) = crate::profiles::opened() else {
-            let cleanups = self
-                .storage
-                .iter()
-                .map(|storage| QuitCleanup {
-                    profile: self.window_profile(),
-                    selected: self.settings.clear_on_quit.clone(),
-                    storage: Arc::clone(storage),
-                    lease: None,
-                })
-                .collect();
-            return (cleanups, Vec::new());
-        };
-        let (used, mut failures) = host.used();
-        let cleanups = used
-            .into_iter()
-            .map(|services| {
-                // These failures are logged, and the error can quote the file.
-                if let Some(Err(_)) = services.storage().take_config_load() {
-                    failures.push(format!(
-                        "profile {} settings could not be read",
-                        services.id().raw()
-                    ));
-                }
-                QuitCleanup {
-                    profile: services.id(),
-                    selected: if services.id() == self.window_profile() {
-                        self.settings.clear_on_quit.clone()
-                    } else {
-                        preferences(&services).0.clear_on_quit
-                    },
-                    storage: Arc::clone(services.storage()),
-                    lease: Some(services.lease()),
-                }
-            })
-            .collect();
-        (cleanups, failures)
-    }
-
     /// A setting that holds for the whole app, read from the default profile's settings whichever
     /// profile is on screen. Before profiles open, as in tests, the window's own settings stand in.
     /// Rendering asks for these, so it copies only what `read` returns once they are loaded.
@@ -626,7 +581,20 @@ impl AppState {
     /// Runs `change` with the active page's profile in place of the window's: its settings, site
     /// choices, storage and engine handle. None when that profile is not open here.
     pub(crate) fn as_page_owner<R>(&mut self, change: impl FnOnce(&mut Self) -> R) -> Option<R> {
-        let services = match self.page_owner() {
+        let owner = self
+            .browser
+            .active_tab()
+            .map_or(self.window_profile(), Tab::profile);
+        self.as_profile(owner, change)
+    }
+
+    /// [`Self::as_page_owner`] for `profile`, whichever page is active.
+    pub(super) fn as_profile<R>(
+        &mut self,
+        profile: ProfileId,
+        change: impl FnOnce(&mut Self) -> R,
+    ) -> Option<R> {
+        let services = match self.other_services(profile) {
             Ok(None) => return Some(change(self)),
             Ok(Some(services)) => services,
             Err(()) => return None,

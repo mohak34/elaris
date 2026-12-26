@@ -3,9 +3,8 @@
 use elaris_ui::Tx;
 
 use super::super::{APP_NAME, AppState};
-use crate::storage;
 use crate::tab::{Tab, TabId, TabSection};
-use elaris_session::internal::{InternalPage, InternalRoute};
+use elaris_session::internal::InternalPage;
 
 /// Rune's per-frame hook: forwards UI changes to the browser and shows what it reported.
 pub(crate) fn poll(state: &mut AppState, clock: f64, tx: &mut Tx) -> bool {
@@ -139,10 +138,7 @@ pub(crate) fn poll(state: &mut AppState, clock: f64, tx: &mut Tx) -> bool {
         tx.animated();
     }
     let previous_peek = state.browser.peek.as_ref().map(|peek| peek.page.id());
-    state.load_progress_before.clear();
-    state
-        .load_progress_before
-        .extend(state.browser.load_progress());
+    let tab_count = state.browser.tabs().len();
     let previous_fullscreen = state.browser.fullscreen_tab().is_some();
     state.browser.expire_fullscreen_resize(clock);
     // A restarted engine starts from nothing, so it takes the settings before its pages open.
@@ -264,9 +260,29 @@ pub(crate) fn poll(state: &mut AppState, clock: f64, tx: &mut Tx) -> bool {
     let tab_drag_changed = update_tab_drag(state, clock, tx);
     state.follow_space_profile();
     let configuration_changed = update_configuration(state, &polled, tx);
-    let browsing_data_changed = update_browsing_data_size(state, clock, tx);
+    let shows_privacy = |tab: &Tab| {
+        tab.internal.as_ref().is_some_and(|route| {
+            route.page() == Some(InternalPage::Settings)
+                && crate::ui::internal::settings_category(route.section()) == "settings-privacy"
+        })
+    };
+    let showing_privacy_settings = state.browser.displayed_split().map_or_else(
+        || state.browser.active_tab().is_some_and(shows_privacy),
+        |split| {
+            split
+                .panes()
+                .iter()
+                .flatten()
+                .any(|&id| state.browser.tab(id).is_some_and(shows_privacy))
+        },
+    );
+    let browsing_data_changed =
+        update_browsing_data_size(state, clock, tx, showing_privacy_settings);
     let shared_settings_changed = state.sync_shared_settings() | state.sync_separate_favourites();
     state.follow_keybindings();
+    let gpc = showing_privacy_settings.then(|| state.gpc_switch_value());
+    let gpc_changed = std::mem::replace(&mut state.displayed_gpc, gpc) != gpc && gpc.is_some();
+
     #[cfg(target_os = "linux")]
     {
         use elaris_ui::WindowBackdrop;
@@ -340,12 +356,7 @@ pub(crate) fn poll(state: &mut AppState, clock: f64, tx: &mut Tx) -> bool {
                 .is_some_and(|split| split.panes().iter().flatten().copied().any(holds_lock)),
     );
     // A poll commit lands at once unless asked, which would snap the load bar to its progress.
-    if load_released
-        || !state
-            .browser
-            .load_progress()
-            .eq(state.load_progress_before.iter().copied())
-    {
+    if load_released || polled.progress_changed || state.browser.tabs().len() != tab_count {
         tx.animated();
     }
     let folder_panel_changed = crate::ui::poll_folder_panel(state, clock, tx);
@@ -421,13 +432,15 @@ pub(crate) fn poll(state: &mut AppState, clock: f64, tx: &mut Tx) -> bool {
         || tab_drag_changed
         || folders_opened;
     // A reveal needs that commit even in an inactive window: it finds the row in what was built.
-    idle_changed || tab_revealed || (changed && state.window_active != Some(false))
+    idle_changed || tab_revealed || gpc_changed || (changed && state.window_active != Some(false))
 }
 
-fn update_browsing_data_size(state: &mut AppState, clock: f64, tx: &mut Tx) -> bool {
-    let showing_privacy_settings = state.browser.active_tab().is_some_and(|tab| {
-        tab.internal.as_ref().and_then(InternalRoute::page) == Some(InternalPage::Settings)
-    }) && state.settings_category() == "settings-privacy";
+fn update_browsing_data_size(
+    state: &mut AppState,
+    clock: f64,
+    tx: &mut Tx,
+    showing_privacy_settings: bool,
+) -> bool {
     if !tx.window_visible() {
         state.browsing_data_refresh_at = 0.0;
     } else if showing_privacy_settings && clock >= state.browsing_data_refresh_at {
@@ -465,6 +478,7 @@ fn recover_from_crashes(state: &mut AppState, polled: &mut crate::browser::Polle
             Toast::new("A page ran out of memory").icon(&icons::ACTIVITY)
         } else if state.browser.allow_crash_reload(id) {
             state.reload(id);
+            polled.progress_changed = true;
             Toast::new("A page crashed, reloading it").icon(&icons::RELOAD)
         } else {
             Toast::new("A page keeps crashing").icon(&icons::INFO)
@@ -578,7 +592,7 @@ fn update_peek(state: &mut AppState, previous: Option<TabId>, clock: f64, tx: &m
         .is_some_and(|peek| Some(peek.page.id()) != previous)
     {
         if state.browser.extension_popup().is_some() {
-            state.peek_presentation = Default::default();
+            state.peek_presentation.open_extension(clock);
         } else {
             state.peek_presentation.open(clock);
         }
@@ -665,26 +679,20 @@ pub(in crate::app) fn update_configuration(
     if let Some((_, error)) = directory_error {
         state.configuration_issue = Some(error.clone());
     }
-    let events = state
-        .storage
-        .as_ref()
-        .map_or_else(Vec::new, |storage| storage.take_config_events());
     let mut changed = directory_error.is_some();
-    for event in events {
-        match event {
-            storage::ConfigEvent::Saved(Ok(())) => {}
-            storage::ConfigEvent::Saved(Err(error)) => {
-                state.configuration_issue = Some(error);
-                changed = true;
-            }
-            storage::ConfigEvent::Reloaded(Ok(load), writes) => {
-                state.apply_config_load(*load, writes, tx);
-                changed = true;
-            }
-            storage::ConfigEvent::Reloaded(Err(error), _) => {
-                state.configuration_issue = Some(error);
-                changed = true;
-            }
+    let Some(storage) = &state.storage else {
+        return changed;
+    };
+    let updates = storage.take_config_updates();
+    if state.configuration_save_issue != updates.save_issue {
+        state.configuration_save_issue = updates.save_issue;
+        changed = true;
+    }
+    for (reload, writes) in updates.reloads {
+        changed = true;
+        match reload {
+            Ok(load) => state.apply_config_load(load, writes, tx),
+            Err(error) => state.configuration_issue = Some(error),
         }
     }
     changed

@@ -203,7 +203,7 @@ impl Browser {
             let mut tab = self.saved_page(saved, deferred, section, owner, home)?;
             tab.set_favourite_space(kept);
             let id = tab.id();
-            self.tabs.push(tab);
+            self.insert_in_order(self.tabs.len(), tab);
             Some(id)
         });
         if start < self.tabs.len() {
@@ -212,7 +212,7 @@ impl Browser {
                 .find(|tab| self.home_space(tab).is_some())
                 .map(Tab::id);
             self.resort();
-            self.bump_tab_membership_revision();
+            self.sync_tab_membership();
             self.mark_session_changed();
             if let Some(first) = first.filter(|_| self.selection.active().is_none()) {
                 self.set_active(first);
@@ -429,8 +429,13 @@ impl Browser {
             space
         };
         let index = self.block_end(section, space, tab.profile());
-        self.tabs.insert(index, tab);
-        self.bump_tab_membership_revision();
+        self.insert_in_order(index, tab);
+        if self.folders.is_empty() {
+            self.append_root_tab(id, section, space);
+            self.bump_tab_membership_revision();
+        } else {
+            self.sync_tab_membership();
+        }
         self.mark_session_changed();
         if self.selection.active().is_none() && self.tab(id).is_some_and(|tab| self.shows(tab)) {
             self.set_active(id);
@@ -474,7 +479,7 @@ impl Browser {
 
     /// Closes the tab and activates its neighbor if it was active.
     pub(crate) fn close_tab(&mut self, id: TabId) {
-        let Some(index) = self.tabs.iter().position(|tab| tab.id() == id) else {
+        let Some(index) = self.tab_slot(id) else {
             return;
         };
         self.decline_pending_install(&self.tabs[index]);
@@ -517,7 +522,7 @@ impl Browser {
         page.muted = old.muted;
         page.last_seen = old.last_seen;
         let id = page.id();
-        let old = std::mem::replace(&mut self.tabs[index], page);
+        let old = self.replace_in_order(index, page);
         self.forget_view_keys(old.id());
         old.id().release();
         self.release_view(&old);
@@ -565,11 +570,7 @@ impl Browser {
         section: TabSection,
         index: usize,
     ) -> Result<(), Error> {
-        let source_index = self
-            .tabs
-            .iter()
-            .position(|tab| tab.id() == id)
-            .ok_or(Error::NoSuchTab(id))?;
+        let source_index = self.tab_slot(id).ok_or(Error::NoSuchTab(id))?;
         destination.prepare_transfer(
             id,
             section,
@@ -610,10 +611,10 @@ impl Browser {
             destination.keep_favourite_in(&mut tab, destination.active_space);
         }
         tab.set_folder(None);
-        destination.tabs.insert(insertion, tab);
+        destination.insert_in_order(insertion, tab);
         destination.mark_session_changed();
         destination.apply_transferred_zoom(id, previous_zoom);
-        destination.bump_tab_membership_revision();
+        destination.sync_tab_membership();
         Ok(())
     }
 
@@ -661,8 +662,8 @@ impl Browser {
         if self.selection.active() == Some(id) {
             self.reset_input();
         }
-        let tab = self.tabs.remove(index);
-        self.bump_tab_membership_revision();
+        let tab = self.take_from_order(index);
+        self.sync_tab_membership();
         self.mark_session_changed();
         self.remove_from_split(id);
         if self.selection.remove(id)
@@ -713,7 +714,8 @@ impl Browser {
             id.release();
         }
         self.tabs.clear();
-        self.bump_tab_membership_revision();
+        self.tab_slots.take();
+        self.sync_tab_membership();
         self.selection = Default::default();
         self.split = None;
         self.parked_splits.clear();

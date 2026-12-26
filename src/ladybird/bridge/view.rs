@@ -91,6 +91,15 @@ impl WebView {
         })
     }
 
+    /// A page frame reached this output at `time_ns` on CLOCK_MONOTONIC.
+    #[cfg(target_os = "linux")]
+    pub fn did_refresh_display(&self, output: u32, time_ns: i64, interval_ns: u32) {
+        // SAFETY: The view is live and owned by this thread.
+        unsafe {
+            elaris_ladybird_did_refresh_display(self.raw.as_ptr(), output, time_ns, interval_ns);
+        }
+    }
+
     /// Searches the page case-insensitively and highlights all matches.
     pub fn find(&mut self, query: &str, request_id: u64) -> Result<(), String> {
         let query = CString::new(query)
@@ -796,8 +805,8 @@ impl WebView {
         status_result(unsafe { elaris_ladybird_release_pointer_lock(self.raw.as_ptr()) })
     }
 
-    /// Sends one stage of a file drag from another app at a device-pixel point. `paths` are the
-    /// dragged files; the bridge needs them on the drag's start.
+    /// Sends one stage of a file drag from another app at a device-pixel point. `paths` are
+    /// counted on entry and opened only from the list supplied at the drop.
     pub fn file_drag_event(
         &mut self,
         stage: FileDragStage,
