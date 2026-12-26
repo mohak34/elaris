@@ -16,8 +16,9 @@ use crate::settings::{
     DownloadDirectory, MAX_CUSTOM_CONTENT_BLOCKER_FILTERS_BYTES, SettingsChange, StartupMode,
     ToolbarArea, ToolbarItem,
 };
+use crate::shared_settings::SharedSettings;
 
-use super::{AUTOPLAY_KEY, DEFAULT_CONFIG, editable_document};
+use super::{AUTOPLAY_KEY, DEFAULT_CONFIG, SHARING_GROUPS, SHARING_TABLE, editable_document};
 
 pub(super) static NEXT_TEMP_FILE: AtomicU64 = AtomicU64::new(1);
 
@@ -112,6 +113,21 @@ pub fn write_changes(
         save(path, &document)?;
     }
     Ok(written)
+}
+
+/// Replaces the shared settings file with `shared`, unless it can't be read. It takes the same keys
+/// as `config.toml`.
+pub fn save_shared(path: &Path, shared: &SharedSettings) -> Result<(), WriteError> {
+    read_document(path)?;
+    let mut document = editable_document("# Settings every Elaris profile shares\n")?;
+    let groups: toml_edit::Array = shared.groups().iter().map(|group| group.key()).collect();
+    let mut sharing = Table::new();
+    sharing.insert(SHARING_GROUPS, Item::Value(groups.into()));
+    document.insert(SHARING_TABLE, Item::Table(sharing));
+    for change in shared.changes() {
+        set_setting(&mut document, &change)?;
+    }
+    save(path, &document)
 }
 
 /// Applies `changes` to a document that is only read. A table one belongs in replaces whatever else

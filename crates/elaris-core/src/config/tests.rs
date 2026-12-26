@@ -16,6 +16,8 @@ use crate::settings::{
     SidebarSide, SiteForceDark, StartupMode, Toolbar, ToolbarArea, ToolbarItem, WindowDecorations,
 };
 
+use crate::shared_settings::{SettingsGroup, SharedSettings};
+
 use super::write::NEXT_TEMP_FILE;
 use super::*;
 
@@ -1874,5 +1876,70 @@ fn pinned_extensions_round_trip_in_order_and_skip_invalid_pins() {
     );
     assert_eq!(mixed.issues.len(), 2);
     assert_eq!(parse("[extensions]\npinned = 3\n").unwrap().issues.len(), 1);
+    fs::remove_dir_all(directory).unwrap();
+}
+
+#[test]
+fn shared_settings_load_as_they_were_saved() {
+    let directory = std::env::temp_dir().join(format!(
+        "elaris-shared-settings-{}-{}",
+        std::process::id(),
+        NEXT_TEMP_FILE.fetch_add(1, Ordering::Relaxed)
+    ));
+    let path = directory.join("shared-settings.toml");
+    assert_eq!(load_shared(&path).unwrap(), Default::default());
+    assert!(!path.exists());
+
+    let mut settings = Settings::default();
+    let mut shared = SharedSettings::default();
+    shared.choose(SettingsGroup::ALL.into(), &settings);
+    save_shared(&path, &shared).unwrap();
+    assert_eq!(load_shared(&path).unwrap(), (shared.clone(), Vec::new()));
+
+    settings.set_font("Serif");
+    settings.set_accent_color(crate::appearance::AccentColor::Purple);
+    settings.force_dark = true;
+    settings.compact_tabs = true;
+    settings.sidebar_width = Some(300);
+    settings.pinned_close = PinnedClose::ALL[1];
+    settings.toolbar = Toolbar::horizontal();
+    settings
+        .add_custom_search_engine("Kagi", "https://kagi.com/search?q=%s", "k")
+        .unwrap();
+    settings.search_engine = SearchEngine::Custom(0);
+    settings
+        .set_search_keyword(SearchEngine::Google, "goo")
+        .unwrap();
+    settings.memory_saver = elaris_memory_saver::MemorySaver::Off;
+    settings.keep_spare_renderer = true;
+    settings.keybindings = parse("[keybindings]\nnew_tab = \"mod+shift+y\"\n")
+        .unwrap()
+        .settings
+        .keybindings;
+    assert!(!settings.keybindings.is_empty());
+    for group in SettingsGroup::ALL {
+        shared.update(group, &settings);
+    }
+    settings.site_zoom.insert("https://a.test".into(), 150);
+    save_shared(&path, &shared).unwrap();
+    assert_eq!(load_shared(&path).unwrap(), (shared.clone(), Vec::new()));
+    assert!(!fs::read_to_string(&path).unwrap().contains("a.test"));
+
+    shared.choose([SettingsGroup::Search].into(), &settings);
+    save_shared(&path, &shared).unwrap();
+    let (loaded, _) = load_shared(&path).unwrap();
+    let mut seen = Settings::default();
+    loaded.apply_to(&mut seen);
+    assert_eq!(seen.search_engine, SearchEngine::Custom(0));
+    assert!(!seen.compact_tabs && !seen.force_dark);
+
+    fs::write(&path, "[sharing]\ngroups = [\"search\", \"history\"]\n").unwrap();
+    let (loaded, issues) = load_shared(&path).unwrap();
+    assert_eq!(loaded.groups(), &[SettingsGroup::Search].into());
+    assert_eq!(issues.len(), 1);
+    fs::write(&path, "not toml").unwrap();
+    assert!(load_shared(&path).is_err());
+    assert!(save_shared(&path, &shared).is_err());
+    assert_eq!(fs::read_to_string(&path).unwrap(), "not toml");
     fs::remove_dir_all(directory).unwrap();
 }

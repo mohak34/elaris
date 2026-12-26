@@ -19,10 +19,11 @@ use crate::settings::{
     ProfileSwitchMode, Settings, SidebarSide, SiteForceDark, StartupMode, TabLayout, Toolbar,
     ToolbarArea, ToolbarItem, WindowDecorations,
 };
+use crate::shared_settings::{SettingsGroup, SharedSettings};
 use elaris_memory_saver::MemorySaver;
 
 use super::write::{ConfigChange, overlay, write_atomic};
-use super::{AUTOPLAY_KEY, DEFAULT_CONFIG, editable_document};
+use super::{AUTOPLAY_KEY, DEFAULT_CONFIG, SHARING_GROUPS, SHARING_TABLE, editable_document};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ConfigLoad {
@@ -68,6 +69,44 @@ fn read_or_create(path: &Path) -> Result<String, String> {
             crate::paths::display_path(path)
         )),
     }
+}
+
+/// Loads the settings every profile shares, with what is wrong with them. A missing file shares
+/// nothing.
+pub fn load_shared(path: &Path) -> Result<(SharedSettings, Vec<String>), String> {
+    let name = crate::paths::display_path(path);
+    let contents = match fs::read_to_string(path) {
+        Ok(contents) => contents,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(Default::default()),
+        Err(error) => return Err(format!("cannot read shared settings {name}: {error}")),
+    };
+    let document = editable_document(&contents)
+        .map_err(|error| format!("cannot read shared settings {name}: {error}"))?;
+    let load = read(&document);
+    let mut issues = load.issues;
+    let mut groups = std::collections::BTreeSet::new();
+    match document
+        .get(SHARING_TABLE)
+        .and_then(|sharing| sharing.get(SHARING_GROUPS))
+        .and_then(Item::as_array)
+    {
+        Some(listed) => {
+            for group in listed {
+                match group.as_str().and_then(SettingsGroup::from_key) {
+                    Some(group) => {
+                        groups.insert(group);
+                    }
+                    None => issues.push(format!("[sharing].groups holds an unknown group {group}")),
+                }
+            }
+        }
+        None => issues.push("[sharing].groups must be a list".to_owned()),
+    }
+    let issues = issues
+        .into_iter()
+        .map(|issue| format!("Shared settings: {issue}"))
+        .collect();
+    Ok((SharedSettings::new(groups, load.settings), issues))
 }
 
 /// Parses valid settings independently so one invalid value does not discard other preferences.

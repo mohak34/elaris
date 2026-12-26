@@ -8,8 +8,8 @@ mod write;
 #[cfg(test)]
 mod tests;
 
-pub use load::{ConfigLoad, load_or_create, load_with, parse};
-pub use write::{ConfigChange, WriteError, reset_settings, write_changes};
+pub use load::{ConfigLoad, load_or_create, load_shared, load_with, parse};
+pub use write::{ConfigChange, WriteError, reset_settings, save_shared, write_changes};
 
 macro_rules! default_config {
     ($desktop_default:literal, $glass:literal) => {
@@ -30,6 +30,10 @@ const DEFAULT_CONFIG: &str = default_config!("# ", false);
 const DEFAULT_CONFIG: &str = default_config!("", true);
 
 const AUTOPLAY_KEY: &str = "autoplay";
+
+/// Where the shared settings file lists the groups it holds.
+const SHARING_TABLE: &str = "sharing";
+const SHARING_GROUPS: &str = "groups";
 
 // Version 1 is the existing unversioned format. Add a transition only for a format change.
 const CONFIG_MIGRATIONS: &[elaris_migrator::ConfigStep] = &[];
