@@ -69,7 +69,8 @@ Each profile has its own settings. To use the same ones in every profile, turn o
 General → Profiles → Share settings across profiles** and choose what to share: Appearance, Tabs &
 sidebar, Search, Performance or Keyboard shortcuts. What you choose starts from the profile on
 screen, reaches every open window at once and applies to profiles you create later. Changing a
-shared setting in any profile then changes it in all of them.
+shared setting in any profile then changes it in all of them. The sidebar's width, and whether it is
+hidden, are what new windows start with. Windows already open keep their own.
 
 **Edit…** changes the choice. Groups that stay shared keep their values, and a newly chosen one
 starts from the profile on screen. Leaving a group out, or turning the switch off, gives each
