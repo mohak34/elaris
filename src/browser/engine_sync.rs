@@ -751,7 +751,7 @@ impl Polled {
         let previous = std::mem::replace(&mut tab.engine.frames, frames);
         let first = previous == 0 && frames != 0;
         self.animating |= previous != frames;
-        #[cfg(any(target_os = "macos", target_os = "linux"))]
+        #[cfg(any(test, target_os = "macos", target_os = "linux"))]
         if tab.surface.gpu.is_some() {
             self.changed |= first;
         }

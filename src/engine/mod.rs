@@ -18,7 +18,7 @@ mod backend;
 mod bitmap;
 mod commands;
 mod frames;
-#[cfg(any(target_os = "macos", target_os = "linux"))]
+#[cfg(any(test, target_os = "macos", target_os = "linux"))]
 mod gpu;
 mod owner;
 #[cfg(feature = "ladybird-bridge")]
@@ -77,9 +77,9 @@ pub(crate) fn unregister_window_waker(window: u64) {
 
 /// Whether pages are painted on the CPU because the GPU path failed (Linux).
 pub(crate) fn cpu_fallback() -> bool {
-    #[cfg(any(target_os = "macos", target_os = "linux"))]
+    #[cfg(any(test, target_os = "macos", target_os = "linux"))]
     return gpu::cpu_fallback();
-    #[cfg(not(any(target_os = "macos", target_os = "linux")))]
+    #[cfg(not(any(test, target_os = "macos", target_os = "linux")))]
     false
 }
 
@@ -104,7 +104,7 @@ pub(crate) struct Surface {
     /// The latest frame. The engine thread replaces it; Rune draws it.
     pub(crate) pixels: Pixels,
     /// Where GPU frames go instead of `pixels`, on platforms that share them with Rune's GPU.
-    #[cfg(any(target_os = "macos", target_os = "linux"))]
+    #[cfg(any(test, target_os = "macos", target_os = "linux"))]
     pub(crate) gpu: Option<gpu::GpuSurface>,
     /// Frames shown so far, which rises while the page animates.
     frames: Arc<AtomicU64>,
@@ -119,7 +119,7 @@ impl Default for Surface {
     fn default() -> Self {
         Self {
             pixels: Pixels::default(),
-            #[cfg(any(target_os = "macos", target_os = "linux"))]
+            #[cfg(any(test, target_os = "macos", target_os = "linux"))]
             gpu: gpu::enabled().then(gpu::GpuSurface::new),
             frames: Arc::default(),
             background: Arc::default(),

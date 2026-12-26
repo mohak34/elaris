@@ -14,6 +14,7 @@
 //! Peek card, Rune copies the dmabuf into a texture of its own the first time it draws it, and
 //! then tells the engine it has read it. Ladybird paints into a store again only after that.
 
+#[cfg(any(target_os = "macos", target_os = "linux"))]
 use std::sync::Arc;
 #[cfg(any(target_os = "macos", test))]
 use std::sync::atomic::AtomicU64;
@@ -21,6 +22,7 @@ use std::sync::atomic::Ordering;
 #[cfg(target_os = "linux")]
 use std::sync::{Mutex, OnceLock};
 
+#[cfg(any(target_os = "macos", target_os = "linux"))]
 use elaris::ladybird::GpuFrame;
 use elaris_ui::NativeSurface;
 
@@ -40,6 +42,8 @@ const GPU_FRAMES_VARIABLE: &str = "ELARIS_GPU_FRAMES";
 /// where Rune draws them; `ELARIS_GPU_FRAMES=0` turns it off. Either needs a Ladybird built with
 /// Vulkan dmabuf images.
 pub(super) fn enabled() -> bool {
+    #[cfg(not(any(target_os = "macos", target_os = "linux")))]
+    return false;
     #[cfg(target_os = "macos")]
     {
         static ENABLED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
@@ -489,7 +493,7 @@ impl GpuSurface {
     pub(crate) fn shows_bitmap(&self) -> bool {
         #[cfg(target_os = "linux")]
         return self.linux().bitmap.load(Ordering::Acquire);
-        #[cfg(target_os = "macos")]
+        #[cfg(not(target_os = "linux"))]
         false
     }
 
@@ -533,6 +537,7 @@ impl GpuSurface {
     }
 
     /// The newest frame serial the host renderer has finished with.
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
     #[cfg_attr(not(feature = "ladybird-bridge"), allow(dead_code))]
     pub(super) fn completed(&self) -> u64 {
         #[cfg(target_os = "macos")]
@@ -548,6 +553,7 @@ impl GpuSurface {
     /// Runs `wake` whenever the GPU finishes a frame newer than any it finished before. Called once
     /// for each view the surface shows: on macOS that starts the view's frames from zero. The view
     /// before it keeps its last frame on screen until the new view pushes one.
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
     #[cfg_attr(not(feature = "ladybird-bridge"), allow(dead_code))]
     pub(super) fn on_completed(&self, wake: impl Fn() + Send + Sync + 'static) {
         #[cfg(target_os = "macos")]
@@ -794,6 +800,7 @@ impl GpuSurface {
     /// Shows `frame`: in the tab's subsurface as soon as it is committed, or in Rune's next draw,
     /// replacing any frame it has not drawn yet. False when the frame has to wait, for the
     /// subsurface's buffer to be made; the engine is woken to show it again.
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
     #[cfg_attr(not(feature = "ladybird-bridge"), allow(dead_code))]
     pub(super) fn show(&self, frame: GpuFrame) -> Result<Shown, String> {
         #[cfg(target_os = "macos")]
@@ -1548,6 +1555,7 @@ mod completion_tests {
 }
 
 /// Where a GPU frame went.
+#[cfg(any(target_os = "macos", target_os = "linux"))]
 pub(super) enum Shown {
     /// To the tab's subsurface, which needs no frame of the window's.
     #[cfg(target_os = "linux")]
