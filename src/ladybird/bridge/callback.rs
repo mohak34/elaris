@@ -611,6 +611,7 @@ mod tests {
             height: 0,
             extension_menus: std::ptr::null(),
             clipboard: std::ptr::null(),
+            press: 0,
         }
     }
 
@@ -696,6 +697,7 @@ mod tests {
             height: 0,
             extension_menus: std::ptr::null(),
             clipboard: std::ptr::null(),
+            press: 0,
         };
         // SAFETY: Both pointers reference stack values that remain alive through the callback.
         unsafe {
