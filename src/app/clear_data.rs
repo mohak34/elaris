@@ -13,9 +13,6 @@ use elaris_ui::Tx;
 use crate::engine::Engine;
 use crate::storage::DownloadClear;
 
-static QUIT_CLEANUP: Once = Once::new();
-static QUIT_CLEANUP_NOTICE: Once = Once::new();
-
 fn clear_once(on_quit: &Once, selected: &BTreeSet<BrowsingDataKind>, clear: impl FnOnce()) {
     if !selected.is_empty() {
         on_quit.call_once(clear);
@@ -107,6 +104,50 @@ impl ClearDataDialog {
     }
 }
 
+pub(crate) fn clear_browsing_data_on_quit(profiles: &crate::profiles::Profiles) {
+    profiles.for_each_quit_cleanup(|profile, selected| {
+        clear_once(&profile.quit_cleanup, selected, || {
+            let storage = profile.storage();
+            if let Err(error) = storage.mark_quit_cleanup_pending() {
+                elaris_core::log::warn!("storage", "could not mark quit cleanup pending: {error}");
+            }
+
+            let history = selected.contains(&BrowsingDataKind::History);
+            let engine_data = BrowsingData {
+                cache: selected.contains(&BrowsingDataKind::Cache),
+                site_data: selected.contains(&BrowsingDataKind::SiteData),
+                download_history: selected.contains(&BrowsingDataKind::DownloadHistory),
+            };
+            let mut failures = Vec::new();
+            if (engine_data.cache || engine_data.site_data || engine_data.download_history)
+                && let Err(error) = Engine::clear_on_quit(profile.lease(), engine_data)
+            {
+                failures.push(error);
+            }
+            if (history || engine_data.download_history)
+                && let Err(error) = storage.clear_on_quit(history, engine_data.download_history)
+            {
+                failures.push(error);
+            }
+
+            if failures.is_empty() {
+                if let Err(error) = storage.mark_quit_cleanup_complete() {
+                    elaris_core::log::warn!(
+                        "storage",
+                        "could not mark quit cleanup complete: {error}"
+                    );
+                }
+            } else {
+                elaris_core::log::warn!(
+                    "storage",
+                    "browsing data cleanup on quit was incomplete: {}",
+                    failures.join("; ")
+                );
+            }
+        });
+    });
+}
+
 impl super::AppState {
     pub(crate) fn toggle_clear_on_quit(&mut self, kind: BrowsingDataKind) {
         self.sync_shared_settings();
@@ -125,69 +166,14 @@ impl super::AppState {
     }
 
     pub(super) fn report_incomplete_quit_cleanup(&mut self, tx: &mut Tx) {
-        if self.previous_quit_cleanup_incomplete() {
-            QUIT_CLEANUP_NOTICE.call_once(|| {
+        if self.previous_quit_cleanup_incomplete()
+            && let Some(profile) = &self._profile
+        {
+            profile.quit_cleanup_notice.call_once(|| {
                 self.toasts
                     .show(tx, "The last browsing data cleanup may not have finished.");
             });
         }
-    }
-
-    pub(super) fn clear_browsing_data_on_quit(&mut self) {
-        self.sync_shared_settings();
-        let selected = &self.settings.clear_on_quit;
-        clear_once(&QUIT_CLEANUP, selected, || {
-            let storage = self.storage.as_deref();
-            if let Some(storage) = storage
-                && let Err(error) = storage.mark_quit_cleanup_pending()
-            {
-                elaris_core::log::warn!("storage", "could not mark quit cleanup pending: {error}");
-            }
-
-            let history = selected.contains(&BrowsingDataKind::History);
-            let engine_data = BrowsingData {
-                cache: selected.contains(&BrowsingDataKind::Cache),
-                site_data: selected.contains(&BrowsingDataKind::SiteData),
-                download_history: selected.contains(&BrowsingDataKind::DownloadHistory),
-            };
-            let mut failures = Vec::new();
-            if (engine_data.cache || engine_data.site_data || engine_data.download_history)
-                && let Err(error) = self
-                    ._profile
-                    .as_ref()
-                    .ok_or_else(|| "profile storage is unavailable".to_owned())
-                    .and_then(|profile| Engine::clear_on_quit(profile.lease(), engine_data))
-            {
-                failures.push(error);
-            }
-            if history || engine_data.download_history {
-                let cleared = storage
-                    .ok_or_else(|| "browsing data storage is unavailable".to_owned())
-                    .and_then(|storage| {
-                        storage.clear_on_quit(history, engine_data.download_history)
-                    });
-                if let Err(error) = cleared {
-                    failures.push(error);
-                }
-            }
-
-            if failures.is_empty() {
-                if let Some(storage) = storage
-                    && let Err(error) = storage.mark_quit_cleanup_complete()
-                {
-                    elaris_core::log::warn!(
-                        "storage",
-                        "could not mark quit cleanup complete: {error}"
-                    );
-                }
-            } else {
-                elaris_core::log::warn!(
-                    "storage",
-                    "browsing data cleanup on quit was incomplete: {}",
-                    failures.join("; ")
-                );
-            }
-        });
     }
 
     pub(crate) fn open_clear_data(&mut self) {

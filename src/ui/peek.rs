@@ -156,7 +156,7 @@ fn transition_card(
                 .as_ref()
                 .filter(|peek| peek.page.id() == animation.id)?;
             (
-                &peek.page.surface,
+                &*peek.page.surface,
                 page_status(&peek.page),
                 1.0,
                 1.0,

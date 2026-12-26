@@ -82,7 +82,7 @@ impl<'a> Panel<'a> {
             .transition(elaris_ui::Transition::none());
         let surface = tab
             .filter(|tab| !tab.is_internal() && !tab.page_covered)
-            .map(|tab| &tab.surface);
+            .map(|tab| &*tab.surface);
         let corners = self.corners;
         let (mut pane, continuous) =
             pane_content(pane.corners(corners), child, surface, corners, theme);

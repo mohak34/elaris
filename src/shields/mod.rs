@@ -66,6 +66,7 @@ pub(crate) enum Job {
     Subscribe(String),
     Import(String, String),
     Remove(String),
+    Update(String),
     Refresh,
 }
 
@@ -172,6 +173,7 @@ impl Service {
 #[cfg(all(test, feature = "ladybird-bridge"))]
 mod tests {
     use super::*;
+    use std::ffi::CString;
 
     #[test]
     fn starting_a_window_after_it_polled_the_policy_does_not_wait_for_another_revision() {
@@ -192,5 +194,28 @@ mod tests {
         // Consuming the start request must not keep producing change notifications.
         window.starting = false;
         assert!(!service.poll(&mut window, &mut lists));
+    }
+
+    #[test]
+    fn policy_combines_saved_exceptions_with_temporary_pauses() {
+        let service = Service::default();
+        service.state.lock().unwrap().rules = Arc::new(CString::new("||ads.example^").unwrap());
+        service.pause(false, "paused.example".into());
+
+        let config = ContentBlocking {
+            enabled: true,
+            aggressive: false,
+            disabled_sites: BTreeSet::from(["excluded.example".into()]),
+            lists: BTreeSet::new(),
+            custom_filters: String::new(),
+        };
+        let policy = service.policy(&config, false);
+
+        assert!(policy.enabled);
+        assert_eq!(
+            policy.exceptions,
+            vec!["excluded.example".to_owned(), "paused.example".to_owned()]
+        );
+        assert_eq!(policy.rules.to_bytes(), b"||ads.example^");
     }
 }

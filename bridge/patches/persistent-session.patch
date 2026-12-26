@@ -148,9 +148,7 @@
  
 --- a/Libraries/LibWebView/RequestServerManager.cpp
 +++ b/Libraries/LibWebView/RequestServerManager.cpp
-@@ -151,6 +151,15 @@
- ErrorOr<NonnullRefPtr<RequestServerInstance>> RequestServerManager::launch(NonnullRefPtr<BrowsingSession> session, Optional<Utf16String> site)
- {
+@@ -153,2 +153,11 @@
      auto cache_path = site.has_value() ? cache_path_for_site(*site) : Application::request_server_options().cache_path;
 +    if (session->retired())
 +        return Error::from_string_literal("Session retired");
@@ -162,8 +160,6 @@
 +            : session->cache_root();
 +    }
      auto instance = adopt_ref(*new RequestServerInstance(session, move(site), move(cache_path)));
-     TRY(launch_process(*instance));
-     m_instances.append(instance);
 @@ -211,6 +220,8 @@
  
  ErrorOr<RequestServerClientConnection> RequestServerManager::connect_new_client(RequestServerInstance& instance, BrowsingSession& session, RequestServer::SiteBinding site_binding, Optional<Utf16String> const& top_level_site)
