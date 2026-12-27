@@ -508,6 +508,7 @@ fn collapsing_a_large_folder_keeps_offscreen_tabs_unmounted() {
     press(&mut window, Key::End);
     assert_eq!(focused(&window), Some(key(189)));
     press(&mut window, Key::Home);
+    assert_eq!(focused(&window), Some(key(0)));
 
     press_center(&mut window, &header);
     settle(&mut window);
