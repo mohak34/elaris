@@ -2286,7 +2286,8 @@ fn shields_cannot_be_enabled_when_the_profile_failed_to_load_its_filters() {
     let host = crate::profiles::host(Paths::for_profile_root(root.path())).unwrap();
     let services = host.services(host.create("Work").unwrap()).unwrap();
     let mut state = profile_window(services.clone());
-    state.settings.content_blocking.enabled = false;
+    let mut stale = profile_window(services.clone());
+    state.set_content_blocking(false);
     let path = services.paths().application_dir.join("Shields");
     std::fs::write(&path, "not a directory").unwrap();
     state
@@ -2306,6 +2307,29 @@ fn shields_cannot_be_enabled_when_the_profile_failed_to_load_its_filters() {
     assert!(!fake.commands.try_iter().any(|command| matches!(command,
         crate::engine::Command::InSession(_, crate::engine::SessionCommand::Shields(policy)) if policy.enabled
     )));
+    // The other window receives a reload before it sees the disable.
+    assert!(stale.settings.content_blocking.enabled);
+    stale.reload_configuration();
+    services.storage().flush_on_close().unwrap();
+    let (load, writes) = services
+        .storage()
+        .take_config_updates()
+        .reloads
+        .into_iter()
+        .next()
+        .unwrap();
+    let mut load = load.unwrap();
+    load.settings.content_blocking.enabled = true;
+    stale.apply_config_load(load, writes, &mut Tx::default());
+    assert!(!stale.settings.content_blocking.enabled);
+    assert!(stale.configuration_issue.is_some());
+    assert_eq!(
+        services
+            .shared()
+            .read_settings(|settings| settings.content_blocking.enabled),
+        Some(false)
+    );
+    crate::app::unregister_window(stale.window_id);
     crate::app::unregister_window(state.window_id);
 }
 

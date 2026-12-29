@@ -1340,14 +1340,9 @@ impl super::AppState {
         let page_key = crate::ui::viewport::page_focus_key(&self.browser);
         #[cfg(target_os = "macos")]
         let dock_tag_changed = self.settings.show_dock_tag != load.settings.show_dock_tag;
-        if load.settings.content_blocking.enabled
-            && !self.settings.content_blocking.enabled
-            && let Some(error) = self.shared.shields.failure()
-        {
-            load.settings.content_blocking.enabled = false;
+        if let Some(error) = self.shared.load_settings(&load.settings) {
             load.issues.push(error.into());
         }
-        self.shared.load_settings(&load.settings);
         let (settings, _) = self.shared.settings(load.settings);
         self.prepare_chrome(&settings);
         self.settings = settings;
