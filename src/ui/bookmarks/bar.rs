@@ -44,17 +44,11 @@ pub(in crate::ui) fn bar(state: &AppState, theme: &Theme, overlays: &mut Vec<El>
         .gap(space::S1 / 2.0)
         .scroll_x()
         .scroll_edge_fade(space::S3);
+    let mut incomplete = Vec::new();
     for (index, item) in bookmarks.bar().iter().enumerate() {
         let mut button = chip(state, item, theme);
         if item.missing_details() {
-            let id = item.id;
-            button = button.on_visible(move |state: &mut AppState, visible, tx| {
-                state.bookmarks.bar_visibility(id, index, visible);
-                tx.live_only();
-                if visible {
-                    tx.wake_after(std::time::Duration::ZERO);
-                }
-            });
+            incomplete.push((index, button.track_layout()));
         }
         items = items.child(if state.bookmarks.bar_context == Some(item.id) {
             context_menu(state, item, button, theme, overlays)
@@ -62,6 +56,32 @@ pub(in crate::ui) fn bar(state: &AppState, theme: &Theme, overlays: &mut Vec<El>
             folder_menu(state, &bookmarks, item.id, button, theme, overlays)
         } else {
             button
+        });
+    }
+    if !incomplete.is_empty() {
+        let viewport = items.track_layout();
+        let visible = state.bookmarks.visible_bar.clone();
+        let revision = state.bookmarks_revision();
+        let window = state.window_id;
+        // Each button has a different width. Search the committed positions once
+        // per scroll, then inspect only the links that overlap the viewport.
+        items = items.on_scroll_offset(move |position| {
+            let left = viewport.get()[0] + position.offset[0];
+            let right = left + position.drawn[0];
+            let first = incomplete.partition_point(|(_, rect)| {
+                let [x, _, width, _] = rect.get();
+                x + width <= left
+            });
+            let shown = &incomplete[first..];
+            let count = shown.partition_point(|(_, rect)| rect.get()[0] < right);
+            if count == 0 || right <= left {
+                visible.set((revision, 0, 0));
+            } else {
+                let range = (revision, shown[0].0, shown[count - 1].0 + 1);
+                if visible.replace(range) != range {
+                    crate::engine::wake_window(window);
+                }
+            }
         });
     }
     let mut all = button(theme, "All Bookmarks")

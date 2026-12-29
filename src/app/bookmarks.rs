@@ -211,8 +211,8 @@ pub(crate) struct BookmarksState {
     input_revision: u64,
     pending_details: HashMap<String, Details>,
     missing: Option<HashMap<String, MissingDetails>>,
-    /// Only incomplete bar buttons reported on screen by the scroll viewport.
-    visible_bar: HashMap<BookmarkId, usize>,
+    /// The list revision and half-open range of links in this window's bar viewport.
+    pub(crate) visible_bar: std::rc::Rc<std::cell::Cell<(u64, usize, usize)>>,
     /// The last change this window drew.
     seen: u64,
     seen_reload: u64,
@@ -308,14 +308,6 @@ pub(super) fn now() -> u64 {
 }
 
 impl BookmarksState {
-    pub(crate) fn bar_visibility(&mut self, id: BookmarkId, index: usize, visible: bool) {
-        if visible {
-            self.visible_bar.insert(id, index);
-        } else {
-            self.visible_bar.remove(&id);
-        }
-    }
-
     pub(super) fn close_bar_menus(&mut self) {
         self.bar_context = None;
         if !self.sidebar_menu {
@@ -387,7 +379,7 @@ impl AppState {
     /// Whether another window changed the bookmarks since this one last drew them.
     pub(super) fn poll_bookmarks(&mut self) -> bool {
         if !self.bookmarks_bar_visible() {
-            self.bookmarks.visible_bar.clear();
+            self.bookmarks.visible_bar.set((0, 0, 0));
             self.bookmarks.close_bar_menus();
         }
         let reload = self.bookmarks.list.reload_revision.load(Ordering::Relaxed);
@@ -423,19 +415,6 @@ impl AppState {
 
     fn prune_bookmark_caches(&mut self) {
         self.bookmarks.missing = None;
-        if !self.bookmarks.visible_bar.is_empty() {
-            let tree = self.bookmarks.list.lock();
-            let bar = tree.bar();
-            self.bookmarks.visible_bar.retain(|id, slot| {
-                if bar.get(*slot).is_none_or(|item| item.id != *id) {
-                    let Some(index) = bar.iter().position(|item| item.id == *id) else {
-                        return false;
-                    };
-                    *slot = index;
-                }
-                bar[*slot].missing_details()
-            });
-        }
         if self.bookmarks.icons.borrow().is_empty() {
             return;
         }
@@ -784,10 +763,12 @@ impl AppState {
         }
         let bookmarks = self.bookmarks();
         let mut shown: Vec<&Bookmark> = Vec::new();
-        if bar_visible {
-            shown.extend(self.bookmarks.visible_bar.iter().filter_map(|(id, index)| {
-                bookmarks.bar().get(*index).filter(|item| item.id == *id)
-            }));
+        let (revision, start, end) = self.bookmarks.visible_bar.get();
+        if bar_visible
+            && revision == self.bookmarks_revision()
+            && let Some(visible) = bookmarks.bar().get(start..end)
+        {
+            shown.extend(visible);
         }
         if let Some(id) = self.bookmarks.open_folders.last() {
             if *id == BookmarkId::OTHER && !self.bookmarks.sidebar_menu {
