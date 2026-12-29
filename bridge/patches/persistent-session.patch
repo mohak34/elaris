@@ -69,7 +69,7 @@
  #include <LibWebView/FileSystemStore.h>
  #include <LibWebView/HSTSStore.h>
  #include <LibWebView/IndexedDBRegistry.h>
-@@ -45,6 +49,64 @@
+@@ -45,6 +49,65 @@
      IndexedDBRegistry::the().remove_session(m_id);
  }
 
@@ -96,8 +96,9 @@
 +    auto service_worker_directory = LexicalPath::join(data, "ServiceWorkers"sv).string();
 +    session->service_worker_store = TRY(ServiceWorkerStore::create(database, service_worker_directory));
 +    session->service_worker_cache_store = TRY(ServiceWorkerCacheStore::create(database, service_worker_directory));
-+    session->service_worker_registry->load_stored_registrations();
-+    session->service_worker_registry->load_stored_caches();
++    // Never allocate new IDs until the greatest stored IDs are known.
++    if (!session->service_worker_registry->load_stored_caches() || !session->service_worker_registry->load_stored_registrations())
++        return Error::from_string_literal("Unable to load service worker storage");
 +    session->blob_url_store = make<BlobURLStore>();
 +    session->permission_manager = PermissionManager::create_for_ordinary_session(LexicalPath::join(data, "Permissions.json"sv).string());
 +    session->m_cache_root = cache;
@@ -313,7 +314,7 @@
                  previous_session_cookies = CookieJar::PreviousSessionCookies::Ignore;
              else if (m_settings->restore_previous_session())
                  previous_session_cookies = CookieJar::PreviousSessionCookies::Restore;
-@@ -3084,11 +3091,14 @@
+@@ -3084,16 +3091,20 @@
          else
              m_default_session->storage_jar = StorageJar::create();
 
@@ -331,7 +332,15 @@
              auto service_worker_directory = LexicalPath::join(profile().paths().data, "ServiceWorkers"sv).string();
              m_default_session->service_worker_store = TRY(ServiceWorkerStore::create(database, service_worker_directory));
              m_default_session->service_worker_cache_store = TRY(ServiceWorkerCacheStore::create(database, service_worker_directory));
-@@ -3116,10 +3126,6 @@
+-            m_default_session->service_worker_registry->load_stored_registrations();
+-            m_default_session->service_worker_registry->load_stored_caches();
++            // Never allocate new IDs until the greatest stored IDs are known.
++            if (!m_default_session->service_worker_registry->load_stored_caches() || !m_default_session->service_worker_registry->load_stored_registrations())
++                return Error::from_string_literal("Unable to load service worker storage");
+         }
+
+         if (downloads_outcome == Database::MigrationOutcome::Success)
+@@ -3116,10 +3127,6 @@
 
      m_default_session->blob_url_store = make<BlobURLStore>();
 
@@ -342,7 +351,7 @@
      // NB: A browser that is already running on the profile has its store, as a headless run finds, for one.
      if (file_system_store.is_error() && m_browser_options.disable_sql_database == DisableSQLDatabase::No)
          file_system_store = FileSystemStore::create_temporary();
-@@ -4328,20 +4334,30 @@
+@@ -4328,20 +4335,30 @@
  {
      RefPtr<Core::Promise<Empty>> promise;
      bool did_change_history = false;
@@ -376,7 +385,7 @@
          if (auto result = CrashReportStore::the().remove_websites_saved_since(options.since); result.is_error())
              dbgln("Unable to remove the websites of crash reports: {}", result.error());
          CrashReportOutbox::the().reports_changed();
-@@ -4349,29 +4365,10 @@
+@@ -4349,29 +4366,10 @@
      }
 
      if (options.delete_download_history == ClearBrowsingDataOptions::Delete::Yes)
@@ -409,3 +418,133 @@
 
      if (did_change_history)
          did_clear_history_since(options.since);
+--- a/Libraries/LibWebView/ServiceWorkerCacheStorage.cpp
++++ b/Libraries/LibWebView/ServiceWorkerCacheStorage.cpp
+@@ -196,7 +196,7 @@
+     };
+ }
+
+-void ServiceWorkerCacheStorage::load_stored_caches(ServiceWorkerCacheStore& store)
++bool ServiceWorkerCacheStorage::load_stored_caches(ServiceWorkerCacheStore& store)
+ {
+     VERIFY(!m_store);
+     VERIFY(m_caches.is_empty());
+@@ -207,7 +207,7 @@
+     if (auto result = store.delete_items_of_no_cache(); result.is_error())
+         warnln("Unable to delete the stored request response lists of the Cache API that have no name: {}", result.error());
+
+-    take_up_stored_caches([](ServiceWorkerPartition const&) { return true; });
++    return take_up_stored_caches([](ServiceWorkerPartition const&) { return true; });
+ }
+
+ void ServiceWorkerCacheStorage::reload_stored_caches_for_testing(Function<bool(ServiceWorkerPartition const&)> const& matches)
+@@ -219,12 +219,12 @@
+     take_up_stored_caches(matches);
+ }
+
+-void ServiceWorkerCacheStorage::take_up_stored_caches(Function<bool(ServiceWorkerPartition const&)> const& is_wanted)
++bool ServiceWorkerCacheStorage::take_up_stored_caches(Function<bool(ServiceWorkerPartition const&)> const& is_wanted)
+ {
+     auto stored = m_store->load_caches();
+     if (stored.is_error()) {
+         warnln("Unable to load the stored caches of the Cache API: {}", stored.error());
+-        return;
++        return false;
+     }
+
+     m_next_cache_id = max(m_next_cache_id, stored.value().greatest_cache_id);
+@@ -245,6 +245,7 @@
+         caches_of(partition).charged_size += charged_size_of_name(stored_cache.name) + (charged_size.is_error() ? 0 : charged_size.value());
+         m_caches.set(stored_cache.id, make<Cache>(partition, RequestResponseList {}, stored_cache.last_write, true, Vector<ClientWithCacheObjects> {}, false, charged_size.is_error() ? 0 : charged_size.value()));
+     }
++    return true;
+ }
+
+ CacheStorageResult ServiceWorkerCacheStorage::perform(ServiceWorkerPartition const& partition, Web::HTML::EnvironmentId const& client, CacheStorageRequest const& request)
+--- a/Libraries/LibWebView/ServiceWorkerCacheStorage.h
++++ b/Libraries/LibWebView/ServiceWorkerCacheStorage.h
+@@ -45,7 +45,7 @@
+ class WEBVIEW_API ServiceWorkerCacheStorage {
+ public:
+     // Takes up the name to cache maps that the store has, and writes every change to the store from here on.
+-    void load_stored_caches(ServiceWorkerCacheStore&);
++    bool load_stored_caches(ServiceWorkerCacheStore&);
+
+     // Lets go of the caches of the partitions that match without removing them from the store, and takes up what the
+     // store has for those partitions.
+@@ -128,7 +128,7 @@
+     RequestResponseList& request_response_list_of(Web::ServiceWorker::CacheId, Cache&);
+     Vector<Web::ServiceWorker::CachedRequestResponse> copies_of(RequestResponseList const&, ReadonlySpan<size_t> indices, WithBodies);
+     Vector<Web::ServiceWorker::CachedRequestResponse> copies_for_first_match(RequestResponseList const&, ReadonlySpan<size_t> indices);
+-    void take_up_stored_caches(Function<bool(ServiceWorkerPartition const&)> const& is_wanted);
++    bool take_up_stored_caches(Function<bool(ServiceWorkerPartition const&)> const& is_wanted);
+     void remove_cache(Web::ServiceWorker::CacheId);
+     void remove_stored_request_response_list(Web::ServiceWorker::CacheId);
+
+--- a/Libraries/LibWebView/ServiceWorkerRegistry.cpp
++++ b/Libraries/LibWebView/ServiceWorkerRegistry.cpp
+@@ -3881,26 +3881,27 @@
+     return script_resources.release_value();
+ }
+
+-void ServiceWorkerRegistry::load_stored_caches()
++bool ServiceWorkerRegistry::load_stored_caches()
+ {
+     if (auto* store = m_session.service_worker_cache_store.ptr())
+-        m_cache_storage.load_stored_caches(*store);
++        return m_cache_storage.load_stored_caches(*store);
++    return true;
+ }
+
+-void ServiceWorkerRegistry::load_stored_registrations()
++bool ServiceWorkerRegistry::load_stored_registrations()
+ {
+-    load_stored_registrations([](Partition const&) { return true; });
++    return load_stored_registrations([](Partition const&) { return true; });
+ }
+
+-void ServiceWorkerRegistry::load_stored_registrations(Function<bool(Partition const&)> const& is_wanted)
++bool ServiceWorkerRegistry::load_stored_registrations(Function<bool(Partition const&)> const& is_wanted)
+ {
+     auto* store = m_session.service_worker_store.ptr();
+     if (!store)
+-        return;
++        return true;
+     auto stored = store->load_registrations();
+     if (stored.is_error()) {
+         warnln("Unable to load the stored service worker registrations: {}", stored.error());
+-        return;
++        return false;
+     }
+
+     m_next_registration_id = max(m_next_registration_id, stored.value().greatest_registration_id);
+@@ -3973,6 +3974,7 @@
+         if (auto* registry = weak_this.ptr())
+             registry->continue_activation_of_loaded_registrations(loaded_registrations);
+     });
++    return true;
+ }
+
+ // https://w3c.github.io/ServiceWorker/#on-user-agent-shutdown-algorithm
+--- a/Libraries/LibWebView/ServiceWorkerRegistry.h
++++ b/Libraries/LibWebView/ServiceWorkerRegistry.h
+@@ -130,8 +130,8 @@
+     void service_worker_did_post_message_to_client(Web::HTML::WorkerAgentId, String const& client_id, Web::HTML::SerializedTransferRecord);
+     void service_worker_process_did_exit(Web::HTML::WorkerAgentId);
+
+-    void load_stored_registrations();
+-    void load_stored_caches();
++    bool load_stored_registrations();
++    bool load_stored_caches();
+
+     // Clears the registrations that changed at or after the time, as an unregistration that waits for nothing does.
+     void clear_site_data_since(UnixDateTime);
+@@ -418,7 +418,7 @@
+         Yes,
+     };
+
+-    void load_stored_registrations(Function<bool(Partition const&)> const& is_wanted);
++    bool load_stored_registrations(Function<bool(Partition const&)> const& is_wanted);
+     void continue_activation_of_loaded_registrations(Vector<Web::ServiceWorker::ServiceWorkerRegistrationId> const&);
+     void schedule_storing(Registration&);
+     void store_changed_registrations();
