@@ -72,6 +72,8 @@ pub struct SessionBindings {
     pub sign_in: Option<elaris_core::context::ContextKey>,
     pub keys: Vec<String>,
     pub new_tab: Option<String>,
+    /// The installed ID lets the UI reject this page as soon as access is revoked.
+    pub new_tab_owner: Option<String>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]

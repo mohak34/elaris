@@ -609,14 +609,12 @@ impl Tab {
         self.id
     }
 
-    /// Whether this is still a New Tab of the default profile that has gone nowhere else, which an
+    /// Whether this is still a New Tab that has gone nowhere else, which an
     /// extension's page can replace.
-    pub(crate) fn is_fresh_default_new_tab(&self) -> bool {
-        self.default_context()
-            && self
-                .internal
-                .as_ref()
-                .is_some_and(InternalRoute::is_new_tab)
+    pub(crate) fn is_fresh_new_tab(&self) -> bool {
+        self.internal
+            .as_ref()
+            .is_some_and(InternalRoute::is_new_tab)
             && self.section() == TabSection::Regular
             && !self.can_go_back
             && !self.can_go_forward

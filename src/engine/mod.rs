@@ -727,7 +727,10 @@ impl Engine {
     }
 
     /// The New Tab page of the extensions running in this handle's sign-in.
-    pub(crate) fn extension_new_tab(&self) -> Option<String> {
+    pub(crate) fn extension_new_tab(
+        &self,
+        access: &elaris_core::extension_access::ExtensionAccess,
+    ) -> Option<String> {
         if self.owner.private {
             return None;
         }
@@ -740,7 +743,12 @@ impl Engine {
         if self.owner.is_engine_default() {
             return bindings.new_tab.clone();
         }
-        self.session_bindings(bindings)?.new_tab.clone()
+        let session = self.session_bindings(bindings)?;
+        let id = session.new_tab_owner.as_deref()?;
+        if !access.allows(id, self.owner.profile, self.owner.container) {
+            return None;
+        }
+        session.new_tab.clone()
     }
 
     /// What extensions turned on for this handle's sign-in bind, when it is not the default one.

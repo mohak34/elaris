@@ -73,8 +73,13 @@ void ElarisApplication::publish_extension_bindings() {
     auto const& configured = settings().new_tab_page_url();
     auto set_new_tab = [&](AK::JsonObject& bindings, WebView::BrowsingSession const& session) {
         auto url = extension_registry().new_tab_page_url(session, configured);
-        if (url != configured)
+        if (url != configured) {
             bindings.set("new_tab"sv, url.serialize());
+            if (session.extension_realm() != 0) {
+                if (auto extension = extension_registry().extension_for_url(url))
+                    bindings.set("new_tab_owner"sv, extension->installed_id());
+            }
+        }
     };
     AK::JsonObject bindings;
     bindings.set("normal"sv, as_array(keys.normal));

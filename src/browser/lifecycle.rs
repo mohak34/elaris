@@ -45,11 +45,9 @@ pub(crate) fn restores_web_page(session: &Session, profile: ProfileId, restore_h
 }
 
 impl Browser {
-    /// Whether an extension may still give `profile` its New Tab page. Only the default profile
-    /// has one, whichever space it is used in.
+    /// Whether the engine has yet to say which extensions can supply a New Tab page.
     pub(crate) fn awaiting_extension_bindings(&self, profile: ProfileId) -> bool {
         !self.private
-            && profile == ProfileId::DEFAULT
             && self.engine_error.is_none()
             && self
                 .engines
@@ -61,11 +59,6 @@ impl Browser {
     pub(crate) fn extension_new_tab(&self) -> Option<String> {
         let (profile, container) = self.space_sign_in(self.active_space)?;
         self.extension_new_tab_in(profile, container)
-    }
-
-    /// The extension page a New Tab browsing with `profile` opens on, outside its containers.
-    pub(crate) fn extension_new_tab_of(&self, profile: ProfileId) -> Option<String> {
-        self.extension_new_tab_in(profile, ContainerId::DEFAULT)
     }
 
     /// The extension page a New Tab of a sign-in opens on.
@@ -82,7 +75,7 @@ impl Browser {
                 container,
                 private: false,
             })
-            .extension_new_tab()
+            .extension_new_tab(&self.extension_access)
     }
 
     /// Whether any extension may run in `tab`.
@@ -117,26 +110,25 @@ impl Browser {
 
     /// Replaces the waiting New Tab on screen with the extension's page, if its wait led to one.
     pub(crate) fn finish_initial_new_tab(&mut self) -> bool {
-        let Some(url) = self.extension_new_tab_of(ProfileId::DEFAULT) else {
+        let Some(tab) = self.active_tab().filter(|tab| tab.is_fresh_new_tab()) else {
             return false;
         };
-        let Some(tab) = self
-            .active_tab()
-            .filter(|tab| tab.is_fresh_default_new_tab())
-        else {
+        let Some(url) = self.extension_new_tab_in(tab.profile(), tab.container_id()) else {
             return false;
         };
         if tab.extension_page_wait == ExtensionPageWait::FirstAnswer
-            && !self
-                .engines
-                .get(&ProfileId::DEFAULT)
-                .is_some_and(Engine::first_bindings_had_new_tab)
+            && !(tab.default_context()
+                && self
+                    .engines
+                    .get(&ProfileId::DEFAULT)
+                    .is_some_and(Engine::first_bindings_had_new_tab))
         {
             return false;
         }
         let id = tab.id();
         self.decline_pending_install(tab);
         let mut page = Tab::new(id, url);
+        page.set_site(tab.site());
         page.set_space(tab.space());
         page.set_favourite_space(tab.favourite_space());
         page.set_folder(tab.folder());

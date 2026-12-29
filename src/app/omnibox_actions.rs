@@ -779,8 +779,14 @@ impl super::AppState {
                 .internal
                 .as_ref()
                 .is_some_and(InternalRoute::is_new_tab)
-            && page.default_context()
             && self.browser.awaiting_extension_bindings(page.profile())
+            && (page.default_context()
+                || (!self.browser.engine_ready()
+                    && self.app_setting(|settings| {
+                        settings
+                            .extension_access
+                            .any(page.profile(), page.container_id())
+                    })))
             && let Some(page) = self.browser.tab_mut(tab)
         {
             page.extension_page_wait = crate::tab::ExtensionPageWait::FirstAnswer;

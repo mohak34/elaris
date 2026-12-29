@@ -823,17 +823,33 @@ fn a_new_tab_opens_the_page_of_an_extension_turned_on_for_its_sign_in() {
         sessions: vec![elaris::ladybird::SessionBindings {
             sign_in: Some(ContextKey::Persistent(work, ContainerId::DEFAULT)),
             new_tab: Some(WORK_PAGE.into()),
+            new_tab_owner: Some("tabs".into()),
             ..Default::default()
         }],
         ..Default::default()
     });
     fake.updates.send(bindings).unwrap();
     state.browser.poll();
+    state
+        .browser
+        .extension_access
+        .set("tabs", work, ContainerId::DEFAULT, true);
     let space = state.browser.active_space();
     let mut tx = Tx::default();
     state.open_in_container(work, ContainerId::DEFAULT, "elaris://newtab", &mut tx);
     assert_eq!(state.browser.active_tab().unwrap().url, WORK_PAGE);
     assert_eq!(active_owner(state), (space, work));
+    // Revoking one grant wins over a stale binding even while another grant remains.
+    state
+        .browser
+        .extension_access
+        .set("other", work, ContainerId::DEFAULT, true);
+    state
+        .browser
+        .extension_access
+        .set("tabs", work, ContainerId::DEFAULT, false);
+    state.open_in_container(work, ContainerId::DEFAULT, "elaris://newtab", &mut tx);
+    assert!(state.browser.active_tab().unwrap().is_internal());
     state.open_in_container(
         ProfileId::DEFAULT,
         ContainerId::DEFAULT,
@@ -841,6 +857,59 @@ fn a_new_tab_opens_the_page_of_an_extension_turned_on_for_its_sign_in() {
         &mut tx,
     );
     assert!(state.browser.active_tab().unwrap().is_internal());
+}
+
+#[test]
+fn a_new_window_uses_an_already_running_sign_ins_override_without_losing_its_owner() {
+    use elaris_core::context::ContextKey;
+    let root = tempfile::tempdir().unwrap();
+    let host =
+        crate::profiles::host(elaris_core::paths::Paths::for_profile_root(root.path())).unwrap();
+    let profile = ProfileId::DEFAULT;
+    let university = host
+        .services(profile)
+        .unwrap()
+        .lease()
+        .create_container("University", "blue")
+        .unwrap();
+    let (engine, fake) = crate::engine::Engine::fake();
+    fake.updates
+        .send(crate::engine::Update::ExtensionBindings(
+            elaris::ladybird::ExtensionBindings {
+                sessions: vec![elaris::ladybird::SessionBindings {
+                    sign_in: Some(ContextKey::Persistent(profile, university)),
+                    new_tab: Some(EXTENSION_PAGE.into()),
+                    new_tab_owner: Some("tabs".into()),
+                    ..Default::default()
+                }],
+                ..Default::default()
+            },
+        ))
+        .unwrap();
+    engine.updates_for(Vec::new, true);
+    for typed in [false, true] {
+        let mut state = AppState::new(None);
+        state.change_extension_access(|access| access.set("tabs", profile, university, true));
+        state.sync_extension_access();
+        let space = state.browser.active_space();
+        state
+            .browser
+            .set_space_container(space, Some(university.raw()));
+        let mut tx = Tx::default();
+        crate::app::new_tab(&mut state, &mut tx);
+        if typed {
+            state.omnibox.input.replace_text("query");
+        }
+        state.browser.connect(engine.clone());
+        assert_eq!(state.finish_pending_new_tab(), !typed);
+        let tab = state.browser.active_tab().unwrap();
+        assert_eq!(tab.container_id(), university);
+        assert_eq!(tab.is_internal(), typed);
+        if !typed {
+            assert_eq!(tab.url, EXTENSION_PAGE);
+        }
+        crate::app::unregister_window(state.window_id);
+    }
 }
 
 #[test]

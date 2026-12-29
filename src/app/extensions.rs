@@ -75,12 +75,12 @@ impl AppState {
         else {
             return false;
         };
-        let (id, fresh) = (tab.id(), tab.is_fresh_default_new_tab());
+        let (id, profile, fresh) = (tab.id(), tab.profile(), tab.is_fresh_new_tab());
         // The omnibox can still hold what was typed in the tab shown before.
         self.sync_omnibox_tab();
         let typed = self.omnibox.open && !self.omnibox.input.text.is_empty();
         if fresh && !typed {
-            if self.browser.awaiting_extension_bindings(ProfileId::DEFAULT) {
+            if self.browser.awaiting_extension_bindings(profile) {
                 return false;
             }
             if self.browser.finish_initial_new_tab() {
