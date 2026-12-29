@@ -278,7 +278,7 @@ fn a_full_compact_toolbar_keeps_the_active_tab_and_a_pin_visible() {
     }
 }
 
-/// Fill the compact toolbar, using spacers for the room left by absent window controls.
+/// Leave one button’s worth of gaps and make up for window controls missing on this platform.
 fn crowded_window(mut state: AppState) -> Runtime<AppState> {
     use elaris_core::settings::ToolbarItem::*;
     let tab = state.browser.active_tab().unwrap().id();
@@ -288,7 +288,7 @@ fn crowded_window(mut state: AppState) -> Runtime<AppState> {
     state.edit_toolbar(|toolbar| {
         toolbar.start = vec![Back, Forward, Reload];
         toolbar.end = vec![
-            Extensions, Downloads, Bookmarks, Settings, History, Spaces, NewTab, Menu,
+            Extensions, Downloads, Bookmarks, Settings, History, Spaces, Menu,
         ];
     });
     for i in 1..12 {
@@ -301,23 +301,21 @@ fn crowded_window(mut state: AppState) -> Runtime<AppState> {
         .iter()
         .filter(|key| window.presented(key).is_none())
         .count();
-    if missing > 0 {
-        let mut space = missing as f32 * (theme::ICON_BUTTON + theme::NAV_GAP);
-        window.update(|state, _| {
-            state.edit_toolbar(|toolbar| {
-                for area in [&mut toolbar.start, &mut toolbar.end] {
-                    for at in (1..area.len()).rev() {
-                        if space <= 0.0 {
-                            return;
-                        }
-                        area.insert(at, Spacer);
-                        space -= theme::HEADER_GROUP_GAP;
+    let mut space = (missing + 1) as f32 * (theme::ICON_BUTTON + theme::NAV_GAP);
+    window.update(|state, _| {
+        state.edit_toolbar(|toolbar| {
+            for area in [&mut toolbar.start, &mut toolbar.end] {
+                for at in (1..area.len()).rev() {
+                    if space <= 0.0 {
+                        return;
                     }
+                    area.insert(at, Spacer);
+                    space -= theme::HEADER_GROUP_GAP;
                 }
-            });
+            }
         });
-        settle(&mut window);
-    }
+    });
+    settle(&mut window);
     window
 }
 
@@ -333,10 +331,10 @@ fn a_crowded_compact_address_field_keeps_its_url_and_controls_inside() {
     let mut window = crowded_window(state);
     let activity = ["Microphone in use", "Camera in use"];
     for (width, squeezed, used, roomy) in [
+        (1600.0, false, 0, true),
         (theme::WINDOW_MIN_SIZE.0, false, 0, false),
         (theme::WINDOW_MIN_SIZE.0, true, 0, false),
         (theme::WINDOW_MIN_SIZE.0, true, 2, false),
-        (1600.0, false, 0, true),
     ] {
         window.set_viewport((width, 640.0), 1.0);
         window.update(|state, _| {
@@ -366,7 +364,11 @@ fn a_crowded_compact_address_field_keeps_its_url_and_controls_inside() {
             assert!(x >= left + field && x + w <= width);
         }
         // The star leaves before the URL does.
-        assert_eq!(window.presented("bookmark-star").is_some(), !squeezed);
+        assert_eq!(
+            window.presented("bookmark-star").is_some(),
+            !squeezed,
+            "field {field} at {width} with {used} active permissions"
+        );
         let mut controls = vec!["site-controls"];
         if !squeezed {
             controls.push("bookmark-star");
@@ -472,7 +474,10 @@ fn a_crowded_container_field_keeps_the_url_and_activity_inside() {
         settle(&mut window);
         let [left, _, field, _] = rect(&window, "toolbar-address-bar");
         if width == 770.0 {
-            assert!(window.presented("new-tab").is_none());
+            assert!(
+                window.presented("new-tab").is_none(),
+                "field {field} at {width}"
+            );
             assert!(window.presented("toolbar-new-tab").is_some());
             assert!((field - theme::TOOLBAR_ADDRESS_MIN).abs() <= theme::NAV_GAP);
         } else if width == 900.0 {
@@ -522,7 +527,7 @@ fn a_crowded_container_field_keeps_the_url_and_activity_inside() {
         }
         assert_eq!(window.presented("page-zoom-out").is_some(), zoom_open);
         assert!(rect(&window, &horizontal_tabs::key(tab))[0] >= left + field);
-        // Extensions never run in a container, so their pins leave with it.
+        // This sign-in has no extension grants.
         assert!(window.presented("toolbar-pinned-extension-a").is_none());
     }
 }
