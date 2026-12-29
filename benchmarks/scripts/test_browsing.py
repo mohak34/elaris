@@ -54,6 +54,22 @@ class ComparisonTests(unittest.TestCase):
             },
         )
 
+    def test_matching_incomplete_displays_do_not_compare(self) -> None:
+        for key in result("a", 1)["config"]["display"]:
+            bad = result("a", 1)
+            del bad["config"]["display"][key]
+            with self.subTest(missing=key), self.assertRaises((TypeError, ValueError)):
+                compare([bad], [bad])
+        for key, value in (
+            ("focused", "false"),
+            ("workspace_visible", None),
+            ("window", [800]),
+        ):
+            bad = result("a", 1)
+            bad["config"]["display"][key] = value
+            with self.subTest(invalid=key), self.assertRaises((TypeError, ValueError)):
+                compare([bad], [bad])
+
     def test_refuse_unmatched_or_incomplete_runs(self) -> None:
         good = result("a", 1)
         for bad in (

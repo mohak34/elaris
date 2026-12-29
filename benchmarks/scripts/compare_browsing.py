@@ -24,6 +24,25 @@ METRICS = (
 )
 
 
+def validate_display(display: dict) -> None:
+    if not isinstance(display, dict):
+        raise TypeError("invalid display")
+    for key in ("focused", "workspace_visible"):
+        if not isinstance(display.get(key), bool):
+            raise TypeError(f"missing or invalid {key}")
+    window = display.get("window")
+    if not isinstance(window, list) or len(window) != 2:
+        raise ValueError("missing or invalid window size")
+    for value in (
+        *window,
+        display.get("scale", 0),
+        display.get("hz", 0),
+        display.get("unfocused_fps", 0),
+    ):
+        if type(value) not in (float, int) or not 0 < value < math.inf:
+            raise ValueError("invalid window size, scale, refresh or frame limit")
+
+
 def compare(before: list[dict], after: list[dict]) -> dict:
     config = before[0]["config"]
     if config["profile"] != "release" or config["routes"] not in (
@@ -45,16 +64,9 @@ def compare(before: list[dict], after: list[dict]) -> dict:
     ):
         if not config[key]:
             raise ValueError(f"missing {key}")
-    display = config["display"]
-    if not display["unfocused_fps"] or not display["hz"]:
-        raise ValueError("missing frame limit or display refresh")
-    warnings = []
-    if not display["focused"] or not display["workspace_visible"]:
-        warnings.append(
-            "Unfocused or hidden window. Do not extrapolate to foreground scrolling."
-        )
     for runs in (before, after):
         for run in runs:
+            validate_display(run["config"]["display"])
             if (
                 run["config"] != config
                 or not run["revision"]
@@ -71,6 +83,12 @@ def compare(before: list[dict], after: list[dict]) -> dict:
                     or value < 0
                 ):
                     raise ValueError(f"invalid {key}")
+    display = config["display"]
+    warnings = []
+    if not display["focused"] or not display["workspace_visible"]:
+        warnings.append(
+            "Unfocused or hidden window. Do not extrapolate to foreground scrolling."
+        )
     result = {}
     for key in METRICS:
         left, right = (
