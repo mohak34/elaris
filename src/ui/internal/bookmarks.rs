@@ -212,9 +212,10 @@ pub(super) fn view(cx: &mut PageContext) -> PageLayout {
                         })
                 },
             )
-            .virtual_rows_version((rows.key_version, stacked))
+            .virtual_rows_version((rows.key_version, stacked, state.window_profile()))
             .on_visible_rows(|state: &mut AppState, range| {
                 state.bookmarks.page.visible = range;
+                crate::engine::wake_window(state.window_id);
                 false
             })
             // A bookmark that becomes the first shows while the list is at its top.

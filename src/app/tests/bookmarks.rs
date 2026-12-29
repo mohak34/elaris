@@ -1376,3 +1376,43 @@ fn typing_on_the_page_during_a_bookmark_save_keeps_the_editor_closed() {
         assert!(bookmark_on(state).is_some());
     });
 }
+
+#[test]
+fn showing_bookmark_rows_wakes_an_idle_window_for_details() {
+    use elaris_ui::{Env, Runtime};
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    let state = AppState::new(Some("elaris://bookmarks"));
+    let url = "https://visible.test/";
+    state
+        .bookmarks()
+        .add_link(BookmarkId::BAR, "Visible", url, 1)
+        .unwrap();
+    let mut window = Runtime::new(
+        state,
+        crate::ui::view,
+        (1280.0, 860.0),
+        Env::new(false, 1.0),
+    );
+    let woken = Arc::new(AtomicBool::new(false));
+    let flag = woken.clone();
+    let thread = std::thread::current().id();
+    crate::engine::register_window_waker(
+        window.state.window_id,
+        Arc::new(move || {
+            if std::thread::current().id() == thread {
+                flag.store(true, Ordering::Relaxed);
+            }
+        }),
+    );
+    window.frame(0.0);
+    crate::engine::unregister_window_waker(window.state.window_id);
+    assert!(woken.load(Ordering::Relaxed));
+    assert!(window.state.bookmarks.page.visible.contains(&0));
+    let (engine, _fake) = crate::engine::Engine::fake();
+    window.state.browser.connect(engine);
+    window
+        .state
+        .poll_bookmark_details(&Default::default(), &mut Tx::default());
+    assert_eq!(window.state.browser.fetch_urls().next(), Some(url));
+}
