@@ -8,7 +8,7 @@ use super::{
 use crate::storage::Storage;
 
 type ResultReceiver = mpsc::Receiver<Result<(), String>>;
-type Confirmation = Box<dyn FnOnce(&mut AppState, &mut Tx)>;
+pub(super) type Confirmation = Box<dyn FnOnce(&mut AppState, &mut Tx)>;
 
 pub(super) struct PendingEdit {
     result: ResultReceiver,
@@ -31,6 +31,7 @@ impl super::BookmarksState {
     /// Results and Undo belong to the initiating window, but its editor and page
     /// now belong to a different list.
     pub(super) fn detach_edit(&mut self) {
+        self.deferred_editor = None;
         for edit in &mut self.pending_edits {
             edit.local = false;
             edit.confirm = None;
@@ -197,19 +198,23 @@ impl AppState {
         }
     }
 
+    pub(super) fn after_bookmark_input(
+        &mut self,
+        tx: &mut Tx,
+        apply: impl FnOnce(&mut Self, &mut Tx) + 'static,
+    ) {
+        if tx.input_waiting() {
+            self.bookmarks.deferred_editor = Some(Box::new(apply));
+        } else {
+            apply(self, tx);
+        }
+    }
+
     pub(in crate::app) fn poll_bookmark_edit(&mut self, tx: &mut Tx) -> bool {
         let mut changed = false;
         let mut index = 0;
         while index < self.bookmarks.pending_edits.len() {
-            // Rune polls before dispatching this frame's input. Give the current
-            // control the first keystroke before a confirmation can move focus.
-            let pending = &self.bookmarks.pending_edits[index];
-            if tx.input_waiting() && pending.confirm.is_some() {
-                tx.wake_after(std::time::Duration::ZERO);
-                index += 1;
-                continue;
-            }
-            let result = match pending.result.try_recv() {
+            let result = match self.bookmarks.pending_edits[index].result.try_recv() {
                 Ok(result) => result,
                 Err(mpsc::TryRecvError::Empty) => {
                     index += 1;
@@ -241,6 +246,12 @@ impl AppState {
                     }
                 }
             }
+        }
+        if self.bookmarks.deferred_editor.is_some() && tx.input_waiting() {
+            tx.wake_after(std::time::Duration::ZERO);
+        } else if let Some(apply) = self.bookmarks.deferred_editor.take() {
+            apply(self, tx);
+            changed = true;
         }
         changed
     }

@@ -1579,3 +1579,37 @@ fn bookmark_input_keeps_composition_and_focus_in_a_browser_field_during_a_save()
         assert!(field(&runtime.state).focused);
     }
 }
+
+#[test]
+fn bookmark_input_does_not_delay_a_save_error_or_undo_during_scrolling() {
+    for conflict in [false, true] {
+        let dir = tempfile::tempdir().unwrap();
+        let (mut runtime, _fake) = super::page_undo::window();
+        runtime.poll = Some(|state, _, tx| state.poll_bookmark_edit(tx));
+        let storage = stored_bookmarks(&mut runtime.state, &dir);
+        let id = runtime
+            .state
+            .bookmarks()
+            .add_link(BookmarkId::BAR, "Saved", "https://saved.test/", 1)
+            .unwrap();
+        storage
+            .save_bookmarks(runtime.state.bookmarks().encode_toml())
+            .unwrap();
+        let resume = storage.stall();
+        runtime.update(|state, tx| state.remove_bookmark_with_toast(id, tx));
+        if conflict {
+            std::fs::write(storage.bookmarks_path(), "# external edit\n").unwrap();
+        }
+        drop(resume);
+        storage.flush_on_close().unwrap();
+        runtime.wheel_xy(800.0, 400.0, 0.0, -32.0);
+        runtime.frame(0.0);
+        let toast = &runtime.state.toasts.shown.last().unwrap().toast;
+        if conflict {
+            assert!(toast.message.contains("changed on disk"));
+        } else {
+            assert_eq!(toast.action.as_ref().unwrap().label, "Undo");
+        }
+        assert_eq!(runtime.state.bookmarks().get(id).is_some(), conflict);
+    }
+}
