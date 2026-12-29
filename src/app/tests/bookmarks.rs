@@ -1398,7 +1398,11 @@ fn delayed_bookmark_editor_yields_to_page_composition() {
         runtime.update(|state, tx| {
             state.bookmark_active_tab_with_toast(tx);
             let id = state.browser.input_page().unwrap();
-            state.browser.tab_mut(id).unwrap().ime_caret = Some([1, 1, 1, 1]);
+            state
+                .browser
+                .tab_mut(id)
+                .unwrap()
+                .update(crate::engine::TabUpdate::ImeCaret(Some([1, 1, 1, 1])));
             assert!(crate::ui::viewport::ime(state, &event, tx));
         });
         drop(resume);
