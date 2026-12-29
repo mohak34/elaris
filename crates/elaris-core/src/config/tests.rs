@@ -2022,6 +2022,41 @@ fn pinned_extensions_round_trip_in_order_and_skip_invalid_pins() {
 }
 
 #[test]
+fn extension_access_round_trips_and_skips_invalid_sign_ins() {
+    use crate::context::{ContainerId, ProfileId};
+    use crate::extension_access::ExtensionAccess;
+    let directory = std::env::temp_dir().join(format!(
+        "elaris-config-extension-access-{}-{}",
+        std::process::id(),
+        NEXT_TEMP_FILE.fetch_add(1, Ordering::Relaxed)
+    ));
+    let path = directory.join("config.toml");
+    let work = ContainerId::from_raw(2).unwrap();
+    let other = ProfileId::from_raw(2).unwrap();
+    let mut access = ExtensionAccess::default();
+    assert!(access.set("a@x", ProfileId::DEFAULT, work, true));
+    assert!(access.set("a@x", other, ContainerId::DEFAULT, true));
+    for access in [access, ExtensionAccess::default()] {
+        write_change(&path, &SettingsChange::ExtensionAccess(access.clone())).unwrap();
+        let contents = fs::read_to_string(&path).unwrap();
+        let loaded = parse(&contents).unwrap();
+        assert_eq!(loaded.settings.extension_access, access);
+        assert!(loaded.issues.is_empty());
+    }
+    let mixed = parse(
+        "[extensions]\nworks_in = [{ id = \"a@x\", profile = 1, container = 2 }, { id = \"a@x\", profile = 1, container = 1 }, { id = \"\", profile = 1, container = 2 }, { id = \"a@x\", profile = 0, container = 2 }, { id = \"a@x\", profile = 1 }, 3]\n",
+    )
+    .unwrap();
+    let mut expected = ExtensionAccess::default();
+    expected.set("a@x", ProfileId::DEFAULT, work, true);
+    assert_eq!(mixed.settings.extension_access, expected);
+    assert_eq!(mixed.issues.len(), 5);
+    let not_a_list = parse("[extensions]\nworks_in = 3\n").unwrap();
+    assert_eq!(not_a_list.issues.len(), 1);
+    fs::remove_dir_all(directory).unwrap();
+}
+
+#[test]
 fn shared_settings_load_as_they_were_saved() {
     let directory = std::env::temp_dir().join(format!(
         "elaris-shared-settings-{}-{}",

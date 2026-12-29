@@ -10,6 +10,7 @@ use toml_edit::{DocumentMut, Item};
 
 use crate::address::{CustomSearchEngine, SearchEngine};
 use crate::appearance::{AccentColor, GlassStyle};
+use crate::extension_access::{ExtensionAccess, Grant};
 use crate::keybindings::{Chord, KeyBindings};
 use crate::permissions::{AutoplayPolicy, PermissionKind, PermissionState, PermissionStore};
 use crate::pinned_extensions::{PinnedExtension, PinnedExtensions};
@@ -587,6 +588,37 @@ fn read(document: &DocumentMut) -> ConfigLoad {
                 settings.pinned_extensions = PinnedExtensions::new(listed);
             }
             None => issues.push("[extensions].pinned must be a list of extensions".to_owned()),
+        }
+    }
+    if let Some(item) = scalar_item(document, "extensions", "works_in", &mut issues) {
+        match item.as_array() {
+            Some(grants) => {
+                let mut listed = Vec::new();
+                for grant in grants {
+                    let table = grant.as_inline_table();
+                    let field = |key| table.and_then(|table| table.get(key));
+                    let number = |key| {
+                        field(key)
+                            .and_then(|value| value.as_integer())
+                            .and_then(|value| u64::try_from(value).ok())
+                    };
+                    let saved = field("id")
+                        .and_then(|value| value.as_str())
+                        .zip(number("profile"))
+                        .zip(number("container"))
+                        .and_then(|((id, profile), container)| {
+                            Grant::saved(id, profile, container)
+                        });
+                    match saved {
+                        Some(grant) => listed.push(grant),
+                        None => issues.push(format!(
+                            "Invalid entry in [extensions].works_in: {grant}; expected {{ id = \"...\", profile = 1, container = 2 }}"
+                        )),
+                    }
+                }
+                settings.extension_access = ExtensionAccess::new(listed);
+            }
+            None => issues.push("[extensions].works_in must be a list of sign-ins".to_owned()),
         }
     }
     // `keep_awake` is the older name for `never_hibernate`.
