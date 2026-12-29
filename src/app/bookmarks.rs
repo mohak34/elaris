@@ -200,7 +200,8 @@ struct MissingDetails {
 pub(crate) struct BookmarksState {
     list: SharedBookmarks,
     pending_edits: Vec<edit::PendingEdit>,
-    deferred_editor: Option<edit::Confirmation>,
+    deferred_open: Option<edit::Confirmation>,
+    deferred_close: Option<edit::Confirmation>,
     editor_revision: u64,
     last_queued: bool,
     input_revision: u64,
@@ -546,7 +547,7 @@ impl AppState {
 
     /// A delayed save must not redirect subsequent typing to a new editor.
     pub(crate) fn cancel_pending_bookmark_focus(&mut self) {
-        if self.bookmarks.deferred_editor.is_some() || !self.bookmarks.pending_edits.is_empty() {
+        if self.bookmarks.deferred_open.is_some() || !self.bookmarks.pending_edits.is_empty() {
             self.bookmarks.input_revision = self.bookmarks.input_revision.wrapping_add(1);
         }
     }
@@ -562,22 +563,34 @@ impl AppState {
         let input = self.bookmarks.input_revision;
         let field = tx.field_edit_revision();
         let focus = tx.focused().map(str::to_owned);
-        // A keyboard selection returns focus from the closing menu to its trigger.
-        let menu = tx.focus_within("bookmarks-sidebar-menu-menu");
+        // A closing menu or editor returns focus to its own trigger.
+        let anchor = if tx.focus_within("bookmarks-sidebar-menu-menu") {
+            Some("bookmarks-sidebar-menu-anchor")
+        } else if self.bookmarks.deferred_close.is_some() && tx.focus_within("bookmark-editor-menu")
+        {
+            Some("bookmark-editor-anchor")
+        } else {
+            None
+        };
         self.after_save(tx, move |state, tx| {
             if let Some(message) = message {
                 state.toasts.show(tx, message);
             }
-            state.after_bookmark_input(tx, move |state, tx| {
+            let show = move |state: &mut Self, tx: &mut Tx| {
                 if state.bookmarks.input_revision == input
                     && tx.field_edit_revision() == field
                     && (tx.focused() == focus.as_deref()
-                        || menu && tx.focus_within("bookmarks-sidebar-menu-anchor"))
+                        || anchor.is_some_and(|key| tx.focus_within(key)))
                     && state.bookmarks.editor.is_none()
                 {
                     open(state, tx);
                 }
-            });
+            };
+            if tx.input_waiting() {
+                state.bookmarks.deferred_open = Some(Box::new(show));
+            } else {
+                show(state, tx);
+            }
         });
     }
 
@@ -986,7 +999,7 @@ impl AppState {
         );
         if saved.is_ok() {
             self.after_save(tx, move |state, tx| {
-                state.after_bookmark_input(tx, move |state, _| {
+                state.close_editor_after_input(tx, move |state, _| {
                     if state.bookmarks.editor.as_ref().is_some_and(|draft| {
                         state.bookmarks.editor_revision == revision
                             && draft.title.text == title
@@ -1028,7 +1041,7 @@ impl AppState {
 
     // Queued presses still reach the old editor until focus can safely return to the star.
     fn removed_editor_waiting_to_close(&self, id: BookmarkId) -> bool {
-        self.bookmarks.deferred_editor.is_some()
+        self.bookmarks.deferred_close.is_some()
             && self.editing_bookmark(id)
             && self.bookmarks().get(id).is_none()
     }
@@ -1044,7 +1057,7 @@ impl AppState {
                 self.show_bookmarks_removed(removed, self.bookmark_owner(), &list, tx);
                 self.after_save(tx, move |state, tx| {
                     if state.editing_bookmark(id) {
-                        state.after_bookmark_input(tx, move |state, _| {
+                        state.close_editor_after_input(tx, move |state, _| {
                             if state.editing_bookmark(id) {
                                 state.close_bookmark_editor();
                             }

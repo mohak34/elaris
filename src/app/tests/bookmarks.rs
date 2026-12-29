@@ -1669,32 +1669,41 @@ fn bookmark_dismissal_after_done_survives_a_queued_location_shortcut() {
     );
 }
 
-#[test]
-fn bookmark_dismissal_after_remove_keeps_queued_space_off_the_star() {
-    use elaris_ui::{Key, KeyEvent};
+fn bookmark_remove_key() -> elaris_ui::KeyEvent {
+    elaris_ui::KeyEvent {
+        key: elaris_ui::Key::Text(" ".into()),
+        mods: Default::default(),
+    }
+}
 
-    let dir = tempfile::tempdir().unwrap();
-    let (mut runtime, _fake) = super::page_undo::window();
+fn remove_from_editor(
+    runtime: &mut elaris_ui::Runtime<AppState>,
+    dir: &tempfile::TempDir,
+) -> Arc<crate::storage::Storage> {
     runtime.set_full_keyboard_access(true);
-    let storage = open_stored_bookmark(&mut runtime, &dir);
+    let storage = open_stored_bookmark(runtime, dir);
     runtime.update(|_, tx| tx.focus("bookmark-editor-remove", true));
-    settle(&mut runtime);
+    settle(runtime);
     assert_eq!(
         runtime.presented_focus_key(),
         Some("bookmark-editor-remove")
     );
-    let space = || KeyEvent {
-        key: Key::Text(" ".into()),
-        mods: Default::default(),
-    };
     let resume = storage.stall();
-    runtime.key(space());
+    runtime.key(bookmark_remove_key());
     runtime.frame(0.0);
     drop(resume);
     storage.flush_on_close().unwrap();
     assert!(bookmark_on(&runtime.state).is_none());
+    storage
+}
+
+#[test]
+fn bookmark_dismissal_after_remove_keeps_queued_space_off_the_star() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut runtime, _fake) = super::page_undo::window();
+    let storage = remove_from_editor(&mut runtime, &dir);
     runtime.settle_all();
-    runtime.key(space());
+    runtime.key(bookmark_remove_key());
     runtime.frame(0.0);
     let toast = &runtime.state.toasts.shown.last().unwrap().toast;
     assert_eq!(toast.action.as_ref().unwrap().label, "Undo");
@@ -1749,4 +1758,54 @@ fn bookmark_shortcut_reopens_the_saved_draft_before_done_dismisses() {
         runtime.presented_focus_key(),
         Some(crate::ui::BOOKMARK_EDITOR_TITLE)
     );
+}
+
+#[derive(Clone, Copy, Debug)]
+enum ReopenTiming {
+    Scrolling,
+    FirstIdleFrame,
+    AfterFocusReturns,
+}
+
+fn bookmark_again_after_remove(
+    runtime: &mut elaris_ui::Runtime<AppState>,
+    dir: &tempfile::TempDir,
+    timing: ReopenTiming,
+) {
+    let storage = remove_from_editor(runtime, dir);
+    let resume = storage.stall();
+    bookmark_shortcut(runtime);
+    let toast = &runtime.state.toasts.shown.last().unwrap().toast;
+    assert_eq!(toast.action.as_ref().unwrap().label, "Undo");
+    if matches!(timing, ReopenTiming::AfterFocusReturns) {
+        settle(runtime);
+    }
+    drop(resume);
+    storage.flush_on_close().unwrap();
+    if matches!(timing, ReopenTiming::Scrolling) {
+        runtime.wheel_xy(300.0, 400.0, 0.0, -32.0);
+        runtime.frame(0.0);
+    }
+    settle(runtime);
+}
+
+#[test]
+fn bookmark_shortcut_opens_the_new_bookmark_after_removal() {
+    for timing in [
+        ReopenTiming::Scrolling,
+        ReopenTiming::FirstIdleFrame,
+        ReopenTiming::AfterFocusReturns,
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        let (mut runtime, _fake) = super::page_undo::window();
+        bookmark_again_after_remove(&mut runtime, &dir, timing);
+        let id = bookmark_on(&runtime.state).expect("page bookmarked again");
+        let editor = runtime.state.bookmarks.editor.as_ref();
+        assert_eq!(editor.map(|draft| draft.id), Some(id), "{timing:?}");
+        assert_eq!(
+            runtime.presented_focus_key(),
+            Some(crate::ui::BOOKMARK_EDITOR_TITLE),
+            "{timing:?}"
+        );
+    }
 }

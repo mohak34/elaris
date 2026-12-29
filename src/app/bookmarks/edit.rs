@@ -31,7 +31,8 @@ impl super::BookmarksState {
     /// Results and Undo belong to the initiating window, but its editor and page
     /// now belong to a different list.
     pub(super) fn detach_edit(&mut self) {
-        self.deferred_editor = None;
+        self.deferred_open = None;
+        self.deferred_close = None;
         for edit in &mut self.pending_edits {
             edit.local = false;
             edit.confirm = None;
@@ -198,13 +199,13 @@ impl AppState {
         }
     }
 
-    pub(super) fn after_bookmark_input(
+    pub(super) fn close_editor_after_input(
         &mut self,
         tx: &mut Tx,
         apply: impl FnOnce(&mut Self, &mut Tx) + 'static,
     ) {
         if tx.input_waiting() {
-            self.bookmarks.deferred_editor = Some(Box::new(apply));
+            self.bookmarks.deferred_close = Some(Box::new(apply));
         } else {
             apply(self, tx);
         }
@@ -212,6 +213,14 @@ impl AppState {
 
     pub(in crate::app) fn poll_bookmark_edit(&mut self, tx: &mut Tx) -> bool {
         let mut changed = false;
+        // Ctrl+D can start another save while the previous editor still owns queued input.
+        // Dismiss it before either a newly completed save or a delayed opening runs.
+        if !tx.input_waiting()
+            && let Some(close) = self.bookmarks.deferred_close.take()
+        {
+            close(self, tx);
+            changed = true;
+        }
         let mut index = 0;
         while index < self.bookmarks.pending_edits.len() {
             let result = match self.bookmarks.pending_edits[index].result.try_recv() {
@@ -247,9 +256,11 @@ impl AppState {
                 }
             }
         }
-        if self.bookmarks.deferred_editor.is_some() && tx.input_waiting() {
-            tx.wake_after(std::time::Duration::ZERO);
-        } else if let Some(apply) = self.bookmarks.deferred_editor.take() {
+        if tx.input_waiting() {
+            if self.bookmarks.deferred_close.is_some() || self.bookmarks.deferred_open.is_some() {
+                tx.wake_after(std::time::Duration::ZERO);
+            }
+        } else if let Some(apply) = self.bookmarks.deferred_open.take() {
             apply(self, tx);
             changed = true;
         }
