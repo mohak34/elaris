@@ -111,10 +111,11 @@ impl AppState {
         self.sync_containers();
     }
 
-    fn remove_container(&self, profile: ProfileId, id: ContainerId) -> Result<(), String> {
+    fn remove_container(&mut self, profile: ProfileId, id: ContainerId) -> Result<(), String> {
         if super::transfer::in_progress() {
             return Err(super::transfer::WAIT.into());
         }
+        self.publish_spaces();
         let shared = self.session_shared();
         let mut windows = shared.sessions();
         if !self.session_persistence_blocked() {

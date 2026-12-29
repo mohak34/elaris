@@ -578,6 +578,7 @@ impl AppState {
         self.browser
             .set_space_container(id, container.map(ContainerId::raw));
         self.switch_space(id, tx);
+        self.publish_spaces();
         Ok(())
     }
 
@@ -613,6 +614,7 @@ impl AppState {
             .set_space_container(edit.id, edit.default_container);
         self.browser
             .set_space_search_engine(edit.id, edit.search_engine);
+        self.publish_spaces();
     }
 
     /// A page can refuse to unload or open another tab while the edit is pending.

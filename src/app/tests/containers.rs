@@ -1330,3 +1330,32 @@ fn a_long_container_name_leaves_the_sidebar_address_room() {
         crate::app::unregister_window(window.state.window_id);
     }
 }
+
+#[test]
+fn pending_space_container_changes_guard_deletion_before_the_next_save() {
+    let root = tempfile::tempdir().unwrap();
+    let host = crate::profiles::host(Paths::for_profile_root(root.path())).unwrap();
+    let profile = ProfileId::DEFAULT;
+    let lease = host.services(profile).unwrap().lease();
+    let work = lease.create_container("Work", "blue").unwrap();
+    let mut one = AppState::new(Some(MAIL));
+    let mut two = AppState::new_window();
+    let mut tx = Tx::default();
+    let space = one.browser.active_space();
+    one.open_space_editor(Some(space), &mut tx);
+    one.pick_space_container((profile, Some(work)));
+    one.save_space_editor(&mut tx);
+    two.container_delete = Some((profile, work));
+    two.delete_container(profile, work, &mut tx);
+    assert!(two.profile_error.is_some());
+    assert!(lease.in_container(work).is_ok());
+
+    one.browser.set_space_container(space, None);
+    one.container_delete = Some((profile, work));
+    one.delete_container(profile, work, &mut tx);
+    assert_eq!(one.profile_error, None);
+    assert!(lease.in_container(work).is_err());
+    for window in [one, two] {
+        crate::app::unregister_window(window.window_id);
+    }
+}
