@@ -1529,3 +1529,53 @@ fn showing_bookmark_rows_wakes_an_idle_window_for_details() {
         .poll_bookmark_details(&Default::default(), &mut Tx::default());
     assert_eq!(window.state.browser.fetch_urls().next(), Some(url));
 }
+
+#[test]
+fn bookmark_input_keeps_composition_and_focus_in_a_browser_field_during_a_save() {
+    use elaris_ui::{Ime, Key, KeyEvent, TextEdit};
+
+    // Find requires the bridge. The omnibox uses the same field input routing.
+    fn field(state: &AppState) -> &TextEdit {
+        if cfg!(feature = "ladybird-bridge") {
+            &state.find_input
+        } else {
+            &state.omnibox.input
+        }
+    }
+
+    for event in [
+        Ime::Preedit("a".into(), None, Vec::new()),
+        Ime::Commit("a".into()),
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        let (mut runtime, _fake) = super::page_undo::window();
+        runtime.set_on_key_capture(Some(crate::shortcuts::capture));
+        runtime.poll = Some(|state, _, tx| state.poll_bookmark_edit(tx));
+        let storage = stored_bookmarks(&mut runtime.state, &dir);
+        if cfg!(feature = "ladybird-bridge") {
+            runtime.update(AppState::open_find);
+        } else {
+            runtime.update(|state, tx| {
+                state.open_omnibox(crate::omnibox::Mode::New);
+                tx.focus("omnibox-input", false);
+            });
+        }
+        settle(&mut runtime);
+        assert!(field(&runtime.state).focused);
+        let resume = storage.stall();
+        runtime.key(KeyEvent {
+            key: Key::Command('d'),
+            mods: super::page_undo::primary(false),
+        });
+        runtime.frame(0.0);
+        runtime.ime(event);
+        runtime.frame(0.0);
+        assert!(field(&runtime.state).is_composing() || field(&runtime.state).text == "a");
+        drop(resume);
+        storage.flush_on_close().unwrap();
+        settle(&mut runtime);
+        assert!(bookmark_on(&runtime.state).is_some());
+        assert!(runtime.state.bookmarks.editor.is_none());
+        assert!(field(&runtime.state).focused);
+    }
+}

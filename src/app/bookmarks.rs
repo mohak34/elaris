@@ -545,11 +545,13 @@ impl AppState {
 
     fn editor_request(&self, tx: &Tx) -> impl Fn(&Self, &Tx) -> bool + use<> {
         let input = self.bookmarks.input_revision;
+        let field = tx.field_edit_revision();
         let focus = tx.focused().map(str::to_owned);
         // A keyboard selection returns focus from the closing menu to its trigger.
         let menu = tx.focus_within("bookmarks-sidebar-menu-menu");
         move |state, tx| {
             state.bookmarks.input_revision == input
+                && tx.field_edit_revision() == field
                 && (tx.focused() == focus.as_deref()
                     || menu && tx.focus_within("bookmarks-sidebar-menu-anchor"))
                 && state.bookmarks.editor.is_none()
