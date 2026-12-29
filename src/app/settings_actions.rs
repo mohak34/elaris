@@ -1184,7 +1184,7 @@ impl super::AppState {
     }
 
     pub(crate) fn sync_engine_content_blocking(&self) {
-        if self.browser.engine_ready()
+        if (self.browser.engine_ready() || self.shared.shields.started())
             && let Some(profile) = &self._profile
         {
             self.shared.shields.configure(

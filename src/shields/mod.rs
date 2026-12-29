@@ -114,6 +114,7 @@ pub(crate) enum Job {
 
 #[derive(Default)]
 struct Published {
+    configuring: usize,
     revision: u64,
     rules: Snapshot,
     lists: Vec<CustomContentBlockerList>,
@@ -160,7 +161,7 @@ impl Service {
         if private && self.sender.get().is_some() {
             return;
         }
-        let sender = self.sender.get_or_init(|| {
+        self.sender.get_or_init(|| {
             let (sender, receiver) = mpsc::channel();
             let state = Arc::clone(&self.state);
             if std::thread::Builder::new()
@@ -175,17 +176,35 @@ impl Service {
             }
             sender
         });
-        let _ = sender.send(Job::Configure(config.clone(), private));
+        self.submit(Job::Configure(config.clone(), private));
+    }
+
+    pub fn started(&self) -> bool {
+        self.sender.get().is_some()
     }
 
     /// Whether the saved filters, or a failure to read them, have been published.
     #[cfg(feature = "ladybird-bridge")]
     pub fn ready(&self) -> bool {
-        self.state.lock().unwrap().rules.get().is_some()
+        let state = self.state.lock().unwrap();
+        state.configuring == 0 && state.rules.get().is_some()
     }
 
     pub fn submit(&self, job: Job) -> bool {
-        self.sender.get().is_some_and(|s| s.send(job).is_ok())
+        let Some(sender) = self.sender.get() else {
+            return false;
+        };
+        // Count under the publication lock so a slow first build can't release a window
+        // while a newer list selection is already queued.
+        if matches!(job, Job::Configure(..)) {
+            let mut state = self.state.lock().unwrap();
+            if sender.send(job).is_err() {
+                return false;
+            }
+            state.configuring += 1;
+            return true;
+        }
+        sender.send(job).is_ok()
     }
 
     pub fn paused(&self, private: bool, host: &str) -> bool {
@@ -296,7 +315,13 @@ mod tests {
 
         // A window may observe an existing profile's policy before its on-ready callback.
         window.starting = None;
-        worker::publish(&service.state, String::new(), None, Some(Rules::default()));
+        worker::publish(
+            &service.state,
+            String::new(),
+            None,
+            Some(Rules::default()),
+            false,
+        );
         assert!(service.poll(&mut window, &mut lists));
         assert!(!service.poll(&mut window, &mut lists));
         window.starting = Some(crate::engine::Engine::fake().0);
@@ -304,6 +329,30 @@ mod tests {
         // Consuming the start request must not keep producing change notifications.
         window.starting = None;
         assert!(!service.poll(&mut window, &mut lists));
+    }
+
+    #[test]
+    fn first_load_waits_for_changes_queued_during_compilation() {
+        let service = Service::default();
+        let (sender, _receiver) = mpsc::channel();
+        service.sender.set(sender).unwrap();
+        for aggressive in [false, true] {
+            let config = ContentBlocking {
+                aggressive,
+                ..Default::default()
+            };
+            assert!(service.submit(Job::Configure(config, false)));
+        }
+        for ready in [false, true] {
+            worker::publish(
+                &service.state,
+                String::new(),
+                None,
+                Some(Rules::default()),
+                true,
+            );
+            assert_eq!(service.ready(), ready);
+        }
     }
 
     #[test]
@@ -321,6 +370,7 @@ mod tests {
                 String::new(),
                 None,
                 Some(CString::new(text).unwrap().into()),
+                false,
             );
         };
         publish("||ads.example^");
@@ -341,6 +391,7 @@ mod tests {
             "Cannot open filter lists".into(),
             None,
             None,
+            false,
         );
         assert!(service.ready());
         assert!(early.filters().is_err());
