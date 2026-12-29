@@ -154,6 +154,7 @@ fn start_in_migrates_before_catalogs_without_dropping_a_second_window() {
     assert_eq!(saved.catalog.start_in().unwrap().name, "Office");
     assert_eq!(saved_urls(&paths), [ORIGIN, "https://other.example/"]);
     assert_eq!(state.take_restored_windows().len(), 1);
+    state.session_storage().unwrap().flush_on_close().unwrap();
     assert!(
         !std::fs::read_to_string(&paths.config_file)
             .unwrap()
@@ -293,6 +294,62 @@ fn an_external_link_to_an_unavailable_sign_in_cannot_retry_in_a_mini_window() {
 }
 
 #[test]
+fn start_in_keeps_the_old_choice_through_a_failed_session_write_and_an_unrelated_save() {
+    use elaris_core::config::load_or_create;
+    use elaris_core::settings::SettingsChange;
+
+    let root = tempfile::tempdir().unwrap();
+    let paths = Paths::for_profile_root(root.path());
+    let host = crate::profiles::host(paths.clone()).unwrap();
+    let work = host.create("Work").unwrap();
+    std::fs::write(
+        &paths.config_file,
+        format!("[profiles]\ndefault = {}\n", work.raw()),
+    )
+    .unwrap();
+    std::fs::write(
+        &paths.session_file,
+        elaris_session::encode(&[], true).unwrap(),
+    )
+    .unwrap();
+    let home = host.services(ProfileId::DEFAULT).unwrap();
+    let storage = home.storage();
+    // Block atomic replacement after storage has read the session.
+    std::fs::remove_file(&paths.session_file).unwrap();
+    std::fs::create_dir(&paths.session_file).unwrap();
+    let mut state = AppState::new(None);
+    assert!(
+        state
+            .configuration_issue
+            .as_deref()
+            .unwrap()
+            .contains("Cannot save the starting Space")
+    );
+    assert_eq!(storage.legacy_default_profile(), Some(work));
+    storage
+        .save_setting(SettingsChange::ConfirmQuit(false))
+        .unwrap();
+    storage.flush_on_close().unwrap();
+    let config = load_or_create(&paths.config_file).unwrap();
+    assert!(!config.settings.confirm_quit);
+    assert_eq!(config.legacy_default_profile, Some(work));
+
+    std::fs::remove_dir(&paths.session_file).unwrap();
+    state.retire_default_profile();
+    storage.flush_on_close().unwrap();
+    let saved = elaris_session::read(&std::fs::read(&paths.session_file).unwrap()).unwrap();
+    assert_eq!(saved.catalog.start_in().unwrap().profile, work.raw());
+    assert_eq!(storage.legacy_default_profile(), None);
+    assert_eq!(
+        load_or_create(&paths.config_file)
+            .unwrap()
+            .legacy_default_profile,
+        None
+    );
+    crate::app::unregister_window(state.window_id);
+}
+
+#[test]
 fn start_in_migrates_the_old_default_profiles_last_space_only_once() {
     let root = tempfile::tempdir().unwrap();
     let paths = Paths::for_profile_root(root.path());
@@ -333,6 +390,7 @@ fn start_in_migrates_the_old_default_profiles_last_space_only_once() {
     let mut launch = AppState::new(None);
     assert_eq!(launch.browser.active_space(), office);
     assert_eq!(launch.start_space(), Some(office));
+    launch.session_storage().unwrap().flush_on_close().unwrap();
     let config = std::fs::read_to_string(&paths.config_file).unwrap();
     assert!(
         config.contains("# keep") && !config.contains("default"),

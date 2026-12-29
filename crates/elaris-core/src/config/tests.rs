@@ -714,13 +714,21 @@ find = "mod+j"
         .unwrap();
         let load = load_or_create(&path).unwrap();
         assert!(load.issues.is_empty(), "{:?}", load.issues);
-        assert_eq!(load.legacy_default_profile.unwrap().raw(), 2);
+        let profile = load.legacy_default_profile.unwrap();
+        assert_eq!(profile.raw(), 2);
         use ToolbarItem::{Back, Downloads, Menu, Reload, Spacer};
         assert_eq!(load.settings.toolbar.start, [Back, Spacer, Reload]);
         assert_eq!(load.settings.horizontal_toolbar.end, [Downloads, Menu]);
         assert_eq!(load.settings.keybindings.len(), 1);
         assert!(load.settings.keybindings.contains_key("find"));
         write_change(&path, &SettingsChange::ConfirmQuit(false)).unwrap();
+        replace_custom_filters(&path, "", "||example.org^".into()).unwrap();
+        assert_eq!(
+            load_or_create(&path).unwrap().legacy_default_profile,
+            Some(profile)
+        );
+        write_one(&path, ConfigChange::RetireDefaultProfile(profile)).unwrap();
+        write_change(&path, &SettingsChange::ConfirmQuit(true)).unwrap();
         let saved = fs::read_to_string(&path).unwrap();
         assert!(saved.contains("# keep me"));
         assert!(saved.contains("find = \"mod+j\""));
@@ -1766,11 +1774,13 @@ fn reset_restores_defaults_but_keeps_permissions_engines_and_custom_filters() {
          [search.engines.kagi]\nname = \"Kagi\"\nurl = \"https://kagi.com/?q=%s\"\nkeyword = \"k\"\n\
          [search.keywords]\ngoogle = \"\"\n\
          [content_blocking]\ncustom_filters = \"||ads.example^\"\n\
-         [permissions.\"https://example.com\"]\ncamera = \"allow\"\n",
+         [permissions.\"https://example.com\"]\ncamera = \"allow\"\n\
+         [profiles]\ndefault = 2\n",
     )
     .expect("write customised config");
     reset_settings(&path, ResetScope::All).expect("reset settings");
     let loaded = load_or_create(&path).expect("load reset config");
+    assert_eq!(loaded.legacy_default_profile.unwrap().raw(), 2);
     assert_eq!(
         loaded.settings.glass_enabled,
         Settings::default().glass_enabled

@@ -491,7 +491,7 @@ impl Storage {
             .clone()
     }
 
-    /// The default profile an older version saved, until [`Self::take_legacy_default_profile`].
+    /// The default profile an older version saved, until its starting Space is on disk.
     pub(crate) fn legacy_default_profile(&self) -> Option<ProfileId> {
         self.config_load
             .lock()
@@ -502,15 +502,19 @@ impl Storage {
             .legacy_default_profile
     }
 
-    pub(crate) fn take_legacy_default_profile(&self) -> Option<ProfileId> {
-        self.config_load
+    /// Order the cleanup with other settings writes, including any awaiting a retry.
+    pub(crate) fn retire_legacy_default_profile(&self) -> Result<(), String> {
+        let mut loaded = self
+            .config_load
             .lock()
-            .expect("configuration load lock poisoned")
-            .as_mut()?
-            .as_mut()
-            .ok()?
-            .legacy_default_profile
-            .take()
+            .expect("configuration load lock poisoned");
+        if let Some(Ok(load)) = loaded.as_mut()
+            && let Some(profile) = load.legacy_default_profile
+        {
+            self.save_configuration(ConfigChange::RetireDefaultProfile(profile))?;
+            load.legacy_default_profile = None;
+        }
+        Ok(())
     }
 
     pub(crate) fn save_setting(&self, change: SettingsChange) -> Result<(), String> {

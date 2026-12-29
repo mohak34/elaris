@@ -56,6 +56,8 @@ impl From<String> for WriteError {
 #[derive(Clone, Debug)]
 pub enum ConfigChange {
     Setting(SettingsChange),
+    /// The session now holds the starting Space chosen for this profile.
+    RetireDefaultProfile(crate::context::ProfileId),
     /// A site's decision for one permission. [`PermissionState::Ask`] removes it.
     Permission(String, PermissionKind, PermissionState),
     /// A site's autoplay exception. `None` removes it.
@@ -79,6 +81,23 @@ impl ConfigChange {
     fn apply(&self, document: &mut DocumentMut) -> Result<(), WriteError> {
         match self {
             Self::Setting(change) => set_setting(document, change),
+            Self::RetireDefaultProfile(profile) => {
+                if let Some(profiles) = document
+                    .get_mut("profiles")
+                    .and_then(Item::as_table_like_mut)
+                    && profiles
+                        .get("default")
+                        .and_then(Item::as_integer)
+                        .and_then(|id| u64::try_from(id).ok())
+                        == Some(profile.raw())
+                {
+                    profiles.remove("default");
+                    if profiles.is_empty() {
+                        document.remove("profiles");
+                    }
+                }
+                Ok(())
+            }
             Self::Permission(origin, kind, state) => {
                 let value = (*state != PermissionState::Ask).then(|| state.key());
                 set_site(document, origin, kind.key(), value)
@@ -105,7 +124,6 @@ pub fn write_changes(
         None => editable_document(DEFAULT_CONFIG)?,
     };
     let before = document.to_string();
-    remove_default_profile(&mut document);
     let written: Vec<_> = changes
         .iter()
         .map(|change| change.apply(&mut document))
@@ -114,18 +132,6 @@ pub fn write_changes(
         save(path, &document)?;
     }
     Ok(written)
-}
-
-fn remove_default_profile(document: &mut DocumentMut) {
-    if let Some(table) = document
-        .get_mut("profiles")
-        .and_then(Item::as_table_like_mut)
-    {
-        table.remove("default");
-        if table.is_empty() {
-            document.remove("profiles");
-        }
-    }
 }
 
 /// A filter editor or Undo may have been open while the file changed. Compare and
@@ -139,7 +145,6 @@ pub fn replace_custom_filters(
         Some(document) => document,
         None => editable_document(DEFAULT_CONFIG)?,
     };
-    remove_default_profile(&mut document);
     let current = document
         .get("content_blocking")
         .and_then(|section| section.get("custom_filters"))
@@ -213,6 +218,15 @@ pub fn reset_settings(path: &Path, scope: ResetScope) -> Result<(), WriteError> 
         }
         if let Some(permissions) = previous.get("permissions") {
             document["permissions"] = permissions.clone();
+        }
+        // A pending starting Space belongs to the session, even before its first successful save.
+        if let Some(profile) = previous
+            .get("profiles")
+            .and_then(|profiles| profiles.get("default"))
+            .and_then(Item::as_integer)
+            .filter(|id| *id > 0)
+        {
+            set(&mut document, "profiles", "default", Value::from(profile))?;
         }
         if let Some(engines) = previous
             .get("search")

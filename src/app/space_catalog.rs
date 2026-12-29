@@ -194,7 +194,7 @@ impl AppState {
         else {
             return;
         };
-        if home.storage().take_legacy_default_profile().is_none() {
+        if home.storage().legacy_default_profile().is_none() {
             return;
         }
         // The other saved windows have yet to open, and the file must not lose them.
@@ -210,11 +210,7 @@ impl AppState {
             .storage()
             .commit_merged_session(&windows)
             .map_err(|error| format!("Cannot save the starting Space: {error}"))
-            .and_then(|()| {
-                elaris_core::config::write_changes(&home.paths().config_file, &[])
-                    .map(|_| ())
-                    .map_err(elaris_core::config::WriteError::into_message)
-            });
+            .and_then(|()| home.storage().retire_legacy_default_profile());
         if let Err(error) = retired {
             let issue = self.configuration_issue.get_or_insert_default();
             if !issue.is_empty() {
