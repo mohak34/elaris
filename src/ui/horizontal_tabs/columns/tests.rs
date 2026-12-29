@@ -284,3 +284,40 @@ fn switching_between_icons_folders_and_splits_keeps_reveal_targets() {
     }
     assert!(window.live_only_warnings().is_empty());
 }
+
+#[test]
+#[ignore = "manual horizontal strip rebuild timing"]
+fn mixed_strip_construction() {
+    use super::super::folders::BUILT;
+    for split in [false, true] {
+        let mut window = strip();
+        window.set_system_reduced_motion(true);
+        window.update(|state, _| {
+            let [a, b] = [6, 7].map(|i| state.browser.tabs()[i].id());
+            if split {
+                state.browser.begin_split(a, 0);
+                state.browser.place_split(b, 1);
+            } else {
+                state.browser.create_folder(&[a, b], "Group").unwrap();
+            }
+        });
+        settle(&mut window);
+        let mut times = Vec::new();
+        let before = window.stats.rebuilds;
+        BUILT.set(0);
+        for _ in 0..31 {
+            let start = std::time::Instant::now();
+            window.update(|_, _| {});
+            window.frame(1.0 / 60.0);
+            times.push(start.elapsed());
+        }
+        times.sort_unstable();
+        let rebuilds = window.stats.rebuilds - before;
+        let case = if split { "split" } else { "folder" };
+        eprintln!(
+            "{case}: {rebuilds} rebuilds, {} holders, median {:?}",
+            BUILT.get(),
+            times[15]
+        );
+    }
+}

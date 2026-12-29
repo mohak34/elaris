@@ -286,6 +286,11 @@ pub(super) fn spans(
     spans
 }
 
+#[cfg(test)]
+thread_local! {
+    pub(super) static BUILT: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 /// Holds `element`, the entry at `index` of `strip`, with its part of the folder line under it:
 /// in the colour of the innermost open folder it sits in, carried over the gap to the next entry
 /// while that one stays in the same run.
@@ -296,6 +301,10 @@ pub(super) fn holder(
     element: El,
     theme: &Theme,
 ) -> El {
+    #[cfg(test)]
+    if strip.section == TabSection::Regular {
+        BUILT.set(BUILT.get() + 1);
+    }
     let line = &strip.lines[index];
     let key = line_key(
         state,
