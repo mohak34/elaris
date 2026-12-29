@@ -49,6 +49,12 @@ impl PartialEq for ShieldsRules {
 impl Eq for ShieldsRules {}
 
 impl ShieldsRules {
+    /// Private picker rules never enter the profile cache.
+    pub fn private(source: CString) -> Self {
+        let file = prepare(source.as_bytes(), false);
+        Self { source, file }
+    }
+
     /// Publish before writing the cache so storage never holds up a new policy.
     pub fn prepare(source: CString, root: &Path, read_only: bool, publish: impl FnOnce(Self)) {
         let bytes = source.as_bytes();

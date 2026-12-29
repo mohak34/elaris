@@ -150,7 +150,24 @@ fn shields_first_load() {
             apply.elapsed()
         );
         load(&mut runtime, "This page could not be loaded.");
-        assert_ne!(saved(), snapshot);
+        let refreshed = saved();
+        assert_ne!(refreshed, snapshot);
+        service
+            .replace_private_filters("", "news.example###ad")
+            .unwrap();
+        assert_eq!(saved(), refreshed);
+        let contains_private = |private| {
+            service
+                .policy(&config, private)
+                .filters()
+                .unwrap()
+                .to_bytes()
+                .ends_with(b"news.example###ad\n")
+        };
+        assert!(contains_private(true));
+        assert!(!contains_private(false));
+        service.clear_private();
+        assert!(!contains_private(true));
     }
     runtime.close();
 }

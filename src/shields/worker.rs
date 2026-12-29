@@ -9,6 +9,34 @@ use std::time::Duration;
 
 type State = Arc<Mutex<Published>>;
 
+fn prepare_private(state: &State, base: &Rules) -> Option<(Arc<str>, super::Snapshot)> {
+    let overlay = state.lock().unwrap().private.rules.clone();
+    if overlay.is_empty() {
+        return None;
+    }
+    let combined = [base.to_bytes(), overlay.as_bytes()].join(&b'\n');
+    let rules = CString::new(combined).map_err(|_| "Invalid private filters");
+    #[cfg(feature = "ladybird-bridge")]
+    let rules = rules.map(Rules::private);
+    Some((overlay, rules.map(Arc::new)))
+}
+
+fn update_private(state: &State) {
+    let Some(Ok(base)) = state.lock().unwrap().rules.clone() else {
+        return;
+    };
+    let Some((overlay, rules)) = prepare_private(state, &base) else {
+        return;
+    };
+    let mut current = state.lock().unwrap();
+    if Arc::ptr_eq(&overlay, &current.private.rules) {
+        current.private.prepared = Some(rules);
+        current.revision += 1;
+        drop(current);
+        crate::engine::wake_all_windows();
+    }
+}
+
 pub(super) fn publish(
     state: &State,
     status: String,
@@ -16,7 +44,15 @@ pub(super) fn publish(
     rules: Option<Rules>,
     configured: bool,
 ) {
+    // Prepare both versions before publishing either. The last private window may
+    // close or change its filters while the worker compiles.
+    let private = rules.as_ref().and_then(|base| prepare_private(state, base));
     let mut current = state.lock().unwrap();
+    if let Some((overlay, rules)) = private
+        && Arc::ptr_eq(&overlay, &current.private.rules)
+    {
+        current.private.prepared = Some(rules);
+    }
     if configured {
         current.configuring -= 1;
     }
@@ -145,6 +181,10 @@ pub(super) fn run(lease: Arc<ProfileLease>, receiver: mpsc::Receiver<Job>, state
             #[cfg(all(test, feature = "ladybird-bridge"))]
             Ok(Job::Barrier(done)) => {
                 let _ = done.send(());
+                continue;
+            }
+            Ok(Job::Private) => {
+                update_private(&state);
                 continue;
             }
             Ok(Job::Refresh) => {

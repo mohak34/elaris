@@ -106,6 +106,7 @@ pub(crate) enum Job {
     Remove(String),
     Update(String),
     Refresh,
+    Private,
     #[cfg(all(test, feature = "ladybird-bridge"))]
     Barrier(mpsc::Sender<()>),
 }
@@ -125,7 +126,8 @@ struct Published {
 #[derive(Default)]
 struct PrivateFilters {
     text: String,
-    rules: String,
+    rules: Arc<str>,
+    prepared: Option<Snapshot>,
 }
 
 #[derive(Default)]
@@ -235,10 +237,21 @@ impl Service {
         if state.private.text != original {
             return Err("Filters changed. Review the current rules before trying again.".into());
         }
-        state.private = PrivateFilters {
-            text: filters.to_owned(),
-            rules,
-        };
+        if !rules.is_empty() && self.started() && !self.submit(Job::Private) {
+            return Err("Cannot update private filters".into());
+        }
+        state.private.text = filters.to_owned();
+        state.private.rules = rules.into();
+        if state.private.rules.is_empty() {
+            state.private.prepared = None;
+        } else if !self.started() {
+            // UI-only windows have no worker or saved lists.
+            let source = CString::new(state.private.rules.as_bytes())
+                .map_err(|_| "Invalid private filters")?;
+            #[cfg(feature = "ladybird-bridge")]
+            let source = Rules::from(source);
+            state.private.prepared = Some(Ok(Arc::new(source)));
+        }
         state.revision += 1;
         drop(state);
         crate::engine::wake_all_windows();
@@ -261,15 +274,8 @@ impl Service {
                 .clone()
                 .unwrap_or(Err("Filter lists are not ready"))
         };
-        if private
-            && !state.private.rules.is_empty()
-            && let Ok(base) = &rules
-        {
-            let combined = [base.to_bytes(), state.private.rules.as_bytes()].join(&b'\n');
-            let combined = CString::new(combined).map_err(|_| "Invalid private filters");
-            #[cfg(feature = "ladybird-bridge")]
-            let combined = combined.map(Rules::from);
-            rules = combined.map(Arc::new);
+        if private && let Some(prepared) = &state.private.prepared {
+            rules = prepared.clone();
         }
         if !config.enabled && rules.is_err() {
             rules = Ok(Arc::default());
