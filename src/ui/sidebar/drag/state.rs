@@ -10,7 +10,7 @@ use super::geometry::{section_index, valid_rect};
 use super::types::{DragVisual, PreviewItem, RowKind, TabDropTarget};
 use std::borrow::Cow;
 
-use crate::browser::folders::{Folder, Line, LineKind};
+use crate::browser::folders::{Folder, Line, LineKind, Node};
 use crate::tab::{FolderId, Tab, TabId, TabSection};
 use crate::ui::theme;
 
@@ -513,10 +513,13 @@ impl TabDragState {
     pub(crate) fn pin_capture(
         &self,
         borrowing: bool,
-        tabs: &[Tab],
+        pins: &[Node],
     ) -> Option<(TabId, Option<[f32; 4]>)> {
         if let Some((id, target)) = self.incoming {
-            if target.section != TabSection::Pinned || target.slot.unwrap_or(target.index) != 0 {
+            if target.section != TabSection::Pinned
+                || target.folder.is_some()
+                || target.slot.unwrap_or(target.index) != 0
+            {
                 return None;
             }
             if borrowing {
@@ -528,17 +531,13 @@ impl TabDragState {
         if let Some(land) = &self.settling
             && land.incoming
             && land.target_section == TabSection::Pinned
+            && let Some(Node::Tab(first)) = pins.first()
+            && land.members.contains(first)
         {
-            let pins = &tabs[TabSection::Pinned.range(tabs, Tab::section)];
             if pins.len() == land.members.len() {
                 return Some((land.tab, Some(self.incoming_pin?.0)));
             }
-            if self.pinned_grid.is_some()
-                && land.members.len() > 1
-                && pins
-                    .first()
-                    .is_some_and(|tab| land.members.contains(&tab.id()))
-            {
+            if self.pinned_grid.is_some() && land.members.len() > 1 {
                 return Some((land.tab, None));
             }
         }

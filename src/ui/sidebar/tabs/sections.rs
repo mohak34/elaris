@@ -72,15 +72,6 @@ pub(super) fn favourites(
             .gap(theme::FAVOURITE_GAP)
             .motion(motion)
             .animate_layout();
-        // The card animates separately. From release through landing, its
-        // hit target belongs at the final slot, above any tile sliding away.
-        let landed = |tile: El, landing| {
-            if landing {
-                tile.instant_changes().paint_order(1)
-            } else {
-                tile
-            }
-        };
         for index in range.clone() {
             let item = match &units[index] {
                 Unit::Split(split) => {
@@ -93,8 +84,7 @@ pub(super) fn favourites(
                         motion,
                         theme,
                     );
-                    tile_row = tile_row
-                        .child(landed(tile, state.tab_drag.is_incoming_settle(split.focus)));
+                    tile_row = tile_row.child(tile);
                     continue;
                 }
                 Unit::Item(item) => *item,
@@ -143,14 +133,7 @@ pub(super) fn favourites(
                     theme,
                 ),
             };
-            tile_row = tile_row.child(match item {
-                PreviewItem::DropSlot(..) => landed(
-                    tile,
-                    crate::app::cross_window_drag::release_pending(state.window_id),
-                ),
-                PreviewItem::Tab(id) => landed(tile, state.tab_drag.is_incoming_settle(id)),
-                _ => tile,
-            });
+            tile_row = tile_row.child(tile);
         }
         grid = grid.child(tile_row);
     }

@@ -412,7 +412,8 @@ pub(super) fn view(
         .tab_drag
         .preview_items(state.browser.shown_tabs(), TabSection::Favourite);
     let has_favourites = !favourite_items.is_empty();
-    let has_pinned = !state.browser.section_root(TabSection::Pinned).is_empty()
+    let pins = state.browser.section_root(TabSection::Pinned);
+    let has_pinned = !pins.is_empty()
         || !state
             .tab_drag
             .preview_items(state.browser.shown_tabs(), TabSection::Pinned)
@@ -439,7 +440,7 @@ pub(super) fn view(
     // Borrow an existing row for an incoming card. Adding a row here displaces the
     // very slots the pointer is targeting and makes the whole list jump on release.
     let incoming_spot = pin_spot && !state.tab_drag.is_dragging();
-    let empty_pin = !private && state.browser.section_root(TabSection::Pinned).is_empty();
+    let empty_pin = !private && pins.is_empty();
     let replace_new = new_tab_position == NewTabPosition::Top
         || (new_tab_position == NewTabPosition::Bottom && !has_regular_tabs);
     let replace_divider = !replace_new && has_regular_tabs;
@@ -482,10 +483,7 @@ pub(super) fn view(
     }
     // The first pin lands directly under the heading, which can be above
     // the borrowed button. Keep both press targets stable during the handoff.
-    if let Some((id, borrowed)) = state
-        .tab_drag
-        .pin_capture(incoming_spot, state.browser.shown_tabs())
-    {
+    if let Some((id, borrowed)) = state.tab_drag.pin_capture(incoming_spot, pins) {
         let capture = |key, slot: El| {
             tab_drag_handler(
                 slot.key(key)

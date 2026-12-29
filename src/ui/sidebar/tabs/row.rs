@@ -231,6 +231,16 @@ fn pinned_back(id: TabId, page: &str, theme: &Theme) -> El {
     })
 }
 
+/// The card animates separately. From release through landing, its hit target
+/// belongs at the final slot, above any tile sliding away.
+pub(super) fn landing_tile(tile: El, landing: bool) -> El {
+    if landing {
+        tile.instant_changes().paint_order(1)
+    } else {
+        tile
+    }
+}
+
 /// A tab in the favourites or the pinned grid, shown as its icon alone.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn tab_tile(
@@ -330,7 +340,10 @@ pub(super) fn tab_tile(
     if hidden {
         tile = tile.layer_opacity(0.);
     }
-    hover::attach(tile, id)
+    landing_tile(
+        hover::attach(tile, id),
+        state.tab_drag.is_incoming_settle(id),
+    )
 }
 
 /// A favourite split: one tile holding each pane's icon, any of which shows that pane.
@@ -426,13 +439,14 @@ pub(super) fn favourite_split_tile(
         .tab(item.focus)
         .filter(|_| item.shown)
         .and_then(|tab| favicon_border::colors(tab, theme));
-    tile.children(border.map(|colors| {
+    let tile = tile.children(border.map(|colors| {
         favicon_border::view(
             format!("favicon-border-{}", item.focus.raw()),
             colors,
             width,
         )
-    }))
+    }));
+    landing_tile(tile, state.tab_drag.is_incoming_settle(item.focus))
 }
 
 /// Everything a tab's row in the pinned or regular list shows, apart from the theme. The list

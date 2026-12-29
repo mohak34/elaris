@@ -11,7 +11,7 @@ pub(in crate::app) fn request(
     tabs: &[TabId],
     index: usize,
 ) {
-    request_into(source, destination, tabs, TabSection::Regular, index);
+    request_into(source, destination, tabs, TabSection::Regular, index, None);
 }
 
 pub(in crate::app) fn request_into(
@@ -20,6 +20,7 @@ pub(in crate::app) fn request_into(
     tabs: &[TabId],
     section: TabSection,
     index: usize,
+    slot: Option<usize>,
 ) {
     TRANSFER.with_borrow_mut(|pending| {
         assert!(pending.is_none());
@@ -30,7 +31,7 @@ pub(in crate::app) fn request_into(
             section,
             index,
             window_index: false,
-            slot: None,
+            slot,
             phase: Phase::Requested {
                 runtime: Box::new(source.browser.transfer_buffer()),
                 internal: false,

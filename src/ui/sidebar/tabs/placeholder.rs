@@ -25,7 +25,7 @@ pub(super) fn drop_placeholder(
     motion: Spring,
     theme: &Theme,
 ) -> El {
-    if section == TabSection::Favourite {
+    let slot = if section == TabSection::Favourite {
         let mut slot = el()
             .key(if same_section {
                 format!("favourite-{}", tab.raw())
@@ -44,7 +44,7 @@ pub(super) fn drop_placeholder(
         if same_section {
             slot = held_slot(slot, tab, members, Some(width));
         }
-        clear_at_once(state, slot)
+        slot
     } else {
         let mut slot = el()
             .key(match (same_section, section) {
@@ -72,8 +72,12 @@ pub(super) fn drop_placeholder(
         if same_section {
             slot = held_slot(slot, tab, members, width);
         }
-        clear_at_once(state, slot)
-    }
+        slot
+    };
+    super::row::landing_tile(
+        clear_at_once(state, slot),
+        width > 0. && crate::app::cross_window_drag::release_pending(state.window_id),
+    )
 }
 
 /// An incoming slot shares its key with the arriving row. Leave its layout

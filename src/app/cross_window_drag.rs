@@ -495,7 +495,8 @@ mod tests {
         split: bool,
         configure: impl FnOnce(&mut AppState, &mut AppState, TabId),
     ) -> (AppState, elaris_ui::Runtime<AppState>, Vec<TabId>) {
-        let (source, mut window, tabs) = first_frame(section, horizontal, split, &[], configure);
+        let (source, mut window, tabs) =
+            first_frame(section, horizontal, split, None, &[], configure);
         window.frame(1.);
         (source, window, tabs)
     }
@@ -504,6 +505,7 @@ mod tests {
         section: TabSection,
         horizontal: bool,
         split: bool,
+        slot: Option<usize>,
         path: &[[f32; 2]],
         configure: impl FnOnce(&mut AppState, &mut AppState, TabId),
     ) -> (AppState, elaris_ui::Runtime<AppState>, Vec<TabId>) {
@@ -536,7 +538,7 @@ mod tests {
             section,
             index: usize::from(section == TabSection::Regular),
             folder: None,
-            slot: None,
+            slot,
         };
         let point = path.last().copied().unwrap_or([110., 545.]);
         APPEARANCE.replace(Some(DragAppearance::of(&source.browser, &tabs)));
@@ -586,6 +588,7 @@ mod tests {
             &tabs,
             section,
             target.index,
+            target.slot,
         );
         window.update(|state, tx| {
             poll(state, tx);
@@ -678,10 +681,14 @@ mod tests {
 
     #[test]
     fn a_new_slot_takes_the_press_while_the_old_tile_moves_away() {
-        for section in [TabSection::Favourite, TabSection::Pinned] {
+        for (section, split) in [
+            (TabSection::Pinned, false),
+            (TabSection::Pinned, true),
+            (TabSection::Favourite, true),
+        ] {
             for (frames, committed) in [(0, false), (1, false), (2, false), (4, false), (0, true)] {
                 let (mut source, mut window, tabs) =
-                    first_frame(section, false, true, &[], |_, destination, _| {
+                    first_frame(section, false, split, None, &[], |_, destination, _| {
                         let id = destination.browser.active_tab().unwrap().id();
                         destination.browser.move_tab_to(id, section, 0).unwrap();
                         destination.browser.open_tab("other.test").unwrap();
@@ -713,12 +720,12 @@ mod tests {
                 window.frame(1. / 60.);
                 assert!(
                     window.state.tab_drag.is_dragging(),
-                    "{section:?} {frames} {committed} {x} {y}"
+                    "{section:?} {split} {frames} {committed} {x} {y}"
                 );
                 assert_eq!(
                     window.state.tab_drag.card_members(),
                     tabs,
-                    "{section:?} {frames} {committed}"
+                    "{section:?} {split} {frames} {committed}"
                 );
             }
         }
@@ -737,6 +744,7 @@ mod tests {
                 TabSection::Favourite,
                 false,
                 true,
+                None,
                 &[[350., 145.], [208., 126.], [42., 112.]],
                 |_, destination, _| {
                     let id = destination.browser.active_tab().unwrap().id();
@@ -778,6 +786,54 @@ mod tests {
                 tabs,
                 "{committed} {frames} {rect:?}"
             );
+        }
+    }
+
+    #[test]
+    fn a_split_landing_after_an_empty_folder_leaves_its_header_pressable() {
+        use crate::browser::folders::Node;
+        let section = TabSection::Pinned;
+        for existing_pin in [true, false] {
+            let (mut source, mut window, tabs) =
+                first_frame(section, false, true, Some(1), &[], |_, destination, _| {
+                    destination.settings.pinned_tabs_grid = true;
+                    destination
+                        .browser
+                        .create_empty_folder(section, None, "Empty")
+                        .unwrap();
+                    if existing_pin {
+                        let id = destination.browser.active_tab().unwrap().id();
+                        destination
+                            .browser
+                            .place_tabs_at(&[id], section, None, 1)
+                            .unwrap();
+                        destination.browser.open_tab("other.test").unwrap();
+                    }
+                });
+            let folder = window.state.browser.folders()[0].id;
+            for committed in [false, true] {
+                if committed {
+                    commit(&mut source, &mut window);
+                    let root = window.state.browser.section_root(section);
+                    assert!(root.starts_with(&[
+                        Node::Folder(folder),
+                        Node::Tab(tabs[0]),
+                        Node::Tab(tabs[1])
+                    ]));
+                    assert!(window.state.tab_drag.is_incoming_settle(tabs[0]));
+                }
+                let collapsed = window.state.browser.folder(folder).unwrap().collapsed;
+                let (x, y) = window.find(&format!("folder-{}", folder.raw())).unwrap();
+                window.pointer_move(x, y);
+                window.pointer_down(x, y);
+                window.pointer_up(x, y);
+                window.frame(1. / 60.);
+                assert_ne!(
+                    window.state.browser.folder(folder).unwrap().collapsed,
+                    collapsed,
+                    "existing pin {existing_pin}, committed {committed}"
+                );
+            }
         }
     }
 
