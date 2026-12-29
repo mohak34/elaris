@@ -68,7 +68,15 @@ impl AppState {
             }
             _ => {}
         }
-        let Some(chord) = shortcuts::chord_of(event) else {
+        let chord = if shortcut.menu_only() {
+            let Some(chord) = shortcuts::menu_letter(event) else {
+                self.refuse("Press a single letter without modifiers.".to_owned());
+                return true;
+            };
+            chord
+        } else if let Some(chord) = shortcuts::chord_of(event) {
+            chord
+        } else {
             let modifier = if cfg!(target_os = "macos") {
                 "⌘ Command or ⌃ Control"
             } else {

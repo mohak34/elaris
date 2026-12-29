@@ -10,8 +10,8 @@ use crate::browser::Browser;
 use crate::tab::{Tab, TabId, TabSection};
 use crate::ui;
 pub(crate) use elaris_commands::{
-    Conflict, Shortcut, chord_keycaps, chord_label, conflicts, owner, reserved_by, settings_list,
-    title,
+    Conflict, Shortcut, chord_keycaps, chord_label, command_list, conflicts, owner, reserved_by,
+    settings_list, title,
 };
 
 pub(crate) fn chord_of(event: &KeyEvent) -> Option<Chord> {
@@ -42,7 +42,22 @@ pub(crate) fn chord_of(event: &KeyEvent) -> Option<Chord> {
 }
 
 pub(crate) fn shortcut(event: &KeyEvent) -> Option<Shortcut> {
-    let chord = chord_of(event)?;
+    resolve(chord_of(event)?)
+}
+
+pub(crate) fn menu_letter(event: &KeyEvent) -> Option<Chord> {
+    if event.mods == Default::default()
+        && let Key::Text(text) = &event.key
+        && let [letter] = text.as_bytes()
+        && letter.is_ascii_alphabetic()
+    {
+        Some(Chord::menu_letter(char::from(*letter)))
+    } else {
+        None
+    }
+}
+
+fn resolve(chord: Chord) -> Option<Shortcut> {
     #[cfg(test)]
     if !installed().is_empty() {
         return installed_override(chord).or_else(|| {
@@ -207,6 +222,20 @@ pub(crate) fn capture(state: &mut AppState, event: &KeyEvent, tx: &mut Tx) -> bo
             state.quit_shortcut(tx);
         }
         return true;
+    }
+    // A pointer menu leaves focus on the page. Give the menu its letter before the
+    // page, but leave a submenu's search field in charge of typing.
+    if state.shortcut_recorder.recording.is_none()
+        && matches!(state.context_menu(), Some((Some(_), _)))
+        && state.open_menu_submenu.is_none()
+    {
+        state.claim_keybindings();
+        if menu_letter(event).and_then(resolve) == Some(Shortcut::SleepTabMenu)
+            || shortcut(event) == Some(Shortcut::SleepTab)
+        {
+            dispatch(state, Shortcut::SleepTabMenu, tx);
+            return true;
+        }
     }
     ui::focus_regions::capture(state, event, tx)
 }
@@ -498,12 +527,14 @@ pub(crate) fn dispatch_with_repeat(
                 tx.close_window();
             }
         }
-        Shortcut::SleepTab => {
-            if let Some(tab) = state.browser.active_tab().map(Tab::id) {
-                state.sleep_now(tab);
-                if state.browser.active_tab().map(Tab::id) != Some(tab) {
-                    tx.focus(ui::viewport::focus_key(&state.browser), false);
-                }
+        Shortcut::SleepTab | Shortcut::SleepTabMenu => {
+            let target = state.context_menu().and_then(|(tab, _)| tab);
+            if shortcut == Shortcut::SleepTabMenu && target.is_none() {
+                return;
+            }
+            state.hibernate(target);
+            if state.browser.active_tab().map(Tab::id) != active {
+                tx.focus(ui::viewport::focus_key(&state.browser), false);
             }
         }
         Shortcut::BackToPinnedPage => {

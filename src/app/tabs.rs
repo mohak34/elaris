@@ -34,11 +34,8 @@ pub(super) enum CloseAction {
         sleep: bool,
         switch: bool,
     },
-    /// Puts a tab to sleep on the page it is on, as the user asked, and with `switch` shows the
-    /// next tab in its place, even one that is asleep.
-    Sleep {
-        switch: bool,
-    },
+    /// Hibernates the approved tabs together, moving away from visible targets once.
+    Sleep,
     /// Puts every awake tab in a folder, its subfolders included, to sleep, then closes it.
     /// Cancelled when the folder's awake tabs change while pages decide.
     Unload {
@@ -283,14 +280,18 @@ impl super::AppState {
         rows
     }
 
-    /// The selected tabs in tab order, when there are at least two and the split view fits them.
-    pub(crate) fn splittable_selection(&self) -> Option<Vec<TabId>> {
-        let tabs: Vec<_> = self
-            .browser
+    /// Selected tabs in the current space, in tab order.
+    pub(super) fn selected_tabs(&self) -> Vec<TabId> {
+        self.browser
             .space_tabs()
             .map(Tab::id)
-            .filter(|id| self.tab_selected(*id))
-            .collect();
+            .filter(|&id| self.tab_selected(id))
+            .collect()
+    }
+
+    /// The selected tabs in tab order, when there are at least two and the split view fits them.
+    pub(crate) fn splittable_selection(&self) -> Option<Vec<TabId>> {
+        let tabs = self.selected_tabs();
         let limit = self.browser.split_limit(tabs.iter().copied());
         (2..=limit).contains(&tabs.len()).then_some(tabs)
     }
@@ -543,7 +544,7 @@ impl super::AppState {
         } else if behaviour.resets() {
             self.reset_pinned_page(tab, behaviour.sleeps(), behaviour.switches());
         } else if behaviour.sleeps() {
-            self.begin_close(vec![tab], CloseAction::Sleep { switch: true });
+            self.begin_close(vec![tab], CloseAction::Sleep);
         }
     }
 
@@ -770,7 +771,7 @@ impl super::AppState {
             | CloseAction::SpaceProfile(..)
             | CloseAction::Window { .. }
             | CloseAction::Folder { .. } => (true, None),
-            CloseAction::Reset { .. } | CloseAction::Sleep { .. } | CloseAction::Unload { .. } => {
+            CloseAction::Reset { .. } | CloseAction::Sleep | CloseAction::Unload { .. } => {
                 (false, None)
             }
         };
@@ -782,7 +783,7 @@ impl super::AppState {
         }
         if matches!(
             action,
-            CloseAction::Sleep { .. }
+            CloseAction::Sleep
                 | CloseAction::Unload { .. }
                 | CloseAction::Reset { sleep: true, .. }
         ) {
@@ -847,14 +848,8 @@ impl super::AppState {
                 self.sync_find_tab();
                 return false;
             }
-            CloseAction::Sleep { switch } => {
-                for tab in close.targets {
-                    if switch {
-                        self.switch_away_from(tab);
-                    }
-                    // The page's unload prompt may have brought the tab back on screen.
-                    self.force_sleep_off_screen(tab);
-                }
+            CloseAction::Sleep => {
+                self.finish_sleep(&close.targets);
                 return false;
             }
             CloseAction::Unload { folder } => {

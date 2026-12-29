@@ -255,7 +255,7 @@ pub(crate) fn engine_suggestions(query: &str, search_engine: &str) -> Vec<Sugges
 /// its current key, so the palette also teaches the shortcuts.
 pub(crate) fn command_suggestions(query: &str) -> Vec<Suggestion> {
     let folded = query.trim().to_ascii_lowercase();
-    shortcuts::settings_list()
+    shortcuts::command_list()
         .iter()
         .filter(|(group, _, title)| folded.is_empty() || action_matches(&folded, &[title, group]))
         .map(|&(group, shortcut, ref title)| Suggestion {

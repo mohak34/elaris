@@ -1381,3 +1381,132 @@ fn an_address_error_shows_until_another_page_does() {
     assert!(state.sync_page_ui());
     assert!(state.address_error.is_none());
 }
+
+fn answer_hibernate(
+    state: &mut AppState,
+    fake: &crate::engine::FakeEngine,
+    id: TabId,
+    approved: bool,
+) {
+    assert!(state.browser.tab(id).unwrap().awaiting_close);
+    fake.updates
+        .send(crate::engine::Update::CloseDecision(id, approved))
+        .unwrap();
+    let polled = state.browser.poll();
+    state.poll_tab_close(&polled, &mut Tx::default());
+}
+
+#[test]
+fn hibernate_menu_key_targets_the_right_clicked_tab_or_its_selection() {
+    use elaris_ui::Key;
+    let (mut state, tabs) = six_tabs();
+    let (engine, fake) = crate::engine::Engine::fake();
+    state.browser.connect(engine);
+    let mut ui = sidebar_window(state);
+    ui.set_on_key_capture(Some(crate::shortcuts::capture));
+    ui.on_key = Some(crate::shortcuts::on_key);
+    for &id in &tabs[1..4] {
+        ui.state.browser.tab_mut(id).unwrap().engine.pending_load = None;
+    }
+    let z = KeyEvent {
+        key: Key::Text("z".into()),
+        mods: Mods::default(),
+    };
+    let open = |ui: &mut elaris_ui::Runtime<AppState>, tab: TabId| {
+        let [x, y, w, h] = ui.presented(&format!("tab-{}", tab.raw())).unwrap().0;
+        ui.secondary_down(x + w / 2., y + h / 2.);
+        ui.secondary_up(x + w / 2., y + h / 2.);
+        ui.frame(0.1);
+        assert_eq!(ui.state.context_menu().unwrap().0, Some(tab));
+    };
+
+    click_tab(&mut ui, tabs[1], command());
+    click_tab(&mut ui, tabs[2], command());
+    click_tab(&mut ui, tabs[0], command());
+    assert_eq!(selected(&ui.state), tabs[1..3]);
+    open(&mut ui, tabs[3]);
+    ui.key(KeyEvent {
+        key: Key::Escape,
+        mods: Mods::default(),
+    });
+    ui.frame(0.1);
+    assert!(ui.state.context_menu().is_none());
+    ui.key(z.clone());
+    ui.frame(0.1);
+    assert!(ui.state.closing_tabs.is_empty());
+
+    open(&mut ui, tabs[3]);
+    ui.key(z.clone());
+    ui.frame(0.1);
+    assert!(ui.state.context_menu().is_none());
+    answer_hibernate(&mut ui.state, &fake, tabs[3], true);
+    assert_eq!(selected(&ui.state), tabs[1..3]);
+    open(&mut ui, tabs[1]);
+    assert!(
+        ui.elements()
+            .iter()
+            .any(|e| e.label.as_deref() == Some("Hibernate Selected Tabs"))
+    );
+    ui.key(z);
+    ui.frame(0.1);
+    assert!(ui.state.context_menu().is_none());
+    assert_eq!(ui.state.browser.active_tab().map(Tab::id), Some(tabs[0]));
+    for &id in &tabs[1..3] {
+        answer_hibernate(&mut ui.state, &fake, id, true);
+    }
+    let requested: Vec<_> = ui
+        .state
+        .browser
+        .space_tabs()
+        .filter(|t| t.engine.sleep_requested)
+        .map(Tab::id)
+        .collect();
+    assert_eq!(requested, tabs[1..4]);
+}
+
+#[test]
+fn hibernate_shortcut_waits_for_every_page_before_moving_to_an_unselected_tab() {
+    let (mut state, tabs) = six_tabs();
+    let (engine, fake) = crate::engine::Engine::fake();
+    state.browser.connect(engine);
+    for &id in &tabs[..2] {
+        state.browser.tab_mut(id).unwrap().engine.pending_load = None;
+    }
+    state.tab_selection = tabs[..5].to_vec();
+    state.browser.tab_mut(tabs[4]).unwrap().asleep = true;
+
+    for approved in [false, true] {
+        let shortcut = KeyEvent {
+            key: Key::Command('s'),
+            mods: Mods {
+                alt: true,
+                ..command()
+            },
+        };
+        assert!(crate::shortcuts::on_key(
+            &mut state,
+            &shortcut,
+            &mut Tx::default()
+        ));
+        answer_hibernate(&mut state, &fake, tabs[0], true);
+        assert!(state.browser.tab(tabs[1]).unwrap().awaiting_close);
+        assert!(
+            state
+                .browser
+                .tabs()
+                .iter()
+                .all(|t| !t.engine.sleep_requested)
+        );
+        answer_hibernate(&mut state, &fake, tabs[1], approved);
+        assert_eq!(
+            state.browser.active_tab().map(Tab::id),
+            Some(if approved { tabs[5] } else { tabs[0] })
+        );
+        for &id in &tabs {
+            assert_eq!(
+                state.browser.tab(id).unwrap().engine.sleep_requested,
+                approved && tabs[..4].contains(&id)
+            );
+        }
+    }
+}

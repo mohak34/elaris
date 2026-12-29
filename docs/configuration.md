@@ -555,6 +555,15 @@ tabs until you release Control. Rebind each direction separately in **Settings â
 With a `mod` binding, release Command on macOS or Control on Linux to select the tab.
 Function keys without a primary modifier switch immediately.
 
+To hibernate tabs, select them with Ctrl-click (Command-click on macOS) or Shift-click for a range,
+then press `mod+alt+s`. With no selection, this hibernates the active tab. You can also right-click
+a tab and press `Z`. This affects the selection only if you right-click one of its tabs. If a page
+asks to stay open, choosing Stay cancels the whole batch.
+
+In **Settings â†’ Keyboard shortcuts**, change **Hibernate tab or selection** and **Hibernate from
+tab menu** independently. The menu accepts one letter, written as `menu+z` in the configuration
+file. It only works while the tab menu is open.
+
 Escape remains contextual. Use `mod+k` to search commands by name, including
 ones without a default shortcut. Numbered shortcuts follow the current order of tabs and spaces.
 With a tab open, press `mod+p`, enter a web address or search, and press Enter to preview it
@@ -614,6 +623,7 @@ in Peek. Escape closes the preview without replacing the original tab.
 | `open_file` | `mod+o` |
 | `close_tab` | `mod+w` |
 | `hibernate_tab` | `mod+alt+s` |
+| `hibernate_tab_menu` | `menu+z` |
 | `back_to_pinned_page` | `mod+shift+h` |
 | `close_pinned_tab` | `mod+shift+w` |
 | `toggle_pin` | `mod+shift+p` |

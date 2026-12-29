@@ -352,6 +352,9 @@ fn native_symbol(icon: &'static Icon) -> Option<&'static str> {
 /// The current binding in the UI framework's native menu representation.
 fn key_equivalent(shortcut: elaris_commands::Shortcut) -> Option<elaris_ui::Shortcut> {
     let chord = shortcut.binding()?.chord;
+    if chord.menu {
+        return chord.key_name().parse().ok();
+    }
     if chord.function_number().is_some() {
         return chord.to_string().parse().ok();
     }
