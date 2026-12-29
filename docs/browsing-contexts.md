@@ -47,10 +47,11 @@ ordinary session's cookie and local storage. Its IndexedDB, service workers and 
 Storage start empty and stay in memory. A site data clear must report failure in that
 process, and its startup must leave the owner's session cookie intact. After the lock is
 released, the next process must see all three logins. A competing SQLite writer must
-prevent both page-initiated deletion and a successful site data clear. A trigger that
-rejects cache item deletion must leave its name in the database. Retrying after both
-failures must clear only Default's ordinary session. A final restart verifies both
-containers kept their data and the ordinary session is empty.
+prevent both page-initiated deletion and a successful site data clear. The test closes
+a tab holding a deleted cache while that writer is active. A trigger then forces deletion
+of a named cache's items to fail and verifies the name survives. Retrying the clear
+must remove both caches, including the unnamed cache's items. A final restart verifies
+both containers kept their data and the ordinary session is empty.
 
 Each Cargo command must report `1 passed`: without `ELARIS_SESSION_PROBES=1` these tests
 are not compiled, and Cargo succeeds having run none.

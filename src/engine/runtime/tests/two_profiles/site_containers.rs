@@ -60,6 +60,15 @@ async function run() {
         const active = (await service.ready).active.scriptURL.split('/').pop();
         return `signed in with ${active}`;
     }
+    if (path === '/site/hold') {
+        // Exercise more than one loaded database for the same origin during the blocked clear.
+        (await finished(indexedDB.open('second', 1))).close();
+        // A deleted cache stays usable until its last handle goes away.
+        window.held = await caches.open('held');
+        await held.put('/held', new Response('held'));
+        if (await caches.delete('held'))
+            return await (await held.match('/held')).text();
+    }
     if (path === '/site/delete') {
         const [registration] = await service.getRegistrations();
         const deleted = await caches.delete('site').catch(() => false);
@@ -361,7 +370,11 @@ fn run_phase(phase: &str, base: &Path, origin: String) {
     if phase == "reopen" {
         // A competing SQLite writer must not turn an incomplete clear into a successful quit.
         let writer = rusqlite::Connection::open(database).unwrap();
+        let holder = browser.open(&ordinary);
+        assert_eq!(browser.visit(&ordinary, holder, "hold"), "held");
         writer.execute_batch("BEGIN IMMEDIATE").unwrap();
+        ordinary.handle.send(Command::Close(holder));
+        assert!(deliver(&mut browser.runtime, &browser.fake).is_empty());
         assert_eq!(
             browser.visit(&ordinary, ordinary_tab, "delete"),
             signed_in("ordinary")
@@ -397,6 +410,12 @@ fn run_phase(phase: &str, base: &Path, origin: String) {
             .runtime
             .clear_on_quit(vec![(None, site_data)])
             .unwrap();
+        let remaining: i64 = writer
+            .query_row("SELECT COUNT(*) FROM ServiceWorkerCacheItems", [], |row| {
+                row.get(0)
+            })
+            .unwrap();
+        assert_eq!(remaining, 0, "unnamed cache survived clear");
     }
     browser.runtime.close();
 }
