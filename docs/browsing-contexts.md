@@ -73,8 +73,9 @@ would leave them nowhere to appear. Read the confirmation before you continue.
 
 Choosing to stay on a page that asks before closing cancels the deletion. After
 erasure, **Reopen Closed Tab** cannot bring back tabs that used the erased data.
-If erasure fails after the Space is gone, Elaris tells you and keeps the sign-ins
-under **Other sign-ins**.
+If Elaris cannot start erasing the data, the sign-ins stay under **Other sign-ins**.
+If it has already blocked access to the data, it tells you it will finish erasing
+the files the next time it starts.
 
 ## Contributor reference
 

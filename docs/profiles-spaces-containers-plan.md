@@ -56,8 +56,10 @@ a Space using the same pair, then a neighbour.
 
 Erasure waits for normal tab close approval and the session write. If the engine
 still holds a lease, Elaris retries for up to ten seconds and checks for new users
-on every attempt. Successful erasure invalidates recently closed entries and
-their undo actions across windows. A failed erase leaves the sign-ins available.
+on every attempt. Once the registry blocks access, Elaris invalidates recently
+closed entries and their undo actions across windows. A failure before that
+point leaves the sign-ins available. A later failure leaves the remaining
+files for cleanup on startup.
 
 ## Verification
 
