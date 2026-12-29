@@ -21,6 +21,29 @@ fn prepare_private(state: &State, base: &Rules) -> Option<(Arc<str>, super::Snap
     Some((overlay, rules.map(Arc::new)))
 }
 
+// Only the worker replaces the base. A window can edit or clear the overlay
+// during compilation, so keep the lock from the identity check through publication.
+fn publish_rules(
+    state: &State,
+    base: Rules,
+    mut private: Option<(Arc<str>, super::Snapshot)>,
+) -> std::sync::MutexGuard<'_, Published> {
+    let mut current = state.lock().unwrap();
+    while !current.private.rules.is_empty() {
+        if let Some((overlay, rules)) = private
+            && Arc::ptr_eq(&overlay, &current.private.rules)
+        {
+            current.private.prepared = Some(rules);
+            break;
+        }
+        drop(current);
+        private = prepare_private(state, &base);
+        current = state.lock().unwrap();
+    }
+    current.rules = Some(Ok(Arc::new(base)));
+    current
+}
+
 fn update_private(state: &State) {
     let Some(Ok(base)) = state.lock().unwrap().rules.clone() else {
         return;
@@ -44,15 +67,13 @@ pub(super) fn publish(
     rules: Option<Rules>,
     configured: bool,
 ) {
-    // Prepare both versions before publishing either. The last private window may
-    // close or change its filters while the worker compiles.
-    let private = rules.as_ref().and_then(|base| prepare_private(state, base));
-    let mut current = state.lock().unwrap();
-    if let Some((overlay, rules)) = private
-        && Arc::ptr_eq(&overlay, &current.private.rules)
-    {
-        current.private.prepared = Some(rules);
-    }
+    let mut current = match rules {
+        Some(base) => {
+            let private = prepare_private(state, &base);
+            publish_rules(state, base, private)
+        }
+        None => state.lock().unwrap(),
+    };
     if configured {
         current.configuring -= 1;
     }
@@ -60,9 +81,7 @@ pub(super) fn publish(
     if let Some(manager) = manager {
         current.lists = manager.lists();
     }
-    if let Some(rules) = rules {
-        current.rules = Some(Ok(Arc::new(rules)));
-    } else if manager.is_none() && current.rules.is_none() {
+    if manager.is_none() && current.rules.is_none() {
         current.rules = Some(Err("Cannot open filter lists"));
     }
     current.revision += 1;
@@ -242,5 +261,71 @@ pub(super) fn run(lease: Arc<ProfileLease>, receiver: mpsc::Receiver<Job>, state
         if result.changed || result.failed != 0 || force {
             install(manager, &config, &state, result.failed, false);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::shields::Service;
+
+    #[test]
+    fn shields_private_publication_tracks_concurrent_picker_edits() {
+        let service = Service::default();
+        let (sender, _receiver) = mpsc::channel();
+        service.sender.set(sender).unwrap();
+        let rules = |s: &str| {
+            let source = CString::new(s).unwrap();
+            #[cfg(feature = "ladybird-bridge")]
+            let source = Rules::from(source);
+            source
+        };
+        let base = rules("||new.example^");
+        let first = "news.example###first";
+        let last = "news.example###last";
+        publish(
+            &service.state,
+            String::new(),
+            None,
+            Some(rules("||old.example^")),
+            false,
+        );
+        service.replace_private_filters("", first).unwrap();
+        update_private(&service.state);
+        let prepared = prepare_private(&service.state, &base);
+        service.replace_private_filters(first, last).unwrap();
+        let commit = |prepared| {
+            drop(publish_rules(
+                &service.state,
+                rules("||new.example^"),
+                prepared,
+            ));
+        };
+        let check = |expected: &str| {
+            let config = ContentBlocking::default();
+            let policy = |private| service.policy(&config, private);
+            assert_eq!(policy(false).filters().unwrap().to_bytes(), base.to_bytes());
+            assert_eq!(
+                policy(true).filters().unwrap().to_bytes(),
+                expected.as_bytes()
+            );
+        };
+        commit(prepared);
+        check("||new.example^\nnews.example###last\n");
+
+        let prepared = prepare_private(&service.state, &base);
+        service.replace_private_filters(last, "").unwrap();
+        commit(prepared);
+        check("||new.example^");
+
+        let prepared = prepare_private(&service.state, &base);
+        service.replace_private_filters("", first).unwrap();
+        commit(prepared);
+        check("||new.example^\nnews.example###first\n");
+
+        let prepared = prepare_private(&service.state, &base);
+        service.clear_private();
+        commit(prepared);
+        check("||new.example^");
     }
 }
