@@ -9,6 +9,8 @@ mod tab;
 mod toolbar;
 mod widths;
 
+use std::rc::Rc;
+
 use elaris_ui::{Cx, El, Transition, col, el, row};
 
 use super::sidebar::drag::PreviewItem;
@@ -304,13 +306,13 @@ pub(super) fn view(
     let pinned = state.folder_outline(TabSection::Pinned);
     let mut hidden = folders::hidden_tabs(&regular);
     hidden.extend(folders::hidden_tabs(&pinned));
-    let regular = folders::strip(state, TabSection::Regular, &regular);
+    let regular = Rc::new(folders::strip(state, TabSection::Regular, &regular));
     let pinned = folders::strip(state, TabSection::Pinned, &pinned);
     let strip_for = |section| {
         if section == TabSection::Pinned {
             &pinned
         } else {
-            &regular
+            regular.as_ref()
         }
     };
     let sections: Vec<_> = TabSection::ORDER
@@ -418,11 +420,6 @@ pub(super) fn view(
         viewport_width -= width + theme::NAV_GAP;
     }
     let overflow = minimum > viewport_width + 0.5;
-    let columns = if overflow && !cx.system_screen_reader() {
-        columns::Columns::new(state, &regular)
-    } else {
-        None
-    };
     let reserve = if overflow {
         overflow::button_width(state.browser.shown_tabs().len()) + theme::NAV_GAP
     } else {
@@ -443,7 +440,11 @@ pub(super) fn view(
         .label("Tabs")
         .h(theme::HORIZONTAL_TAB_HEIGHT)
         .center_y();
-    let mut tracker = overflow::Tracker::new(overflow, columns, &hidden);
+    let widths = Rc::new(widths);
+    let mut tracker = overflow::Tracker::new(overflow, &hidden);
+    if overflow && !cx.system_screen_reader() && !state.browser.accessibility_active() {
+        tracker.columns = columns::Columns::new(state, &regular, &widths, &tracker.folded);
+    }
     let mut follows_tabs = false;
     for (index, entry) in sections.iter().enumerate() {
         let (section, _) = entry;

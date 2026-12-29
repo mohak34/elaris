@@ -192,8 +192,9 @@ impl AppState {
         let owner = profile
             .as_ref()
             .map_or(ProfileId::DEFAULT, |services| services.id());
+        let window_id = NEXT_WINDOW_ID.fetch_add(1, Ordering::Relaxed);
         let mut state = Self {
-            window_id: NEXT_WINDOW_ID.fetch_add(1, Ordering::Relaxed),
+            window_id,
             extension_window: Default::default(),
             profile_switch: None,
             profile_deletion: None,
@@ -251,7 +252,7 @@ impl AppState {
             displayed_gpc: None,
             browsing_data_refresh_at: 0.0,
             address_error: None,
-            browser: Browser::default(),
+            browser: Browser::in_window(window_id),
             downloads_open: false,
             download_dialog_open: false,
             feedback: Default::default(),
@@ -271,6 +272,8 @@ impl AppState {
             copying_image: None,
             form_picker: None,
             system_reduced_motion: Default::default(),
+            webpage_theme: Default::default(),
+            webpage_tint: Default::default(),
             hover_none: Default::default(),
             sidebar,
             hover_highlight: None,
@@ -278,7 +281,6 @@ impl AppState {
             animated_icon_pressed: None,
             animated_icon_runs: Default::default(),
             animated_icon_sequence: 0,
-            context_menu_hover: None,
             context_menu_highlight: None,
             open_menu_submenu: None,
             context_menu_focus: None,
