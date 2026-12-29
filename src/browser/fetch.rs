@@ -73,9 +73,7 @@ impl Browser {
     /// Whether there is room to start a background page this poll.
     pub(crate) fn can_fetch_page(&self) -> bool {
         !self.private
-            && self
-                .profile_engine(self.active_profile())
-                .is_some_and(|engine| !engine.waiting_for_shields)
+            && self.can_open_views(self.active_profile())
             && self.fetches.len() < MAX_FETCHES
     }
 

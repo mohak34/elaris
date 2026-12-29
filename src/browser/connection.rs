@@ -367,6 +367,12 @@ impl Browser {
         self.engines.get(&profile)
     }
 
+    /// A connected session can receive settings before it can accept a view.
+    pub(crate) fn can_open_views(&self, profile: ProfileId) -> bool {
+        self.profile_engine(profile)
+            .is_some_and(|engine| !engine.waiting_for_shields)
+    }
+
     /// Makes `profile`'s handle the one commands go through, for one action on a page of that
     /// profile. Returns the handle it replaced, to put back with [`Self::restore_engine`].
     pub(crate) fn engine_as(&mut self, profile: ProfileId) -> Option<Engine> {
