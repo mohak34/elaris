@@ -308,8 +308,20 @@ fn a_crowded_compact_address_field_keeps_its_url_and_controls_inside() {
     state.change_page_zoom(tab, 10);
     state.browser.tab_mut(tab).unwrap().translation.offered = true;
     let mut window = runtime(state, theme::WINDOW_MIN_SIZE.0);
-    for (width, roomy) in [(theme::WINDOW_MIN_SIZE.0, false), (1600.0, true)] {
+    for (width, squeezed, roomy) in [
+        (theme::WINDOW_MIN_SIZE.0, false, false),
+        (theme::WINDOW_MIN_SIZE.0, true, false),
+        (1600.0, false, true),
+    ] {
         window.set_viewport((width, 640.0), 1.0);
+        if squeezed {
+            use elaris_core::settings::ToolbarItem::{NewTab, Spacer};
+            window.update(|state, _| {
+                state.edit_toolbar(|toolbar| {
+                    toolbar.end.splice(1..1, [Spacer, NewTab]);
+                });
+            });
+        }
         // The zoom shows over the page first, then in the field.
         for _ in 0..3 {
             window.frame(theme::ZOOM_CHIP_SECONDS);
@@ -320,7 +332,12 @@ fn a_crowded_compact_address_field_keeps_its_url_and_controls_inside() {
         for key in ["zoom-indicator", "translate-button"] {
             assert_eq!(window.presented(key).is_some(), roomy, "{key} at {width}");
         }
-        let mut controls = vec!["site-controls", "bookmark-star"];
+        // The star leaves before the URL does.
+        assert_eq!(window.presented("bookmark-star").is_some(), !squeezed);
+        let mut controls = vec!["site-controls"];
+        if !squeezed {
+            controls.push("bookmark-star");
+        }
         if roomy {
             controls.extend(["translate-button", "zoom-indicator"]);
         }
@@ -341,8 +358,13 @@ fn a_crowded_compact_address_field_keeps_its_url_and_controls_inside() {
             })
             .expect("the URL shows")
             .rect;
-        assert!(url[2] >= theme::ICON_BUTTON, "{url:?} at {width}");
-        assert!(url[0] + url[2] <= rect(&window, "bookmark-star")[0] + 0.5);
+        let (room, right) = if squeezed {
+            (theme::ICON, left + field)
+        } else {
+            (theme::ICON_BUTTON, rect(&window, "bookmark-star")[0])
+        };
+        assert!(url[2] >= room, "{url:?} at {width}, squeezed={squeezed}");
+        assert!(url[0] + url[2] <= right + 0.5);
         let [x, _, w, _] = rect(&window, "toolbar-pinned-extension-a");
         let [pins, _, room, _] = rect(&window, "horizontal-extension-pins");
         assert!(x >= pins - 0.5 && x + w <= pins + room + 0.5);

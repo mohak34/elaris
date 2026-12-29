@@ -33,14 +33,17 @@ pub(in crate::ui) fn crowded_out(state: &AppState) -> bool {
             .is_some_and(|[width, _]| width < theme::TOOLBAR_ADDRESS_MIN)
 }
 
-/// The toolbar's address field. A `crowded` one has less than its usual minimum width, so while
-/// idle it leaves out the controls that menus also offer.
+/// The narrowest field with room for site controls, a readable piece of the URL and the star.
+const STAR_FIELD_MIN: f32 = 2.0 * theme::CLOSE_BUTTON + theme::ICON_BUTTON + theme::ROW_GAP;
+
+/// The toolbar's address field. Compact tabs can leave it a `width` under its usual minimum; while
+/// idle it then leaves out the controls that menus also offer. Elsewhere `width` is infinite.
 pub(in crate::ui) fn address_bar(
     state: &AppState,
     cx: &mut Cx<AppState>,
     theme: &Theme,
     reduced: bool,
-    crowded: bool,
+    width: f32,
     overlays: &mut Vec<El>,
 ) -> El {
     let editing = editing(state);
@@ -131,7 +134,7 @@ pub(in crate::ui) fn address_bar(
             state,
             theme,
             reduced,
-            crowded,
+            width,
             overlays,
         )
         .on_hover_change(move |state: &mut AppState, inside, tx| {
@@ -175,12 +178,12 @@ pub(in crate::ui) fn address_bar(
                     true,
                     "toolbar-address-bar",
                     radius,
-                    launcher(bar, state, theme, reduced, crowded, overlays),
+                    launcher(bar, state, theme, reduced, width, overlays),
                 );
             }
             bar = bar.system_material(elaris_ui::SystemMaterial::Glass);
         }
-        return launcher(bar, state, theme, reduced, crowded, overlays);
+        return launcher(bar, state, theme, reduced, width, overlays);
     }
 
     // The field becomes the omnibox: it takes the panel's surface and a focus ring while empty.
@@ -295,9 +298,11 @@ fn launcher(
     state: &AppState,
     theme: &Theme,
     reduced: bool,
-    crowded: bool,
+    width: f32,
     overlays: &mut Vec<El>,
 ) -> El {
+    let crowded = width < theme::TOOLBAR_ADDRESS_MIN;
+    let squeezed = width < STAR_FIELD_MIN;
     let tab = state.browser.active_tab();
     let address = tab.and_then(crate::tab::Tab::display_address);
     let label = address
@@ -322,9 +327,10 @@ fn launcher(
             }
         });
     let starred = !crowded
-        || (container.is_none() && activity.is_empty())
+        || (!squeezed && container.is_none() && activity.is_empty())
         || state.address_bookmark_editor_open();
     let launcher = address_slot();
+    let bar = if squeezed { bar.gap(0.0) } else { bar };
     let bar = bar
         .role("button")
         .label("Search or type a URL")

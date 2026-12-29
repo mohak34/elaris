@@ -61,7 +61,12 @@ pub(super) fn navigation_contents(
             .into_iter()
             .collect();
     contents.push(omnibox::address_bar(
-        state, cx, theme, reduced, false, overlays,
+        state,
+        cx,
+        theme,
+        reduced,
+        f32::INFINITY,
+        overlays,
     ));
     contents.extend(areas::area(
         state,

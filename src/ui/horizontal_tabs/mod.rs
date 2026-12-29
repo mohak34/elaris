@@ -149,7 +149,8 @@ pub(super) fn view(
     if !tab_bar_visible(state) {
         let navigation_width = areas::area_width(state, ToolbarArea::Start);
         let navigation = areas::area(state, theme, ToolbarArea::Start, Bar::Horizontal, overlays);
-        let address = super::omnibox::address_bar(state, cx, theme, reduced, false, overlays);
+        let address =
+            super::omnibox::address_bar(state, cx, theme, reduced, f32::INFINITY, overlays);
         // Without a tab strip, the row keeps a New Tab button unless the toolbar has one.
         let mut trailing = Vec::new();
         if !state.toolbar().contains(ToolbarItem::NewTab) {
@@ -397,8 +398,7 @@ pub(super) fn view(
             // A full toolbar narrows the field further instead of pushing the active tab out.
             .min(viewport_width - theme::NAV_GAP - tabs)
             .max(theme::ICON_BUTTON);
-        let crowded = width < theme::TOOLBAR_ADDRESS_MIN;
-        let address = super::omnibox::address_bar(state, cx, theme, reduced, crowded, overlays);
+        let address = super::omnibox::address_bar(state, cx, theme, reduced, width, overlays);
         if super::omnibox::editing(state) {
             // The tabs keep their place while the field spans the strip above them.
             editing_address = Some(address);
