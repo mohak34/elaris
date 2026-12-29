@@ -1886,6 +1886,7 @@ fn horizontal_spaces_switch_reorder_and_open_the_editor() {
             .as_ref()
             .unwrap()
             .confirm_delete
+            .is_some()
     );
     assert_eq!(window.state.browser.spaces().len(), 2);
 }

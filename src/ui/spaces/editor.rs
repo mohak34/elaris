@@ -27,7 +27,7 @@ pub(in crate::ui) fn view(state: &AppState, theme: &Theme) -> Option<El> {
     let spaces = state.browser.spaces();
     let creating = state.making_space();
     let mut menus = Vec::new();
-    let title = if editor.confirm_delete {
+    let title = if editor.confirm_delete.is_some() {
         "Delete Space?"
     } else if creating {
         "New Space"
@@ -40,7 +40,7 @@ pub(in crate::ui) fn view(state: &AppState, theme: &Theme) -> Option<El> {
     let compact = if creating {
         crate::ui::window::size(state)[1] < 440.0
     } else {
-        height == theme::ACTION_HEIGHT && !editor.confirm_delete
+        height == theme::ACTION_HEIGHT && editor.confirm_delete.is_none()
     };
     let action_height = height.min(theme::FIELD_HEIGHT);
     let empty = editor.name.text.is_empty();
@@ -96,7 +96,7 @@ pub(in crate::ui) fn view(state: &AppState, theme: &Theme) -> Option<El> {
                 .color(theme.text)
                 .w_full(),
         );
-        if !editor.confirm_delete {
+        if editor.confirm_delete.is_none() {
             body = body
                 .child(name_row)
                 .child(icon(theme::ICON_BUTTON, &mut menus));
@@ -143,10 +143,10 @@ pub(in crate::ui) fn view(state: &AppState, theme: &Theme) -> Option<El> {
             .h(action_height)
             .radius(action_height / 2.0)
     };
-    let (cancel, submit, key) = if editor.confirm_delete {
+    let (cancel, submit, key) = if let Some(delete) = &editor.confirm_delete {
         (
             Button::new("Keep").on_press(AppState::cancel_delete_space),
-            Button::new("Delete")
+            Button::new(delete.button())
                 .variant(ButtonVariant::Danger)
                 .on_press_tx(AppState::delete_space_confirmed),
             "space-delete-confirm",
@@ -376,34 +376,19 @@ fn edit_options(
     menus: &mut Vec<El>,
 ) -> El {
     let spaces = state.browser.spaces();
-    if state
+    if let Some(delete) = state
         .spaces_ui
         .editor
         .as_ref()
-        .is_some_and(|editor| editor.confirm_delete)
+        .and_then(|editor| editor.confirm_delete.as_ref())
     {
-        let moved = state.browser.space_tab_count(space.id);
-        let heir = spaces
-            .neighbour(space.id, -1)
-            .or_else(|| spaces.neighbour(space.id, 1))
-            .and_then(|id| spaces.get(id))
-            .map_or("another space", |space| space.name.as_str());
         return col().w_full().px(14.0).child(
-            text(match moved {
-                0 => format!("Delete \u{201c}{}\u{201d}?", space.name),
-                1 => format!(
-                    "Delete \u{201c}{}\u{201d}? Its tab moves to \u{201c}{heir}\u{201d}.",
-                    space.name
-                ),
-                n => format!(
-                    "Delete \u{201c}{}\u{201d}? Its {n} tabs move to \u{201c}{heir}\u{201d}.",
-                    space.name
-                ),
-            })
-            .font(type_::BODY)
-            .color(theme.text)
-            .wrap()
-            .w_full(),
+            text(delete.message())
+                .key("space-delete-message")
+                .font(type_::BODY)
+                .color(theme.text)
+                .wrap()
+                .w_full(),
         );
     }
     let mut options = pickers(state, theme, kit, menus);
@@ -439,7 +424,7 @@ fn edit_options(
         manage = manage.child(
             Button::new("Delete")
                 .variant(ButtonVariant::Danger)
-                .on_press(AppState::ask_delete_space)
+                .on_press_tx(AppState::ask_delete_space)
                 .build(kit)
                 .key("space-delete")
                 .w(0.0)

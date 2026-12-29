@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 use super::AppState;
+use super::space_delete::EraseRefusal;
 pub(crate) use crate::browser::opens_in_containers;
 use crate::tab::TabSection;
 use elaris_core::context::{ContainerId, ProfileId};
@@ -92,7 +93,10 @@ impl AppState {
         {
             return;
         }
-        self.profile_error = self.remove_container(profile, id).err();
+        self.profile_error = self
+            .remove_container(profile, id)
+            .err()
+            .map(|error| error.to_string());
         let holds = move |session: &elaris_session::Session| {
             session.uses_container(profile.raw(), id.raw())
         };
@@ -107,13 +111,15 @@ impl AppState {
                 tx,
             );
         }
-        REVISION.fetch_add(1, Ordering::Release);
-        self.sync_containers();
     }
 
-    fn remove_container(&mut self, profile: ProfileId, id: ContainerId) -> Result<(), String> {
+    pub(super) fn remove_container(
+        &mut self,
+        profile: ProfileId,
+        id: ContainerId,
+    ) -> Result<(), EraseRefusal> {
         if super::transfer::in_progress() {
-            return Err(super::transfer::WAIT.into());
+            return Err(EraseRefusal::Transfer);
         }
         self.publish_spaces();
         let shared = self.session_shared();
@@ -122,31 +128,37 @@ impl AppState {
             windows.store(self.window_id, self.session_snapshot());
         }
         if windows.catalog.uses_container(profile.raw(), id.raw()) {
-            return Err("Choose another container in Edit Space first.".into());
+            return Err(EraseRefusal::Space);
         }
         if windows
             .open()
             .chain(windows.skipped())
             .any(|session| session.uses_container(profile.raw(), id.raw()))
         {
-            return Err(
-                "Choose another default in Edit Space and close this container’s tabs, including in saved windows.".into(),
-            );
+            return Err(EraseRefusal::Window);
         }
         // A queued save can still refer to the container if the app exits during deletion.
-        if let Some(storage) = self.session_storage() {
-            storage.commit_merged_session(&windows)?;
-        }
-        self.browser
+        let storage = self.session_storage().ok_or(EraseRefusal::Unavailable)?;
+        storage
+            .commit_merged_session(&windows)
+            .map_err(EraseRefusal::Failed)?;
+        let lease = self
+            .browser
             .profile_lease(profile)
-            .ok_or("This profile is unavailable.")?
-            .delete_container(id)
-            .map_err(|error| match error.kind() {
-                std::io::ErrorKind::WouldBlock => {
-                    "Close this container’s tabs and finish its downloads, then try again.".into()
-                }
-                _ => error.to_string(),
+            .cloned()
+            .or_else(|| {
+                crate::profiles::opened()?
+                    .registry()
+                    .acquire(profile)
+                    .ok()
+                    .map(std::sync::Arc::new)
             })
+            .ok_or(EraseRefusal::Unavailable)?;
+        lease.delete_container(id)?;
+        drop(windows);
+        REVISION.fetch_add(1, Ordering::Release);
+        self.sync_containers();
+        Ok(())
     }
 
     pub(crate) fn open_in_container(

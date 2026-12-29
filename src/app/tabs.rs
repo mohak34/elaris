@@ -19,6 +19,7 @@ use elaris_session::spaces::SpaceId;
 const CLOSE_DECISION_TIMEOUT: Duration = Duration::from_secs(2);
 
 pub(super) enum CloseAction {
+    DeleteSpace(Box<super::space_delete::DeleteSpace>),
     Archive,
     /// Reopen the Space's tabs with fresh identities after all their pages agree.
     SpaceProfile(
@@ -768,6 +769,7 @@ impl super::AppState {
             CloseAction::Tabs { keep } => (true, keep),
             CloseAction::Archive
             | CloseAction::SpaceProfile(..)
+            | CloseAction::DeleteSpace(_)
             | CloseAction::Window { .. }
             | CloseAction::Folder { .. } => (true, None),
             CloseAction::Reset { .. } | CloseAction::Sleep { .. } | CloseAction::Unload { .. } => {
@@ -823,6 +825,10 @@ impl super::AppState {
         }
 
         let keep = match close.action {
+            CloseAction::DeleteSpace(delete) => {
+                self.spaces_ui.approved_delete = Some(delete);
+                return false;
+            }
             CloseAction::SpaceProfile(edit, target) => {
                 self.finish_space_profile(*edit, target, &close.targets);
                 return false;
@@ -957,6 +963,7 @@ impl super::AppState {
         {
             self.retire_unused_profiles();
         }
+        self.finish_space_deletion(tx);
         self.show_closed_toasts(tx);
     }
 
@@ -999,7 +1006,9 @@ impl super::AppState {
                 close_decision_timed_out(&mut self.browser, checking, close.asked, tx).then_some(
                     !matches!(
                         close.action,
-                        CloseAction::Archive | CloseAction::SpaceProfile(..)
+                        CloseAction::Archive
+                            | CloseAction::SpaceProfile(..)
+                            | CloseAction::DeleteSpace(_)
                     ),
                 )
             });

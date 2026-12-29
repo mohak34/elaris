@@ -39,7 +39,7 @@ pub(crate) struct SpaceEditor {
     /// `profile`'s settings when it is not the window's own, for its search providers.
     pub(crate) settings: Option<Box<Settings>>,
     /// Delete was pressed and awaits its confirmation.
-    pub(crate) confirm_delete: bool,
+    pub(crate) confirm_delete: Option<Box<super::space_delete::DeleteSpace>>,
     pub(crate) error: Option<String>,
 }
 
@@ -63,6 +63,8 @@ fn offered_engine(engine: Option<String>, settings: &Settings) -> Option<String>
 /// What the window keeps about spaces besides the spaces themselves.
 #[derive(Default)]
 pub(crate) struct SpaceUi {
+    pub(super) approved_delete: Option<Box<super::space_delete::DeleteSpace>>,
+    pub(super) erasing: Option<super::space_delete::PendingErase>,
     pub(super) published: Option<(elaris_session::spaces::Spaces, SpaceId)>,
     pub(crate) menu_open: bool,
     pub(crate) editor: Option<SpaceEditor>,
@@ -340,7 +342,7 @@ impl AppState {
             engine: existing
                 .as_ref()
                 .and_then(|space| space.search_engine.clone()),
-            confirm_delete: false,
+            confirm_delete: None,
             error: None,
         });
         tx.focus_when_shown("space-name", true);
@@ -646,47 +648,6 @@ impl AppState {
         self.apply_space_edit(edit);
     }
 
-    /// Asks to delete the space being edited. Its tabs move to the space beside it.
-    pub(crate) fn ask_delete_space(&mut self) {
-        if let Some(editor) = self.spaces_ui.editor.as_mut() {
-            editor.confirm_delete = true;
-        }
-    }
-
-    pub(crate) fn cancel_delete_space(&mut self) {
-        if let Some(editor) = self.spaces_ui.editor.as_mut() {
-            editor.confirm_delete = false;
-        }
-    }
-
-    pub(crate) fn delete_space_confirmed(&mut self, tx: &mut Tx) {
-        let Some(target) = self
-            .spaces_ui
-            .editor
-            .as_ref()
-            .and_then(|editor| editor.target)
-        else {
-            return;
-        };
-        if let Some(error) = self
-            .space_edit_refusal(target)
-            .or_else(|| stranded_message(&self.browser, target))
-        {
-            if let Some(editor) = self.spaces_ui.editor.as_mut() {
-                editor.confirm_delete = false;
-                editor.error = Some(error);
-            }
-            return;
-        }
-        self.close_space_editor();
-        if self.browser.delete_space(target).is_some() {
-            self.spaces_ui.trail = None;
-            tx.animated();
-            tx.motion(theme::SPACE_SETTLE);
-            tx.focus(crate::ui::viewport::focus_key(&self.browser), false);
-        }
-    }
-
     /// Why `space` cannot be edited or deleted now. A tab moving between windows may come back
     /// to its space, and no list shows it until then.
     fn space_edit_refusal(&self, space: SpaceId) -> Option<String> {
@@ -752,19 +713,6 @@ impl AppState {
             }
         }
     }
-}
-
-/// Why `space` cannot be deleted: the favourites no other space would show. None when nothing is
-/// stranded.
-fn stranded_message(browser: &crate::browser::Browser, space: SpaceId) -> Option<String> {
-    let names = browser.favourites_stranded_by(space);
-    (!names.is_empty()).then(|| {
-        format!(
-            "No other space shows these favourites: {}. Remove them or give another space this \
-             profile first.",
-            names.join(", ")
-        )
-    })
 }
 
 #[cfg(test)]

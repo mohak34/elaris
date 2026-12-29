@@ -176,7 +176,7 @@ pub(in crate::ui) fn management_menu(state: &AppState, theme: &Theme, menu: Menu
                 .on_select_tx(move |state, tx| {
                     state.open_dropdown = None;
                     state.open_space_editor(Some(active), tx);
-                    state.ask_delete_space();
+                    state.ask_delete_space(tx);
                 }),
         )
 }

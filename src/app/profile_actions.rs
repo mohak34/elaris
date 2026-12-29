@@ -11,6 +11,7 @@ use elaris_ui::Tx;
 use std::time::{Duration, Instant};
 
 use super::AppState;
+use super::space_delete::{ERASE_RETRY, ERASE_TIMEOUT, EraseRefusal};
 use crate::profiles;
 use crate::toast::Toast;
 
@@ -289,10 +290,10 @@ impl AppState {
         let Some((id, confirmed)) = self.profile_deletion else {
             return false;
         };
-        if confirmed.elapsed() < Duration::from_secs(10)
+        if confirmed.elapsed() < ERASE_TIMEOUT
             && profiles::opened().is_some_and(|host| host.saving(id))
         {
-            tx.wake_after(Duration::from_millis(50));
+            tx.wake_after(ERASE_RETRY);
             return false;
         }
         self.profile_deletion = None;
@@ -342,17 +343,26 @@ impl AppState {
     /// a tab or favourite, open or saved, or that has an open window, says so and stays.
     pub(crate) fn delete_profile(&mut self, id: ProfileId) {
         self.profile_delete_confirm = None;
+        self.profile_error = self.remove_profile(id).err().map(|error| error.to_string());
+    }
+
+    pub(super) fn remove_profile(&mut self, id: ProfileId) -> Result<(), EraseRefusal> {
+        if id == ProfileId::DEFAULT {
+            return Err(EraseRefusal::Protected);
+        }
+        self.publish_spaces();
         // A handle nothing uses would hold the profile's lease and block the deletion.
         self.retire_unused_profiles();
         let result = self.delete_unused_profile(id, || {
             profiles::opened()
-                .ok_or_else(|| "profiles are not open".to_owned())
-                .and_then(|host| host.delete(id).map_err(|error| error.to_string()))
+                .ok_or(EraseRefusal::Unavailable)?
+                .delete(id)
+                .map_err(Into::into)
         });
         if result.is_ok() && self.app_setting(|settings| settings.default_profile) == Some(id) {
             self.set_default_profile(None);
         }
-        self.profile_error = result.err();
         self.sync_profile_directory();
+        result
     }
 }

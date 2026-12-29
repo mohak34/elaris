@@ -17,6 +17,7 @@ use elaris_core::settings::{Settings, SettingsChange};
 use elaris_session::Session;
 
 use super::AppState;
+use super::space_delete::EraseRefusal;
 use crate::engine::Command;
 #[cfg(any(test, feature = "ladybird-bridge"))]
 use crate::engine::Engine;
@@ -837,10 +838,10 @@ impl AppState {
     pub(super) fn delete_unused_profile(
         &self,
         profile: ProfileId,
-        delete: impl FnOnce() -> Result<(), String>,
-    ) -> Result<(), String> {
+        delete: impl FnOnce() -> Result<(), EraseRefusal>,
+    ) -> Result<(), EraseRefusal> {
         if super::transfer::in_progress() {
-            return Err(super::transfer::WAIT.into());
+            return Err(EraseRefusal::Transfer);
         }
         let shared = self.session_shared();
         let mut windows = shared.sessions();
@@ -848,6 +849,14 @@ impl AppState {
             windows.store(self.window_id, self.session_snapshot());
         }
         let mut users = ProfileUsers::of(windows.open(), profile);
+        users.spaces.extend(
+            windows
+                .catalog
+                .entries()
+                .iter()
+                .filter(|space| space.profile == profile.raw())
+                .map(|space| space.name.clone()),
+        );
         // A window that saves no session still opens tabs with the profiles of its spaces.
         if !self.browser.private {
             let spaces = self.browser.spaces().all().iter();
@@ -877,13 +886,15 @@ impl AppState {
         users.saved = [saved.spaces, saved.tabs, saved.favourites].concat();
         users.dedup();
         if let Some(message) = users.message() {
-            return Err(message);
+            return Err(EraseRefusal::ProfileUsers(message));
         }
         let mut staged = windows.clone();
         staged.forget_profile(profile.raw());
         // A saved owner without its profile would keep the next launch from saving anything.
         if let Some(storage) = self.session_storage() {
-            storage.commit_merged_session(&staged)?;
+            storage
+                .commit_merged_session(&staged)
+                .map_err(EraseRefusal::Failed)?;
         }
         *windows = staged;
         delete()
