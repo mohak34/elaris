@@ -61,6 +61,28 @@ fn active_owner(state: &AppState) -> (elaris_session::spaces::SpaceId, ProfileId
 }
 
 #[test]
+fn new_tab_shortcut_on_a_foreign_blank_uses_the_spaces_sign_in() {
+    let (mut runtime, university) = window();
+    let state = &mut runtime.state;
+    let tx = &mut Tx::default();
+    state.open_in_container(university, ContainerId::DEFAULT, "elaris://newtab", tx);
+    let blank = state.browser.active_tab().unwrap().id();
+    assert_eq!(state.browser.tab(blank).unwrap().profile(), university);
+    state.omnibox.close();
+    crate::app::open_new_tab_omnibox(state, tx);
+    state
+        .omnibox
+        .input
+        .replace_text("https://personal.example/");
+    state.submit_omnibox();
+    let page = state.browser.active_tab().unwrap();
+    assert_ne!(page.id(), blank);
+    assert_eq!(page.profile(), ProfileId::DEFAULT);
+    assert_eq!(page.url, "https://personal.example/");
+    assert_eq!(state.browser.tab(blank).unwrap().profile(), university);
+}
+
+#[test]
 fn the_new_tab_menu_opens_a_tab_with_the_chosen_sign_in_here() {
     let (mut runtime, work) = window();
     let (x, y) = centre(&mut runtime, |element| {
@@ -130,7 +152,7 @@ fn every_new_tab_button_offers_sign_ins() {
 fn new_tab_as_stays_here_and_new_tab_in_space_visits_the_destination() {
     let (mut runtime, work) = window();
     let home = runtime.state.browser.active_space();
-    runtime
+    let office = runtime
         .state
         .browser
         .create_space("Office", None, None, work)
@@ -464,7 +486,7 @@ fn opening_elsewhere_changes_space_only_when_chosen() {
     const URL: &str = "https://shop.example/";
     let (mut runtime, work) = window();
     let home = runtime.state.browser.active_space();
-    runtime
+    let office = runtime
         .state
         .browser
         .create_space("Office", None, None, work)

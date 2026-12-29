@@ -270,11 +270,7 @@ pub(crate) fn open_in_browser(state: &mut AppState, tx: &mut Tx) {
 fn destination(state: &AppState, url: &str) -> Option<AppState> {
     // Check first: a window that cannot open must not take the closed window's pins with it.
     elaris_core::address::url_for_address(url).ok()?;
-    if let Some(page) = state
-        .browser
-        .active_tab()
-        .filter(|page| page.container().is_some())
-    {
+    if let Some(page) = state.browser.active_tab() {
         return state.link_window(page.id(), url, false);
     }
     state.related_window(Some(url), false)
@@ -310,6 +306,23 @@ mod tests {
         assert!(!AppState::new_window().is_mini());
         crate::app::unregister_window(mini.window_id);
         assert!(!is_mini_window(mini.window_id));
+    }
+
+    #[test]
+    fn mini_promotion_preserves_a_page_from_a_separate_space() {
+        let root = tempfile::tempdir().unwrap();
+        let host =
+            crate::profiles::host(crate::storage::Paths::for_profile_root(root.path())).unwrap();
+        let work = host.create("Work").unwrap();
+        let mut mini = AppState::new(None);
+        mini.represent_profile(work.raw()).unwrap();
+        let url = "https://work.example/";
+        mini.browser.open_tab_as(url, work).unwrap();
+        mini.make_mini();
+        let full = super::destination(&mini, url).unwrap();
+        assert_eq!(full.browser.active_tab().unwrap().profile(), work);
+        crate::app::unregister_window(full.window_id);
+        crate::app::unregister_window(mini.window_id);
     }
 
     #[test]

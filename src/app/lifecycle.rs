@@ -194,7 +194,11 @@ pub(crate) fn open_new_tab_omnibox(state: &mut AppState, tx: &mut Tx) {
     if state.mini {
         return;
     }
-    if state.horizontal_tabs() || state.browser.extension_new_tab().is_some() {
+    // The omnibox reuses a blank tab on screen, which may have been opened with other sign-ins.
+    let foreign_blank = state.browser.active_tab().is_some_and(|tab| {
+        tab.url == InternalPage::NewTab.address() && state.browser.differs_from_space(tab)
+    });
+    if state.horizontal_tabs() || foreign_blank || state.browser.extension_new_tab().is_some() {
         new_tab(state, tx);
         return;
     }
