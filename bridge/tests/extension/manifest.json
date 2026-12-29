@@ -20,7 +20,7 @@
       "run_at": "document_end"
     },
     {
-      "matches": ["file:///*/granted.html"],
+      "matches": ["file:///*/granted.html?*"],
       "js": ["granted.js"]
     }
   ],

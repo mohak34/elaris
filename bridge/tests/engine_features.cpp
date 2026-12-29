@@ -12,6 +12,7 @@
 #include <LibWebCommon/Loader/UserAgent.h>
 #include <LibWebView/Application.h>
 #include <LibWebView/BrowsingSession.h>
+#include <LibWebView/ExtensionBackgroundPage.h>
 #include <LibWebView/ExtensionRegistry.h>
 #include <LibWebView/FetchController.h>
 #include <LibWebView/FileSystemStore.h>
@@ -794,6 +795,14 @@ bool extension_runs_only_in_granted_sessions(ElarisLadybird* bridge, Events& eve
 
     if (!stays_plain())
         return false;
+    // A toolbar icon can arrive before the background script has registered its message listener.
+    auto copy_ready = [&] {
+        for (auto const& extension : WebView::Application::extension_registry().extensions()) {
+            if (extension->load_serial() == events.toolbar_serials[10])
+                return extension->background_page() && extension->background_page()->has_finished_loading();
+        }
+        return false;
+    };
     auto first = runs(2, ordinary, "?ordinary");
     if (!first.has_value() || count(*first, "runs"sv) != 1 || count(*first, "cookies"sv) != 0 ||
         !sees(*first, "?ordinary") || sees(*first, "?other"))
@@ -802,7 +811,7 @@ bool extension_runs_only_in_granted_sessions(ElarisLadybird* bridge, Events& eve
     if (!check(elaris_ladybird_set_session_extensions(bridge, session, "toolbar@example.com"), "grant") ||
         !check(elaris_ladybird_report_window(bridge, session, 101, other_tabs, 1, 0, 0, bounds, 0, 0, 1, 0, 0, 0),
                "window after the grant") ||
-        !until([&] { return events.toolbar_serials[10] != 0; }, "toolbar icon in the granted session"))
+        !until(copy_ready, "toolbar and background page in the granted session"))
         return false;
     auto copy = runs(10, other, "?other");
     auto second = runs(2, ordinary, "?ordinary");
@@ -829,7 +838,8 @@ bool extension_runs_only_in_granted_sessions(ElarisLadybird* bridge, Events& eve
     auto third = runs(2, ordinary, "?ordinary");
     if (!third.has_value() || count(*third, "runs"sv) != 3 || !events.toolbar_serials[2])
         return false;
-    if (!check(elaris_ladybird_set_session_extensions(bridge, session, "toolbar@example.com"), "grant again"))
+    if (!check(elaris_ladybird_set_session_extensions(bridge, session, "toolbar@example.com"), "grant again") ||
+        !until(copy_ready, "toolbar and background page after granting again"))
         return false;
     auto again = runs(10, other, "?other");
     return again.has_value() && count(*again, "runs"sv) == 2 && count(*again, "cookies"sv) == 1;
@@ -967,6 +977,7 @@ bool extension_lifecycle(ElarisLadybird*& bridge, Events& events, char const* pa
     if (!check(elaris_ladybird_extension(tab, ELARIS_EXTENSION_CLICK, events.serial), "click extension") ||
         !events.popup ||
         !check(elaris_ladybird_adopt_popup(bridge, 2, events.popup, 3, &popup), "adopt extension popup") || !popup ||
+        !check(elaris_ladybird_resize(popup, 240, 128, 1), "resize popup") ||
         !wait(events.popup_loaded, "popup page") || !wait(events.popup_sized, "popup size"))
         return false;
     ElarisLadybirdMouseEvent press{};
