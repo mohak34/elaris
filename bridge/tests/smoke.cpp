@@ -451,7 +451,7 @@ template <typename Done> static bool pump_until(ElarisLadybird* bridge, Done don
 static bool page_input(ElarisLadybird* bridge, ElarisLadybirdView* view, uint64_t view_id, EventsByView& all_events) {
     auto& events = all_events.at(view_id);
     static constexpr uint64_t menu_press = 41;
-    auto click = [&](int button, int mods, int y, uint64_t press = menu_press,
+    auto click = [&](int button, int mods, int y, uint64_t press = 0,
                      ElarisLadybirdLinkClick link_click = ELARIS_LADYBIRD_LINK_DEFAULT) {
         ElarisLadybirdMouseEvent event{};
         event.x = 30;
@@ -511,7 +511,8 @@ static bool page_input(ElarisLadybird* bridge, ElarisLadybirdView* view, uint64_
 #else
     constexpr int new_tab_mod = ELARIS_LADYBIRD_MOD_CTRL;
 #endif
-    if (!check(elaris_ladybird_set_focus(view, 1), "focus") || !click(ELARIS_LADYBIRD_BUTTON_SECONDARY, 0, 20) ||
+    if (!check(elaris_ladybird_set_focus(view, 1), "focus") ||
+        !click(ELARIS_LADYBIRD_BUTTON_SECONDARY, 0, 20, menu_press) ||
         !expect([&] { return events.link_menu.ends_with("smoke.html#target") && events.menu_press == menu_press; },
                 "link menu"))
         return false;
