@@ -491,8 +491,7 @@ fn titled_icon(state: &AppState, tab: &Tab, active: bool, width: f32, theme: &Th
     }
 }
 
-/// The buttons at the end of a tab with a title, and at rest the badge of an owner that is not
-/// its space's.
+/// A titled tab keeps its sign-in beside the controls.
 fn badged_end(
     state: &AppState,
     tab: &Tab,
@@ -501,7 +500,7 @@ fn badged_end(
     theme: &Theme,
 ) -> Option<El> {
     let end = end_button(state, tab, section, active, theme);
-    let end = with_owner_badge(state, tab, active, end, theme::COMPACT_CLOSE_BUTTON, theme);
+    let end = with_owner_badge(state, tab, end, theme);
     if state.tab_drag.is_hidden(tab.id()) {
         end.map(El::inert)
     } else {

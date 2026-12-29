@@ -11,6 +11,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 static REVISION: AtomicU64 = AtomicU64::new(1);
 
+#[derive(Clone, Copy, Hash)]
 pub(crate) struct SignIn<'a> {
     pub(crate) profile: ProfileId,
     pub(crate) container: ContainerId,
@@ -85,6 +86,13 @@ impl AppState {
             label,
             color,
         })
+    }
+
+    pub(crate) fn tab_sign_in(&self, tab: &crate::tab::Tab) -> Option<SignIn<'_>> {
+        if !self.has_spaces() || !self.browser.differs_from_space(tab) {
+            return None;
+        }
+        self.sign_in(tab.profile(), tab.container_id())
     }
 
     pub(super) fn sync_containers(&mut self) -> bool {

@@ -681,12 +681,7 @@ impl AppState {
                 self.rollback_space_site(target, profile, container)?;
                 return Err("Could not reload the tabs in this Space.".into());
             };
-            self.rebind_closed_tabs(&copies, &[]);
-            for tab in &mut self.tab_selection {
-                if let Some(&copy) = copies.get(tab) {
-                    *tab = copy;
-                }
-            }
+            self.rebind_reloaded_tabs(&copies);
         } else {
             self.browser.set_space_profile(edit.id, profile);
         }

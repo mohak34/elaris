@@ -128,7 +128,7 @@ fn site_containers_name_their_tabs_editor_settings_and_menus() {
             );
         }
     };
-    let work_tab = ("tab", "Work container, Inbox (12) – Mail");
+    let work_tab = ("tab", "Inbox (12) – Mail, Work sign-in");
     for (key, expected) in [
         ("containers-tabs", &[work_tab][..]),
         ("containers-horizontal", &[work_tab]),

@@ -511,7 +511,7 @@ fn a_crowded_container_field_keeps_the_url_and_activity_inside() {
             ("translate-button", roomy),
             ("bookmark-star", roomy),
             ("zoom-indicator", roomy || zoom_open),
-            ("address-container", roomy || used == 0),
+            ("address-sign-in", roomy || used == 0),
         ] {
             assert_eq!(window.presented(key).is_some(), shown, "{key} at {width}");
             if shown {

@@ -657,10 +657,14 @@ impl Browser {
         moving
     }
 
-    /// Whether `tab` lives in another profile than the one its space opens new tabs in. A
-    /// favourite always shows with spaces of its own profile.
-    pub(crate) fn differs_from_space_profile(&self, tab: &Tab) -> bool {
-        tab.section() != TabSection::Favourite && tab.profile() != self.space_profile(tab.space())
+    pub(crate) fn differs_from_space(&self, tab: &Tab) -> bool {
+        // A favourite may be visible in several Spaces with different sign-ins.
+        let space = if tab.section() == TabSection::Favourite {
+            self.active_space()
+        } else {
+            tab.space()
+        };
+        self.space_sign_in(space) != Some((tab.profile(), tab.container_id()))
     }
 
     pub(crate) fn space_tab_targets(
@@ -695,11 +699,39 @@ impl Browser {
         {
             return None;
         }
+        Some(self.replace_tab_sites(space, site, targets))
+    }
+
+    pub(crate) fn reload_as_space(
+        &mut self,
+        id: TabId,
+        space: SpaceId,
+        site: Site,
+    ) -> Option<HashMap<TabId, TabId>> {
+        let index = self.tab_slot(id)?;
+        let tab = &self.tabs[index];
+        if self.private
+            || self.space_sign_in(space) != Some(site.key())
+            || !self.tab_in_space(tab, space, site.profile)
+            || !SpaceTarget::Existing(site.clone()).replaces(tab)
+        {
+            return None;
+        }
+        Some(self.replace_tab_sites(space, site, vec![(index, id)]))
+    }
+
+    fn replace_tab_sites(
+        &mut self,
+        space: SpaceId,
+        site: Site,
+        targets: Vec<(usize, TabId)>,
+    ) -> HashMap<TabId, TabId> {
+        let profile = site.profile;
         if space == self.active_space {
             self.dismiss_peek();
             self.reset_input();
         }
-        let mut copies = HashMap::with_capacity(approved.len());
+        let mut copies = HashMap::with_capacity(targets.len());
         for (index, old) in targets {
             copies.insert(old, self.reopen_in_site(index, site.clone()));
         }
@@ -747,7 +779,7 @@ impl Browser {
             self.set_space_profile(space, profile);
         }
         self.sync_engine();
-        Some(copies)
+        copies
     }
 
     /// Sets the default profile and applies its pane limit. The editor reopens pages first.

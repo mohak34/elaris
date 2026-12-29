@@ -33,8 +33,7 @@ fn sign_in_dot(color: elaris_core::appearance::AccentColor) -> El {
         .a11y_hidden()
 }
 
-/// The container's dot and name on a faint fill, for the end of the address field.
-pub(super) fn container_chip(info: &ContainerInfo, theme: &Theme) -> El {
+pub(super) fn sign_in_chip(info: crate::app::SignIn, theme: &Theme) -> El {
     row()
         .center_y()
         .gap(space::S1)
@@ -45,11 +44,11 @@ pub(super) fn container_chip(info: &ContainerInfo, theme: &Theme) -> El {
         .shrink()
         .radius(CHIP_RADIUS)
         .fill(theme.text.alpha(CHIP_FILL_ALPHA))
-        .label(format!("{} container", info.name))
-        .help(format!("{} container", info.name))
-        .child(container_dot(info))
+        .label(format!("{} sign-in", info.label))
+        .help(format!("{} sign-in", info.label))
+        .child(sign_in_dot(info.color))
         .child(
-            text(info.name.clone())
+            text(info.label.to_owned())
                 .font(type_::LABEL)
                 .color(theme.text)
                 .single_line()

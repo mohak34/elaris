@@ -3751,8 +3751,13 @@ fn changing_a_shared_spaces_profile_reaches_other_windows_without_reloading_tabs
     assert_eq!(two.browser.active_profile(), work);
     assert_eq!(two.browser.tab(page).unwrap().profile(), ProfileId::DEFAULT);
     assert_eq!(two.browser.tab(page).unwrap().url, ORIGIN);
+    two.sync_profile_directory();
+    let sign_in = two.tab_sign_in(two.browser.tab(page).unwrap()).unwrap();
+    assert_eq!(sign_in.profile, ProfileId::DEFAULT);
+    assert_eq!(sign_in.space, None);
     let new = two.browser.open_tab(ORIGIN).unwrap();
     assert_eq!(two.browser.tab(new).unwrap().profile(), work);
+    assert!(two.tab_sign_in(two.browser.tab(new).unwrap()).is_none());
     one.sync_space_catalog();
     assert_eq!(one.browser.spaces().get(first).unwrap().name, "Invoices");
     assert_eq!(one.browser.active_profile(), work);

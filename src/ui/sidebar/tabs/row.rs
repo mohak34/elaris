@@ -3,9 +3,7 @@
 //! Tab rows and favourite tiles: the rendered element for one tab in either section.
 
 use std::borrow::Cow;
-use std::hash::{Hash, Hasher};
 
-use elaris_core::profiles::ProfileInfo;
 use elaris_core::settings::PinnedClose;
 use elaris_ui::{El, Spring, el, row};
 
@@ -17,7 +15,7 @@ use super::icon::{
     with_audio,
 };
 use super::split;
-use crate::app::AppState;
+use crate::app::{AppState, SignIn};
 use crate::tab::{Tab, TabId, TabSection};
 use crate::ui::components::controls::{
     compact_icon_button_style, current_row_title, icon_button_style, keyboard_reachable,
@@ -31,10 +29,7 @@ use crate::ui::split_tabs::{self, SplitItem};
 use crate::ui::tab_name;
 use crate::ui::theme::{self, Theme};
 
-/// The owner badge of a tab of another profile than its space's.
-const OWNER_BADGE: f32 = 18.0;
-/// The same badge on the corner of a tab's icon, when only the icon shows.
-const OWNER_MARK: f32 = 13.0;
+const OWNER_MARK: f32 = 10.0;
 
 /// Shows the pressed tab, or changes the selection under Ctrl (Cmd on macOS) or Shift. Web pages
 /// switch instantly because their surface may not be ready; internal pages render in this frame.
@@ -80,7 +75,7 @@ pub(in crate::ui) fn end_button(
 ) -> Option<El> {
     let action = end_action(state, tab, section);
     let left_page = left_page(tab, section);
-    let badged = foreign_owner(state, tab).is_some();
+    let badged = state.tab_sign_in(tab).is_some();
     end_buttons(
         tab.id(),
         action,
@@ -466,7 +461,7 @@ pub(super) struct TabLook<'a> {
     /// The title of the pinned page the tab has left, for the button back to it.
     left_page: Option<&'a str>,
     action: Option<EndAction>,
-    owner: Option<Owner<'a>>,
+    owner: Option<SignIn<'a>>,
     /// Lifted by a drag, which draws the tab under the pointer.
     lifted: bool,
     selected: bool,
@@ -477,7 +472,7 @@ pub(super) struct TabLook<'a> {
 impl<'a> TabLook<'a> {
     pub(super) fn of(state: &'a AppState, tab: &'a Tab, section: TabSection, active: bool) -> Self {
         let id = tab.id();
-        let owner = foreign_owner(state, tab);
+        let owner = state.tab_sign_in(tab);
         let asleep = looks_asleep(tab);
         Self {
             id,
@@ -536,8 +531,7 @@ impl<'a> TabLook<'a> {
         current_row_title(self.title, self.active, color)
     }
 
-    /// The buttons at the end of the row, and at rest the badge of an owner that is not its
-    /// space's.
+    /// The sign-in label stays beside the row buttons, including on the active tab.
     pub(super) fn end(&self, theme: &Theme) -> Option<El> {
         let end = end_buttons(
             self.id,
@@ -548,10 +542,7 @@ impl<'a> TabLook<'a> {
             self.owner.is_some(),
             theme,
         );
-        match self.owner.filter(|_| !self.active) {
-            Some(owner) => Some(badged(owner, self.id, end, theme::CLOSE_BUTTON, theme)),
-            None => end,
-        }
+        marked_end(self.owner, self.id, end, theme)
     }
 
     /// What every tab's row shares, in a split or not, around `leading`, `title` and `end`.
@@ -622,90 +613,40 @@ impl<'a> TabLook<'a> {
     }
 }
 
-/// The profile of a tab that browses with another profile than its space's default, and how its
-/// badge moves.
-#[derive(Clone, Copy)]
-struct Owner<'a> {
-    profile: &'a ProfileInfo,
-    reduced_motion: bool,
-}
-
-/// Two owners hash alike when their badges and spoken names are the same.
-impl Hash for Owner<'_> {
-    fn hash<H: Hasher>(&self, state: &mut H) {
-        let ProfileInfo { id, name, icon, .. } = self.profile;
-        (id, name, icon, self.reduced_motion).hash(state);
-    }
-}
-
-impl Owner<'_> {
-    fn disc(self, size: f32, theme: &Theme) -> El {
-        profiles::disc(self.profile, false, theme, self.reduced_motion, size)
-    }
-}
-
-fn foreign_owner<'a>(state: &'a AppState, tab: &Tab) -> Option<Owner<'a>> {
-    let owner = tab.profile();
-    if !state.browser.differs_from_space_profile(tab) {
-        return None;
-    }
-    let mut profiles = state.profile_list().iter();
-    Some(Owner {
-        profile: profiles.find(|profile| profile.id == owner)?,
-        reduced_motion: state.reduced_motion(),
-    })
-}
-
-fn spoken<'a>(owner: Option<Owner>, tab: &'a Tab) -> Cow<'a, str> {
-    if let Some(container) = tab.container() {
-        let profile = owner.map_or(String::new(), |owner| {
-            format!(", {} profile", owner.profile.name)
-        });
-        return format!("{} container, {}{profile}", container.name, tab.label()).into();
-    }
+fn spoken<'a>(owner: Option<SignIn>, tab: &'a Tab) -> Cow<'a, str> {
     match owner {
-        Some(owner) => format!("{}, {} profile", tab.label(), owner.profile.name).into(),
+        Some(owner) => format!("{}, {} sign-in", tab.label(), owner.label).into(),
         None => tab.label().into(),
     }
 }
 
-/// What a tab is called aloud: its label, and its profile when that is not its space's.
 pub(in crate::ui) fn spoken_label<'a>(state: &AppState, tab: &'a Tab) -> Cow<'a, str> {
-    spoken(foreign_owner(state, tab), tab)
+    spoken(state.tab_sign_in(tab), tab)
 }
 
-/// The `end` of tab `id` with the badge of its `owner` at the trailing end, shown at rest where
-/// the close button of `size` appears on hover. The badge lies under the buttons, so they keep
-/// their presses.
-fn badged(owner: Owner, id: TabId, end: Option<El>, size: f32, theme: &Theme) -> El {
-    let badge = el()
-        .key(format!("tab-profile-{}", id.raw()))
-        .size(size, size)
-        .center()
-        .group_opacity(1.0, 0.0)
-        .child(owner.disc(OWNER_BADGE, theme));
-    match end {
-        Some(end) => row()
+fn marked_end(owner: Option<SignIn>, id: TabId, end: Option<El>, theme: &Theme) -> Option<El> {
+    let Some(owner) = owner else { return end };
+    let chip = profiles::sign_in_chip(owner, theme)
+        .key(format!("tab-sign-in-{}", id.raw()))
+        .a11y_hidden();
+    Some(
+        row()
             .center_y()
-            .child(badge.pin(None, Some(0.0), Some(0.0), None))
-            .child(end),
-        None => badge,
-    }
+            .gap(elaris_ui::tok::space::S1)
+            .shrink()
+            .min_w(theme::CLOSE_BUTTON)
+            .child(chip)
+            .children(end),
+    )
 }
 
-/// The `end` of a tab with its owner's badge, when it has one to show.
 pub(in crate::ui) fn with_owner_badge(
     state: &AppState,
     tab: &Tab,
-    active: bool,
     end: Option<El>,
-    size: f32,
     theme: &Theme,
 ) -> Option<El> {
-    match foreign_owner(state, tab).filter(|_| !active) {
-        Some(owner) => Some(badged(owner, tab.id(), end, size, theme)),
-        None => end,
-    }
+    marked_end(state.tab_sign_in(tab), tab.id(), end, theme)
 }
 
 /// A tab's `icon` of `size` with its owner's badge, when it has one to show, for a tab without
@@ -718,16 +659,17 @@ pub(in crate::ui) fn with_owner_mark(
     size: f32,
     theme: &Theme,
 ) -> El {
-    let Some(owner) = foreign_owner(state, tab) else {
+    let Some(owner) = state.tab_sign_in(tab) else {
         return icon;
     };
     let mark = el()
-        .key(format!("tab-profile-{}", tab.id().raw()))
+        .key(format!("tab-sign-in-{}", tab.id().raw()))
         .pin(Some(-6.0), None, None, Some(-4.0))
         .size(OWNER_MARK, OWNER_MARK)
         .radius(OWNER_MARK / 2.0)
-        .fill(theme.window)
-        .inert()
-        .child(owner.disc(OWNER_MARK, theme));
+        .fill(theme::accent_color(owner.color))
+        .border(1.0, theme.window)
+        .a11y_hidden()
+        .inert();
     el().size(size, size).child(icon).child(mark)
 }

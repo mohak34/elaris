@@ -562,6 +562,7 @@ impl Browser {
             landing: pinned.landing.clone(),
         }));
         page.set_section(old.section());
+        page.set_favourite_space(old.favourite_space());
         page.set_folder(old.folder());
         page.set_custom_title(old.custom_title());
         page.muted = old.muted;

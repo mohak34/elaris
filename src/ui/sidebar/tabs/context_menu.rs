@@ -156,11 +156,27 @@ pub(crate) fn context_menu(state: &AppState, theme: &Theme, layer: &mut Vec<El>)
                 .separator();
         }
         if let Some(page) = state.browser.tab(tab)
-            && (page.url.starts_with("http://")
-                || page.url.starts_with("https://")
-                || page.url == elaris_session::internal::InternalPage::NewTab.address())
+            && app::opens_in_containers(&page.url)
         {
             let source = CopySource::Tab(tab);
+            if state.tab_sign_in(page).is_some()
+                && page
+                    .pinned_page()
+                    .is_none_or(|pin| app::opens_in_containers(&pin.url))
+                && let Some(space) = state.browser.spaces().get(state.browser.active_space())
+            {
+                let id = space.id;
+                let url = page.url.clone();
+                menu = menu.item(
+                    MenuItem::new(format!("Reload as {}", space.name)).on_select_tx(
+                        move |state: &mut AppState, tx| {
+                            state.copy_address(source, &url, tx, |state, _| {
+                                state.reload_as_space(tab, id)
+                            });
+                        },
+                    ),
+                );
+            }
             menu = crate::ui::profiles::sign_in_menu(state, menu, source, &page.url);
         }
         // Private windows keep no favourites or pinned tabs.

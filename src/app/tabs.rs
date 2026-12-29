@@ -20,7 +20,8 @@ const CLOSE_DECISION_TIMEOUT: Duration = Duration::from_secs(2);
 
 pub(super) enum CloseAction {
     Archive,
-    /// Reopen the Space's tabs with fresh identities after all their pages agree.
+    ReloadAs(SpaceId, crate::tab::Site),
+    /// Reopen the Space’s tabs with fresh identities after all their pages agree.
     SpaceProfile(
         Box<elaris_session::spaces::Space>,
         crate::browser::SpaceTarget,
@@ -768,6 +769,7 @@ impl super::AppState {
             CloseAction::Tabs { keep } => (true, keep),
             CloseAction::Archive
             | CloseAction::SpaceProfile(..)
+            | CloseAction::ReloadAs(..)
             | CloseAction::Window { .. }
             | CloseAction::Folder { .. } => (true, None),
             CloseAction::Reset { .. } | CloseAction::Sleep { .. } | CloseAction::Unload { .. } => {
@@ -823,6 +825,16 @@ impl super::AppState {
         }
 
         let keep = match close.action {
+            CloseAction::ReloadAs(space, site) => {
+                if let Some(copies) = self.browser.reload_as_space(close.targets[0], space, site) {
+                    self.rebind_reloaded_tabs(&copies);
+                    if self.browser.active_space() == space {
+                        crate::ui::dismiss_tab_preview(self);
+                        self.refresh_active_page();
+                    }
+                }
+                return false;
+            }
             CloseAction::SpaceProfile(edit, target) => {
                 self.finish_space_profile(*edit, target, &close.targets);
                 return false;
@@ -999,7 +1011,9 @@ impl super::AppState {
                 close_decision_timed_out(&mut self.browser, checking, close.asked, tx).then_some(
                     !matches!(
                         close.action,
-                        CloseAction::Archive | CloseAction::SpaceProfile(..)
+                        CloseAction::Archive
+                            | CloseAction::SpaceProfile(..)
+                            | CloseAction::ReloadAs(..)
                     ),
                 )
             });
@@ -1381,6 +1395,36 @@ impl super::AppState {
         tx.animated();
         tx.motion(crate::ui::TAB_REORDER_MOTION);
         tx.wake_after(std::time::Duration::ZERO);
+    }
+
+    pub(crate) fn reload_as_space(&mut self, tab: TabId, space: SpaceId) {
+        self.dismiss_context_menu();
+        if !self.has_spaces()
+            || space != self.browser.active_space()
+            || !self
+                .browser
+                .tab(tab)
+                .is_some_and(|page| self.browser.shows(page) && self.tab_sign_in(page).is_some())
+        {
+            return;
+        }
+        if let Some(site) = self.browser.space_site(space) {
+            self.begin_close(vec![tab], CloseAction::ReloadAs(space, site));
+        } else {
+            self.address_error = Some("This Space’s sign-ins are unavailable.".into());
+        }
+    }
+
+    pub(super) fn rebind_reloaded_tabs(
+        &mut self,
+        copies: &std::collections::HashMap<TabId, TabId>,
+    ) {
+        self.rebind_closed_tabs(copies, &[]);
+        for tab in &mut self.tab_selection {
+            if let Some(&copy) = copies.get(tab) {
+                *tab = copy;
+            }
+        }
     }
 
     pub(crate) fn reload(&mut self, tab: TabId) {

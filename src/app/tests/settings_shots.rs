@@ -282,6 +282,7 @@ fn settings_screenshots() {
                 "profiles-menu",
                 "profiles-delete",
                 "containers-tabs",
+                "containers-marked",
                 "containers-horizontal",
                 "containers-editor",
                 "containers-space",
@@ -704,7 +705,7 @@ pub(super) fn fixture(key: &'static str) -> AppState {
         let mut state = AppState::new(Some("https://news.example/"));
         state.settings.glass_enabled = false;
         let mut tx = elaris_ui::Tx::default();
-        let extra = if key.ends_with("-menu") {
+        let extra = if key.ends_with("-menu") || key == "containers-marked" {
             "Old Gmail"
         } else {
             "Personal"
@@ -717,7 +718,10 @@ pub(super) fn fixture(key: &'static str) -> AppState {
         }
         state.containers_changed();
         match key {
-            "containers-tab-menu" | "containers-link-menu" | "containers-new-tab-menu" => {
+            "containers-marked"
+            | "containers-tab-menu"
+            | "containers-link-menu"
+            | "containers-new-tab-menu" => {
                 state
                     .browser
                     .rename_space(state.browser.active_space(), "Personal");
@@ -734,7 +738,9 @@ pub(super) fn fixture(key: &'static str) -> AppState {
                     .find(|t| t.container().is_none())
                     .unwrap()
                     .id();
-                state.browser.activate_tab(home);
+                if key != "containers-marked" {
+                    state.browser.activate_tab(home);
+                }
             }
             "containers-editor" => state.edit_container(profile),
             "containers-space"

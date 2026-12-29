@@ -240,7 +240,7 @@ fn owner_badges_in(
     runtime.frame(0.0);
     let elements = runtime.elements();
     let badged = |id: crate::tab::TabId| {
-        let key = format!("tab-profile-{}", id.raw());
+        let key = format!("tab-sign-in-{}", id.raw());
         elements
             .iter()
             .any(|element| !element.exiting && element.key.as_deref() == Some(key.as_str()))
@@ -255,7 +255,7 @@ fn owner_badges_in(
             .find(|element| element.key.as_deref() == Some(key.as_str()))
             .and_then(|element| element.label.clone())
     };
-    assert_eq!(label(foreign).as_deref(), Some("Work page, Work profile"));
+    assert_eq!(label(foreign).as_deref(), Some("Work page, Work sign-in"));
     assert_eq!(label(own).as_deref(), Some("Own"));
 }
 
@@ -272,7 +272,7 @@ fn a_tab_shown_as_its_icon_keeps_its_owner_badge() {
             .into_iter()
             .find(|element| !element.exiting && element.key.as_deref() == Some(key.as_str()))
     };
-    let badge = |id: TabId| format!("tab-profile-{}", id.raw());
+    let badge = |id: TabId| format!("tab-sign-in-{}", id.raw());
     for layout in [TabLayout::Vertical, TabLayout::Horizontal] {
         let (mut runtime, work) = window();
         let state = &mut runtime.state;
@@ -319,7 +319,7 @@ fn a_tab_shown_as_its_icon_keeps_its_owner_badge() {
         }
         let label = shown(&mut runtime, crate::ui::horizontal_tabs::key(alone))
             .and_then(|element| element.label);
-        assert_eq!(label.as_deref(), Some("Page, Work profile"));
+        assert_eq!(label.as_deref(), Some("Page, Work sign-in"));
     }
 }
 
@@ -356,7 +356,7 @@ fn the_hidden_tabs_menu_names_the_profile_of_a_tab_of_another() {
             .key
             .as_deref()
             .is_some_and(|key| key.starts_with("tab-overflow-item"))
-            && element.label.as_deref() == Some("Work page, Work profile")
+            && element.label.as_deref() == Some("Work page, Work sign-in")
     }));
 }
 

@@ -490,6 +490,66 @@ fn opening_here_or_in_another_space_preserves_the_source_and_uses_the_requested_
 }
 
 #[test]
+fn moving_a_tab_only_changes_its_mark_and_reload_as_replaces_just_that_tab() {
+    let root = tempfile::tempdir().unwrap();
+    let host = crate::profiles::host(Paths::for_profile_root(root.path())).unwrap();
+    let profile = ProfileId::DEFAULT;
+    let lease = host.services(profile).unwrap().lease();
+    let university = lease.create_container("Campus", "green").unwrap();
+    let mut state = AppState::new(Some(MAIL));
+    state.sync_profile_directory();
+    let home = state.browser.active_space();
+    state.browser.rename_space(home, "Personal");
+    let campus = state
+        .browser
+        .create_space("University", None, None, profile)
+        .unwrap();
+    state
+        .browser
+        .set_space_container(campus, Some(university.raw()));
+    let untouched = state.browser.active_tab().unwrap().id();
+    state.browser.focus_space(campus);
+    let page = state.browser.open_tab(MAIL).unwrap();
+    let marked = |state: &AppState| {
+        state
+            .tab_sign_in(state.browser.tab(page).unwrap())
+            .map(|s| s.label.to_owned())
+    };
+    assert_eq!(marked(&state), None);
+    assert!(state.browser.move_tab_to_space(page, home));
+    assert_eq!(marked(&state).as_deref(), Some("University"));
+    assert!(state.browser.move_tab_to_space(page, campus));
+    assert_eq!(marked(&state), None);
+    assert_eq!(state.browser.tab(page).unwrap().container_id(), university);
+    state.browser.move_tab_to_space(page, home);
+    state.browser.focus_space(home);
+    state.browser.activate_tab(page);
+    let (engine, fake) = Engine::fake();
+    state.browser.connect(engine);
+    state.browser.tab_mut(page).unwrap().engine.pending_load = None;
+    for allow in [false, true] {
+        state.reload_as_space(page, home);
+        assert!(
+            fake.commands
+                .try_iter()
+                .any(|command| command == Command::PreflightClose(page))
+        );
+        fake.updates
+            .send(crate::engine::Update::CloseDecision(page, allow))
+            .unwrap();
+        let polled = state.browser.poll();
+        state.poll_tab_close(&polled, &mut Tx::default());
+        assert_eq!(state.browser.tab(page).is_none(), allow);
+    }
+    assert!(state.browser.tab(untouched).is_some());
+    let copy = state.browser.active_tab().unwrap();
+    assert_eq!(copy.url, MAIL);
+    assert_eq!(copy.container_id(), ContainerId::DEFAULT);
+    assert!(state.tab_sign_in(copy).is_none());
+    crate::app::unregister_window(state.window_id);
+}
+
+#[test]
 fn a_new_sign_in_opens_the_address_and_remains_available_as_an_extra() {
     let root = tempfile::tempdir().unwrap();
     let _host = crate::profiles::host(Paths::for_profile_root(root.path())).unwrap();
@@ -1266,7 +1326,7 @@ fn the_address_field_ends_with_its_tabs_container() {
                 .map(|element| element.rect)
         };
         let field = find(&window, "toolbar-address-bar").unwrap();
-        let chip = find(&window, "address-container").unwrap();
+        let chip = find(&window, "address-sign-in").unwrap();
         let first = find(&window, leading).unwrap();
         let last = find(&window, trailing).unwrap();
         let launcher = find(&window, "omnibox-launcher").unwrap();
@@ -1281,19 +1341,19 @@ fn the_address_field_ends_with_its_tabs_container() {
             window.update(crate::app::open_from_launcher);
             super::settle(&mut window);
             let input = find(&window, "omnibox-input").unwrap();
-            assert_eq!(find(&window, "address-container").unwrap(), chip);
+            assert_eq!(find(&window, "address-sign-in").unwrap(), chip);
             assert!(input[0] + input[2] <= chip[0]);
             window.update(|state, _| state.omnibox.close());
         }
         window.update(|state, _| state.activate(ordinary));
         super::settle(&mut window);
-        assert!(find(&window, "address-container").is_none());
+        assert!(find(&window, "address-sign-in").is_none());
         crate::app::unregister_window(window.state.window_id);
     }
 }
 
 #[test]
-fn only_the_address_field_shows_a_tabs_container() {
+fn tabs_and_the_address_field_show_the_same_sign_in() {
     use crate::ui::theme;
     use elaris_core::settings::{AddressBarPosition, TabLayout};
     const TITLE: &str = "Quarterly";
@@ -1318,27 +1378,27 @@ fn only_the_address_field_shows_a_tabs_container() {
             && inner[0] + inner[2] <= outer[0] + outer[2] + 0.5
             && inner[1] + inner[3] <= outer[1] + outer[3] + 0.5
     };
-    // The container's name and dot show once each, in the chip of a contained active tab.
     let assert_marks = |window: &Window, case: &str| {
-        let dot = theme::accent_color(elaris_core::appearance::AccentColor::Pink);
-        let marks: Vec<_> = window
-            .elements()
-            .into_iter()
-            .filter(|element| {
-                !element.exiting
-                    && (element.text.as_deref() == Some("Mail")
-                        || element.fill == dot && element.rect[2] <= theme::ICON)
-            })
-            .map(|element| element.rect)
-            .collect();
-        let chip = find(window, "address-container").map(|chip| chip.rect);
-        let contained = window.state.browser.active_tab().unwrap().container();
-        assert_eq!(chip.is_some(), contained.is_some(), "{case}");
-        assert_eq!(marks.len(), if chip.is_some() { 2 } else { 0 }, "{case}");
-        assert!(
-            marks.iter().all(|mark| inside(chip.unwrap(), *mark)),
-            "{case}"
-        );
+        let chip = find(window, "address-sign-in");
+        let marked = window
+            .state
+            .browser
+            .active_tab()
+            .unwrap()
+            .container()
+            .is_some();
+        assert_eq!(chip.is_some(), marked, "{case}");
+        if let Some(chip) = chip {
+            assert_eq!(chip.label.as_deref(), Some("Mail sign-in"));
+            let dot = theme::accent_color(elaris_core::appearance::AccentColor::Pink);
+            assert!(
+                window
+                    .elements()
+                    .into_iter()
+                    .any(|e| !e.exiting && e.fill == dot && inside(chip.rect, e.rect)),
+                "{case}"
+            );
+        }
     };
     for (layout, setup) in layouts.into_iter().enumerate() {
         let root = tempfile::tempdir().unwrap();
@@ -1384,19 +1444,20 @@ fn only_the_address_field_shows_a_tabs_container() {
             )
         };
         let (name, room) = look(contained);
-        assert_eq!(name, format!("Mail container, {TITLE}"));
+        assert_eq!(name, format!("{TITLE}, Mail sign-in"));
+        assert!(find(&window, &format!("tab-sign-in-{}", contained.raw())).is_some());
+        assert!(find(&window, &format!("tab-sign-in-{}", ordinary.raw())).is_none());
         let plain = look(ordinary).1;
-        for (room, plain) in room.into_iter().zip(plain) {
-            assert!((room - plain).abs() < 0.5, "layout {layout}");
-        }
+        assert_eq!(room[..2], plain[..2]);
+        assert!(room[2] > 0.0 && room[2] <= plain[2]);
 
         if layout == 1 {
-            let chip = find(&window, "address-container").unwrap();
-            assert_eq!(chip.label.as_deref(), Some("Mail container"));
+            let chip = find(&window, "address-sign-in").unwrap();
+            assert_eq!(chip.label.as_deref(), Some("Mail sign-in"));
             let [x, y, width, height] = find(&window, "omnibox-launcher").unwrap().rect;
             window.pointer_move(x + width / 2.0, y + height / 2.0);
             super::settle(&mut window);
-            assert_eq!(find(&window, "address-container").unwrap().rect, chip.rect);
+            assert_eq!(find(&window, "address-sign-in").unwrap().rect, chip.rect);
             let field = find(&window, "omnibox-launcher").unwrap().rect;
             let inset = field[0] + field[2] - chip.rect[0] - chip.rect[2];
             assert!((inset - theme::NAV_GAP).abs() < 0.5, "{inset}");
@@ -1471,20 +1532,25 @@ fn a_long_container_name_leaves_the_sidebar_address_room() {
                 .find(|element| !element.exiting && element.key.as_deref() == Some(key))
                 .map(|element| element.rect)
         };
-        let resting = find(&window, "address-container").unwrap();
+        let resting = find(&window, "address-sign-in").unwrap();
         let resting_zoom = find(&window, "zoom-indicator");
         assert_eq!(resting_zoom.is_some(), zoom.is_some());
         let field = find(&window, "omnibox-launcher").unwrap();
         window.pointer_move(field[0] + field[2] / 2.0, field[1] + field[3] / 2.0);
         super::settle(&mut window);
 
-        let chip = find(&window, "address-container").unwrap();
+        let chip = find(&window, "address-sign-in").unwrap();
         let actions = find(&window, "omnibox-buttons").unwrap();
         let dot = theme::accent_color(elaris_core::appearance::AccentColor::Pink);
         let elements = window.elements();
         let dot = elements
             .iter()
-            .find(|element| element.fill == dot && element.rect[2] <= theme::ICON)
+            .find(|element| {
+                element.fill == dot
+                    && element.rect[2] <= theme::ICON
+                    && element.rect[1] >= chip[1]
+                    && element.rect[1] < chip[1] + chip[3]
+            })
             .unwrap()
             .rect;
         // The page's title is its address too, so look inside the field.
