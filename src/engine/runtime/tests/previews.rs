@@ -109,13 +109,17 @@ fn canvas_can_cancel_ctrl_wheel_without_scrolling_the_document() {
 #[test]
 #[ignore = "requires a built Ladybird bridge and GPU frames"]
 fn continuous_scroll_limits_snapshots_and_refreshes_after_stopping() {
-    for compact in [false, true] {
-        check_continuous_scroll(compact);
+    for hz in [60, 30] {
+        for compact in [false, true] {
+            check_continuous_scroll(compact, hz);
+        }
     }
 }
 
 #[cfg(any(target_os = "linux", target_os = "macos"))]
-fn check_continuous_scroll(compact: bool) {
+fn check_continuous_scroll(compact: bool, hz: u32) {
+    use elaris_core::settings::AddressBarPosition;
+
     #[cfg(target_os = "linux")]
     if let Some(path) = std::env::var_os("LADYBIRD_RENDER_DEVICE") {
         use std::os::unix::fs::MetadataExt;
@@ -136,9 +140,11 @@ fn check_continuous_scroll(compact: bool) {
             .is_none()
     );
     let mut state = crate::app::AppState::new(Some("https://scroll.example"));
-    if compact {
-        state.set_address_bar(elaris_core::settings::AddressBarPosition::CompactToolbar);
-    }
+    state.settings.address_bar = if compact {
+        AddressBarPosition::CompactToolbar
+    } else {
+        AddressBarPosition::Sidebar
+    };
     let id = state.browser.active_tab().unwrap().id();
     *state.browser.tab_mut(id).unwrap().surface = surface.clone();
     let mut ui = elaris_ui::Runtime::new(
@@ -173,14 +179,15 @@ fn check_continuous_scroll(compact: bool) {
     let generation = runtime.views[&tab].thumbnail_capture.generation;
     #[cfg(target_os = "linux")]
     let frames = surface.frames();
+    let period = Duration::from_secs_f64(1.0 / f64::from(hz));
     let start = Instant::now();
     let mut sent = 0;
     let mut snapshots = 0;
     let mut paints = 0;
-    // Stop between periodic captures. Only the last delta crosses the orange header.
+    // Only the last delta crosses the orange header.
     const DELTAS: u32 = 210;
     while sent < DELTAS {
-        let next = start + Duration::from_secs_f64(sent as f64 / 60.0);
+        let next = start + period * sent;
         if Instant::now() >= next {
             let dy = if sent + 1 == DELTAS {
                 assert_eq!(top(), ORANGE);
@@ -202,8 +209,7 @@ fn check_continuous_scroll(compact: bool) {
             );
             sent += 1;
         }
-        let wait = (start + Duration::from_secs_f64(sent as f64 / 60.0))
-            .saturating_duration_since(Instant::now());
+        let wait = (start + period * sent).saturating_duration_since(Instant::now());
         runtime.ladybird.wait(Some(wait)).unwrap();
         for (_, event) in runtime.events.borrow().iter() {
             snapshots += usize::from(matches!(event, Event::Snapshot { .. }));
@@ -211,10 +217,11 @@ fn check_continuous_scroll(compact: bool) {
         }
         runtime.handle_events();
     }
+    let elapsed = start.elapsed();
     let requests = runtime.views[&tab].thumbnail_capture.generation - generation;
     assert!(runtime.views[&tab].uses_snapshots());
     eprintln!(
-        "compact={compact} {sent} deltas, {paints} paints, {requests} requests, {snapshots} snapshots"
+        "compact={compact} {hz} Hz, {sent} deltas in {elapsed:.2?}, {paints} paints, {requests} requests, {snapshots} snapshots"
     );
     assert!(paints > 60);
     #[cfg(target_os = "linux")]
@@ -222,11 +229,12 @@ fn check_continuous_scroll(compact: bool) {
         assert!(surface.frames() - frames > 60);
         assert!(surface.gpu.as_ref().unwrap().native().latest().is_some());
     }
+    // The host may take longer than the target cadence to deliver all the deltas.
     assert!(if compact {
-        (3..=4).contains(&requests)
+        (3..=1 + elapsed.as_secs()).contains(&requests)
     } else {
         // The first paint can precede load completion, leaving both initial captures due.
-        requests <= 2
+        requests <= 2 + elapsed.as_secs() / 10
     });
     let until = Instant::now() + Duration::from_secs(1);
     while top() != BLUE {
