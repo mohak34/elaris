@@ -943,6 +943,57 @@ fn pinning_in_a_crowded_toolbar_shows_the_new_button_and_keeps_the_order() {
     assert_eq!(order, ["a", "b"]);
 }
 
+/// The Extensions menu names the bar that holds the pin.
+#[test]
+fn the_extensions_menu_unpins_from_where_the_pin_shows() {
+    use elaris_core::settings::{AddressBarPosition, TabLayout};
+    for (horizontal, address_pin, place) in [
+        (false, true, "address bar"),
+        (false, false, "toolbar"),
+        (true, true, "toolbar"),
+    ] {
+        crate::profiles::ProfileShared::reset_test_windows();
+        let mut state = AppState::new(Some("https://example.com/"));
+        state.set_address_bar(AddressBarPosition::Toolbar);
+        state.set_toolbar_pin("a", "Extension a", true);
+        if address_pin {
+            state.set_address_pin("a", "Extension a", true);
+        }
+        if horizontal {
+            state.set_tab_layout(TabLayout::Horizontal);
+        } else {
+            state.sidebar.collapsed = true;
+        }
+        let website = state.browser.active_tab().unwrap().id();
+        state.browser.tab_mut(website).unwrap().extensions = Some(vec![button(7, "a")]);
+        let mut window = elaris_ui::Runtime::new(
+            state,
+            crate::ui::view,
+            (1280.0, 800.0),
+            elaris_ui::Env::new(false, 1.0),
+        );
+        window.frame(0.0);
+        window.frame(1.0);
+        let [x, y, w, h] = window.presented("manage-extensions").unwrap().0;
+        window.pointer_move(x + w / 2.0, y + h / 2.0);
+        window.pointer_down(x + w / 2.0, y + h / 2.0);
+        window.pointer_up(x + w / 2.0, y + h / 2.0);
+        window.frame(0.0);
+        window.frame(1.0);
+        let label = window
+            .elements()
+            .into_iter()
+            .find(|element| element.key.as_deref() == Some("extensions-pin-a"))
+            .expect("lists the extension")
+            .label
+            .expect("has a label");
+        assert!(
+            label.starts_with("Unpin ") && label.ends_with(&format!(" from {place}")),
+            "horizontal={horizontal} address_pin={address_pin}: {label}"
+        );
+    }
+}
+
 /// A toolbar pin has its button in the sidebar's row, or in the toolbar a hidden sidebar leaves.
 #[test]
 fn a_toolbar_pin_shown_with_vertical_tabs_is_unpinned_rather_than_moved() {
