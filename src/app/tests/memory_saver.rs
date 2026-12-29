@@ -151,7 +151,7 @@ fn sleeping_the_last_awake_tab_shows_no_tab_without_reopening_it() {
         .unwrap();
     state.browser.poll();
     fake.updates
-        .send(Update::SleepClosed(active, true))
+        .send(Update::SleepClosed(active, Some(0)))
         .unwrap();
     state.browser.poll();
     assert!(state.browser.tab(active).unwrap().asleep);
@@ -374,19 +374,29 @@ fn private_mini_and_internal_tabs_do_not_sleep_now() {
 
 #[test]
 fn the_memory_a_sleeping_tab_held_counts_as_freed() {
-    let (state, _fake, background) = window();
+    let (mut state, fake, background) = window();
     let (bytes, tabs) = crate::app::memory_saver_freed();
-    state
-        .browser
-        .engine()
-        .unwrap()
-        .tab_memory()
-        .record([(background.raw(), 300)].into());
-    let polled = crate::browser::Polled {
-        slept: vec![background],
-        ..Default::default()
-    };
-    state.note_tab_memory(&polled);
+    state.sleep_now(background);
+    fake.updates
+        .send(Update::Tab(
+            background,
+            TabUpdate::Slept {
+                kept: true,
+                blockers: 0,
+            },
+        ))
+        .unwrap();
+    state.browser.poll();
+    let memory = state.browser.engine().unwrap().tab_memory();
+    memory.record([(background.raw(), 300)].into());
+    let mut closed = Update::SleepClosed(background, Some(0));
+    memory.reported(&mut closed);
+    fake.updates.send(closed).unwrap();
+    // Another window refreshes Task Manager before this one polls the close.
+    memory.reported(&mut Update::Processes(TabId::next(), Ok(Vec::new())));
+    let polled = state.browser.poll();
+    assert_eq!(polled.slept, [300]);
+    crate::app::memory_saver::note_tab_memory(&polled);
     let (freed_bytes, freed_tabs) = crate::app::memory_saver_freed();
     assert!(freed_bytes >= bytes + 300);
     assert!(freed_tabs > tabs);

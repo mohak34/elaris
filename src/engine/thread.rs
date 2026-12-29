@@ -177,12 +177,8 @@ fn run<B: Backend>(
     mut startup: super::backend::Startup,
 ) {
     let transfers = Transfers::default();
-    let report = |update| {
-        if let Update::Processes(_, Ok(processes)) = &update {
-            shared
-                .tab_memory
-                .record(elaris_core::processes::tab_memory(processes));
-        }
+    let report = |mut update| {
+        shared.tab_memory.reported(&mut update);
         transfers.reported(&update);
         if updates.send(update).is_ok() {
             notify();

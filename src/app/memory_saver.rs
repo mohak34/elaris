@@ -55,21 +55,14 @@ impl MemorySaverState {
     }
 }
 
-impl AppState {
-    /// A tab's last figure is what its sleep freed; a tab never measured adds nothing.
-    pub(super) fn note_tab_memory(&self, polled: &Polled) {
-        for id in &polled.slept {
-            SLEPT_TABS.fetch_add(1, Ordering::Relaxed);
-            if let Some(memory) = self
-                .browser
-                .engine()
-                .and_then(|engine| engine.tab_memory().take(*id))
-            {
-                FREED_BYTES.fetch_add(memory, Ordering::Relaxed);
-            }
-        }
+pub(super) fn note_tab_memory(polled: &Polled) {
+    for &bytes in &polled.slept {
+        SLEPT_TABS.fetch_add(1, Ordering::Relaxed);
+        FREED_BYTES.fetch_add(bytes, Ordering::Relaxed);
     }
+}
 
+impl AppState {
     /// Puts a tab to sleep now, as the user asked, the way Firefox and Zen unload a tab: a page
     /// with unsaved work may ask first, then the tab sleeps even if it is busy, say playing audio.
     pub(crate) fn sleep_now(&mut self, id: TabId) {

@@ -40,8 +40,20 @@ impl TabMemory {
         *self.lock() = Sample::default();
     }
 
-    pub(crate) fn take(&self, tab: TabId) -> Option<u64> {
-        Arc::make_mut(&mut self.lock().bytes).remove(&tab.raw())
+    /// Attach the last measurement before a later scan can omit the closed view.
+    #[cfg(any(test, feature = "ladybird-bridge"))]
+    pub(crate) fn reported(&self, update: &mut super::Update) {
+        match update {
+            super::Update::Processes(_, Ok(processes)) => {
+                self.record(elaris_core::processes::tab_memory(processes));
+            }
+            super::Update::SleepClosed(tab, Some(bytes)) => {
+                *bytes = Arc::make_mut(&mut self.lock().bytes)
+                    .remove(&tab.raw())
+                    .unwrap_or_default();
+            }
+            _ => {}
+        }
     }
 
     pub(crate) fn snapshot(&self) -> Arc<HashMap<u64, u64>> {
@@ -107,8 +119,9 @@ mod tests {
         let id = TabId::next();
         memory.record([(id.raw(), 42)].into());
         assert_eq!(engine.tab_memory().snapshot()[&id.raw()], 42);
-        assert_eq!(other.tab_memory().take(id), Some(42));
-        assert_eq!(engine.tab_memory().take(id), None);
+        let mut refused = crate::engine::Update::SleepClosed(id, None);
+        other.tab_memory().reported(&mut refused);
+        assert_eq!(engine.tab_memory().snapshot()[&id.raw()], 42);
 
         assert!(engine.request_processes(manager));
         assert_eq!(

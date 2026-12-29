@@ -344,7 +344,7 @@ impl Runtime {
                 } else {
                     self.close_view(tab);
                 }
-                return Some(Update::SleepClosed(tab, !pending));
+                return Some(Update::SleepClosed(tab, (!pending).then_some(0)));
             }
             Command::CloseForReset(tab, epoch) => {
                 self.close_view(tab);

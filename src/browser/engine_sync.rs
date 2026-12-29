@@ -112,9 +112,9 @@ impl Browser {
                     sleep_replies.push((id, kept, blockers));
                     polled.changed = true;
                 }
-                Update::SleepClosed(id, closed) => {
-                    if self.sleep_closed(id, closed) {
-                        polled.slept.push(id);
+                Update::SleepClosed(id, freed) => {
+                    if let Some(bytes) = self.sleep_closed(id, freed) {
+                        polled.slept.push(bytes);
                     }
                     // The user may have returned to the tab while the engine was closing it.
                     sync_views = true;
