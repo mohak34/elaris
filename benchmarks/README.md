@@ -76,10 +76,11 @@ description only when those match. Use a new output directory each time.
 You can substitute `python3` for `uv run --no-project python`.
 
 ```sh
+results=$(mktemp -d)
 libs="$PWD/build/cpp-ladybird/lib:$PWD/vendor/ladybird/Build/release/vcpkg_installed/x64-linux-dynamic/lib"
 environment="host A, AMD 680M RADV, default release, $(rustc -V), engine $(git rev-parse HEAD:vendor/ladybird)"
 uv run --no-project python benchmarks/scripts/many-tabs.py --browsing --binary target/release/elaris \
-  --library-path "$libs" --out /tmp/before-1 --build-profile release \
+  --library-path "$libs" --out "$results/before-1" --build-profile release \
   --revision "$(git rev-parse HEAD)" --environment "$environment"
 ```
 
@@ -110,14 +111,14 @@ no server or real browsing history. Keep the directory private. Share just the
   between samples can be missed. PSS excludes swapped pages and separate GPU memory.
 
 Alternate runs of two builds on the same host, using the same benchmark checkout
-and at least three fresh profiles per build. Name the directories `before-1`,
-`after-1`, etc. Use the revision of each binary, which may differ from the harness.
+and at least three fresh profiles per build. Reuse `$results` and name the run directories
+`before-1`, `after-1`, etc. Use the revision of each binary, which may differ from the harness.
 The runner trusts the supplied revision, profile and environment. Compare medians
 and signed differences (after minus before) with
 
 ```sh
 uv run --no-project python benchmarks/scripts/compare_browsing.py \
-  --before /tmp/before-{1,2,3}/summary.json --after /tmp/after-{1,2,3}/summary.json
+  --before "$results"/before-{1,2,3}/summary.json --after "$results"/after-{1,2,3}/summary.json
 ```
 
 Only matching release configurations with a single known [submission route](../docs/performance/webview.md)

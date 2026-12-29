@@ -174,7 +174,7 @@ class Run:
 
     def write_profile(self, sites):
         data = self.out / "data"
-        data.mkdir(parents=True)
+        data.mkdir()
         # A started profile without setup.pending opens directly into the session.
         (data / "setup.started").touch()
         tabs = [{"url": url, "title": ""} for url in sites]
@@ -847,7 +847,7 @@ def main():
         "--library-path", default="", help="LD_LIBRARY_PATH for the engine"
     )
     parser.add_argument(
-        "--out", required=True, help="empty directory for the profile and results"
+        "--out", required=True, help="new directory for the profile and results"
     )
     source = parser.add_mutually_exclusive_group()
     source.add_argument(
@@ -935,7 +935,9 @@ def main():
         if not 3 <= tabs <= len(sites):
             parser.error(f"--tabs must be between 3 and {len(sites)}")
         sites = sites[: tabs - 1] + sites[-1:]
-    if Path(args.out).exists():
+    try:
+        Path(args.out).mkdir(mode=0o700, parents=True)
+    except FileExistsError:
         parser.error(f"{args.out} already exists")
 
     run = Run(args)
