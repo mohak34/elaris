@@ -386,6 +386,7 @@ class Run:
                 if (
                     b"engine: the page process of tab " in line
                     or b"engine: the web engine stopped" in line
+                    or b"engine: GPU page presentation stopped" in line
                     or b"engine: restarting the web engine" in line
                     or (
                         b"engine: web engine ready" in line
