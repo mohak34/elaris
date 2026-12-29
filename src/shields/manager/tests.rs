@@ -69,6 +69,22 @@ fn custom_lists_are_profile_local_and_private_access_is_read_only() {
 }
 
 #[test]
+fn custom_rule_order_is_stable_across_restarts() {
+    let root = tempfile::tempdir().unwrap();
+    let mut manager = Manager::open(root.path(), None).unwrap();
+    manager.import("First", "||first.example^").unwrap();
+    manager.import("Second", "||second.example^").unwrap();
+    manager
+        .custom
+        .sort_by(|a, b| b.identifier.cmp(&a.identifier));
+    let mut reopened = Manager::read_only(root.path()).unwrap();
+    assert_eq!(
+        manager.cached(&BTreeSet::new(), false),
+        reopened.cached(&BTreeSet::new(), false)
+    );
+}
+
+#[test]
 fn selected_sources_and_aggressive_extras_are_independent() {
     let root = tempfile::tempdir().unwrap();
     let mut manager = Manager::open(root.path(), None).unwrap();

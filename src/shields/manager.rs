@@ -196,7 +196,10 @@ impl Manager {
                 "https://filters.adtidy.org/extension/chromium/filters/17.txt",
             ));
         }
+        // Match the order on disk even immediately after an import or subscription.
+        let first_custom = lists.len();
         lists.extend_from_slice(&self.custom);
+        lists[first_custom..].sort_by(|a, b| a.identifier.cmp(&b.identifier));
         let mut seen = BTreeSet::new();
         lists.retain(|list| list.url.as_ref().is_none_or(|url| seen.insert(url.clone())));
         lists
