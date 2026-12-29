@@ -343,7 +343,10 @@ impl Service {
                 .clone()
                 .unwrap_or(Err("Filter lists are not ready"))
         };
-        if private && let Some(prepared) = &state.private.prepared {
+        if private
+            && rules.is_ok()
+            && let Some(prepared) = &state.private.prepared
+        {
             rules = prepared.clone();
         }
         if !config.enabled && rules.is_err() {

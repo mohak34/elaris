@@ -278,6 +278,31 @@ mod tests {
     use crate::shields::Service;
 
     #[test]
+    fn shields_private_picker_cannot_mask_a_failed_base() {
+        let service = Service::default();
+        let mut config = ContentBlocking::default();
+        service
+            .replace_private_filters("", "news.example###ad")
+            .unwrap();
+        assert_eq!(
+            service.policy(&config, true).filters().unwrap().to_bytes(),
+            b"news.example###ad\n"
+        );
+
+        publish(&service.state, String::new(), None, None, false);
+        assert!(service.policy(&config, true).filters().is_err());
+        config.enabled = false;
+        assert!(
+            service
+                .policy(&config, true)
+                .filters()
+                .unwrap()
+                .to_bytes()
+                .is_empty()
+        );
+    }
+
+    #[test]
     fn shields_private_publication_tracks_concurrent_picker_edits() {
         let service = Service::default();
         let (sender, _receiver) = mpsc::channel();
