@@ -1178,13 +1178,29 @@
      // A store whose entries are gone once it is destroyed.
      static ErrorOr<NonnullOwnPtr<FileSystemStore>> create_temporary();
      ~FileSystemStore();
-+    static void close_after_writes(OwnPtr<FileSystemStore>, MonotonicTime deadline = MonotonicTime::now() + AK::Duration::from_milliseconds(250));
++    static void close_after_writes(OwnPtr<FileSystemStore>);
 
      // Identifies the connection that a request came over, so that the locks it took are released once it is gone.
      using Owner = FlatPtr;
+@@ -137,6 +138,7 @@
+
+     // Whether the swap file of the handle took the place of its file, which it only does if `commit` is set.
+     bool release(u64 handle_id, bool commit);
++    bool drain_writers(MonotonicTime deadline);
+
+     struct StorageKeySizes {
+         u64 size { 0 };
 --- a/Libraries/LibWebView/FileSystemStore.cpp
 +++ b/Libraries/LibWebView/FileSystemStore.cpp
-@@ -20,6 +20,7 @@
+@@ -5,6 +5,7 @@
+  */
+
+ #include <AK/LexicalPath.h>
++#include <AK/NeverDestroyed.h>
+ #include <AK/ScopeGuard.h>
+ #include <LibCore/DirIterator.h>
+ #include <LibCore/Directory.h>
+@@ -20,6 +21,7 @@
  #if defined(AK_OS_WINDOWS)
  #    include <AK/Windows.h>
  #else
@@ -1192,35 +1208,62 @@
  #    include <unistd.h>
  #endif
 
-@@ -242,6 +243,31 @@
+@@ -45,8 +47,17 @@
+     return Response::failure(error);
+ }
+
++static auto& draining_stores()
++{
++    static thread_local NeverDestroyed<Vector<OwnPtr<FileSystemStore>>> stores;
++    return *stores;
++}
++
+ ErrorOr<NonnullOwnPtr<FileSystemStore>> FileSystemStore::create(ByteString directory)
+ {
++    // A writer may have closed between applications, while nothing pumped its notifier.
++    draining_stores().remove_all_matching([](auto& store) { return store->drain_writers(MonotonicTime::now()); });
++
+     TRY(Core::Directory::create(directory, Core::Directory::CreateDirectories::Yes, 0700));
+
+     // NB: The locks of the entries are kept by the one process that has the store, so no other process has it too.
+@@ -242,6 +253,40 @@
      , m_statements(statements)
      , m_is_temporary(is_temporary)
  {
 +}
 +
-+void FileSystemStore::close_after_writes(OwnPtr<FileSystemStore> store, MonotonicTime deadline)
++// Sync access handles write the entry itself, even after IPC disconnects. Wait for the
++// renderer's last copy of each lock pipe, sharing one deadline across all writers.
++bool FileSystemStore::drain_writers(MonotonicTime deadline)
 +{
-+    if (!store || !store->m_lock_file)
-+        return;
-+
-+    // Sync access handles write the entry itself, even after IPC disconnects. Wait for the
-+    // renderer's last copy of each lock pipe, sharing one deadline across all writers.
-+    for (auto& [id, handle] : store->m_handles) {
-+        if (handle.swap_path.has_value() || store->m_locks.get(handle.entry)->mode == LockMode::ReadOnly)
-+            continue;
-+        pollfd pipe { .fd = handle.lock_pipe.fd(), .events = 0, .revents = 0 };
-+        auto remaining = max<i64>(0, (deadline - MonotonicTime::now()).to_milliseconds());
-+        auto ready = Core::System::poll({ &pipe, 1 }, remaining);
-+        if (!ready.is_error() && (pipe.revents & POLLHUP))
-+            continue;
-+
-+        // A slow writer must keep the profile locked without blocking the host indefinitely.
-+        handle.lock_notifier->on_activation = [pending = move(store), deadline]() mutable {
-+            if (pending)
-+                Core::deferred_invoke([store = move(pending), deadline]() mutable { close_after_writes(move(store), deadline); });
-+        };
-+        return;
++    for (auto id : m_handles.keys()) {
++        auto& handle = m_handles.get(id).value();
++        if (!handle.swap_path.has_value() && m_locks.get(handle.entry)->mode != LockMode::ReadOnly) {
++            pollfd pipe { .fd = handle.lock_pipe.fd(), .events = 0, .revents = 0 };
++            auto remaining = max<i64>(0, (deadline - MonotonicTime::now()).to_milliseconds());
++            auto ready = Core::System::poll({ &pipe, 1 }, remaining);
++            if (ready.is_error() || !(pipe.revents & POLLHUP))
++                continue;
++        }
++        release(id, false);
 +    }
++    return m_handles.is_empty();
++}
++
++void FileSystemStore::close_after_writes(OwnPtr<FileSystemStore> store)
++{
++    if (!store || !store->m_lock_file || store->drain_writers(MonotonicTime::now() + AK::Duration::from_milliseconds(250)))
++        return;
++
++    // Retire each pipe as it closes, keeping the profile locked until the last one.
++    for (auto& [id, handle] : store->m_handles) {
++        handle.lock_notifier->on_activation = [self = store.ptr(), id] {
++            self->release(id, false);
++            if (self->m_handles.is_empty())
++                draining_stores().remove_first_matching([self](auto const& pending) { return pending.ptr() == self; });
++        };
++    }
++    draining_stores().append(move(store));
  }
 
  FileSystemStore::~FileSystemStore()
