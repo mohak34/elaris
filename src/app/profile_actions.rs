@@ -335,8 +335,11 @@ impl AppState {
                 .ok_or_else(|| "profiles are not open".to_owned())
                 .and_then(|host| host.delete(id).map_err(|error| error.to_string()))
         });
-        if result.is_ok() && self.app_setting(|settings| settings.default_profile) == Some(id) {
-            self.set_default_profile(None);
+        if result.is_ok() {
+            self.change_extension_access(|access| access.forget_profile(id));
+            if self.app_setting(|settings| settings.default_profile) == Some(id) {
+                self.set_default_profile(None);
+            }
         }
         self.profile_error = result.err();
         self.sync_profile_directory();

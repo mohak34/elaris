@@ -10,6 +10,11 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 static REVISION: AtomicU64 = AtomicU64::new(1);
 
+/// Changes whenever a container is made or deleted, in any window.
+pub(super) fn revision() -> u64 {
+    REVISION.load(Ordering::Acquire)
+}
+
 #[derive(Default)]
 pub(super) struct Directory {
     revision: u64,
@@ -21,7 +26,7 @@ impl AppState {
         if self.browser.private {
             return false;
         }
-        let revision = REVISION.load(Ordering::Acquire);
+        let revision = revision();
         if revision == self.containers.revision
             && self
                 .browser
@@ -93,6 +98,9 @@ impl AppState {
             return;
         }
         self.profile_error = self.remove_container(profile, id).err();
+        if self.profile_error.is_none() {
+            self.change_extension_access(|access| access.forget_container(profile, id));
+        }
         let holds = move |session: &elaris_session::Session| {
             session.uses_container(profile.raw(), id.raw())
         };

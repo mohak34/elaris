@@ -4,10 +4,12 @@
 //! through the engine. The engine answers every action with the list as it then is, so the page
 //! never shows a guess.
 
+mod access;
 mod catalog;
 mod mozilla;
 mod pins;
 
+pub(crate) use access::SignIn;
 pub(crate) use mozilla::Addon as CatalogAddon;
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -48,6 +50,7 @@ pub(crate) struct ExtensionsPage {
     pub(crate) load_error: Option<String>,
     /// Extensions showing what they may do, by ID.
     pub(crate) expanded: BTreeSet<String>,
+    sign_ins: access::SignIns,
     active: Option<TabId>,
     /// The other Elaris page last shown, which asked the engine for the list so the site controls
     /// can name the installed extensions there.
@@ -100,17 +103,21 @@ impl AppState {
         (tab.internal == Some(InternalRoute::Page(InternalPage::Extensions))).then(|| tab.id())
     }
 
-    /// Whether the page on screen may use extension controls: only the default profile's pages
-    /// in an ordinary window.
+    /// Whether the page on screen may pin, remove and open the settings of extensions: only the
+    /// default profile's pages in an ordinary window.
     pub(crate) fn extension_controls_allowed(&self) -> bool {
-        !self.browser.private && self.extension_actions_allowed()
+        !self.browser.private
+            && self.browser.active_tab().map_or_else(
+                || self.engine_owner().is_engine_default(),
+                crate::tab::Tab::default_context,
+            )
     }
 
-    /// Extensions are confined to Default, with a separate grant for private windows.
+    /// Whether any extension may run in the page on screen, whose buttons can then be shown.
     pub(crate) fn extension_actions_allowed(&self) -> bool {
         self.browser.active_tab().map_or_else(
             || self.engine_owner().is_engine_default(),
-            crate::tab::Tab::default_context,
+            |tab| self.browser.extensions_run_in(tab),
         )
     }
 
@@ -178,6 +185,7 @@ impl AppState {
                 self.send_extension_action(ExtensionManagement::List);
             }
         }
+        changed |= active.is_some() && self.sync_sign_ins();
         let other = self
             .browser
             .active_tab()
@@ -195,11 +203,14 @@ impl AppState {
             changed = true;
             let visit = match target {
                 ExtensionTarget::Visit(visit) => visit,
-                ExtensionTarget::Removal(id) => {
-                    if let Ok(list) = result {
+                ExtensionTarget::Removal { id, visit } => {
+                    if let Ok(list) = &result {
                         self.confirm_extension_removal(&id, &list.extensions);
                     }
-                    continue;
+                    let Some(visit) = visit else {
+                        continue;
+                    };
+                    visit
                 }
             };
             let Some(review) = self
@@ -258,6 +269,7 @@ impl AppState {
             return;
         }
         self.set_toolbar_pin(id, "", false);
+        self.change_extension_access(|access| access.forget_extension(id));
         self.extensions_page.expanded.remove(id);
         if let Some(cached) = &mut self.extensions_page.list {
             cached.retain(|e| e.id != id);
@@ -295,11 +307,15 @@ impl AppState {
         };
         let review = page.extension_review.get_or_insert_default();
         let visit = review.visit;
+        let target = match &action {
+            ExtensionManagement::Remove(id) => ExtensionTarget::Removal {
+                id: id.clone(),
+                visit: Some(visit),
+            },
+            _ => ExtensionTarget::Visit(visit),
+        };
         review.pending += 1;
-        if !self
-            .browser
-            .manage_extensions(tab, ExtensionTarget::Visit(visit), action)
-        {
+        if !self.browser.manage_extensions(tab, target, action) {
             self.extensions_page.load_error = Some("This build has no web engine.".into());
             if let Some(page) = self.browser.tab_mut(tab) {
                 page.extension_review = None;

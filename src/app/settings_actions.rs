@@ -355,7 +355,10 @@ impl super::AppState {
             BookmarksBar::NewTab => self.browser.active_tab().is_some_and(|tab| {
                 tab.internal.as_ref().is_some_and(InternalRoute::is_new_tab)
                     || (tab.url.starts_with("moz-extension://")
-                        && self.browser.extension_new_tab_of(tab.profile()).as_deref()
+                        && self
+                            .browser
+                            .extension_new_tab_in(tab.profile(), tab.container_id())
+                            .as_deref()
                             == Some(tab.url.as_str()))
             }),
         }

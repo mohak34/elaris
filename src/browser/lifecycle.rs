@@ -5,7 +5,7 @@
 use super::Browser;
 use super::Error;
 
-use crate::engine::{Command, Engine, ViewCommand};
+use crate::engine::{Command, Engine, Owner, ViewCommand};
 use crate::tab::{ExtensionPageWait, Site, Tab, TabId, TabSection};
 use elaris_core::address::url_for_address;
 use elaris_core::context::{ContainerId, ProfileId};
@@ -59,24 +59,54 @@ impl Browser {
 
     /// The extension page a New Tab of the active space opens on.
     pub(crate) fn extension_new_tab(&self) -> Option<String> {
-        if self.space_container().map_or_else(
-            || {
-                self.active_tab()
-                    .is_some_and(|tab| tab.container().is_some())
-            },
-            |id| id != ContainerId::DEFAULT,
-        ) {
-            return None;
-        }
-        self.extension_new_tab_of(self.active_profile())
+        let (profile, container) = match (self.space_container(), self.active_tab()) {
+            (Some(container), _) => (self.active_profile(), container),
+            (None, Some(tab)) if tab.container().is_some() => (tab.profile(), tab.container_id()),
+            (None, _) => (self.active_profile(), ContainerId::DEFAULT),
+        };
+        self.extension_new_tab_in(profile, container)
     }
 
-    /// The extension page a New Tab browsing with `profile` opens on.
+    /// The extension page a New Tab browsing with `profile` opens on, outside its containers.
     pub(crate) fn extension_new_tab_of(&self, profile: ProfileId) -> Option<String> {
+        self.extension_new_tab_in(profile, ContainerId::DEFAULT)
+    }
+
+    /// The extension page a New Tab of a sign-in opens on.
+    pub(crate) fn extension_new_tab_in(
+        &self,
+        profile: ProfileId,
+        container: ContainerId,
+    ) -> Option<String> {
         self.engines
             .get(&profile)
             .filter(|_| !self.private && self.engine_error.is_none())?
+            .owned_by(Owner {
+                profile,
+                container,
+                private: false,
+            })
             .extension_new_tab()
+    }
+
+    /// Whether any extension may run in `tab`.
+    pub(crate) fn extensions_run_in(&self, tab: &Tab) -> bool {
+        tab.default_context()
+            || (!self.private && self.extension_access.any(tab.profile(), tab.container_id()))
+    }
+
+    /// Drop revoked buttons immediately, even before the engine publishes its new list.
+    pub(crate) fn extension_buttons<'a>(
+        &'a self,
+        tab: &'a Tab,
+    ) -> impl Iterator<Item = &'a std::sync::Arc<crate::tab::TabExtensionButton>> {
+        tab.extensions.iter().flatten().filter(move |button| {
+            tab.default_context()
+                || (!self.private
+                    && self
+                        .extension_access
+                        .allows(&button.id, tab.profile(), tab.container_id()))
+        })
     }
 
     /// Replaces the waiting New Tab on screen with the extension's page, if its wait led to one.
@@ -139,14 +169,21 @@ impl Browser {
                 .map(Tab::site),
         };
         match site {
-            Some(site) => self.restore_tab_into(
-                address,
-                "",
-                false,
-                TabSection::Regular,
-                self.active_space,
-                site,
-            ),
+            Some(site) => {
+                if address == InternalPage::NewTab.address()
+                    && let Some(url) = self.extension_new_tab_in(site.profile, site.container_id())
+                {
+                    return Ok(self.insert_tab(url, site));
+                }
+                self.restore_tab_into(
+                    address,
+                    "",
+                    false,
+                    TabSection::Regular,
+                    self.active_space,
+                    site,
+                )
+            }
             None => self.open_tab_as(address, profile),
         }
     }
@@ -166,9 +203,9 @@ impl Browser {
         self.restore_tab_into(address, "", false, section, space, profile)
     }
 
-    /// Opens `url` exactly as given in a new tab of the active space, browsing with `profile`.
-    pub(crate) fn insert_tab(&mut self, url: String, profile: ProfileId) -> TabId {
-        let owner = (self.active_space, profile.into());
+    /// Opens `url` exactly as given in a new tab of the active space, browsing with `site`.
+    pub(crate) fn insert_tab(&mut self, url: String, site: impl Into<Site>) -> TabId {
+        let owner = (self.active_space, site.into());
         self.insert_tab_in(url, String::new(), false, TabSection::Regular, owner, None)
     }
 

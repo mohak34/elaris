@@ -12,6 +12,7 @@ use crate::engine::Engine;
 use crate::tab::{FolderId, Tab, TabId};
 use elaris_core::context::ProfileId;
 use elaris_core::downloads::{DownloadId, DownloadList, Notice};
+use elaris_core::extension_access::ExtensionAccess;
 use elaris_core::profiles::ProfileLease;
 use elaris_core::settings::PeekClick;
 use elaris_session::spaces::{SpaceId, Spaces};
@@ -97,6 +98,8 @@ pub(crate) struct Browser {
     pub(super) view_slots: Option<Vec<usize>>,
     /// The order or availability of the views reported to extensions may have changed.
     pub(super) extension_tabs_changed: bool,
+    /// The sign-ins that extensions were turned on for, as this window last read them.
+    pub(crate) extension_access: ExtensionAccess,
     pub(super) resetting_loads: std::collections::HashSet<TabId>,
     /// Bumped whenever the tabs change in a way the omnibox suggestions read: the list itself,
     /// or a tab's URL, title or section. The suggestion cache reuses results while this stays
@@ -233,6 +236,7 @@ impl Default for Browser {
             last_tab_slot: Cell::new(0),
             view_slots: None,
             extension_tabs_changed: false,
+            extension_access: Default::default(),
             resetting_loads: Default::default(),
             tabs_revision: 0,
             tab_membership_revision: 0,

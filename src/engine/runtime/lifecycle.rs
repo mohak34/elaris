@@ -5,6 +5,7 @@ use super::{
     FrameGate, HashMap, Instant, ProfileLease, Runtime, Surface, TabId, ThumbnailCapture, Timing,
     View, ViewContext, WebView,
 };
+use elaris_core::extension_access::ExtensionAccess;
 
 impl Runtime {
     /// Removes a view and its UI-owned callback events before its tab ID can be reused.
@@ -122,7 +123,39 @@ impl Runtime {
             }
             return Err(error);
         }
+        self.apply_extension_access(key);
         Ok(key)
+    }
+
+    pub(super) fn set_extension_access(&mut self, access: ExtensionAccess) {
+        let previous = std::mem::replace(&mut self.extension_access, access);
+        let open: Vec<_> = self.sessions.keys().copied().collect();
+        for key in open {
+            let ContextKey::Persistent(profile, container) = key else {
+                continue;
+            };
+            if !previous
+                .extensions_in(profile, container)
+                .eq(self.extension_access.extensions_in(profile, container))
+            {
+                self.apply_extension_access(key);
+            }
+        }
+    }
+
+    /// Runs only the extensions turned on for an open session. A failure leaves pages usable, as
+    /// a session starts without any.
+    fn apply_extension_access(&mut self, key: ContextKey) {
+        let ContextKey::Persistent(profile, container) = key else {
+            return;
+        };
+        let extensions: Vec<_> = self
+            .extension_access
+            .extensions_in(profile, container)
+            .collect();
+        if let Err(error) = self.ladybird.set_context_extensions(key, &extensions) {
+            elaris_core::log::error!("extensions", "{error}");
+        }
     }
 
     /// Closes the native sessions no view uses. A session a download still holds, or one that

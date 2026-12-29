@@ -316,6 +316,12 @@ impl AppState {
             ordinary.send(Command::SetPermissions(self.permission_store.clone()));
             return pending;
         }
+        let access = self.app_setting(|settings| settings.extension_access.clone());
+        if access != Default::default() {
+            engine
+                .application()
+                .send(Command::SetExtensionAccess(access));
+        }
         let set_up = |engine: &Engine,
                       settings: &Settings,
                       permissions: &PermissionStore,
