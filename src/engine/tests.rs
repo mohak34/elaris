@@ -6,18 +6,47 @@ use super::*;
 
 #[test]
 fn tab_wakes_follow_the_page_but_shared_and_unknown_wakes_reach_every_window() {
+    struct Registered(u64);
+    impl Drop for Registered {
+        fn drop(&mut self) {
+            unregister_window_waker(self.0);
+        }
+    }
+
+    let mut source = crate::app::AppState::new(None);
+    let mut target = crate::app::AppState::new(None);
+    let (from, to) = (source.window_id, target.window_id);
+    let (source, target) = (&mut source.browser, &mut target.browser);
+    let (engine, fake) = Engine::fake();
+    source.connect(engine.clone());
+    target.connect(engine);
+    let left = source.open_tab("left.example").unwrap();
+    let right = source.open_tab("right.example").unwrap();
+    source.begin_split(left, 0);
+    source.place_split(right, 1);
+    assert_eq!(source.visible_tabs(), [Some(left), Some(right)]);
+
+    // Dispatch is synchronous. Ignore broadcasts from tests running on other threads.
+    let caller = std::thread::current().id();
     let (sender, receiver) = channel();
-    let wakers = [1, 2].map(|id| {
+    let wakers = [from, to].map(|id| {
         let sender = sender.clone();
-        let wake: elaris_ui::Waker = Arc::new(move || sender.send(id).unwrap());
+        let wake: elaris_ui::Waker = Arc::new(move || {
+            if std::thread::current().id() == caller {
+                sender.send(id).unwrap();
+            }
+        });
         (id, wake)
     });
     let wakers = HashMap::from(wakers);
-    let recipients = |update| {
-        notify_windows(&wakers, update_tab(&update));
+    let received = || {
         let mut ids: Vec<_> = receiver.try_iter().collect();
         ids.sort_unstable();
         ids
+    };
+    let recipients = |update| {
+        notify_windows(&wakers, update_tab(&update));
+        received()
     };
     let wheel = |id| {
         Update::Tab(
@@ -28,19 +57,9 @@ fn tab_wakes_follow_the_page_but_shared_and_unknown_wakes_reach_every_window() {
             },
         )
     };
-    let (engine, fake) = Engine::fake();
-    let mut source = crate::browser::Browser::in_window(1);
-    let mut target = crate::browser::Browser::in_window(2);
-    source.connect(engine.clone());
-    target.connect(engine);
-    let left = source.open_tab("left.example").unwrap();
-    let right = source.open_tab("right.example").unwrap();
-    source.begin_split(left, 0);
-    source.place_split(right, 1);
-    assert_eq!(source.visible_tabs(), [Some(left), Some(right)]);
-    assert_eq!(recipients(wheel(left)), [1]);
-    assert_eq!(recipients(wheel(right)), [1]);
-    assert_eq!(recipients(Update::Restarted(1)), [1, 2]);
+    assert_eq!(recipients(wheel(left)), [from]);
+    assert_eq!(recipients(wheel(right)), [from]);
+    assert_eq!(recipients(Update::Restarted(1)), [from, to]);
 
     let mut transit = source.transfer_buffer();
     let section = crate::tab::TabSection::Regular;
@@ -50,18 +69,24 @@ fn tab_wakes_follow_the_page_but_shared_and_unknown_wakes_reach_every_window() {
     source
         .hand_over_tab(&mut transit, right, section, 0)
         .unwrap();
-    assert_eq!(recipients(wheel(right)), [1, 2]);
+    assert_eq!(recipients(wheel(right)), [from, to]);
     source.poll();
     target.poll();
-    transit
-        .hand_over_tab(&mut target, right, section, 0)
-        .unwrap();
-    assert_eq!(recipients(wheel(right)), [2]);
-    assert_eq!(recipients(wheel(left)), [1]);
+    {
+        // Only the handoff uses the global dispatcher. Keep test broadcasts local.
+        let _registered = [from, to].map(|id| {
+            register_window_waker(id, Arc::clone(&wakers[&id]));
+            Registered(id)
+        });
+        transit.hand_over_tab(target, right, section, 0).unwrap();
+        assert_eq!(received(), [to]);
+    }
+    assert_eq!(recipients(wheel(right)), [to]);
+    assert_eq!(recipients(wheel(left)), [from]);
     target.poll();
     assert_eq!(target.tab(right).unwrap().title, "Queued");
     target.close_tab(right);
-    assert_eq!(recipients(wheel(right)), [1, 2]);
+    assert_eq!(recipients(wheel(right)), [from, to]);
     source.close_tab(left);
 }
 
