@@ -9,6 +9,7 @@ use std::sync::{Arc, Mutex};
 
 use elaris_core::bookmarks::Bookmarks;
 use elaris_core::config::{ConfigChange, ConfigLoad, ResetScope};
+use elaris_core::context::ProfileId;
 use elaris_core::downloads::Download;
 use elaris_core::passport::{Passport, PassportId};
 use elaris_core::paths::{Paths, display_path};
@@ -155,7 +156,7 @@ impl Storage {
             })
         })?;
         let mut config_saves = ConfigSaves::new(paths.config_file.clone(), unsaved);
-        let mut config_load =
+        let config_load =
             crate::startup_perf::measure_once("configuration_load", || config_saves.open());
         if let Some(choice) = &global_privacy_control {
             choice.store(
@@ -176,16 +177,9 @@ impl Storage {
             (false, true) => SessionMigration::Unrecorded,
             (false, false) => SessionMigration::Pending,
         };
-        let mut saved = crate::startup_perf::measure_once("session_deserialization", || {
+        let saved = crate::startup_perf::measure_once("session_deserialization", || {
             session::load_sessions(&paths.session_file)
         });
-        if let Ok(load) = &mut config_load
-            && let Some(profile) = load.legacy_default_profile.take()
-            && let Ok(windows) = &mut saved
-            && let Err(error) = session::migrate_default_profile(&paths, windows.as_mut(), profile)
-        {
-            load.issues.push(error);
-        }
         let space_catalog = saved
             .as_ref()
             .ok()
@@ -495,6 +489,28 @@ impl Storage {
             .lock()
             .expect("configuration load lock poisoned")
             .clone()
+    }
+
+    /// The default profile an older version saved, until [`Self::take_legacy_default_profile`].
+    pub(crate) fn legacy_default_profile(&self) -> Option<ProfileId> {
+        self.config_load
+            .lock()
+            .expect("configuration load lock poisoned")
+            .as_ref()?
+            .as_ref()
+            .ok()?
+            .legacy_default_profile
+    }
+
+    pub(crate) fn take_legacy_default_profile(&self) -> Option<ProfileId> {
+        self.config_load
+            .lock()
+            .expect("configuration load lock poisoned")
+            .as_mut()?
+            .as_mut()
+            .ok()?
+            .legacy_default_profile
+            .take()
     }
 
     pub(crate) fn save_setting(&self, change: SettingsChange) -> Result<(), String> {

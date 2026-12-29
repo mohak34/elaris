@@ -26,7 +26,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
-static NEXT_WINDOW_ID: AtomicU64 = AtomicU64::new(1);
+pub(super) static NEXT_WINDOW_ID: AtomicU64 = AtomicU64::new(1);
 
 impl AppState {
     /// Opens the supplied page, or shows the omnibox in an empty window.
@@ -431,7 +431,11 @@ impl AppState {
         if restore || start.is_some() {
             state.open_start_page(start, initial_session.as_ref());
         }
-        if restore && start.is_none() && state.launch_link.is_none() {
+        if restore
+            && start.is_none()
+            && state.launch_link.is_none()
+            && state.address_error.is_none()
+        {
             state.ensure_horizontal_start_tab();
         }
         if let Some(start) = start {
@@ -460,6 +464,9 @@ impl AppState {
             }
         } else if let Some(session) = initial_session {
             seed_window_session(&state.session_shared(), state.window_id, session);
+        }
+        if restore || start.is_some() {
+            state.retire_default_profile();
         }
         #[cfg(any(test, feature = "ladybird-bridge"))]
         if restore {
@@ -511,16 +518,19 @@ impl AppState {
     pub(crate) fn new_window() -> Self {
         let mut state = Self::build(None, false);
         state.adopt_closed_pins();
-        state.select_start_space(false);
-        if !state
-            .browser
-            .active_tab()
-            .is_some_and(|tab| tab.url == InternalPage::NewTab.address())
-            && let Err(error) = state.open_tab_in_front(InternalPage::NewTab.address())
-        {
-            state.address_error = Some(error.to_string());
-        }
+        let result = state.select_start_space(false).and_then(|()| {
+            let new_tab = InternalPage::NewTab.address();
+            if !state
+                .browser
+                .active_tab()
+                .is_some_and(|tab| tab.url == new_tab)
+            {
+                state.open_tab_in_front(new_tab)?;
+            }
+            Ok(())
+        });
         state.open_omnibox(omnibox::Mode::New);
+        state.address_error = result.err().map(|error| error.to_string());
         state
     }
 
@@ -844,10 +854,14 @@ impl AppState {
                 self.restore_persistent_tabs(session);
             }
         }
-        self.select_start_space(restore_tabs);
-        let opened = start
-            .map(|address| self.open_start_argument(address))
-            .transpose();
+        let opened = self
+            .adopt_default_profile()
+            .and_then(|()| self.select_start_space(restore_tabs))
+            .and_then(|()| {
+                start
+                    .map(|address| self.open_start_argument(address))
+                    .transpose()
+            });
         if let Err(error) = opened {
             if start.is_some()
                 && let Some(session) = session

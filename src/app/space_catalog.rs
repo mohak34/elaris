@@ -3,9 +3,16 @@
 //! New windows take Space definitions from the session store without taking another window's tabs.
 
 use super::AppState;
+use super::construction::NEXT_WINDOW_ID;
+use crate::browser::Error;
 use elaris_core::context::ProfileId;
 use elaris_session::spaces::{Space, SpaceId, Spaces};
 use std::sync::Arc;
+use std::sync::atomic::Ordering;
+
+const START_UNAVAILABLE: Error = Error::Address(
+    "The starting Space is unavailable. Choose another in Settings → General → Spaces.",
+);
 
 impl AppState {
     pub(super) fn sync_space_catalog(&mut self) -> bool {
@@ -92,31 +99,124 @@ impl AppState {
         if self.session_persistence_blocked() {
             return;
         }
+        self.choose_start_space(space);
+        self.persist_session();
+    }
+
+    fn choose_start_space(&mut self, space: Option<SpaceId>) {
         self.sync_space_catalog();
         // Even an untouched first Space needs a stable id once chosen explicitly.
         self.publish_space_definitions();
         let key = space.and_then(|id| self.browser.spaces().get(id)?.catalog_id);
-        {
-            let shared = self.session_shared();
-            let mut windows = shared.sessions();
-            Arc::make_mut(&mut windows.catalog).set_start_in(key);
-            self.browser.catalog = Arc::clone(&windows.catalog);
-        }
-        self.persist_session();
+        let shared = self.session_shared();
+        let mut windows = shared.sessions();
+        Arc::make_mut(&mut windows.catalog).set_start_in(key);
+        self.browser.catalog = Arc::clone(&windows.catalog);
     }
 
-    pub(super) fn select_start_space(&mut self, restore_tabs: bool) {
-        if !self.has_spaces() {
+    /// Whether the window still holds only the Space it was built with.
+    fn untouched(&self) -> bool {
+        self.browser.tabs().is_empty()
+            && self.browser.spaces() == &Spaces::starting_in(self.browser.active_profile().raw())
+    }
+
+    /// Starts in the Space that stands for the default profile an older version saved. Needs the
+    /// saved tabs restored first, as sessions from before the catalog only name Spaces there.
+    pub(super) fn adopt_default_profile(&mut self) -> Result<(), Error> {
+        if self.browser.catalog.start_in().is_some() {
+            return Ok(());
+        }
+        let Some(profile) = self
+            .home()
+            .and_then(|home| home.storage().legacy_default_profile())
+        else {
+            return Ok(());
+        };
+        self.represent_profile(profile.raw())
+            .ok_or(START_UNAVAILABLE)?;
+        self.load_catalog_spaces(profile, self.untouched());
+        let space = match self.preferred_space(profile) {
+            Some(space) => space,
+            None if self.untouched() => {
+                let space = self.browser.active_space();
+                self.browser.set_space_profile(space, profile);
+                space
+            }
+            None => {
+                self.sync_profile_directory();
+                let name = self
+                    .profile_list()
+                    .iter()
+                    .find(|info| info.id == profile)
+                    .map_or("Space", |info| info.name.as_str())
+                    .to_owned();
+                self.browser
+                    .create_space(&name, None, None, profile)
+                    .ok_or(START_UNAVAILABLE)?
+            }
+        };
+        self.choose_start_space(Some(space));
+        Ok(())
+    }
+
+    /// Saves the starting Space before the old default profile leaves the config file, so a
+    /// failure keeps one of them.
+    pub(super) fn retire_default_profile(&mut self) {
+        let Some(home) = self
+            .home()
+            .filter(|_| self.browser.catalog.start_in().is_some())
+        else {
+            return;
+        };
+        if home.storage().take_legacy_default_profile().is_none() {
             return;
         }
-        let fresh = self.browser.tabs().is_empty()
-            && self.browser.spaces() == &Spaces::starting_in(self.browser.active_profile().raw());
+        // The other saved windows have yet to open, and the file must not lose them.
+        let mut windows = self.session_shared().sessions().clone();
+        if windows.get(self.window_id).is_none() {
+            windows.seed(self.window_id, self.session_snapshot());
+        }
+        for session in &self.restored_windows {
+            let id = NEXT_WINDOW_ID.fetch_add(1, Ordering::Relaxed);
+            windows.seed(id, session.clone());
+        }
+        let retired = home
+            .storage()
+            .commit_merged_session(&windows)
+            .map_err(|error| format!("Cannot save the starting Space: {error}"))
+            .and_then(|()| {
+                elaris_core::config::write_changes(&home.paths().config_file, &[])
+                    .map(|_| ())
+                    .map_err(elaris_core::config::WriteError::into_message)
+            });
+        if let Err(error) = retired {
+            let issue = self.configuration_issue.get_or_insert_default();
+            if !issue.is_empty() {
+                issue.push('\n');
+            }
+            issue.push_str(&error);
+        }
+    }
+
+    pub(super) fn select_start_space(&mut self, restore_tabs: bool) -> Result<(), Error> {
+        if !self.has_spaces() {
+            return Ok(());
+        }
+        let fresh = self.untouched();
         let start_profile = self.browser.catalog.start_in().map(|space| space.profile);
-        let profile = start_profile
-            .and_then(|raw| self.represent_profile(raw))
-            .unwrap_or_else(|| self.browser.active_profile());
+        let found = start_profile.and_then(|raw| self.represent_profile(raw));
+        let profile = found.unwrap_or_else(|| self.browser.active_profile());
         if fresh || start_profile.is_some() || self.spaces_ui.published.is_some() {
             self.load_catalog_spaces(profile, fresh);
+        }
+        if start_profile.is_some()
+            && (found.is_none()
+                || self
+                    .start_space()
+                    .and_then(|space| self.browser.space_site(space))
+                    .is_none())
+        {
+            return Err(START_UNAVAILABLE);
         }
         let mut space = self.start_space();
         if fresh && space.is_none() {
@@ -130,6 +230,7 @@ impl AppState {
             }
         }
         self.follow_space_profile();
+        Ok(())
     }
 
     pub(super) fn preferred_space(&self, profile: ProfileId) -> Option<SpaceId> {

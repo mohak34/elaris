@@ -52,7 +52,7 @@ fn start_in_opens_the_chosen_space_without_reassigning_tabs() {
     launch.set_start_space(None);
     assert!(state.sync_space_catalog());
     assert_eq!(state.start_space(), None);
-    for window in [private, link, explicit, fresh, launch, state] {
+    for window in [&private, &link, &explicit, &fresh, &launch, &state] {
         crate::app::unregister_window(window.window_id);
     }
 }
@@ -123,6 +123,78 @@ fn deleting_the_start_space_in_another_window_clears_it_for_every_window() {
     let saved = elaris_session::read(&std::fs::read(paths.session_file).unwrap()).unwrap();
     assert_eq!(saved.catalog.start_in(), None);
     for window in [one, two, fresh] {
+        crate::app::unregister_window(window.window_id);
+    }
+}
+
+#[test]
+fn start_in_migrates_before_catalogs_without_dropping_a_second_window() {
+    let root = tempfile::tempdir().unwrap();
+    let paths = Paths::for_profile_root(root.path());
+    let host = crate::profiles::host(paths.clone()).unwrap();
+    let work = host.create("Work").unwrap();
+    let mut spaces = elaris_session::spaces::Spaces::default();
+    spaces.create("First", None, None, work.raw()).unwrap();
+    let office = spaces.create("Office", None, None, work.raw()).unwrap();
+    let mut first = Session::new(vec![saved_tab(ORIGIN)], 0);
+    first.set_spaces(&spaces, office, |_| Some(office), |_| work.raw());
+    let second = Session::new(vec![saved_tab("https://other.example/")], 0);
+    let released = serde_json::json!({"format":1, "windows":[first, second]});
+    std::fs::write(&paths.session_file, serde_json::to_vec(&released).unwrap()).unwrap();
+    std::fs::write(
+        &paths.config_file,
+        format!(
+            "[startup]\nmode = \"restore\"\n[profiles]\ndefault = {}\n",
+            work.raw()
+        ),
+    )
+    .unwrap();
+    let mut state = AppState::new(None);
+    let saved = elaris_session::read(&std::fs::read(&paths.session_file).unwrap()).unwrap();
+    assert_eq!(saved.catalog.start_in().unwrap().name, "Office");
+    assert_eq!(saved_urls(&paths), [ORIGIN, "https://other.example/"]);
+    assert_eq!(state.take_restored_windows().len(), 1);
+    assert!(
+        !std::fs::read_to_string(&paths.config_file)
+            .unwrap()
+            .contains("default")
+    );
+    crate::app::unregister_window(state.window_id);
+}
+
+#[test]
+fn start_in_refuses_to_open_with_other_sign_ins_when_the_chosen_site_is_missing() {
+    let root = tempfile::tempdir().unwrap();
+    let paths = Paths::for_profile_root(root.path());
+    let host = crate::profiles::host(paths.clone()).unwrap();
+    let mut state = AppState::new(None);
+    let office = state
+        .browser
+        .create_space("Office", None, None, ProfileId::DEFAULT)
+        .unwrap();
+    state.set_start_space(Some(office));
+    state.session_storage().unwrap().flush_on_close().unwrap();
+    crate::app::unregister_window(state.window_id);
+    drop((state, host));
+    let mut saved: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(&paths.session_file).unwrap()).unwrap();
+    saved["catalog"]["entries"][1]["profile"] = 4321.into();
+    saved["catalog"]["last_used"] = serde_json::json!({});
+    saved["windows"] = serde_json::json!([]);
+    std::fs::write(&paths.session_file, serde_json::to_vec(&saved).unwrap()).unwrap();
+    let _host = crate::profiles::host(paths).unwrap();
+    let state = AppState::new(Some(ORIGIN));
+    let new = AppState::new_window();
+    for window in [&state, &new] {
+        assert!(window.browser.tabs().is_empty());
+        assert!(
+            window
+                .address_error
+                .as_deref()
+                .is_some_and(|message| message.contains("starting Space is unavailable")),
+            "{:?}",
+            window.address_error
+        );
         crate::app::unregister_window(window.window_id);
     }
 }
