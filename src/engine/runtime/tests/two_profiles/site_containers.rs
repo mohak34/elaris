@@ -227,6 +227,7 @@ impl Browser {
 fn run_phase(phase: &str, base: &Path, origin: String) {
     let paths = Paths::for_profile_root(&base.join("app"));
     let engine_profile = paths.profile_dir.clone();
+    let database = engine_profile.join("data/Ladybird.db");
     let registry = ProfileRegistry::open(paths).unwrap();
     let profile = registry.acquire(ProfileId::DEFAULT).unwrap();
     if phase == "seed" {
@@ -348,6 +349,15 @@ fn run_phase(phase: &str, base: &Path, origin: String) {
     }
     browser.close(&personal, &[personal_tab]);
     if phase == "reopen" {
+        // A competing SQLite writer must not turn an incomplete clear into a successful quit.
+        let writer = rusqlite::Connection::open(database).unwrap();
+        writer.execute_batch("BEGIN IMMEDIATE").unwrap();
+        let error = browser
+            .runtime
+            .clear_on_quit(vec![(None, site_data)])
+            .unwrap_err();
+        assert!(error.contains("could not clear"), "{error}");
+        writer.execute_batch("ROLLBACK").unwrap();
         browser
             .runtime
             .clear_on_quit(vec![(None, site_data)])

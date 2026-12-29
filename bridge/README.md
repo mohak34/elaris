@@ -82,8 +82,10 @@ first. Its exclusive lock lets the ordinary session persist IndexedDB, service w
 registrations and Cache Storage. A process that falls back to a temporary file system
 keeps these stores in memory and cannot clear the owner's site data. Startup fails if
 Ladybird cannot read stored worker or cache IDs, so it cannot reuse an ID belonging to
-another origin. The lock does not enable Ladybird's session recovery. Remove this part
-of the patch when Ladybird supports exclusive site storage for embedded browsers.
+another origin. A failed database, worker or cache deletion rejects the clear and leaves
+the entry available to retry. The lock does not enable Ladybird's session recovery.
+Remove this part of the patch when Ladybird supports exclusive site storage for embedded
+browsers.
 
 Elaris tells the engine whether it is restoring tabs when opening each persistent session.
 On shutdown the bridge releases the disk-backed cookie jars before deferred session cleanup,
