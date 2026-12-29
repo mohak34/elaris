@@ -18,23 +18,29 @@ pub(super) struct PendingEdit {
 }
 
 impl super::BookmarksState {
-    /// Undo belongs to the window and remembers its original list. Discard
-    /// callbacks that would instead act on the new profile's editor or page.
+    /// Callbacks are attached immediately after a successful submission. Private
+    /// and in-memory edits complete inline even if another list is still saving.
+    pub(super) fn submitted_edit(&mut self) -> Option<&mut PendingEdit> {
+        if self.last_queued {
+            self.pending_edits.last_mut()
+        } else {
+            None
+        }
+    }
+
+    /// Results and Undo belong to the initiating window, but its editor and page
+    /// now belong to a different list.
     pub(super) fn detach_edit(&mut self) {
-        if let Some(edit) = &mut self.pending_edit {
-            if edit.undo.is_some() {
-                edit.local = false;
-                edit.confirm = None;
-            } else {
-                self.pending_edit = None;
-            }
+        for edit in &mut self.pending_edits {
+            edit.local = false;
+            edit.confirm = None;
         }
     }
 
     pub(in crate::app) fn switch_list(&mut self, list: SharedBookmarks) {
         self.detach_edit();
         *self = Self {
-            pending_edit: self.pending_edit.take(),
+            pending_edits: std::mem::take(&mut self.pending_edits),
             ..Self::with_list(list)
         };
     }
@@ -160,22 +166,20 @@ impl AppState {
         change: impl FnOnce(&mut Bookmarks, &mut Option<String>) -> Result<T, Error>,
     ) -> Result<T, String> {
         let local = Arc::ptr_eq(&list, &self.bookmarks.list);
-        let result = if self.bookmarks.pending_edit.is_some() {
-            Err(BOOKMARKS_BUSY.to_owned())
-        } else {
-            list.change(storage.as_deref(), change)
-        };
+        let result = list.change(storage.as_deref(), change);
         if local {
             self.bookmarks.error = result.as_ref().err().cloned();
         }
         let (value, result) = result?;
-        self.bookmarks.pending_edit = result.map(|result| PendingEdit {
-            result,
-            local,
-            confirm: None,
-            undo: None,
-        });
-        if storage.is_none() {
+        self.bookmarks.last_queued = result.is_some();
+        if let Some(result) = result {
+            self.bookmarks.pending_edits.push(PendingEdit {
+                result,
+                local,
+                confirm: None,
+                undo: None,
+            });
+        } else {
             self.poll_bookmarks();
         }
         Ok(value)
@@ -186,7 +190,7 @@ impl AppState {
         tx: &mut Tx,
         confirm: impl FnOnce(&mut Self, &mut Tx) + 'static,
     ) {
-        if let Some(edit) = &mut self.bookmarks.pending_edit {
+        if let Some(edit) = self.bookmarks.submitted_edit() {
             edit.confirm = Some(Box::new(confirm));
         } else {
             confirm(self, tx);
@@ -194,38 +198,43 @@ impl AppState {
     }
 
     pub(in crate::app) fn poll_bookmark_edit(&mut self, tx: &mut Tx) -> bool {
-        let Some(edit) = &self.bookmarks.pending_edit else {
-            return false;
-        };
-        let result = match edit.result.try_recv() {
-            Ok(result) => result,
-            Err(mpsc::TryRecvError::Empty) => return false,
-            Err(mpsc::TryRecvError::Disconnected) => {
-                Err("Bookmarks storage worker has stopped".to_owned())
-            }
-        };
-        let edit = self.bookmarks.pending_edit.take().unwrap();
-        match result {
-            Ok(()) => {
-                if let Some(confirm) = edit.confirm {
-                    confirm(self, tx);
+        let mut changed = false;
+        let mut index = 0;
+        while index < self.bookmarks.pending_edits.len() {
+            let result = match self.bookmarks.pending_edits[index].result.try_recv() {
+                Ok(result) => result,
+                Err(mpsc::TryRecvError::Empty) => {
+                    index += 1;
+                    continue;
                 }
-                if let Some(PendingUndo::Offer(undo)) = edit.undo {
-                    self.offer_bookmark_undo(undo, None, tx);
+                Err(mpsc::TryRecvError::Disconnected) => {
+                    Err("Bookmarks storage worker has stopped".to_owned())
                 }
-            }
-            Err(error) => {
-                if edit.local {
-                    self.bookmarks.error = Some(error.clone());
+            };
+            let edit = self.bookmarks.pending_edits.remove(index);
+            changed = true;
+            match result {
+                Ok(()) => {
+                    if let Some(confirm) = edit.confirm {
+                        confirm(self, tx);
+                    }
+                    if let Some(PendingUndo::Offer(undo)) = edit.undo {
+                        self.offer_bookmark_undo(undo, None, tx);
+                    }
                 }
-                if let Some(PendingUndo::Restore(undo)) = edit.undo {
-                    self.offer_bookmark_undo(undo, Some(error), tx);
-                } else {
-                    self.toasts.show(tx, error);
+                Err(error) => {
+                    if edit.local {
+                        self.bookmarks.error = Some(error.clone());
+                    }
+                    if let Some(PendingUndo::Restore(undo)) = edit.undo {
+                        self.offer_bookmark_undo(undo, Some(error), tx);
+                    } else {
+                        self.toasts.show(tx, error);
+                    }
                 }
             }
         }
-        true
+        changed
     }
 }
 

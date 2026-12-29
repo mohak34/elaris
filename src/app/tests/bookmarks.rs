@@ -1231,7 +1231,7 @@ fn switching_profiles_while_a_bookmark_is_saving_keeps_the_edit_with_its_owner()
     state.follow_space_profile();
     drop(resume);
     work.storage().flush_on_close().unwrap();
-    assert!(!state.poll_bookmark_edit(&mut tx));
+    assert!(state.poll_bookmark_edit(&mut tx));
     assert!(state.bookmarks.editor.is_none());
     assert_eq!(urls(&state.bookmarks()), ["https://work.example/"]);
     assert!(urls(&personal.lock()).is_empty());
@@ -1306,4 +1306,44 @@ fn bookmark_fetches_follow_the_visible_search_results_only_after_layout() {
         state.browser.fetch_urls().collect::<Vec<_>>(),
         ["https://example.test/Third"]
     );
+}
+
+#[test]
+fn a_stalled_bookmark_save_does_not_block_another_profile_or_hide_a_conflict() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut state, tab, work) = with_a_work_tab(&dir);
+    let home = state.browser.active_space();
+    let space = state
+        .browser
+        .create_space("Work", None, None, work.id())
+        .unwrap();
+    state.browser.focus_space(space);
+    state.follow_space_profile();
+    // Let the worker read the original file before simulating an external edit.
+    work.storage().flush_on_close().unwrap();
+    let resume = work.storage().stall();
+    let mut tx = Tx::default();
+    state.bookmark_tab_with_toast(tab, true, &mut tx);
+    std::fs::write(work.storage().bookmarks_path(), "# changed on disk\n").unwrap();
+    state.browser.focus_space(home);
+    state.follow_space_profile();
+    state.add_bookmark_folder(BookmarkId::BAR, &mut tx);
+    state.storage.as_ref().unwrap().flush_on_close().unwrap();
+    assert!(state.poll_bookmark_edit(&mut tx));
+    assert_eq!(state.bookmarks().bar()[0].title, "New Folder");
+    drop(resume);
+    work.storage().flush_on_close().unwrap();
+    assert!(state.poll_bookmark_edit(&mut tx));
+    assert!(
+        state
+            .toasts
+            .shown
+            .last()
+            .unwrap()
+            .toast
+            .message
+            .contains("changed on disk")
+    );
+    assert!(state.bookmarks.error.is_none());
+    assert!(work.shared().bookmarks(true).lock().bar().is_empty());
 }

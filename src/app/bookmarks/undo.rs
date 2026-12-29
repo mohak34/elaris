@@ -64,7 +64,7 @@ impl AppState {
             list: Arc::downgrade(list),
             reload: list.reload_revision.load(Ordering::Relaxed),
         });
-        if let Some(edit) = &mut self.bookmarks.pending_edit {
+        if let Some(edit) = self.bookmarks.submitted_edit() {
             edit.undo = Some(PendingUndo::Offer(undo));
         } else {
             self.offer_bookmark_undo(undo, None, tx);
@@ -84,7 +84,7 @@ impl AppState {
         let toast = Toast::new(message).action(label, move |state: &mut Self, tx| {
             match state.undo_bookmark_removal(&undo) {
                 Ok(count) => {
-                    if let Some(edit) = &mut state.bookmarks.pending_edit {
+                    if let Some(edit) = state.bookmarks.submitted_edit() {
                         edit.undo = Some(PendingUndo::Restore(undo));
                     }
                     state.after_save(tx, move |state, tx| {

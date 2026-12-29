@@ -206,7 +206,8 @@ struct MissingDetails {
 #[derive(Default)]
 pub(crate) struct BookmarksState {
     list: SharedBookmarks,
-    pending_edit: Option<edit::PendingEdit>,
+    pending_edits: Vec<edit::PendingEdit>,
+    last_queued: bool,
     pending_details: HashMap<String, Details>,
     missing: Option<HashMap<String, MissingDetails>>,
     /// Only incomplete bar buttons reported on screen by the scroll viewport.
