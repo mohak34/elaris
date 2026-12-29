@@ -88,9 +88,11 @@ and cache IDs, so it cannot reuse an ID belonging to another origin. Clearing th
 stores stops at the first failure to avoid waiting for the SQLite busy timeout on
 every entry. A clear deletes cache names and items together. If a page deletes a
 cache it still holds open, the items remain available until the last handle closes.
-A failed cleanup can be retried by clearing site data. Remove these changes once
-Ladybird supports exclusive storage for embedded browsers and reports failures
-loading or clearing these stores.
+Script and response files are removed after the database commits. If removal
+fails, clearing site data checks the affected store against its current rows and
+reports failure while unreferenced files remain. The same check runs at startup.
+Remove these changes once Ladybird supports exclusive storage for embedded
+browsers and reports failures loading or clearing these stores.
 
 Elaris tells the engine whether it is restoring tabs when opening each persistent session.
 On shutdown the bridge releases the disk-backed cookie jars before deferred session cleanup,

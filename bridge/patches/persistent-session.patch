@@ -69,7 +69,7 @@
  #include <LibWebView/FileSystemStore.h>
  #include <LibWebView/HSTSStore.h>
  #include <LibWebView/IndexedDBRegistry.h>
-@@ -45,6 +49,65 @@
+@@ -45,6 +49,69 @@
      IndexedDBRegistry::the().remove_session(m_id);
  }
 
@@ -129,7 +129,11 @@
 +    if (file_system_store)
 +        file_system_store->remove_storage_keys_modified_since(since);
 +    // These stores share a database. Avoid paying its busy timeout again for each remaining deletion.
-+    return IndexedDBRegistry::the().clear_site_data_since(*this, since) && service_worker_registry->clear_site_data_since(since);
++    if (!IndexedDBRegistry::the().clear_site_data_since(*this, since) || !service_worker_registry->clear_site_data_since(since))
++        return false;
++    // The registry must forget committed rows even when removing their files fails.
++    return (!service_worker_store || service_worker_store->retry_file_cleanup())
++        && (!service_worker_cache_store || service_worker_cache_store->retry_file_cleanup());
 +}
 +
  NonnullRefPtr<BrowsingSession> BrowsingSession::create(IsPrivate is_private)
@@ -1000,6 +1004,15 @@
  }
 --- a/Libraries/LibWebView/ServiceWorkerCacheStore.cpp
 +++ b/Libraries/LibWebView/ServiceWorkerCacheStore.cpp
+@@ -69,7 +69,7 @@
+     (void)m_body_files->remove_all_but(named_files);
+
+     return m_database->try_execute_statement(m_statements.select_greatest_item_id, [&](auto statement_id) -> ErrorOr<void> {
+-        m_greatest_item_id = static_cast<u64>(m_database->result_column<i64>(statement_id, 0));
++        m_greatest_item_id = max(m_greatest_item_id, static_cast<u64>(m_database->result_column<i64>(statement_id, 0)));
+         return {};
+     });
+ }
 @@ -494,10 +494,19 @@
 
  ErrorOr<void> ServiceWorkerCacheStore::delete_items_of_cache(CacheId cache_id)
@@ -1033,3 +1046,109 @@
      ErrorOr<void> delete_items_of_cache(Web::ServiceWorker::CacheId);
 
      ErrorOr<void> delete_items_of_no_cache();
+@@ -97,6 +99,13 @@
+
+     Requests::CacheSizes estimate_size_written_since(UnixDateTime) const;
+
++    bool retry_file_cleanup()
++    {
++        if (!m_body_files->needs_cleanup())
++            return true;
++        return !remove_body_files_that_no_item_names().is_error() && !m_body_files->needs_cleanup();
++    }
++
+ private:
+     struct Statements {
+         Database::StatementID select_caches { 0 };
+--- a/Libraries/LibWebView/ServiceWorkerStore.h
++++ b/Libraries/LibWebView/ServiceWorkerStore.h
+@@ -98,6 +98,14 @@
+
+     ErrorOr<void> delete_registration(Web::ServiceWorker::ServiceWorkerRegistrationId);
+     Requests::CacheSizes estimate_size_written_since(UnixDateTime) const;
++
++    bool retry_file_cleanup()
++    {
++        if (!m_script_files->needs_cleanup())
++            return true;
++        return !remove_script_files_that_no_row_names().is_error() && !m_script_files->needs_cleanup();
++    }
++
+     // The storage keys from the first up to the end, but not the end, that have a registration or a cache kept.
+     Vector<String> storage_keys_in_range(String const& first, String const& end) const;
+
+--- a/Libraries/LibWebView/ServiceWorkerStoredFiles.cpp
++++ b/Libraries/LibWebView/ServiceWorkerStoredFiles.cpp
+@@ -50,7 +50,7 @@
+         return FileSystem::move_file(path, temporary_path);
+     }();
+     if (written.is_error())
+-        (void)FileSystem::remove(temporary_path, FileSystem::RecursionMode::Disallowed);
++        remove_file(temporary_path);
+     return written;
+ }
+
+@@ -73,7 +73,14 @@
+         m_bytes_in_memory.remove(id);
+         return;
+     }
+-    (void)FileSystem::remove(path_of(id), FileSystem::RecursionMode::Disallowed);
++    remove_file(path_of(id));
++}
++
++void ServiceWorkerStoredFiles::remove_file(ByteString const& path)
++{
++    auto result = FileSystem::remove(path, FileSystem::RecursionMode::Disallowed);
++    if (result.is_error() && result.error().code() != ENOENT)
++        m_needs_cleanup = true;
+ }
+
+ ServiceWorkerStoredFiles::FileId ServiceWorkerStoredFiles::remove_all_but(HashTable<FileId> const& named)
+@@ -87,6 +94,8 @@
+         return greatest_id;
+     }
+
++    // Reconcile with current rows instead of queuing failed IDs that could be reused.
++    m_needs_cleanup = false;
+     Core::DirIterator iterator { *m_directory, Core::DirIterator::SkipParentAndBaseDir };
+     while (iterator.has_next()) {
+         auto name = iterator.next_path();
+@@ -95,8 +104,15 @@
+             greatest_id = max(greatest_id, *id);
+         if (id.has_value() && named.contains(*id))
+             continue;
+-        (void)FileSystem::remove(ByteString::formatted("{}/{}", *m_directory, name), FileSystem::RecursionMode::Disallowed);
++        if (!id.has_value()) {
++            constexpr auto suffix = ".partial"sv;
++            if (!name.ends_with(suffix) || !name.substring_view(0, name.length() - suffix.length()).to_number<FileId>().has_value())
++                continue;
++        }
++        remove_file(ByteString::formatted("{}/{}", *m_directory, name));
+     }
++    if (iterator.has_error() && iterator.error().code() != ENOENT)
++        m_needs_cleanup = true;
+     return greatest_id;
+ }
+
+--- a/Libraries/LibWebView/ServiceWorkerStoredFiles.h
++++ b/Libraries/LibWebView/ServiceWorkerStoredFiles.h
+@@ -37,6 +37,7 @@
+     ErrorOr<void> write(FileId, ReadonlyBytes);
+     ErrorOr<ByteBuffer> read(FileId) const;
+     void remove(FileId);
++    bool needs_cleanup() const { return m_needs_cleanup; }
+
+     // Returns the greatest number that any file had.
+     FileId remove_all_but(HashTable<FileId> const& named);
+@@ -45,9 +46,11 @@
+     explicit ServiceWorkerStoredFiles(Optional<ByteString> directory);
+
+     ByteString path_of(FileId) const;
++    void remove_file(ByteString const&);
+
+     Optional<ByteString> m_directory;
+     HashMap<FileId, ByteBuffer> m_bytes_in_memory;
++    bool m_needs_cleanup { false };
+ };
+
+ }

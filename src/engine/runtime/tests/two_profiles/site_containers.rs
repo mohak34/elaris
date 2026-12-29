@@ -243,6 +243,18 @@ impl Browser {
     }
 }
 
+// A regular file in place of the directory makes unlink fail even when CI runs as root.
+fn block_removal(directory: &Path) -> impl FnOnce() {
+    assert!(directory.read_dir().unwrap().next().is_some());
+    let saved = directory.with_extension("saved");
+    std::fs::rename(directory, &saved).unwrap();
+    std::fs::write(directory, []).unwrap();
+    move || {
+        std::fs::remove_file(directory).unwrap();
+        std::fs::rename(saved, directory).unwrap();
+    }
+}
+
 fn run_phase(phase: &str, base: &Path, origin: String) {
     let paths = Paths::for_profile_root(&base.join("app"));
     let engine_profile = paths.profile_dir.clone();
@@ -369,6 +381,9 @@ fn run_phase(phase: &str, base: &Path, origin: String) {
     browser.close(&personal, &[personal_tab]);
     if phase == "reopen" {
         // A competing SQLite writer must not turn an incomplete clear into a successful quit.
+        let files = database.parent().unwrap().join("ServiceWorkers");
+        let scripts = files.join("Scripts");
+        let caches = files.join("Caches");
         let writer = rusqlite::Connection::open(database).unwrap();
         let holder = browser.open(&ordinary);
         assert_eq!(browser.visit(&ordinary, holder, "hold"), "held");
@@ -386,6 +401,7 @@ fn run_phase(phase: &str, base: &Path, origin: String) {
         assert!(error.contains("could not clear"), "{error}");
         writer.execute_batch("ROLLBACK").unwrap();
 
+        let restore_scripts = block_removal(&scripts);
         // Fail between the name and item deletes. A retry needs the cache to stay named.
         writer
             .execute_batch(
@@ -406,16 +422,38 @@ fn run_phase(phase: &str, base: &Path, origin: String) {
             .unwrap();
         assert_eq!(names, 1);
         writer.execute_batch("DROP TRIGGER fail_items").unwrap();
-        browser
-            .runtime
-            .clear_on_quit(vec![(None, site_data)])
-            .unwrap();
+
+        // SQL commits before file cleanup. Further clears must still find unreferenced files.
+        let restore_caches = block_removal(&caches);
+        let mut clear = || browser.runtime.clear_on_quit(vec![(None, site_data)]);
+        let result = clear();
         let remaining: i64 = writer
             .query_row("SELECT COUNT(*) FROM ServiceWorkerCacheItems", [], |row| {
                 row.get(0)
             })
             .unwrap();
         assert_eq!(remaining, 0, "unnamed cache survived clear");
+        let registrations: i64 = writer
+            .query_row(
+                "SELECT COUNT(*) FROM ServiceWorkerRegistrations",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(registrations, 0);
+        assert!(
+            result.is_err(),
+            "clear succeeded with worker files still on disk"
+        );
+        restore_scripts();
+        assert!(
+            clear().is_err(),
+            "clear succeeded with cache bodies still on disk"
+        );
+        assert!(scripts.read_dir().unwrap().next().is_none());
+        restore_caches();
+        clear().unwrap();
+        assert!(caches.read_dir().unwrap().next().is_none());
     }
     browser.runtime.close();
 }

@@ -49,8 +49,10 @@ process, and its startup must leave the owner's session cookie intact. After the
 released, the next process must see all three logins. A competing SQLite writer must
 prevent both page-initiated deletion and a successful site data clear. The test closes
 a tab holding a deleted cache while that writer is active. A trigger then forces deletion
-of a named cache's items to fail and verifies the name survives. Retrying the clear
-must remove both caches, including the unnamed cache's items. A final restart verifies
+of a named cache's items to fail and verifies the name survives. The test also blocks
+removal of worker scripts and cached responses. Even after the rows are gone, a clear
+must report failure until it can remove the files. The test restores access and checks
+both directories are empty after retrying in the same process. A final restart verifies
 both containers kept their data and the ordinary session is empty.
 
 Each Cargo command must report `1 passed`: without `ELARIS_SESSION_PROBES=1` these tests
