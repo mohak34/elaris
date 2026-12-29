@@ -237,12 +237,9 @@ impl AppState {
                 // Ask once per gesture too: another space may be on this side since the last one.
                 if position != 0.0 && (!was_swiping || side != self.spaces_ui.ghost) {
                     self.spaces_ui.ghost = side;
-                    // The space's own list opens at the same tab, so nothing jumps as it lands.
-                    if let Some(tab) = self
-                        .neighbour_space(side)
-                        .and_then(|id| self.browser.remembered_tab(id))
-                    {
-                        tx.scroll_into_view_in("space-ghost", format!("ghost-{}", tab.raw()));
+                    // The space's own list opens at the same place, so nothing jumps as it lands.
+                    if let Some(id) = self.neighbour_space(side) {
+                        crate::ui::place_preview(self, id, tx);
                     }
                 }
                 // No `tx.instant()`: it would win a frame that also holds the lift, and snap it.
@@ -556,7 +553,7 @@ impl AppState {
         let Some(copies) = self.browser.reopen_space_tabs(edit.id, profile, approved) else {
             return;
         };
-        self.rebind_closed_tabs(&copies);
+        self.rebind_closed_tabs(&copies, &[]);
         for tab in &mut self.tab_selection {
             if let Some(&copy) = copies.get(tab) {
                 *tab = copy;

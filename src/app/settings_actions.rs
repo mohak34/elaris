@@ -17,33 +17,13 @@ use elaris_core::permissions::{AutoplayPolicy, PermissionKind, PermissionState, 
 use elaris_core::settings::WindowDecorations;
 use elaris_core::settings::{
     AddressBarPosition, BookmarksBar, CompactToolbarStyle, ContentBlockList, DownloadDirectory,
-    LAYOUT_PRESETS, LayoutPresetId, NewTabPosition, PageStyle, PinnedClose, ProfileSwitchMode,
-    Settings, SettingsChange, SidebarSide, SiteForceDark, StartupMode, TabLayout, Toolbar,
+    LAYOUT_PRESETS, LayoutPresetId, NewTabPosition, PageStyle, PeekClick, PinnedClose,
+    ProfileSwitchMode, Settings, SettingsChange, SidebarSide, SiteForceDark, StartupMode,
+    TabLayout, Toolbar,
 };
 use elaris_core::shared_settings::SettingsGroup;
 use elaris_session::internal::{InternalPage, InternalRoute};
-use elaris_session::spaces::{SpaceTheme, ThemeMode, ThemePoint};
-
-fn webpage_theme(rgb: [u8; 3]) -> SpaceTheme {
-    let color = elaris_ui_kit::Hsv::from_srgb8(rgb);
-    let point = ThemePoint {
-        hue: color.h.round() as u16 % 360,
-        saturation: (color.s * 100.0).round() as u8,
-    };
-    let luminance = color.to_color().luminance();
-    SpaceTheme {
-        colors: [point; 3],
-        count: 1,
-        mode: if luminance < 0.18 {
-            ThemeMode::Dark
-        } else {
-            ThemeMode::Light
-        },
-        intensity: 100,
-        noise: 0,
-        noise_only: false,
-    }
-}
+use elaris_session::spaces::SpaceTheme;
 
 impl super::AppState {
     pub(crate) fn global_privacy_control(&self) -> bool {
@@ -454,6 +434,20 @@ impl super::AppState {
         }
     }
 
+    pub(crate) fn set_switch_to_link_tabs(&mut self, enabled: bool) {
+        if self.settings.switch_to_link_tabs != enabled {
+            self.settings.switch_to_link_tabs = enabled;
+            self.save_setting(SettingsChange::SwitchToLinkTabs(enabled));
+        }
+    }
+
+    pub(crate) fn set_peek_click(&mut self, click: PeekClick) {
+        if self.settings.peek_click != click {
+            self.settings.peek_click = click;
+            self.save_setting(SettingsChange::PeekClick(click));
+        }
+    }
+
     pub(crate) fn set_new_tab_position(&mut self, position: NewTabPosition) {
         if self.settings.new_tab_position != position {
             self.settings.new_tab_position = position;
@@ -666,7 +660,13 @@ impl super::AppState {
     fn reset_tab_chrome(&mut self) {
         self.cancel_tab_drag();
         self.hover_highlight = None;
+        // A sidebar list that stays where it is doesn't report its layout again.
+        let viewport = self.tab_drag.sidebar_viewport();
+        let viewport = viewport.filter(|_| !self.horizontal_tabs());
         self.tab_drag = Default::default();
+        if let Some(viewport) = viewport {
+            self.tab_drag.set_viewport(viewport);
+        }
         self.dismiss_context_menu();
         self.dismiss_page_menu();
         crate::ui::dismiss_tab_preview(self);
@@ -681,12 +681,7 @@ impl super::AppState {
 
     pub(crate) fn space_theme(&self) -> Option<SpaceTheme> {
         if self.settings.webpage_themes {
-            let tab = self.browser.active_tab()?;
-            return tab
-                .theme_color
-                .or(tab.background_color)
-                .filter(|_| !tab.is_internal())
-                .map(webpage_theme);
+            return self.webpage_theme.for_tab(self.browser.active_tab()?);
         }
         self.browser
             .spaces()
@@ -992,6 +987,8 @@ impl super::AppState {
     pub(crate) fn set_webpage_themes(&mut self, enabled: bool) {
         if self.settings.webpage_themes != enabled {
             self.settings.webpage_themes = enabled;
+            self.webpage_theme = Default::default();
+            self.webpage_tint = Default::default();
             self.save_setting(SettingsChange::WebpageThemes(enabled));
         }
     }

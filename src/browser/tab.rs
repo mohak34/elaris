@@ -173,6 +173,14 @@ impl ImeCaret {
     }
 }
 
+#[derive(Default)]
+pub(crate) struct WebpageColors {
+    theme: Option<[u8; 3]>,
+    background: Option<[u8; 3]>,
+    pub(crate) settled: Option<[u8; 3]>,
+    pub(crate) provisional_until: Option<f64>,
+}
+
 pub(crate) struct Tab {
     pub(crate) reader: super::reader::Reader,
     pub(crate) devtools: Option<Box<super::devtools::State>>,
@@ -260,8 +268,7 @@ pub(crate) struct Tab {
     pub(crate) permissions_in_use: [bool; PermissionKind::ALL.len()],
     pub(crate) awaiting_close: bool,
     pub(crate) favicon: Option<Pixels>,
-    pub(crate) theme_color: Option<[u8; 3]>,
-    pub(crate) background_color: Option<[u8; 3]>,
+    pub(crate) colors: WebpageColors,
     pub(crate) extensions: Option<Vec<std::sync::Arc<TabExtensionButton>>>,
     pub(crate) extension_prompt: Option<elaris::ladybird::ExtensionPrompt>,
     pub(crate) extension_review: Option<Box<ExtensionReview>>,
@@ -545,8 +552,7 @@ impl Tab {
             permissions_in_use: [false; PermissionKind::ALL.len()],
             awaiting_close: false,
             favicon: None,
-            theme_color: None,
-            background_color: None,
+            colors: WebpageColors::default(),
             extensions: None,
             extension_prompt: None,
             extension_review: None,
@@ -576,6 +582,10 @@ impl Tab {
 
     pub(crate) fn is_internal(&self) -> bool {
         self.internal.is_some()
+    }
+
+    pub(crate) fn webpage_color(&self) -> Option<[u8; 3]> {
+        self.colors.theme.or(self.colors.background)
     }
 
     pub(crate) fn id(&self) -> TabId {
@@ -1101,8 +1111,13 @@ impl Tab {
                 self.error = None;
             }
             TabUpdate::NavigationCommitted(url) => {
-                self.theme_color = None;
-                self.background_color = None;
+                self.colors = WebpageColors {
+                    settled: self
+                        .colors
+                        .settled
+                        .filter(|_| same_page(&self.document_url, &url)),
+                    ..WebpageColors::default()
+                };
                 self.shields_blocked = false;
                 self.load_failed = false;
                 self.navigated_at = std::time::Instant::now();
@@ -1138,6 +1153,7 @@ impl Tab {
                 }
                 let progress = self.load_progress;
                 if loading && !self.loading {
+                    self.colors.provisional_until = None;
                     self.load_progress.start();
                 } else if !loading {
                     self.first_load_finished = true;
@@ -1163,10 +1179,12 @@ impl Tab {
             }
             TabUpdate::ExtensionPrompt(prompt) => self.extension_prompt = prompt,
             TabUpdate::BackgroundColor(color) => {
-                return std::mem::replace(&mut self.background_color, color) != color;
+                self.colors.background = color;
+                return false;
             }
             TabUpdate::ThemeColor(color) => {
-                return std::mem::replace(&mut self.theme_color, color) != color;
+                self.colors.theme = color;
+                return false;
             }
             TabUpdate::Favicon(favicon) => {
                 let progress = self.load_progress;

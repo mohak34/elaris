@@ -271,6 +271,8 @@ impl AppState {
             copying_image: None,
             form_picker: None,
             system_reduced_motion: Default::default(),
+            webpage_theme: Default::default(),
+            webpage_tint: Default::default(),
             hover_none: Default::default(),
             sidebar,
             hover_highlight: None,
@@ -344,7 +346,7 @@ impl AppState {
             launched: Default::default(),
             saved_session_revision: 0,
             mini: false,
-            mini_start: None,
+            window_start: None,
             launch_link,
             #[cfg(feature = "ladybird-bridge")]
             profile_dir,
@@ -394,7 +396,7 @@ impl AppState {
             folder_style_picker: None,
             folder_close_prompt: None,
             folder_close_dont_ask: false,
-            folder_closed_toasts: Vec::new(),
+            closed_toasts: Vec::new(),
             renaming_folder: None,
             folder_name_input: TextEdit::default(),
             renaming_tab: None,
@@ -402,7 +404,7 @@ impl AppState {
             tab_name_start: String::new(),
             closed_layouts: Vec::new(),
             recently_closed: Vec::new(),
-            closed_overflow: std::rc::Weak::new(),
+            closed_overflow: Default::default(),
             next_closed_order: 0,
             closing_tabs: Vec::new(),
             last_tab_closed: false,
@@ -521,7 +523,7 @@ impl AppState {
 
     /// Brings in the pins of the last window if it has closed. That window's session
     /// stays saved under this one until this window's first save replaces it.
-    fn adopt_closed_pins(&mut self) {
+    pub(super) fn adopt_closed_pins(&mut self) {
         if self.browser.private {
             return;
         }
