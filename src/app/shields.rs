@@ -43,21 +43,22 @@ impl AppState {
 
     /// Sends `profile`, whose pages this window shows, the policy its saved settings ask for.
     /// The window's own copy of them can be a frame behind another window's change.
-    pub(super) fn send_shields_policy_of(&self, profile: ProfileId) {
+    pub(super) fn send_shields_policy_of(&self, profile: ProfileId) -> bool {
         let Ok(services) = self.other_services(profile) else {
-            return;
+            return false;
         };
         let Some(engine) = self.browser.profile_engine(profile) else {
-            return;
+            return false;
         };
         let shared = services.as_ref().map_or(&self.shared, |s| s.shared());
         let config = shared.read_settings(|settings| settings.content_blocking.clone());
         let config = match config.as_ref() {
             Some(config) => config,
             None if services.is_none() => &self.settings.content_blocking,
-            None => return,
+            None => return false,
         };
         send_policy(engine, &shared.shields, config);
+        true
     }
 
     pub(super) fn poll_shields(&mut self, tx: &mut Tx) -> bool {
@@ -77,18 +78,38 @@ impl AppState {
         } else {
             self.shields.next_poll = None;
         }
+        // Binding a space can already have read its worker's revision. A deferred
+        // view still needs its policy even when there is no new revision to show.
+        let should_send = |profile, shared: &crate::profiles::ProfileShared, changed| {
+            if self
+                .browser
+                .profile_engine(profile)
+                .is_some_and(|engine| engine.waiting_for_shields)
+            {
+                shared.apply_filter_writes();
+                shared.shields.ready()
+            } else {
+                changed
+            }
+        };
         let window = self.window_profile();
         let mut changed = Vec::new();
-        if self
+        let updated = self
             .shared
             .shields
-            .poll(&mut self.shields, &mut self.custom_content_blocker_lists)
-        {
+            .poll(&mut self.shields, &mut self.custom_content_blocker_lists);
+        if should_send(window, &self.shared, updated) {
             changed.push(window);
         }
         for (&profile, services) in &self.represented {
             let seen = self.represented_shields.entry(profile).or_default();
-            if profile != window && services.shared().shields.poll(seen, &mut Vec::new()) {
+            if profile != window
+                && should_send(
+                    profile,
+                    services.shared(),
+                    services.shared().shields.poll(seen, &mut Vec::new()),
+                )
+            {
                 changed.push(profile);
             }
         }
@@ -102,24 +123,9 @@ impl AppState {
             return true;
         }
         for &profile in &changed {
-            #[cfg(feature = "ladybird-bridge")]
-            if self
-                .browser
-                .profile_engine(profile)
-                .is_some_and(|engine| engine.waiting_for_shields)
-            {
-                let shared = self
-                    .represented
-                    .get(&profile)
-                    .map_or(&self.shared, |s| s.shared());
-                shared.apply_filter_writes();
-                if !shared.shields.ready() {
-                    continue;
-                }
+            if self.send_shields_policy_of(profile) {
+                self.browser.defer_profile_views(profile, false);
             }
-            self.send_shields_policy_of(profile);
-            #[cfg(feature = "ladybird-bridge")]
-            self.browser.defer_profile_views(profile, false);
         }
         !changed.is_empty()
     }

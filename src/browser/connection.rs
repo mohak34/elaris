@@ -336,7 +336,6 @@ impl Browser {
         retired
     }
 
-    #[cfg(any(test, feature = "ladybird-bridge"))]
     pub(crate) fn defer_profile_views(&mut self, profile: ProfileId, defer: bool) {
         if let Some(engine) = self.engines.get_mut(&profile)
             && engine.waiting_for_shields != defer

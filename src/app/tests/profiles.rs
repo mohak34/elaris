@@ -2245,8 +2245,34 @@ fn shields_waits_only_for_the_new_profiles_views() {
             .try_iter()
             .any(|cmd| matches!(cmd, Command::Open(id, ..) if id == tab))
     );
-    state.browser.defer_profile_views(work, false);
+    let services = host.services(work).unwrap();
+    let shared = services.shared();
+    let mut settings = state.settings.clone();
+    settings.content_blocking.enabled = false;
+    shared.publish_settings(&settings);
+    crate::app::shields::configure(&services);
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    while !shared.shields.ready() {
+        assert!(std::time::Instant::now() < deadline);
+        std::thread::yield_now();
+    }
+    state.bind_profile(services.clone());
+    assert!(!shared.shields.poll(&mut state.shields, &mut Vec::new()));
+    // Reading preferences finishes a save just as this profile is about to open.
+    let (saved, reply) = std::sync::mpsc::channel();
+    let applied = shared.await_filter_write(String::new(), "||saved.example^".into(), reply);
+    saved.send(Ok(())).unwrap();
+    fake.commands.try_iter().for_each(drop);
+    while state.browser.tab_engine(tab).is_none() {
+        assert!(std::time::Instant::now() < deadline);
+        state.poll_shields(&mut elaris_ui::Tx::default());
+        std::thread::yield_now();
+    }
+    assert_eq!(applied.try_recv().unwrap(), Ok(true));
     let mut commands = fake.commands.try_iter();
+    assert!(commands.by_ref().take_while(|cmd| !matches!(cmd, Command::Open(id, ..) if *id == tab))
+        .any(|cmd| matches!(cmd, Command::InSession(_, crate::engine::SessionCommand::Shields(policy))
+            if policy.filters().unwrap().to_str().unwrap().contains("||saved.example^"))));
     assert!(commands.any(|cmd| matches!(cmd, Command::Open(id, ..) if id == tab)));
     assert!(
         commands.any(|cmd| matches!(cmd, Command::View(id, ViewCommand::Load(_) | ViewCommand::Restore(_)) if id == tab))
