@@ -5,6 +5,67 @@ use std::sync::mpsc::channel;
 use super::*;
 
 #[test]
+fn tab_wakes_follow_the_page_but_shared_and_unknown_wakes_reach_every_window() {
+    let (sender, receiver) = channel();
+    let wakers = [1, 2].map(|id| {
+        let sender = sender.clone();
+        let wake: elaris_ui::Waker = Arc::new(move || sender.send(id).unwrap());
+        (id, wake)
+    });
+    let wakers = HashMap::from(wakers);
+    let recipients = |update| {
+        notify_windows(&wakers, update_tab(&update));
+        let mut ids: Vec<_> = receiver.try_iter().collect();
+        ids.sort_unstable();
+        ids
+    };
+    let wheel = |id| {
+        Update::Tab(
+            id,
+            TabUpdate::WheelResult {
+                cancelled: true,
+                scrolled_horizontally: false,
+            },
+        )
+    };
+    let (engine, fake) = Engine::fake();
+    let mut source = crate::browser::Browser::in_window(1);
+    let mut target = crate::browser::Browser::in_window(2);
+    source.connect(engine.clone());
+    target.connect(engine);
+    let left = source.open_tab("left.example").unwrap();
+    let right = source.open_tab("right.example").unwrap();
+    source.begin_split(left, 0);
+    source.place_split(right, 1);
+    assert_eq!(source.visible_tabs(), [Some(left), Some(right)]);
+    assert_eq!(recipients(wheel(left)), [1]);
+    assert_eq!(recipients(wheel(right)), [1]);
+    assert_eq!(recipients(Update::Restarted(1)), [1, 2]);
+
+    let mut transit = source.transfer_buffer();
+    let section = crate::tab::TabSection::Regular;
+    fake.updates
+        .send(Update::Tab(right, TabUpdate::Title("Queued".into())))
+        .unwrap();
+    source
+        .hand_over_tab(&mut transit, right, section, 0)
+        .unwrap();
+    assert_eq!(recipients(wheel(right)), [1, 2]);
+    source.poll();
+    target.poll();
+    transit
+        .hand_over_tab(&mut target, right, section, 0)
+        .unwrap();
+    assert_eq!(recipients(wheel(right)), [2]);
+    assert_eq!(recipients(wheel(left)), [1]);
+    target.poll();
+    assert_eq!(target.tab(right).unwrap().title, "Queued");
+    target.close_tab(right);
+    assert_eq!(recipients(wheel(right)), [1, 2]);
+    source.close_tab(left);
+}
+
+#[test]
 fn an_idle_engine_does_not_collect_window_tab_ids() {
     let (engine, fake) = Engine::fake();
     assert!(
