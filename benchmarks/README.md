@@ -90,7 +90,8 @@ networking in their settings. This does not enforce network isolation. The run u
 no server or real browsing history. Keep the directory private. Share just the
 `browsing` object from `summary.json` after checking the labels.
 
-- **Load** measures document time to the first animation callback after load.
+- **Load** measures document time through focusing the input in the first
+  animation callback after load. It includes any synchronous focus work.
   Cold means the first navigation in a fresh profile. Warm means the first
   duplicate of that URL in a new tab after the scroll. Neither measures app launch
   or guarantees a cold OS file cache.
