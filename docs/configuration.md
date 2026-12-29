@@ -79,20 +79,20 @@ keep_spare_renderer = false
 To start in a particular profile, choose **Settings → General → Profiles → Default profile**.
 Elaris shows a space for that profile in the first window, creating one if needed, and uses
 it for new regular windows. It doesn't change the profiles of saved tabs. Choose **Automatic**
-to return to your last profile at startup and open new windows in the current profile.
+to return to your last space at startup and open new windows in the current profile.
 This choice doesn't move extensions or change which profile stores shared application data.
 
-Under **Settings → General → Profiles**, choose a **Default Space** for the current
-profile, or choose **Last used**. **Same window** switches to that Space and leaves
-your other tabs running. **New window** opens a fresh window with the profile’s Spaces.
+In **Settings → General → Profiles**, **Same window** takes you to the last Space you
+used in the selected profile. If the profile has no Space, Elaris creates one. Switching
+keeps your tabs open and leaves each Space assigned to its profile. Use **Edit Space**
+to change that assignment. **New window** opens the selected profile in a fresh window.
 Turn on **Close previous window** to request closing the original once the new one is
-ready. Pages can still ask about unsaved work.
+ready. Pages can still ask about unsaved work. These preferences belong to the profile
+you switch from.
 
-**Share Spaces across profiles** shows one list of Spaces. Turn it off to see only the
-Spaces assigned to your current profile in the sidebar, toolbar and Space shortcuts.
-Switch profiles to see the others. Each Space keeps its assigned profile and container
-in either mode. Use **Edit Space** to change those assignments. Sharing the list is
-independent of sharing settings.
+All profiles share one saved list of Spaces. Every regular window has its own tabs and
+folders, even when two windows show the same Space. Closing a window keeps its Spaces
+available in other windows and after a restart.
 
 ```toml
 [profiles]
@@ -149,16 +149,11 @@ To use a work login throughout one space:
    to stay and you agree, the entire edit is cancelled. Favourites, internal tools, files
    and addresses with sign-in details stay where they are.
 
-Set **Default container** under the current profile in **Settings → General → Profiles**.
-A Space set to **Profile default** follows that choice. In **Edit Space**, choose a named
-container for an exception, **No container** for the regular sign-in, or **Follow active
-tab** to inherit a named container only from a tab of the same profile. The address field
-shows the active container’s name and colour.
-
-Choosing a profile explicitly with **Open in Profile** or the New Tab menu uses that
-profile’s default, with the destination Space’s override when it belongs to the chosen
-profile. Explicit profile choices never borrow a sign-in from the active tab.
-Moving a tab keeps its sign-in.
+**Follow active tab** inherits the active tab’s container. **No container** always uses the
+Space profile’s regular sign-in. Choosing a named container uses that sign-in instead.
+The name and colour appear at the end of the address field while the tab is active.
+Choosing a profile explicitly with **Open in Profile** or the New Tab menu starts with
+that profile’s regular sign-in. Moving a tab to another Space keeps its sign-in.
 Changing a Space’s profile leaves tabs in a named container open with their own
 profile and container. The tab archive cannot record a container, so these tabs are
 never archived; reopen a closed one with Reopen Closed Tab.
@@ -169,10 +164,10 @@ Bookmarks, history, settings, site permission decisions and the downloads list b
 to the profile. System credentials and passkeys are shared across profiles. Containers
 provide no network anonymity. Private windows cannot use named containers.
 
-Change any profile or Space defaults that use the container, close its tabs in every window
-and finish its downloads before deleting it in Settings. Saved windows can also keep it
-in use. Deletion erases the container’s
-site data. Shared history and files you downloaded remain. **Clear browsing data**
+Before deleting a container in Settings, use **Edit Space** to change any Space that
+uses it. Close its tabs in every window and finish its downloads. Saved windows can
+also keep it in use. Deletion erases the container’s site data. Shared history and
+files you downloaded remain. **Clear browsing data**
 includes every container of the selected profile. A page’s cache command targets
 only its own session.
 

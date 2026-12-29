@@ -43,7 +43,7 @@ Done when: tests pass with the switch on, the shipped binary's exports show it o
 
 - Split configuration into application and profile settings. Application owns platform preferences. Profile owns history, downloads and security defaults.
 - Create, rename and delete (registry already supports them). Deletion goes through the lease fence and the runtime's retirement.
-- The profile switcher visits the chosen profile’s default or last used Space. Edit Space can reassign the Space and reopen its pinned and regular tabs, except those in a named container. Favourites stay with their profile. Only ordinary Default tabs can manage extensions through the connected engine.
+- The profile switcher visits the last Space used by the selected profile or creates one. Switching leaves existing tabs open. Edit Space can reassign the Space and reopen its pinned and regular tabs, except those in a named container. Favourites stay with their profile. Only ordinary Default tabs can manage extensions through the connected engine.
 - Save Link As uses the source tab's profile. Retry uses the owner of the download record.
 - Task Manager shows each process's contexts (already carried, not displayed).
 
@@ -60,7 +60,8 @@ Done when: the same site in two containers has separate cookies, storage and cac
 
 ### 4. Spaces
 
-- A Space groups tabs and sets their default profile. Its layout does not need its own engine process.
+- All profiles and ordinary windows share one saved list of Spaces. Their order and the last Space used by each profile survive closed windows and restarts. Tabs and folders stay local to each window.
+- A Space groups tabs and sets the profile for new tabs. It can select a container or follow the active tab’s container. Its layout does not need its own engine process.
 - Version 7 saves Space profiles and tab owners together in the application's window collection. [Startup and restore](multi-window.md#startup-and-restore) covers older sessions and unavailable profiles.
 - Switching Spaces changes which tabs are shown. It never changes a tab's owner.
 

@@ -2,12 +2,14 @@
 
 ## Current host behavior
 
-An ordinary window can show Spaces from several profiles or just the current profile.
-Each Space chooses a profile for new tabs and can override its default container.
-Switching profiles visits the chosen profile’s default or last used Space. Existing tabs
-keep their profile and container through a switch or restore. Changing a Space’s profile
-in Edit Space reopens pinned and regular tabs that use another profile, except those in a
-named container. Favourites keep their profile.
+Ordinary windows share one saved list of Spaces. Each Space has a profile and can
+choose a container for new tabs. Otherwise new tabs follow the active tab’s container.
+Switching profiles visits that profile’s last used Space or creates one. The current
+Space keeps its profile and its tabs stay open. Each tab keeps its own profile and
+container on restore.
+
+Changing a Space’s profile in Edit Space reopens pinned and regular tabs that use
+another profile, except those in a named container. Favourites keep their profile.
 
 A named container holds a lease on its profile and a second
 one on its own registry entry. Its persistent session uses distinct `data/Identity-N` and

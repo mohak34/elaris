@@ -9,17 +9,20 @@ late notifications are discarded.
 ## Profiles and Spaces
 
 **Switch Profile** in the sidebar menu, the toolbar profile button and **Switch** in
-Settings take you to that profile’s default Space, or its last used Space. If the profile
-has no saved Space, Elaris creates one. Switching keeps the original tabs open, including
-unsaved work. Choosing the current profile again leaves the Space alone. Settings can
-open a new window instead. A private or mini window always opens a separate ordinary window.
+Settings take you to the last Space you used in that profile. If the profile has no
+Space, Elaris creates one. Switching leaves the current Space and its tabs intact,
+including unsaved work. Choosing the current profile again leaves the Space alone.
+Settings can open a new window instead. A private or mini window always opens a
+separate ordinary window.
 
-Space definitions, their order, and each profile’s preferences are saved alongside the window
-sessions. A new regular window can reuse these definitions without copying tabs or folders.
-**Share Spaces across profiles** shows the combined list. With sharing off, the Space
-switcher, swipe gestures and numbered shortcuts use the current profile’s list.
-Private windows ignore Space preferences. If you delete a Space in one window, another
-window can keep its local tabs there. A new window skips the deleted Space.
+All profiles and regular windows share one list of Spaces. Elaris saves the list, its
+order and the last Space used by each profile alongside the window sessions. Closing
+a window keeps its Spaces available after a restart. Tabs and folders belong to
+individual windows. Private windows keep a separate, temporary Space.
+
+Deleting a Space moves its tabs and folders to a neighbouring Space in each window.
+If another window has no available neighbour or would strand a favourite, it keeps
+its local copy. That copy stays out of the saved list and new windows.
 
 Over the sidebar, the Back and Forward mouse buttons switch to the previous and next
 Space. They stop at either end. Over a web page, they navigate that page's history.
@@ -43,12 +46,11 @@ tabs. Turn on **Reopen existing tabs** to apply it to regular and pinned web tab
 Otherwise they keep their sign-ins. Popups, Peek and links opened by a page follow the
 opener's container. **Open in Container** opens a separate copy of the address in the selected
 session of the source profile. **Open in Profile**, in the menu of a tab or a link, opens a
-separate copy with the chosen profile’s defaults. Its destination Space can override the
-container when it uses the same profile. **Use the selected profile’s space** sends the copy
-to that profile’s default or last used Space when available. Only the address goes along.
-The original tab keeps its sign-in, history and form data. **Open in Profile** appears
-once there is more than one profile. Both commands take web addresses without sign-in
-details, and neither is in private or mini windows.
+separate copy with the chosen profile’s regular sign-in. **Use the selected profile’s
+space** sends the copy to that profile’s last used Space when available. Only the
+address goes along. The original tab keeps its sign-in, history and form data.
+**Open in Profile** appears once there is more than one profile. Both commands take
+web addresses without sign-in details, and neither is in private or mini windows.
 
 The New Tab menu can also select a different profile for one tab; one for the default profile
 opens on an extension's New Tab page, when it has one, in any Space. A New Tab opened before
