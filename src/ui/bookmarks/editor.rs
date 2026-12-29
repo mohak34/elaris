@@ -68,7 +68,7 @@ pub(in crate::ui) fn star(state: &AppState, theme: &Theme, overlays: &mut Vec<El
         .address_bookmark_editor_open()
         .then(|| editor(state, theme, overlays));
     let mut popover = editor_popover("bookmark-editor", trigger, Align::End, body);
-    if crate::ui::omnibox::crowded_out(state) {
+    if state.address_bookmark_editor_open() && crate::ui::omnibox::crowded_out(state) {
         popover = popover.focus_return(crate::ui::viewport::page_focus_key(&state.browser));
     }
     Some(popover.build(state, theme, overlays))

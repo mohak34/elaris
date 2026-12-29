@@ -24,7 +24,7 @@ use elaris_core::settings::{AddressBarPosition, ToolbarArea, ToolbarItem};
 mod reload;
 mod zoom;
 
-pub(in crate::ui) use zoom::{MAX_ZOOM, MIN_ZOOM, zoom_hud, zoom_indicator};
+pub(in crate::ui) use zoom::{MAX_ZOOM, MIN_ZOOM, zoom_hud, zoom_indicator, zoom_indicator_width};
 pub(crate) use zoom::{ZoomAnchor, settle_zoom_chip};
 
 /// What a navigation button does to the active tab.

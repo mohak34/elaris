@@ -25,19 +25,53 @@ pub(crate) fn editing(state: &AppState) -> bool {
         && state.tab_switcher.is_none()
 }
 
-/// Whether the compact tabs left the field `crowded` when it was last laid out. Zoom and bookmark
-/// popovers then hand focus to the page, as the buttons they hang from can leave with them.
+/// A popover whose button leaves with it hands focus back to the page.
 pub(in crate::ui) fn crowded_out(state: &AppState) -> bool {
     state.compact_tabs()
         && elaris_ui::memo::layout_size("toolbar-address-bar")
-            .is_some_and(|[width, _]| width < theme::TOOLBAR_ADDRESS_MIN)
+            .is_some_and(|[width, _]| launcher_minimum(state, width).is_none())
 }
 
-/// The narrowest field with room for site controls, a readable piece of the URL and the star.
-const STAR_FIELD_MIN: f32 = 2.0 * theme::CLOSE_BUTTON + theme::ICON_BUTTON + theme::ROW_GAP;
+const FIELD_GAP: f32 = theme::TOOLBAR_EDIT_PADDING + theme::ICON + theme::ROW_GAP
+    - theme::HORIZONTAL_FIELD_INSET
+    - theme::CLOSE_BUTTON;
 
-/// The toolbar's address field. Compact tabs can leave it a `width` under its usual minimum; while
-/// idle it then leaves out the controls that menus also offer. Elsewhere `width` is infinite.
+/// The narrowest field with room for site controls, a readable piece of the URL and the star.
+const STAR_FIELD_MIN: f32 =
+    2.0 * (theme::HORIZONTAL_FIELD_INSET + theme::CLOSE_BUTTON) + FIELD_GAP + theme::ICON_BUTTON;
+
+/// Reserve the URL and its actions before the container chip takes the remaining width.
+/// None means that even with a dot for the container some actions have to leave.
+fn launcher_minimum(state: &AppState, width: f32) -> Option<f32> {
+    if !width.is_finite() {
+        return Some(0.0);
+    }
+    if width < theme::TOOLBAR_ADDRESS_MIN {
+        return None;
+    }
+    let Some(tab) = state.browser.active_tab() else {
+        return Some(0.0);
+    };
+    let mut actions = permission_prompt::address_activity(tab).count() as f32 * theme::ICON;
+    if !tab.is_internal() && !tab.reading() {
+        if translate::offered(tab) {
+            actions += theme::ICON_BUTTON;
+        }
+        if let Some(zoom) = tab.zoom_override {
+            actions += sidebar::header::zoom_indicator_width(zoom) + theme::NAV_GAP;
+        }
+    }
+    let chip = if tab.container().is_some() {
+        FIELD_GAP + theme::CLOSE_BUTTON + theme::NAV_GAP - theme::HORIZONTAL_FIELD_INSET
+    } else {
+        0.0
+    };
+    (width >= STAR_FIELD_MIN + actions + chip)
+        .then_some(theme::ICON_BUTTON + theme::CLOSE_BUTTON + actions)
+}
+
+/// Compact tabs pass the field's available width so the idle bar can leave out controls
+/// that menus also offer. Elsewhere `width` is infinite.
 pub(in crate::ui) fn address_bar(
     state: &AppState,
     cx: &mut Cx<AppState>,
@@ -72,9 +106,7 @@ pub(in crate::ui) fn address_bar(
             theme::ROW_PADDING
         })
         .gap(if horizontal && !editing {
-            theme::TOOLBAR_EDIT_PADDING + theme::ICON + theme::ROW_GAP
-                - theme::HORIZONTAL_FIELD_INSET
-                - theme::CLOSE_BUTTON
+            FIELD_GAP
         } else {
             theme::ROW_GAP
         })
@@ -301,7 +333,8 @@ fn launcher(
     width: f32,
     overlays: &mut Vec<El>,
 ) -> El {
-    let crowded = width < theme::TOOLBAR_ADDRESS_MIN;
+    let minimum = launcher_minimum(state, width);
+    let crowded = minimum.is_none();
     let squeezed = width < STAR_FIELD_MIN;
     let tab = state.browser.active_tab();
     let address = tab.and_then(crate::tab::Tab::display_address);
@@ -317,8 +350,15 @@ fn launcher(
         .unwrap_or_default();
     // Crowded, the chip is only its dot, which keeps its name for its tooltip and takes the star's
     // place. Camera, microphone and location use take the place of both.
+    let editing_bookmark = state.address_bookmark_editor_open();
+    let anchored = editing_bookmark
+        || state.translate_menu.is_some()
+        || matches!(
+            state.zoom_menu,
+            Some((_, crate::ui::ZoomAnchor::AddressBar))
+        );
     let container = container_chip(state, theme)
-        .filter(|_| !crowded || activity.is_empty())
+        .filter(|_| !crowded || (activity.is_empty() && !anchored))
         .map(|chip| {
             if crowded {
                 chip.max_w(theme::CLOSE_BUTTON)
@@ -327,9 +367,9 @@ fn launcher(
             }
         });
     let starred = !crowded
-        || (!squeezed && container.is_none() && activity.is_empty())
-        || state.address_bookmark_editor_open();
-    let launcher = address_slot();
+        || (!squeezed && !anchored && container.is_none() && activity.is_empty())
+        || editing_bookmark;
+    let launcher = address_slot().min_w(minimum.unwrap_or_default());
     let bar = if squeezed { bar.gap(0.0) } else { bar };
     let bar = bar
         .role("button")
