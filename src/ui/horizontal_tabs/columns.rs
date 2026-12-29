@@ -6,15 +6,14 @@ use std::rc::Rc;
 
 use elaris_ui::{El, Spring, el};
 
-use super::folders::{Entry, Strip, entry_width};
+use super::folders::{Entry, Strip, entry_width, tab_line_key};
 use super::overflow::Tracker;
 use super::tab::line_view;
 use super::widths::{Widths, item_width};
 use crate::app::AppState;
 use crate::tab::{FolderId, Tab, TabId, TabSection};
 use crate::ui::sidebar::drag::{PreviewItem, RowKind};
-use crate::ui::sidebar::tabs::line_key;
-use crate::ui::split_tabs::Unit;
+use crate::ui::split_tabs::{self, Unit};
 use crate::ui::theme::{self, Theme};
 
 #[cfg(test)]
@@ -39,11 +38,19 @@ pub(super) struct Columns {
 }
 
 pub(in crate::ui) fn reveal_key(state: &AppState, tab: &Tab) -> String {
-    if tab.section() == TabSection::Regular {
-        let kind = RowKind::Item(PreviewItem::Tab(tab.id()));
-        line_key(state, tab.section(), kind, None, "strip-")
+    if tab.section() != TabSection::Regular {
+        return super::key(tab.id());
+    }
+    if let Some(panes) = split_tabs::members(state, tab.section(), tab.id()) {
+        // The column mounts the split. Its pane can still be outside the viewport.
+        format!(
+            "{}/{}/{}",
+            tab_line_key(panes[0]),
+            split_tabs::group_key(panes[0]),
+            super::key(tab.id())
+        )
     } else {
-        super::key(tab.id())
+        tab_line_key(tab.id())
     }
 }
 

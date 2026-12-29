@@ -64,6 +64,10 @@ pub(super) struct Strip {
     pub(super) outgoing: Option<TabId>,
 }
 
+pub(super) fn tab_line_key(id: TabId) -> String {
+    format!("strip-tab-line-{}", id.raw())
+}
+
 impl Strip {
     pub(super) fn key(&self, state: &AppState, index: usize) -> String {
         line_key(

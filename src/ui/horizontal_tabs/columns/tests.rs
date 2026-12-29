@@ -309,6 +309,33 @@ fn switching_between_icons_folders_and_splits_keeps_reveal_targets() {
 }
 
 #[test]
+fn a_split_wider_than_the_strip_reveals_the_selected_pane_and_keeps_it_on_resize() {
+    let mut window = strip();
+    window.set_system_reduced_motion(true);
+    let ids: Vec<_> = window.state.browser.tabs().iter().map(Tab::id).collect();
+    let panes = &ids[180..208];
+    window.update(|state, _| {
+        state.browser.set_split_view_limit(panes.len());
+        state.browser.begin_split(panes[0], 0);
+        for (index, &id) in panes.iter().enumerate().skip(1) {
+            state.browser.place_split(id, index);
+        }
+        state.activate(ids[2]);
+    });
+    settle(&mut window);
+    assert!(window.presented(&key(panes[0])).is_none());
+    let last = *panes.last().unwrap();
+    for id in [panes[0], last] {
+        window.update(|state, _| state.activate(id));
+        settle(&mut window);
+        assert!(check_visible(&window).contains(&id));
+    }
+    window.set_viewport((theme::WINDOW_MIN_SIZE.0, 640.0), 1.0);
+    settle(&mut window);
+    assert!(check_visible(&window).contains(&last));
+}
+
+#[test]
 fn renaming_an_unmounted_folder_reveals_its_chip_and_focuses_the_field() {
     let mut window = strip();
     let id = window.state.browser.tabs()[230].id();
