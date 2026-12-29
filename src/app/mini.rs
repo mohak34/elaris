@@ -563,7 +563,7 @@ mod tests {
 
     /// The pins that come back bring the closed window's spaces, whose profile may be another.
     #[test]
-    fn a_page_keeps_its_profile_in_the_window_that_takes_another_profiles_pins() {
+    fn adopted_pins_set_the_space_for_a_blank_tab_but_do_not_change_a_promoted_page() {
         use elaris_core::context::{ContainerId, ProfileId};
         const PAGE: &str = "https://work.example/";
         type Open = fn(&AppState) -> Option<AppState>;
@@ -610,14 +610,13 @@ mod tests {
                     let pins: Vec<_> = pins.map(|tab| (tab.url.as_str(), tab.profile())).collect();
                     assert_eq!(pins, [("https://pin.example/", ProfileId::DEFAULT)]);
                     let tab = full.browser.active_tab().unwrap();
-                    assert_eq!((tab.url.as_str(), tab.profile()), (page, work));
-                    let kept = named && page == PAGE;
-                    let expected = if kept {
-                        container
+                    let expected = if page == PAGE {
+                        (work, container)
                     } else {
-                        ContainerId::DEFAULT
+                        (ProfileId::DEFAULT, ContainerId::DEFAULT)
                     };
-                    assert_eq!(tab.container_id(), expected);
+                    assert_eq!(tab.url, page);
+                    assert_eq!((tab.profile(), tab.container_id()), expected);
                 };
                 check(&full);
                 full.follow_space_profile();

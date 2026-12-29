@@ -689,6 +689,7 @@ pub(in crate::app) fn with_a_work_tab(
             .apply_startup(Default::default());
     }
     let mut state = AppState::new_in(home.shared(), Some("https://home.example/"));
+    state.profile_directory = profiles.list().unwrap();
     state._profile = Some(home);
     state.adopt_window_profile();
     state.browser.add_profile(other, None);

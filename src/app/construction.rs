@@ -635,8 +635,8 @@ impl AppState {
         Some(window.start_related(Some(url), private))
     }
 
-    /// This window, just built empty, with `url` or a new tab open in it. That page browses with
-    /// the window's profile even if the pins it takes bring a space of another on screen.
+    /// An explicit URL keeps the window's profile. A blank tab uses the Space on screen
+    /// after restoring pins, even when those pins brought another Space with them.
     fn start_related(mut self, url: Option<&str>, private: bool) -> Self {
         if private && !self.browser.private {
             self.make_private();
