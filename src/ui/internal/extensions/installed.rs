@@ -5,7 +5,7 @@ use elaris_ui::tok::{space, type_};
 use elaris_ui::{El, GrowthSpec, ScrollSpec, Transition, col, el, row, text};
 use elaris_ui_kit::{Button, ButtonVariant, Dialog, IconButton, IconButtonVariant};
 
-use super::filters::status;
+use super::filters::{pinned, status};
 use super::{PageContext, hint, identity, note, panel};
 use crate::app::AppState;
 use crate::ui::components::{rule::hairline, widgets};
@@ -179,7 +179,7 @@ fn card(cx: &mut PageContext, item: &InstalledExtension) -> El {
 
 fn pin(cx: &PageContext, item: &InstalledExtension) -> El {
     let horizontal = cx.state.horizontal_tabs();
-    let pinned = !item.enabled || cx.state.extension_pin_shown(&item.id);
+    let pinned = pinned(cx.state, item);
     let label = if pinned {
         "Unpin"
     } else if horizontal {

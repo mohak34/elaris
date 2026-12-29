@@ -34,14 +34,19 @@ impl AppState {
         self.app_setting(|settings| settings.pinned_extensions.is_pinned(id))
     }
 
-    /// Whether the window's tab layout has a button for the pinned extension `id`. Controls that
-    /// pin offer to unpin only then, since a layout without the button must offer to add it.
+    /// Whether the window's tab layout has a button for the pinned extension `id`, in the toolbar
+    /// or the address bar. Controls that pin offer to unpin only then, since a layout without the
+    /// button must offer to add it.
     pub(crate) fn extension_pin_shown(&self, id: &str) -> bool {
-        if self.horizontal_tabs() {
-            self.toolbar().contains(ToolbarItem::Extensions) && self.is_extension_pinned(id)
-        } else {
-            self.app_setting(|settings| settings.pinned_extensions.in_address_bar(id))
-        }
+        let item = ToolbarItem::Extensions;
+        // A hidden sidebar's toolbar ends like the horizontal one.
+        let toolbar = self.toolbar().contains(item)
+            || (self.collapsed_bar() && self.settings.horizontal_toolbar.end.contains(&item));
+        let address_bar = !self.horizontal_tabs();
+        self.app_setting(|settings| {
+            let mut pins = settings.pinned_extensions.iter();
+            pins.any(|pin| pin.id == id && (toolbar || (address_bar && pin.address_bar)))
+        })
     }
 
     pub(crate) fn extension_popup_pin(&self) -> Option<&str> {
@@ -49,9 +54,7 @@ impl AppState {
         let popup = self.browser.extension_popup()?;
         let tab = self.browser.active_tab()?;
         (tab.id() == *source
-            && self.is_extension_pinned(id)
-            && (self.toolbar().contains(ToolbarItem::Extensions)
-                || (!self.horizontal_tabs() && self.settings.pinned_extensions.in_address_bar(id)))
+            && self.extension_pin_shown(id)
             && tab
                 .extensions
                 .iter()
@@ -89,14 +92,16 @@ impl AppState {
         }
     }
 
+    /// Pins an extension where the tab layout offers it: the address bar, or the toolbar with
+    /// horizontal tabs. Unpinning takes the pin away from either.
     pub(crate) fn set_address_pin(&mut self, id: &str, name: &str, pinned: bool) {
-        if self.horizontal_tabs() {
+        if !pinned || self.horizontal_tabs() {
             self.set_toolbar_pin(id, name, pinned);
             return;
         }
         self.sync_shared_settings();
         let mut pins = self.pinned_extensions();
-        if pins.set_address_pin(id, name, pinned) {
+        if pins.set_address_pin(id, name, true) {
             self.save_pinned_extensions(pins);
         }
     }
