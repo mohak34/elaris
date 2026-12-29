@@ -205,7 +205,7 @@ pub(super) fn run(lease: Arc<ProfileLease>, receiver: mpsc::Receiver<Job>, state
                 }
                 None
             }
-            #[cfg(all(test, feature = "ladybird-bridge"))]
+            #[cfg(test)]
             Ok(Job::Barrier(done)) => {
                 let _ = done.send(());
                 continue;

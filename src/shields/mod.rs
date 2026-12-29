@@ -142,7 +142,7 @@ pub(crate) enum Job {
     Update(String),
     Refresh,
     Private,
-    #[cfg(all(test, feature = "ladybird-bridge"))]
+    #[cfg(test)]
     Barrier(mpsc::SyncSender<()>),
 }
 

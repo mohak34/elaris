@@ -2830,7 +2830,43 @@ fn an_unfinished_quit_cleanup_is_noticed_from_a_space_of_another_profile() {
     crate::app::unregister_window(state.window_id);
 }
 
-#[cfg(feature = "ladybird-bridge")]
+#[test]
+fn shields_rejected_during_restart_keeps_views_pending_until_retry() {
+    use crate::engine::{Command, Engine};
+
+    let mut state = AppState::new(Some("https://home.example/"));
+    let profile = state.window_profile();
+    let (engine, fake) = Engine::fake();
+    state.browser.note_scale(1.0);
+    state.browser.note_dark(false);
+    state.browser.set_viewport([100.0, 50.0]);
+    state
+        .browser
+        .connect_with_pending_profiles(engine.clone(), &[profile]);
+
+    // The engine restarted after this frame checked for restarts, before the policy arrived.
+    engine.fake_restart();
+    state.poll_shields(&mut Tx::default());
+    assert!(!state.browser.can_open_views(profile));
+    assert!(
+        !fake
+            .commands
+            .try_iter()
+            .any(|cmd| matches!(cmd, Command::Shields(..) | Command::Open(..)))
+    );
+
+    assert!(state.browser.notice_restart());
+    state.poll_shields(&mut Tx::default());
+    assert!(state.browser.can_open_views(profile));
+    let mut commands = fake
+        .commands
+        .try_iter()
+        .filter(|cmd| matches!(cmd, Command::Shields(..) | Command::Open(..)));
+    assert!(matches!(commands.next(), Some(Command::Shields(..))));
+    assert!(matches!(commands.next(), Some(Command::Open(..))));
+    crate::app::unregister_window(state.window_id);
+}
+
 #[test]
 fn a_restarted_engine_waits_for_shields_writes_discovered_during_replay() {
     use crate::engine::{Command, Engine};
@@ -2887,10 +2923,18 @@ fn a_restarted_engine_waits_for_shields_writes_discovered_during_replay() {
         std::thread::yield_now();
     }
     state.poll_content_blocker_results(&Default::default(), &mut Tx::default());
-    let mut commands = fake.commands.try_iter();
-    assert!(commands.any(|cmd| matches!(cmd, Command::Shields(_, policy)
-        if policy.filters().unwrap().to_str().unwrap().contains("||saved.example^"))));
-    assert!(commands.any(|cmd| matches!(cmd, Command::Open(..))));
+    let commands: Vec<_> = fake.commands.try_iter().collect();
+    let saved = commands.iter().position(|cmd| matches!(cmd, Command::Shields(_, policy)
+        if policy.enabled && policy.filters().unwrap().to_str().unwrap().contains("||saved.example^")))
+        .expect("the saved filters reach the engine");
+    let first_open = commands
+        .iter()
+        .position(|cmd| matches!(cmd, Command::Open(..)))
+        .expect("the page reopens");
+    assert!(
+        saved < first_open,
+        "the first view opened before its saved policy"
+    );
     crate::app::unregister_window(state.window_id);
 }
 

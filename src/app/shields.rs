@@ -13,10 +13,10 @@ use elaris_ui::Tx;
 use std::time::{Duration, Instant};
 
 /// Gives the session `engine` reaches the policy of its profile, whose filter service is `shields`.
-pub(super) fn send_policy(engine: &Engine, shields: &Service, config: &ContentBlocking) {
+pub(super) fn send_policy(engine: &Engine, shields: &Service, config: &ContentBlocking) -> bool {
     let key = engine.context();
     let private = matches!(key, ContextKey::Private(_));
-    engine.send(Command::Shields(key, shields.policy(config, private)));
+    engine.try_send(Command::Shields(key, shields.policy(config, private)))
 }
 
 /// Starts the filter service of a profile a window browses with besides its own.
@@ -57,8 +57,7 @@ impl AppState {
             None if services.is_none() => &self.settings.content_blocking,
             None => return false,
         };
-        send_policy(engine, &shared.shields, config);
-        true
+        send_policy(engine, &shared.shields, config)
     }
 
     pub(super) fn poll_shields(&mut self, tx: &mut Tx) -> bool {

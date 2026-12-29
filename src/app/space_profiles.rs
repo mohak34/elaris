@@ -379,7 +379,7 @@ impl AppState {
     /// Gives an engine that restarted everything [`Self::send_all_preferences`] and the start
     /// gave the one before it. Its pages open again after this. The engine itself remembers which
     /// sessions were open, so only the cookies that restored tabs still wait for are asked again.
-    #[cfg(feature = "ladybird-bridge")]
+    #[cfg(any(test, feature = "ladybird-bridge"))]
     pub(super) fn set_up_restarted_engine(&mut self) {
         self.follow_space_profile();
         self.with_shared_preferences(|state| {
