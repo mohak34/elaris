@@ -182,7 +182,11 @@ impl AppState {
             .change_bookmarks(|bookmarks| bookmarks.move_many(&ids, folder, None))
             .is_ok()
         {
-            self.bookmarks.page.set_dialog(None);
+            self.after_save(&mut Tx::default(), move |state, _| {
+                if state.bookmarks.page.dialog() == Some(SelectionDialog::Move(folder)) {
+                    state.bookmarks.page.set_dialog(None);
+                }
+            });
         }
     }
 
@@ -199,19 +203,14 @@ impl AppState {
 
     pub(crate) fn confirm_delete_bookmarks(&mut self, tx: &mut Tx) {
         let ids = self.bookmarks.page.selection();
-        if self
-            .change_bookmarks(|bookmarks| bookmarks.remove_many(&ids))
-            .is_ok()
-        {
-            self.bookmarks.page.clear_selection();
-            self.toasts.show(
-                tx,
-                if ids.len() == 1 {
-                    "Bookmark removed"
-                } else {
-                    "Bookmarks removed"
-                },
-            );
+        if let Ok(removed) = self.change_bookmarks(|bookmarks| bookmarks.remove_many(&ids)) {
+            let list = self.bookmarks.shared_list();
+            self.show_bookmarks_removed(removed, self.bookmark_owner(), &list, tx);
+            self.after_save(tx, move |state, _| {
+                if state.bookmarks.page.selection() == ids {
+                    state.bookmarks.page.clear_selection();
+                }
+            });
         }
     }
 }

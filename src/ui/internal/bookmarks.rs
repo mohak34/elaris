@@ -21,11 +21,9 @@ use crate::ui::theme::{self, Theme};
 use crate::ui::{BOOKMARKS_SCROLL, BOOKMARKS_SEARCH};
 use elaris_core::bookmarks::{Bookmark, BookmarkId, Bookmarks};
 
-use super::layout::PageLayout;
+use super::layout::{PageLayout, search_tools};
 use super::widgets;
 use super::{PageAction, PageContext};
-
-const SEARCH_WIDTH: f32 = 420.0;
 
 pub(super) const ACTIONS: &[PageAction] = &[
     PageAction {
@@ -65,9 +63,8 @@ pub(super) fn view(cx: &mut PageContext) -> PageLayout {
     let actions = if selecting {
         selection::actions(state, &bookmarks, count, kit, cx.compact)
     } else {
-        row()
-            .w_full()
-            .shrink()
+        let actions = if cx.compact { row().w_full() } else { row() };
+        actions
             .justify_end()
             .gap(space::S2)
             .flex_wrap()
@@ -92,16 +89,9 @@ pub(super) fn view(cx: &mut PageContext) -> PageLayout {
                     .key("bookmarks-select"),
             )
     };
-    let toolbar = if cx.compact || selecting {
-        col().gap(space::S2)
-    } else {
-        row().gap(theme::PAGE_GROUP_PADDING).center_y()
-    }
-    .key("bookmarks-header")
-    .w_full()
-    .on_key(selection::key)
-    .child(search(state, theme, selecting))
-    .child(actions);
+    let toolbar = search_tools(search(cx), actions, cx.compact || selecting)
+        .key("bookmarks-header")
+        .on_key(selection::key);
     let mut content = col()
         .key("bookmarks-content")
         .w_full()
@@ -113,7 +103,7 @@ pub(super) fn view(cx: &mut PageContext) -> PageLayout {
                 state.bookmarks.page.clear_selection();
             }
         })
-        .gap(theme::PAGE_SECTION_GAP);
+        .gap(theme::PAGE_GROUP_GAP);
     if let Some(error) = state
         .bookmarks
         .error
@@ -130,26 +120,48 @@ pub(super) fn view(cx: &mut PageContext) -> PageLayout {
     }
     if count == 0 {
         content = content.child(if !state.bookmarks_ready() {
-            widgets::list_message(
-                &icons::STAR,
-                "Loading bookmarks",
-                "Your saved bookmarks are loading.",
-                cx,
-            )
+            widgets::loading("Loading bookmarks…", theme)
         } else if query.is_empty() {
-            let mut hint = String::from("Bookmark a page with the star in the address field");
-            if let Some(binding) = Shortcut::BookmarkPage.hint() {
-                hint.push_str(", or press ");
-                hint.push_str(&binding);
+            // An empty folder in a library that has bookmarks needs no import, and a private
+            // window refuses to import from other browsers.
+            let empty = bookmarks
+                .roots()
+                .iter()
+                .all(|root| root.children().is_empty());
+            if empty {
+                let mut hint = String::from("To save a page, select the star in the address bar");
+                if let Some(binding) = Shortcut::BookmarkPage.hint() {
+                    hint.push_str(" or press ");
+                    hint.push_str(&binding);
+                }
+                hint.push('.');
+                widgets::list_message(&icons::STAR, "No bookmarks yet", &hint, cx).children(
+                    (!state.browser.private).then(|| {
+                        Button::new("Import Bookmarks")
+                            .variant(ButtonVariant::Submit)
+                            .on_press_tx(super::settings::open_bookmark_import)
+                            .build(kit)
+                            .key("bookmarks-import")
+                    }),
+                )
+            } else {
+                widgets::list_message(
+                    &icons::FOLDER,
+                    "This folder is empty",
+                    "Save a page to this folder or move a bookmark here.",
+                    cx,
+                )
             }
-            hint.push('.');
-            widgets::list_message(&icons::STAR, "No bookmarks here", &hint, cx)
         } else {
             widgets::list_message(
                 &icons::SEARCH,
                 "No matching bookmarks",
-                "Try another search.",
+                "Try part of a name or address. Search includes all folders.",
                 cx,
+            )
+            .child(
+                cx.clear_search_button("Clear Search", BOOKMARKS_SEARCH, clear_search)
+                    .key("bookmarks-empty-clear"),
             )
         });
     } else {
@@ -171,7 +183,7 @@ pub(super) fn view(cx: &mut PageContext) -> PageLayout {
             theme::FIELD_HEIGHT
         };
         let list = col()
-            .key("bookmarks-rows")
+            .key(format!("bookmarks-rows-{}", state.window_profile().raw()))
             .w_full()
             .px(space::S1)
             .py(space::S1)
@@ -201,12 +213,22 @@ pub(super) fn view(cx: &mut PageContext) -> PageLayout {
                 },
             )
             .virtual_rows_version((rows.key_version, stacked))
+            .on_visible_rows(|state: &mut AppState, range| {
+                state.bookmarks.page.visible = range;
+                crate::engine::wake_window(state.window_id);
+                false
+            })
             // A bookmark that becomes the first shows while the list is at its top.
             .scroll_anchor()
             .virtual_overscan(theme::LIST_OVERSCAN, theme::LIST_REMOUNT_EDGE)
             .virtual_row_set_pos(move |index| Some((index + 1, Some(count))));
         content = content.child(widgets::section(
             "bookmarks-list",
+            if query.is_empty() {
+                &icons::FOLDER
+            } else {
+                &icons::SEARCH
+            },
             &title,
             theme,
             widgets::group(theme).child(list),
@@ -221,8 +243,7 @@ pub(super) fn view(cx: &mut PageContext) -> PageLayout {
             theme,
         );
     }
-    PageLayout::new(BOOKMARKS_SCROLL, &icons::STAR, content)
-        .description("Your saved pages, in folders.")
+    PageLayout::new(BOOKMARKS_SCROLL, content)
         .toolbar(toolbar)
         .nav(folders::view(rows, &bookmarks, revision, cx))
 }
@@ -262,10 +283,15 @@ fn select_folder(state: &mut AppState, id: BookmarkId, tx: &mut Tx) {
     tx.scroll_to_instant(BOOKMARKS_SCROLL, 0.0, 0.0);
 }
 
-fn search(state: &AppState, theme: &Theme, selecting: bool) -> El {
-    let page = &state.bookmarks.page;
+fn clear_search(state: &mut AppState, tx: &mut Tx) {
+    state.bookmarks.page.search.clear();
+    tx.scroll_to_instant(BOOKMARKS_SCROLL, 0.0, 0.0);
+}
+
+fn search(cx: &PageContext) -> El {
+    let page = &cx.state.bookmarks.page;
     let field = widgets::search_editor(
-        theme,
+        cx.theme,
         &page.search,
         BOOKMARKS_SEARCH,
         "Search bookmarks",
@@ -280,23 +306,13 @@ fn search(state: &AppState, theme: &Theme, selecting: bool) -> El {
             false
         }
     });
-    let search = widgets::search_field(
-        theme,
+    cx.search_field(
         field,
         BOOKMARKS_SEARCH,
         "bookmarks-search-clear",
         !page.search.text.is_empty(),
-        |state, tx| {
-            state.bookmarks.page.search.clear();
-            tx.scroll_to_instant(BOOKMARKS_SCROLL, 0.0, 0.0);
-        },
+        clear_search,
     )
-    .shrink();
-    if selecting {
-        search
-    } else {
-        search.max_w(SEARCH_WIDTH)
-    }
 }
 
 /// One bookmark: a link opens on press, a folder opens in the list. Its menu edits, moves and

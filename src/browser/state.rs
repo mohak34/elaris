@@ -13,6 +13,7 @@ use crate::tab::{FolderId, Tab, TabId};
 use elaris_core::context::ProfileId;
 use elaris_core::downloads::{DownloadId, DownloadList, Notice};
 use elaris_core::profiles::ProfileLease;
+use elaris_core::settings::PeekClick;
 use elaris_session::spaces::{SpaceId, Spaces};
 
 /// What one poll found.
@@ -61,10 +62,12 @@ pub(crate) struct Polled {
     /// Popups pages opened, as (opener, request, activate), for the app to give a window.
     pub(crate) popups: Vec<(TabId, u64, bool)>,
     pub(crate) mini_links: Vec<(TabId, String, u64)>,
+    /// Clicked links to open in a new window.
+    pub(crate) window_links: Vec<(TabId, String, u64)>,
     /// What pages loaded in hidden views reported.
     pub(crate) fetched: Vec<super::Fetched>,
-    /// Tabs that fell asleep, for Memory Saver to count the memory they freed.
-    pub(crate) slept: Vec<TabId>,
+    /// Bytes freed by each tab that fell asleep, zero if unknown.
+    pub(crate) slept: Vec<u64>,
     /// The finished screenshots this window asked for: the profile that lists each, and whether
     /// it was saved.
     pub(crate) screenshots: Vec<(ProfileId, bool)>,
@@ -113,6 +116,10 @@ pub(crate) struct Browser {
     pub(crate) extension_sidebar: Option<super::extension_sidebar::ExtensionSidebar>,
     pub(super) hidden_sidebars: Vec<super::extension_sidebar::ExtensionSidebar>,
     pub(super) peek_origin: Option<(TabId, [f32; 2])>,
+    /// The window's settings of the same names, copied as each poll starts and again once it has
+    /// other windows' changes.
+    pub(crate) switch_to_link_tabs: bool,
+    pub(crate) peek_click: PeekClick,
     pub(super) promoted_visit: Option<(TabId, elaris_core::context::ProfileId, String, String)>,
     pub(crate) split: Option<split::Split>,
     /// Splits put away while another page is on screen. Each comes back when one of its tabs is
@@ -194,6 +201,7 @@ pub(crate) struct Browser {
 
 /// Display state and the available area for all visible panes.
 pub(super) struct Window {
+    pub(super) id: Option<u64>,
     /// The display scale, as the view last saw it.
     pub(super) scale: Cell<f32>,
     /// Whether the interface is dark, as the view last drew it, and what the engine was told.
@@ -236,6 +244,8 @@ impl Default for Browser {
             extension_sidebar: None,
             hidden_sidebars: Vec::new(),
             peek_origin: None,
+            switch_to_link_tabs: false,
+            peek_click: PeekClick::default(),
             promoted_visit: None,
             split: None,
             parked_splits: Vec::new(),
@@ -270,6 +280,7 @@ impl Default for Browser {
             download_revision: (false, 0),
             download_prompts_pending: false,
             window: Window {
+                id: None,
                 scale: Cell::new(1.0),
                 dark: Cell::new(None),
                 applied_dark: Cell::new(None),
@@ -292,6 +303,12 @@ impl Default for Browser {
 }
 
 impl Browser {
+    pub(crate) fn in_window(id: u64) -> Self {
+        let mut browser = Self::default();
+        browser.window.id = Some(id);
+        browser
+    }
+
     pub(crate) fn mark_session_changed(&mut self) {
         self.snapshot_tabs_revision = None;
         self.advance_session_revision();

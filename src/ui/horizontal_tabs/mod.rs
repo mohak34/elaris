@@ -9,6 +9,8 @@ mod tab;
 mod toolbar;
 mod widths;
 
+use std::rc::Rc;
+
 use elaris_ui::{Cx, El, Transition, col, el, row};
 
 use super::sidebar::drag::PreviewItem;
@@ -24,7 +26,7 @@ pub(in crate::ui) use tab::{active_tab, icon_only};
 use tab::{divider, section_view};
 use toolbar::{navigation, navigation_contents, new_tab_button};
 pub(in crate::ui) use widths::full_tab;
-use widths::{fixed_width, joined, regular_widths, unit_width};
+use widths::{Widths, unit_width};
 
 pub(crate) const SCROLL: &str = "horizontal-tabs-scroll";
 const CONTENT: &str = "horizontal-tab-sections";
@@ -129,11 +131,8 @@ pub(super) fn view(
     let mut strip = titlebar_row("horizontal-tab-strip", inset, theme).on_layout_tx(
         |state: &mut AppState, rect, tx| {
             state.tab_drag.set_strip_rect(rect);
-            if state.sidebar.horizontal_strip_width == Some(rect[2]) {
-                tx.live_only();
-            } else {
-                state.sidebar.horizontal_strip_width = Some(rect[2]);
-            }
+            state.sidebar.horizontal_strip_width = Some(rect[2]);
+            tx.live_only();
         },
     );
 
@@ -269,10 +268,7 @@ pub(super) fn view(
             overlays,
         ));
     }
-    let strip_width = state
-        .sidebar
-        .horizontal_strip_width
-        .unwrap_or_else(|| cx.window_size().0);
+    let strip_width = cx.window_size().0;
     #[cfg(not(elaris_ui = "linux"))]
     let leading = if inset > 0.0 {
         inset + theme::NAV_GAP
@@ -328,13 +324,13 @@ pub(super) fn view(
     let pinned = state.folder_outline(TabSection::Pinned);
     let mut hidden = folders::hidden_tabs(&regular);
     hidden.extend(folders::hidden_tabs(&pinned));
-    let regular = folders::strip(state, TabSection::Regular, &regular);
+    let regular = Rc::new(folders::strip(state, TabSection::Regular, &regular));
     let pinned = folders::strip(state, TabSection::Pinned, &pinned);
     let strip_for = |section| {
         if section == TabSection::Pinned {
             &pinned
         } else {
-            &regular
+            regular.as_ref()
         }
     };
     let sections: Vec<_> = TabSection::ORDER
@@ -368,7 +364,6 @@ pub(super) fn view(
         .filter(|section| populated(section))
         .count()
         .saturating_sub(1);
-    let joined = joined(state);
     let edge = if state.connected_tabs() {
         theme::ICON_BUTTON_RADIUS
     } else {
@@ -405,26 +400,21 @@ pub(super) fn view(
         }
         total
     };
-    let fixed = state
-        .browser
-        .shown_tabs()
-        .iter()
-        .filter_map(|tab| fixed_width(joined.get(&tab.id()), tab).map(|width| (tab.id(), width)))
-        .collect();
-    let minimum = measure(&fixed);
+    let mut widths = Widths::minimum(state);
+    let minimum = measure(&widths.tabs);
     let overflow = minimum > viewport_width + 0.5;
-    let columns = if overflow && !cx.system_screen_reader() {
-        columns::Columns::new(state, &regular)
-    } else {
-        None
-    };
     let reserve = if overflow {
         overflow::button_width(state.browser.shown_tabs().len()) + theme::NAV_GAP
     } else {
         0.0
     };
-    let widths = regular_widths(state, &joined, &hidden, viewport_width - reserve - minimum);
-    let content_width = measure(&widths);
+    let spare = viewport_width - reserve - minimum;
+    widths.fit(state, &hidden, spare);
+    let content_width = if spare > 0.0 {
+        measure(&widths.tabs)
+    } else {
+        minimum
+    };
     let mut content = row()
         .key(CONTENT)
         .pl(leading_edge)
@@ -433,6 +423,11 @@ pub(super) fn view(
         .label("Tabs")
         .h(theme::HORIZONTAL_TAB_HEIGHT)
         .center_y();
+    let widths = Rc::new(widths);
+    let mut tracker = overflow::Tracker::new(overflow, &hidden);
+    if overflow && !cx.system_screen_reader() && !state.browser.accessibility_active() {
+        tracker.columns = columns::Columns::new(state, &regular, &widths, &tracker.folded);
+    }
     let mut follows_tabs = false;
     for (index, entry) in sections.iter().enumerate() {
         let (section, _) = entry;
@@ -448,13 +443,13 @@ pub(super) fn view(
             index,
             strip_for(*section),
             &widths,
-            columns.as_ref(),
+            &mut tracker,
             theme,
         ));
     }
     let scroll = state.tab_drag.scroll_live();
     let (overflow_button, update_badge) = overflow
-        .then(|| overflow::view(state, cx, theme, overlays, &hidden, columns.as_deref()))
+        .then(|| overflow::view(state, cx, theme, overlays, &hidden, tracker, &mut content))
         .unzip();
     let mut new_tab = new_tab_button(theme);
     if state.connected_tabs() && !overflow {

@@ -29,6 +29,38 @@ fn the_settings_shortcut_reuses_its_existing_native_tab() {
     assert_eq!(state.browser.tabs().len(), 2);
     assert_eq!(state.browser.active_tab().unwrap().id(), settings);
 }
+
+#[test]
+fn switching_to_keyboard_settings_builds_its_section_index_in_one_view() {
+    use elaris_ui::{Cx, El, Env, Runtime};
+    use std::cell::Cell;
+
+    thread_local! {
+        static BUILDS: Cell<usize> = const { Cell::new(0) };
+    }
+    fn counted(state: &AppState, cx: &mut Cx<AppState>) -> El {
+        BUILDS.set(BUILDS.get() + 1);
+        crate::ui::view(state, cx)
+    }
+
+    let state = super::screen_costs::screen("pages-switch");
+    let mut ui = Runtime::new(state, counted, (1280.0, 860.0), Env::new(true, 2.0));
+    ui.poll = Some(crate::app::poll);
+    ui.frame(0.0);
+    ui.frame(1.0);
+    BUILDS.set(0);
+    ui.update(|state, _| super::screen_costs::act("pages-switch", state, 0));
+    ui.frame(1.0 / 120.0);
+    assert_eq!(BUILDS.get(), 1);
+    let selected = ui
+        .elements()
+        .into_iter()
+        .filter(|e| !e.exiting && e.fill.a > 0.0)
+        .filter_map(|e| Some(e.key?.strip_prefix("jump-settings-section-")?.to_owned()))
+        .collect::<Vec<_>>();
+    assert_eq!(selected, ["Windows and tabs"]);
+}
+
 #[test]
 fn settings_navigation_shows_one_category_in_narrow_and_wide_windows() {
     // The narrow window folds the navigation under the title; the wide one keeps it beside.
@@ -191,6 +223,27 @@ fn click_category(runtime: &mut elaris_ui::Runtime<AppState>, key: &str) {
     runtime.pointer_down(x, y);
     runtime.pointer_up(x, y);
     runtime.frame(0.0);
+}
+
+#[test]
+fn settings_press_feedback_requests_each_refresh_until_it_fades() {
+    for hz in [60, 120, 144] {
+        let mut runtime = ripple_window(AppState::new(Some("elaris://settings")));
+        click_category(&mut runtime, "settings-general-nav");
+        let dt = 1.0 / f64::from(hz);
+        let frames = (crate::ui::theme::PRESS_RIPPLE_SECONDS / dt).ceil() as u32;
+        for _ in 0..frames {
+            assert!(
+                runtime
+                    .wake_deadline()
+                    .is_some_and(|at| at <= runtime.clock),
+                "{hz} Hz"
+            );
+            runtime.frame(dt);
+        }
+        assert!(runtime.state.press_ripples.is_empty());
+        assert!(runtime.wake_deadline().is_none_or(|at| at > runtime.clock));
+    }
 }
 
 #[test]
@@ -688,6 +741,79 @@ fn copy_page_address_keeps_an_internal_pages_section_and_filter() {
             Some(address),
             "copying the address of {address}"
         );
+    }
+}
+
+#[test]
+fn menu_highlights_follow_rapid_reversals_without_a_delayed_view() {
+    use elaris_ui::{Cx, El, Env, Runtime};
+    use std::cell::Cell;
+
+    thread_local! {
+        static VIEWS: Cell<usize> = const { Cell::new(0) };
+    }
+    fn counted(state: &AppState, cx: &mut Cx<AppState>) -> El {
+        VIEWS.set(VIEWS.get() + 1);
+        crate::ui::view(state, cx)
+    }
+
+    let first = "sidebar-context-menu-item1";
+    let next = "sidebar-context-menu-item2";
+    for hz in [60.0, 120.0, 144.0, 165.0, 240.0] {
+        let dt = 1.0 / hz;
+        let state = AppState::new(Some("elaris://settings"));
+        let tab = state.browser.active_tab().unwrap().id();
+        let mut ui = Runtime::new(state, counted, (1280.0, 800.0), Env::new(false, 1.25));
+        ui.poll = Some(crate::app::poll);
+        ui.check_live_only(false);
+        ui.frame(0.0);
+        ui.update(|state, _| {
+            state.open_context_menu(Some(tab), elaris_ui::PointerPress { x: 120.0, y: 160.0 })
+        });
+        ui.frame(dt);
+        ui.frame(1.0);
+        ui.frame(1.0);
+        for row in [first, next, first] {
+            let (x, y) = ui.find(row).unwrap();
+            ui.pointer_move(x, y);
+            ui.frame(dt);
+            assert_eq!(
+                ui.state.context_menu_highlight.as_deref(),
+                Some(row),
+                "{row} at {hz} Hz"
+            );
+        }
+        VIEWS.set(0);
+        for _ in 0..8 {
+            ui.frame(dt);
+            assert_eq!(ui.state.context_menu_highlight.as_deref(), Some(first));
+        }
+        assert_eq!(
+            VIEWS.get(),
+            0,
+            "a second view lit a stationary row at {hz} Hz"
+        );
+        ui.pointer_move(1000.0, 700.0);
+        ui.frame(dt);
+        assert_eq!(ui.state.context_menu_highlight, None);
+        ui.update(|_, tx| tx.focus("sidebar-context-menu-item0", true));
+        ui.frame(dt);
+        ui.frame(dt);
+        assert_eq!(
+            ui.state.context_menu_highlight.as_deref(),
+            Some("sidebar-context-menu-item0")
+        );
+        ui.key(KeyEvent {
+            key: Key::Down,
+            mods: Mods::default(),
+        });
+        ui.frame(dt);
+        ui.frame(dt);
+        assert_eq!(ui.presented_focus_key(), Some(next));
+        assert_eq!(ui.state.context_menu_highlight.as_deref(), Some(next));
+        ui.update(|state, _| state.dismiss_context_menu());
+        ui.frame(dt);
+        assert_eq!(ui.state.context_menu_highlight, None);
     }
 }
 

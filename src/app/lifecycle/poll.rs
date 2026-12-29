@@ -36,8 +36,8 @@ pub(crate) fn poll(state: &mut AppState, clock: f64, tx: &mut Tx) -> bool {
     let page_key = crate::ui::viewport::page_focus_key(&state.browser);
     let focused = tx.focused() == Some(page_key);
     let focus_changed = state.browser.set_viewport_focus(focused);
-    // A press on plain chrome clears focus; keys go back to the page unless something else took it.
-    let refocusing = focus_changed && tx.focused().is_none();
+    // A chrome press can blur the page before the new tab's omnibox focus commits.
+    let refocusing = focus_changed && tx.focused().is_none() && !state.omnibox.open;
     if refocusing {
         tx.focus_when_shown(page_key, false);
     }
@@ -80,7 +80,10 @@ pub(crate) fn poll(state: &mut AppState, clock: f64, tx: &mut Tx) -> bool {
     let showing_privacy_settings = shows_privacy_settings(state);
     changed |= update_browsing_data_size(state, clock, tx, showing_privacy_settings);
     changed |= state.sync_shared_settings();
+    // Another window may have changed them, and a click can come before the next poll.
+    apply_link_settings(state);
     changed |= state.sync_separate_favourites();
+    changed |= state.poll_webpage_theme(&polled, clock, tx);
     state.follow_keybindings();
     let gpc = showing_privacy_settings.then(|| state.gpc_switch_value());
     let gpc_changed = std::mem::replace(&mut state.displayed_gpc, gpc) != gpc && gpc.is_some();
@@ -132,6 +135,11 @@ pub(crate) fn poll(state: &mut AppState, clock: f64, tx: &mut Tx) -> bool {
         || (changed && state.window_active != Some(false))
 }
 
+fn apply_link_settings(state: &mut AppState) {
+    state.browser.switch_to_link_tabs = state.settings.switch_to_link_tabs;
+    state.browser.peek_click = state.settings.peek_click;
+}
+
 fn poll_browser(state: &mut AppState, tx: &mut Tx) -> Polled {
     // A restarted engine starts from nothing, so it takes the settings before its pages open.
     let restarted = state.browser.notice_restart();
@@ -139,6 +147,7 @@ fn poll_browser(state: &mut AppState, tx: &mut Tx) -> Polled {
     if restarted {
         state.set_up_restarted_engine();
     }
+    apply_link_settings(state);
     let loading = state
         .browser
         .active_tab()
@@ -309,11 +318,12 @@ fn poll_services(state: &mut AppState, clock: f64, tx: &mut Tx, polled: &mut Pol
     let mut changed = state.poll_history_page(tx);
     changed |= state.poll_clear_data(tx);
     changed |= state.poll_omnibox_history();
-    state.note_tab_memory(polled);
+    super::super::memory_saver::note_tab_memory(polled);
     changed |= state.poll_task_manager(polled, tx);
     changed |= state.poll_extensions(polled);
     state.poll_memory_saver(tx);
     changed |= state.poll_bookmarks();
+    changed |= state.poll_bookmark_edit(tx);
     changed |= state.poll_bookmark_details(polled, tx);
     changed |= state.poll_passport(clock, tx);
     changed |= state.poll_installed_fonts();
@@ -487,8 +497,12 @@ fn started_message(started: &[String]) -> Option<String> {
 
 /// Headless tooling opens no windows, so a popup is a tab there.
 fn open_popups(state: &mut AppState, polled: &mut Polled) {
+    for (source, url, request) in std::mem::take(&mut polled.window_links) {
+        state.open_prepared_link(source, url, request, false);
+        polled.changed = true;
+    }
     for (source, url, request) in std::mem::take(&mut polled.mini_links) {
-        state.open_mini_link(source, url, request);
+        state.open_prepared_link(source, url, request, true);
         polled.changed = true;
     }
     for (source, request, activate) in std::mem::take(&mut polled.popups) {
@@ -574,7 +588,7 @@ fn update_tab_drag(state: &mut AppState, clock: f64, tx: &mut Tx) -> bool {
         tx.animated();
         tx.motion(crate::ui::TAB_REORDER_MOTION);
     }
-    if state.tab_drag.is_dragging() {
+    if state.tab_drag.is_dragging() && !tx.drag_pending() {
         match state.tab_drag.refresh_target(state.browser.shown_tabs()) {
             crate::ui::TabDragMoveResult::PreviewChanged => {
                 tx.animated();
@@ -599,14 +613,9 @@ fn update_tab_drag(state: &mut AppState, clock: f64, tx: &mut Tx) -> bool {
             tx.animated();
             changed = true;
         }
-        if let Some(y) = state.tab_drag.scroll_target(clock) {
-            if state.horizontal_tabs() {
-                tx.scroll_to_instant(crate::ui::horizontal_tabs::SCROLL, y, 0.0);
-            } else {
-                tx.scroll_to_instant("tabs-scroll", 0.0, y);
-            }
-            tx.wake_after(std::time::Duration::ZERO);
-        }
+        state
+            .tab_drag
+            .scroll_at_edge(None, state.browser.display_refresh_rate(), tx);
     }
     changed
 }

@@ -46,6 +46,7 @@ pub(crate) struct SidebarState {
     scrub: Option<(crate::tab::TabId, f64)>,
     expanded_players: std::collections::HashMap<crate::tab::TabId, usize>,
     reveal: reveal::Reveal,
+    pager: spaces::Pager,
     /// Collapsed, but floating over the page while the pointer is on it.
     pub(crate) peeking: bool,
     /// The floating sidebar is sliding out and still owns its native glass surface.
@@ -108,6 +109,7 @@ impl Default for SidebarState {
             scrub: None,
             expanded_players: Default::default(),
             reveal: reveal::Reveal::default(),
+            pager: spaces::Pager::default(),
             peeking: false,
             peek_closing: false,
             close_revision: 0,
@@ -140,7 +142,7 @@ impl SidebarState {
     pub(crate) fn reset_strip(&mut self) {
         self.horizontal_strip_width = None;
         self.overflow_menu_open = false;
-        self.reveal = Default::default();
+        self.reveal.reset();
         self.preferred_tab_widths.get_mut().clear();
     }
 
@@ -372,6 +374,7 @@ pub(crate) fn peek(
     } else {
         [outer, radius, radius, outer]
     };
+    let peek_color = theme.window.alpha(peek_tint_alpha);
     let mut panel = col()
         .key("sidebar-peek")
         .on_layout_tx(|state: &mut AppState, rect, tx| {
@@ -389,7 +392,7 @@ pub(crate) fn peek(
         .continuous_corners()
         .clip_corners(corners)
         // Keep the page covered even when glass blur is enabled.
-        .fill(theme.window.alpha(peek_tint_alpha))
+        .fill(peek_color)
         .liquid_glass(
             native_peek_glass,
             theme.overlay_glass,
@@ -402,6 +405,9 @@ pub(crate) fn peek(
         )
         .matched("sidebar-surface")
         .matched_motion(theme::SIDEBAR_TOGGLE);
+    if state.settings.webpage_themes {
+        panel = state.webpage_tint.peek(panel, peek_color, reduced_motion);
+    }
     if show_peek_header && !header::peek_row_empty(state) {
         // The native controls move in with the panel, so their placeholders start at its edge.
         let controls = (titlebar_inset - peek_controls_inset(state)).max(0.0);

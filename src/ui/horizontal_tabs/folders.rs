@@ -12,7 +12,7 @@ use std::collections::HashMap;
 
 use elaris_ui::{El, TextStyle, Tx, el, row, text};
 
-use super::widths::{label_width, unit_width};
+use super::widths::unit_width;
 use crate::app::AppState;
 use crate::browser::folders::{Folder, Line, LineKind};
 use crate::tab::{FolderId, TabId, TabSection};
@@ -48,8 +48,7 @@ pub(super) enum Entry {
 
 pub(super) struct StripLine {
     pub(super) entry: Entry,
-    /// The holder's key, which a tab or folder keeps while it turns into its drag slot.
-    pub(super) key: String,
+    pub(super) kind: RowKind,
     /// The open folders it sits in, outermost first. An open folder's chip sits in its own.
     folders: Vec<FolderId>,
     /// Draws its part of the folder line: its run of open folders shows a tab.
@@ -58,14 +57,36 @@ pub(super) struct StripLine {
 
 /// The tabs as the strip lays them out: chips and units in order.
 pub(super) struct Strip {
-    section: TabSection,
+    pub(super) section: TabSection,
     pub(super) units: Vec<Unit>,
     pub(super) lines: Vec<StripLine>,
     /// The held tab of a selection that lands elsewhere. Its press lives on here without room.
     pub(super) outgoing: Option<TabId>,
 }
 
+pub(super) fn tab_line_key(id: TabId) -> String {
+    format!("strip-tab-line-{}", id.raw())
+}
+
 impl Strip {
+    pub(super) fn key(&self, state: &AppState, index: usize) -> String {
+        let kind = self.lines[index].kind;
+        // The strip already grouped each split under its leader. Only a drag can
+        // replace individual panes with slots that need their group looked up.
+        if let RowKind::Item(PreviewItem::Tab(id)) = kind
+            && !state.tab_drag.has_preview()
+        {
+            return tab_line_key(id);
+        }
+        line_key(
+            state,
+            self.section,
+            kind,
+            state.tab_drag.dragged_folder(),
+            "strip-",
+        )
+    }
+
     /// Whether the section shows nothing and stays only for the held tab's press, without room.
     pub(super) fn only_holds_press(&self) -> bool {
         self.lines.is_empty() && self.outgoing.is_some()
@@ -113,27 +134,37 @@ fn build(state: &AppState, section: TabSection, rows: &[PreviewRow]) -> Strip {
         })
         .collect();
     let units = units(state, section, &items);
-    // A unit shows where its first shown item is; a split's other panes add nothing.
-    let mut unit_at: HashMap<PreviewItem, usize> = HashMap::new();
-    for (index, unit) in units.iter().enumerate() {
-        let first = match unit {
-            Unit::Item(item) => Some(*item),
-            Unit::Split(split) => {
-                rows.iter()
-                    .filter(|row| !row.hidden)
-                    .find_map(|row| match row.kind {
-                        RowKind::Item(item @ PreviewItem::Tab(id)) if split.panes.contains(&id) => {
-                            Some(item)
-                        }
-                        _ => None,
-                    })
-            }
+    if units.len() == rows.len() && rows.iter().all(|row| !row.hidden) {
+        let lines = rows
+            .iter()
+            .enumerate()
+            .map(|(index, row)| StripLine {
+                entry: Entry::Unit(index),
+                kind: row.kind,
+                folders: Vec::new(),
+                lined: false,
+            })
+            .collect();
+        return Strip {
+            section,
+            units,
+            lines,
+            outgoing: None,
         };
-        if let Some(first) = first {
-            unit_at.insert(first, index);
+    }
+    // A unit shows where its first shown item is; a split's other panes add nothing.
+    let mut unit_at = HashMap::with_capacity(items.len());
+    for (index, unit) in units.iter().enumerate() {
+        match unit {
+            Unit::Item(item) => {
+                unit_at.insert(*item, index);
+            }
+            Unit::Split(split) => {
+                unit_at.extend(split.panes.iter().map(|&id| (PreviewItem::Tab(id), index)));
+            }
         }
     }
-    let dragged_folder = state.tab_drag.dragged_folder();
+    let mut placed = vec![false; units.len()];
     // The folders the current row sits in, with their depths and whether each is open.
     let mut stack: Vec<(FolderId, usize, bool)> = Vec::new();
     let mut lines = Vec::new();
@@ -154,8 +185,11 @@ fn build(state: &AppState, section: TabSection, rows: &[PreviewRow]) -> Strip {
                 Entry::Chip(folder)
             }
             RowKind::Item(item) => match unit_at.get(&item) {
-                Some(&unit) => Entry::Unit(unit),
-                None => continue,
+                Some(&unit) if !placed[unit] => {
+                    placed[unit] = true;
+                    Entry::Unit(unit)
+                }
+                _ => continue,
             },
         };
         let folders = stack
@@ -163,9 +197,17 @@ fn build(state: &AppState, section: TabSection, rows: &[PreviewRow]) -> Strip {
             .filter(|&&(_, _, open)| open)
             .map(|&(folder, _, _)| folder)
             .collect();
+        // The first visible pane can differ from the leader that keys the joined column.
+        let kind = if let Entry::Unit(at) = entry
+            && let Unit::Split(split) = &units[at]
+        {
+            RowKind::Item(PreviewItem::Tab(split.panes[0]))
+        } else {
+            row.kind
+        };
         lines.push(StripLine {
             entry,
-            key: line_key(state, section, row.kind, dragged_folder, "strip-"),
+            kind,
             folders,
             lined: false,
         });
@@ -210,33 +252,39 @@ fn strip_folder(state: &AppState, strip: &Strip, entry: Entry) -> Option<FolderI
     }
 }
 
-/// The width a folder's chip takes: as wide as its holder last drew, else about its name's
-/// width. Renaming keeps the chip that wide.
+/// Offscreen chips need the same text measurement as a mounted name. Renaming
+/// keeps the width the chip had before the field opened.
 fn chip_width(state: &AppState, folder: FolderId) -> f32 {
-    let key = line_key(
-        state,
-        TabSection::Regular,
-        RowKind::Header(folder),
-        None,
-        "strip-",
-    );
-    elaris_ui::memo::layout_size(&key)
-        .map(|[width, _]| width)
-        .unwrap_or_else(|| {
-            let name = state
-                .browser
-                .folder(folder)
-                .map_or("", |folder| folder.name.as_str());
-            (CHIP_ICON
-                + 2.0 * CHIP_ICON_GAP
-                + theme::COMPACT_CLOSE_ICON
-                + label_width(name)
-                + 2.0 * CHIP_PADDING)
-                .min(theme::HORIZONTAL_TAB_MAX)
-        })
+    if state.renaming_folder == Some(folder) || state.tab_drag.dragged_folder() == Some(folder) {
+        let key = line_key(
+            state,
+            TabSection::Regular,
+            RowKind::Header(folder),
+            None,
+            "strip-",
+        );
+        if let Some([width, _]) = elaris_ui::memo::layout_size(&key) {
+            return width;
+        }
+    }
+    let name = state
+        .browser
+        .folder(folder)
+        .map_or("", |folder| folder.name.as_str());
+    (CHIP_ICON
+        + 2.0 * CHIP_ICON_GAP
+        + theme::COMPACT_CLOSE_ICON
+        + elaris_ui::text::measure(name, &[], CHIP_TYPE, None).0
+        + 2.0 * CHIP_PADDING)
+        .min(theme::HORIZONTAL_TAB_MAX)
 }
 
-fn entry_width(state: &AppState, strip: &Strip, entry: Entry, widths: &HashMap<TabId, f32>) -> f32 {
+pub(super) fn entry_width(
+    state: &AppState,
+    strip: &Strip,
+    entry: Entry,
+    widths: &HashMap<TabId, f32>,
+) -> f32 {
     match (strip_folder(state, strip, entry), entry) {
         (Some(folder), _) => chip_width(state, folder),
         (None, Entry::Unit(unit)) => unit_width(state, strip.section, &strip.units[unit], widths),
@@ -274,19 +322,29 @@ pub(super) fn spans(
     spans
 }
 
+#[cfg(test)]
+thread_local! {
+    pub(super) static BUILT: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 /// Holds `element`, the entry at `index` of `strip`, with its part of the folder line under it:
 /// in the colour of the innermost open folder it sits in, carried over the gap to the next entry
 /// while that one stays in the same run.
 pub(super) fn holder(
-    _state: &AppState,
+    state: &AppState,
     strip: &Strip,
     index: usize,
     element: El,
     theme: &Theme,
 ) -> El {
+    #[cfg(test)]
+    if strip.section == TabSection::Regular {
+        BUILT.set(BUILT.get() + 1);
+    }
     let line = &strip.lines[index];
+    let key = strip.key(state, index);
     let mut holder = row()
-        .key(line.key.as_str())
+        .key(key.as_str())
         .h(theme::HORIZONTAL_TAB_HEIGHT)
         .center_y()
         .child(element);
@@ -297,7 +355,7 @@ pub(super) fn holder(
             .is_some_and(|next| next.folders.first() == line.folders.first());
         let end = if next { -theme::TAB_GAP } else { LINE_END };
         holder = holder.child(
-            el().key(format!("{}-folder-line", line.key))
+            el().key(format!("{key}-folder-line"))
                 .pin(Some(0.0), None, Some(end), Some(-(LINE_GAP + LINE_HEIGHT)))
                 .h(LINE_HEIGHT)
                 .fill(theme.text_muted)

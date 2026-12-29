@@ -271,6 +271,11 @@ pub(crate) const LOADING_PERIOD: f64 = 1.0;
 pub(crate) const ICON: f32 = 16.0;
 /// How visible a sleeping tab is in the tab list.
 pub(crate) const ASLEEP_OPACITY: f32 = 0.9;
+/// How visible a sleeping tab's favicon is on top of that. Its title has to stay readable, so the
+/// icon does most of the fading.
+pub(crate) const ASLEEP_ICON_OPACITY: f32 = 0.55;
+/// How much of a tile's fill is left behind a sleeping tab.
+pub(crate) const ASLEEP_FILL: f32 = 0.3;
 /// The bed beside a tab preview's Memory Saver status.
 pub(crate) const PREVIEW_STATUS_ICON: f32 = 12.0;
 pub(crate) const CLOSE_BUTTON: f32 = 24.0;
@@ -350,8 +355,6 @@ pub(crate) const PAGE_TITLE: elaris_ui::TextStyle = elaris_ui::TextStyle::new(26
 /// Headings above each grouped surface on a native page.
 pub(crate) const PAGE_SECTION_TITLE: elaris_ui::TextStyle =
     elaris_ui::TextStyle::new(14.0, 600.0).lh(19.0);
-/// How far a native page's content sits from the top, and the gap under each section heading.
-pub(crate) const PAGE_TOP_PADDING: f32 = space::S6;
 pub(crate) const PAGE_SECTION_TITLE_GAP: f32 = space::S2;
 /// Headings that open a category of sections, such as a group of Settings.
 pub(crate) const PAGE_CATEGORY_TITLE: elaris_ui::TextStyle =
@@ -362,6 +365,8 @@ pub(crate) const PAGE_ROW_TITLE: elaris_ui::TextStyle =
 /// The rounded surface that groups a native page's rows.
 pub(crate) const PAGE_GROUP_RADIUS: f32 = radius::LG;
 pub(crate) const PAGE_GROUP_PADDING: f32 = space::S3 + space::S1 / 2.0;
+pub(crate) const PAGE_SECTION_RADIUS: f32 = PAGE_GROUP_RADIUS + space::S1;
+pub(crate) const PAGE_GROUP_GAP: f32 = space::S3 + space::S2;
 /// Native page column width, and the pane width below which rows stack.
 pub(crate) const PAGE_CONTENT_WIDTH: f32 = 760.0;
 /// The measure of prose pages, narrower than lists so lines stay comfortable to read.
@@ -399,9 +404,7 @@ pub(crate) const PAGE_ROW_GAP: f32 = space::S3 + space::S1;
 pub(crate) const PAGE_ROW_COPY_GAP: f32 = space::S1;
 /// Side navigation on pages with categories: its width, row height and inner padding, and the
 /// pane width below which it folds into a horizontal row under the title.
-pub(crate) const PAGE_NAV_WIDTH: f32 = 196.0;
-/// Settings' sidebar, which carries the search field as well as the categories.
-pub(crate) const SETTINGS_SIDEBAR_WIDTH: f32 = 224.0;
+pub(crate) const PAGE_NAV_WIDTH: f32 = 224.0;
 pub(crate) const PAGE_NAV_ROW_HEIGHT: f32 = 32.0;
 pub(crate) const PAGE_NAV_ROW_PADDING: f32 = space::S2;
 pub(crate) const PAGE_NAV_BREAKPOINT: f32 = 760.0;
@@ -662,6 +665,10 @@ pub(crate) const MENU_INDENT: f32 = space::S3;
 pub(crate) const MENU_SEPARATOR_GAP: f32 = 3.0;
 pub(crate) const MENU_SHADOW_Y: f32 = 8.0;
 pub(crate) const MENU_SHADOW_BLUR: f32 = 22.0;
+/// How opaque a frosted menu or popover stays over page content, and its blur strength.
+pub(crate) const MENU_GLASS_DARK_ALPHA: f32 = 0.96;
+pub(crate) const MENU_GLASS_LIGHT_ALPHA: f32 = 0.86;
+pub(crate) const MENU_BACKDROP_BLUR: f32 = OMNIBOX_BACKDROP_BLUR;
 /// The scale a menu panel grows from as it opens.
 pub(crate) const MENU_SCALE_FROM: f32 = 0.985;
 /// The page menu's header: the page's mark in a rounded tile beside its title and host, above a
@@ -698,6 +705,7 @@ pub(crate) const ACTIVE_SHADOW_Y: f32 = 1.0;
 pub(crate) const ACTIVE_SHADOW_BLUR: f32 = 1.5;
 /// How the compact toolbar crossfades to the colour of the page beneath it.
 pub(crate) const TOOLBAR_COLOR_MOTION: Spring = motion::CALM;
+pub(crate) const WEBPAGE_COLOR_MOTION: Spring = motion::SETTLE;
 /// How the floating compact toolbar scales between its full size and its pill.
 pub(crate) const TOOLBAR_FLOAT_MOTION: Spring = motion::SETTLE;
 /// The blur, in points, the toolbar's contents dissolve into as it changes size.

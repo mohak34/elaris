@@ -9,7 +9,7 @@ use elaris_core::address::SearchEngine;
 use elaris_core::context::ProfileId;
 use elaris_core::settings::Settings;
 use elaris_session::spaces::{MAX_SPACES, Space, SpaceId};
-use elaris_ui::{TextEdit, Tx, WheelEvent};
+use elaris_ui::{GesturePhase, TextEdit, Tx, WheelEvent};
 
 use super::AppState;
 use super::space_swipe::{Outcome, SpaceSwipe, Step};
@@ -56,6 +56,7 @@ pub(crate) struct SpaceUi {
     pub(super) settle_pending: bool,
     /// Pages the tab list is drawn shifted toward the next space while a swipe is under way.
     pub(crate) position: f32,
+    pub(crate) swipe_revision: u64,
     /// The swipe passed the point where releasing commits, which has given its haptic.
     armed: bool,
     /// The ring at the edge is full, which has given its haptic.
@@ -74,6 +75,7 @@ impl SpaceUi {
     }
 
     fn reset_tracking(&mut self) {
+        self.swipe_revision = self.swipe_revision.wrapping_add(1);
         self.position = 0.0;
         self.armed = false;
         self.filled = false;
@@ -134,7 +136,7 @@ impl AppState {
             return;
         }
         if left != id {
-            self.customize = None;
+            self.close_customize();
         }
         self.refresh_active_page();
         // The list being left keeps its place while it slides away; folders show flat there.
@@ -148,7 +150,7 @@ impl AppState {
         self.close_space_editor();
         tx.animated();
         tx.motion(theme::SPACE_SETTLE);
-        tx.focus(crate::ui::viewport::focus_key(&self.browser), false);
+        crate::app::focus_opened_tab(self, tx);
     }
 
     /// Puts the space `offset` places from the one on screen on screen, if there is one.
@@ -186,7 +188,9 @@ impl AppState {
             .swipe
             .wheel_at(wheel, at_event, width, before, after);
         // A new gesture can replace a swipe without the previous lift reaching us.
-        let replaced = was_swiping && !self.spaces_ui.swiping();
+        let replaced = was_swiping
+            && (!self.spaces_ui.swiping()
+                || (wheel.phase == GesturePhase::Began && matches!(step, Step::Track { .. })));
         if replaced {
             self.spaces_ui.reset_tracking();
             if step == Step::Pass {
@@ -235,18 +239,13 @@ impl AppState {
                 self.spaces_ui.filled = filled;
                 let side = position.signum() as isize;
                 // Ask once per gesture too: another space may be on this side since the last one.
-                if position != 0.0 && (!was_swiping || side != self.spaces_ui.ghost) {
+                if position != 0.0 && (!was_swiping || replaced || side != self.spaces_ui.ghost) {
                     self.spaces_ui.ghost = side;
-                    // The space's own list opens at the same tab, so nothing jumps as it lands.
-                    if let Some(tab) = self
-                        .neighbour_space(side)
-                        .and_then(|id| self.browser.remembered_tab(id))
-                    {
-                        tx.scroll_into_view_in("space-ghost", format!("ghost-{}", tab.raw()));
+                    // The space's own list opens at the same place, so nothing jumps as it lands.
+                    if let Some(id) = self.neighbour_space(side) {
+                        crate::ui::place_preview(self, id, tx);
                     }
                 }
-                // No `tx.instant()`: it would win a frame that also holds the lift, and snap it.
-                // The strip follows the fingers on its own instant `offset_motion`.
                 true
             }
             Step::End(outcome) => {
@@ -556,7 +555,7 @@ impl AppState {
         let Some(copies) = self.browser.reopen_space_tabs(edit.id, profile, approved) else {
             return;
         };
-        self.rebind_closed_tabs(&copies);
+        self.rebind_closed_tabs(&copies, &[]);
         for tab in &mut self.tab_selection {
             if let Some(&copy) = copies.get(tab) {
                 *tab = copy;
