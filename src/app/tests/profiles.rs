@@ -2741,7 +2741,10 @@ fn a_restarted_engine_waits_for_shields_writes_discovered_during_replay() {
     engine.fake_restart();
     assert!(state.browser.notice_restart());
     state.set_up_restarted_engine();
-    state.browser.poll_noticed();
+    let polled = state.browser.poll_noticed();
+    assert!(polled.engine_restarted);
+    state.poll_content_blocker_results(&polled, &mut Tx::default());
+    state.sync_shared_settings();
     assert_eq!(applied.try_recv().unwrap(), Ok(true));
     assert!(
         !fake
@@ -2756,7 +2759,7 @@ fn a_restarted_engine_waits_for_shields_writes_discovered_during_replay() {
         assert!(Instant::now() < deadline);
         std::thread::yield_now();
     }
-    state.poll_shields(&mut Tx::default());
+    state.poll_content_blocker_results(&Default::default(), &mut Tx::default());
     let mut commands = fake.commands.try_iter();
     assert!(commands.any(|cmd| matches!(cmd, Command::Shields(_, policy)
         if policy.filters().unwrap().to_str().unwrap().contains("||saved.example^"))));
