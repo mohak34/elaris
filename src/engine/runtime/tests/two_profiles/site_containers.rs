@@ -61,8 +61,11 @@ async function run() {
         return `signed in with ${active}`;
     }
     if (path === '/site/delete') {
-        if (await caches.delete('site').catch(() => false))
-            return 'cache deletion unexpectedly succeeded';
+        const [registration] = await service.getRegistrations();
+        const deleted = await caches.delete('site').catch(() => false);
+        const unregistered = await registration.unregister().catch(() => false);
+        if (deleted || unregistered)
+            return `deleted=${deleted} unregistered=${unregistered}`;
     }
     const cached = await caches.match('/site/token');
     return [

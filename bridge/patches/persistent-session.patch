@@ -583,7 +583,31 @@
      Vector<NonnullOwnPtr<PartitionCaches>> m_name_to_cache_maps;
 --- a/Libraries/LibWebView/ServiceWorkerRegistry.cpp
 +++ b/Libraries/LibWebView/ServiceWorkerRegistry.cpp
-@@ -3704,8 +3704,9 @@
+@@ -3234,7 +3234,11 @@
+     }
+
+     // 3. Remove registration map[(registration's storage key, job's scope url)].
+-    forget_stored_registration(*registration, KeepWorkersRunnable::Yes);
++    if (!forget_stored_registration(*registration, KeepWorkersRunnable::Yes)) {
++        reject_job_promise(job, ServiceWorkerJobError::TypeError);
++        finish_job(job_queue_key, job);
++        return;
++    }
+     m_unregistered_registrations.append(m_registration_map.take(registration->key).release_value());
+     auto& unregistered_registration = *m_unregistered_registrations.last();
+
+@@ -3546,8 +3550,8 @@
+
+ void ServiceWorkerRegistry::remove_registration(Registration& registration)
+ {
+-    forget_stored_registration(registration, KeepWorkersRunnable::No);
+-    m_registration_map.remove(registration.key);
++    if (forget_stored_registration(registration, KeepWorkersRunnable::No))
++        m_registration_map.remove(registration.key);
+ }
+
+ // https://w3c.github.io/ServiceWorker/#get-newest-worker-algorithm
+@@ -3704,8 +3708,9 @@
      m_cache_storage.remove_caches_of_partitions_matching([&](Partition const& partition) { return is_of_test(partition); });
  }
 
@@ -594,7 +618,7 @@
      Vector<RegistrationKey> registration_keys;
      for (auto& [key, registration] : m_registration_map) {
          if (matches(*registration))
-@@ -3715,7 +3716,11 @@
+@@ -3715,7 +3720,11 @@
          auto registration = m_registration_map.take(key);
          if (!registration.has_value())
              continue;
@@ -607,7 +631,7 @@
          clear_registration(**registration);
      }
 
-@@ -3728,15 +3733,16 @@
+@@ -3728,15 +3737,16 @@
      }
      for (auto& registration : unregistered_registrations)
          clear_registration(*registration);
@@ -627,7 +651,7 @@
  }
 
  void ServiceWorkerRegistry::clear_site_data_of(Web::StorageAPI::StorageKey const& storage_key)
-@@ -3840,10 +3846,10 @@
+@@ -3840,10 +3850,10 @@
      }
  }
 
@@ -640,7 +664,17 @@
      auto* store = m_session.service_worker_store.ptr();
      VERIFY(store);
 
-@@ -3862,9 +3868,12 @@
+@@ -3856,15 +3866,20 @@
+             auto& worker = **m_service_workers.get(*worker_id);
+             if (!worker.script_resources_are_stored)
+                 continue;
+-            if (auto script_resources = script_resource_map_of(worker); script_resources.has_value())
+-                worker.script_resources = script_resources.release_value();
++            auto script_resources = script_resource_map_of(worker);
++            if (!script_resources.has_value())
++                return false;
++            worker.script_resources = script_resources.release_value();
+             worker.script_resources_are_stored = false;
          }
      }
 
@@ -654,7 +688,7 @@
  }
 
  Optional<Vector<ServiceWorkerScriptResource>> ServiceWorkerRegistry::script_resource_map_of(ServiceWorkerRecord const& worker) const
-@@ -3881,26 +3890,27 @@
+@@ -3881,26 +3896,27 @@
      return script_resources.release_value();
  }
 
@@ -689,7 +723,7 @@
      }
 
      m_next_registration_id = max(m_next_registration_id, stored.value().greatest_registration_id);
-@@ -3973,6 +3983,7 @@
+@@ -3973,6 +3989,7 @@
          if (auto* registry = weak_this.ptr())
              registry->continue_activation_of_loaded_registrations(loaded_registrations);
      });
