@@ -70,8 +70,13 @@ impl BookmarkList {
         }
     }
 
-    fn publish(&self, tree: Bookmarks, readdressed: Option<String>) {
-        let previous = std::mem::replace(&mut *self.current(), Arc::new(tree));
+    /// Visible positions belong to one revision. Readers must never see a
+    /// replacement tree with the previous revision, even before the wake.
+    pub(super) fn publish(&self, tree: Bookmarks, readdressed: Option<String>) {
+        let mut current = self.current();
+        let previous = std::mem::replace(&mut *current, Arc::new(tree));
+        self.revision.fetch_add(1, Ordering::Relaxed);
+        drop(current);
         drop(previous);
         if let Some(url) = readdressed {
             self.fetched_pages().remove(&url);
@@ -96,7 +101,7 @@ impl BookmarkList {
         let Some(storage) = storage else {
             self.publish(updated, readdressed);
             drop(writer);
-            self.changed();
+            crate::engine::wake_all_windows();
             return Ok((value, None));
         };
         let list = Arc::clone(self);
@@ -108,9 +113,8 @@ impl BookmarkList {
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
             *writer = false;
             let saved = saved.map(|tree| list.publish(tree, readdressed));
-            let changed = saved.is_ok();
             let _ = finished.send(saved);
-            let details = list.finish_commit(writer, None, changed);
+            let details = list.finish_commit(writer, None);
             list.saved.notify_all();
             details
         })?;
@@ -124,7 +128,6 @@ impl BookmarkList {
         &self,
         writer: MutexGuard<'_, bool>,
         storage: Option<&Storage>,
-        changed: bool,
     ) -> Option<Arc<Bookmarks>> {
         let mut filled = false;
         let snapshot = loop {
@@ -138,11 +141,8 @@ impl BookmarkList {
             drop(departing);
             filled |= self.fill_details(&pending, storage, true) == Some(true);
         };
-        if changed || filled {
-            self.changed();
-        } else {
-            crate::engine::wake_all_windows();
-        }
+        // A failed save also unblocks pending details and user edits.
+        crate::engine::wake_all_windows();
         snapshot
     }
 }
@@ -245,6 +245,30 @@ mod tests {
     use crate::browser::{Fetched, Polled};
     use crate::storage::Paths;
     use elaris_core::bookmarks::BookmarkId;
+
+    #[test]
+    fn delayed_bookmark_publication_invalidates_the_visible_bar_before_the_wake() {
+        use elaris_core::settings::{BookmarksBar, TabLayout};
+
+        let mut state = AppState::new(Some("https://page.test/"));
+        state.set_tab_layout(TabLayout::Horizontal);
+        state.set_bookmarks_bar(BookmarksBar::Always);
+        let list = state.bookmarks.shared_list();
+        let first = list
+            .lock()
+            .add_link(BookmarkId::BAR, "First", "https://first.test/", 1)
+            .unwrap();
+        list.lock()
+            .add_link(BookmarkId::BAR, "Hidden", "https://hidden.test/", 2)
+            .unwrap();
+        state.bookmarks.visible_bar.set((list.revision(), 0, 1));
+        assert_eq!(state.bookmarks_on_show(), ["https://first.test/"]);
+
+        let mut replacement = list.lock().clone();
+        replacement.remove(first).unwrap();
+        list.publish(replacement, None);
+        assert!(state.bookmarks_on_show().is_empty());
+    }
 
     #[test]
     fn a_stalled_edit_keeps_readers_on_the_last_save_and_a_conflict_keeps_the_draft() {

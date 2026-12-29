@@ -32,7 +32,7 @@ impl BookmarkList {
             let encoded = storage.map(|_| updated.encode_toml());
             let writer = self.writer();
             if !Arc::ptr_eq(&base, &self.current()) {
-                self.finish_commit(writer, storage, false);
+                self.finish_commit(writer, storage);
                 continue;
             }
             drop(base);
@@ -41,9 +41,9 @@ impl BookmarkList {
                 _ => Ok(()),
             };
             if saved.is_ok() {
-                *self.current() = Arc::new(updated);
+                self.publish(updated, None);
             }
-            self.finish_commit(writer, storage, saved.is_ok());
+            self.finish_commit(writer, storage);
             return saved.map(|()| summary);
         }
     }
@@ -342,7 +342,7 @@ mod tests {
         state.browser.cancel_fetches();
         other.poll_bookmark_details(&Polled::default(), &mut tx);
         assert!(!other.browser.fetching());
-        list.finish_commit(writer, None, false);
+        list.finish_commit(writer, None);
         assert!(!list.fetched_pages().contains_key(url));
         assert!(!list.lock().bar()[0].missing_details());
         other.poll_bookmark_details(&Polled::default(), &mut tx);
@@ -442,7 +442,7 @@ mod tests {
         assert!(state.bookmarks.pending_details.contains_key(url));
         assert!(state.browser.fetch_urls().next().is_none());
         state.release_bookmark_fetches();
-        list.finish_commit(writer, None, false);
+        list.finish_commit(writer, None);
         assert_eq!(list.fetched_pages().get(url), Some(&state.window_id));
         assert!(list.lock().get(id).unwrap().favicon.is_none());
 

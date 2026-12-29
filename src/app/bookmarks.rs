@@ -79,13 +79,6 @@ impl BookmarkList {
         self.revision.load(Ordering::Relaxed)
     }
 
-    /// Tells every window of the profile to redraw, and returns the new revision.
-    fn changed(&self) -> u64 {
-        let revision = self.revision.fetch_add(1, Ordering::Relaxed) + 1;
-        crate::engine::wake_all_windows();
-        revision
-    }
-
     /// Called with the writer held. Polls defer while a snapshot owns the tree;
     /// a departing window has no next poll, so its final batch can detach it.
     fn fill_details(
@@ -105,11 +98,13 @@ impl BookmarkList {
                 .get(url)
                 .map(|details| (details.title.as_deref(), details.favicon.as_ref()))
         });
-        if changed
-            && let Some(storage) = storage
-            && let Err(error) = storage.save_bookmark_details(Arc::clone(&bookmarks))
-        {
-            elaris_core::log::error!("storage", "cannot save bookmark details: {error}");
+        if changed {
+            self.revision.fetch_add(1, Ordering::Relaxed);
+            if let Some(storage) = storage
+                && let Err(error) = storage.save_bookmark_details(Arc::clone(&bookmarks))
+            {
+                elaris_core::log::error!("storage", "cannot save bookmark details: {error}");
+            }
         }
         drop(bookmarks);
         if leaving {
@@ -159,9 +154,7 @@ impl BookmarkList {
             .any(|details| details.release_claim.is_some());
         let changed = self.fill_details(&pending, storage, true) == Some(true);
         drop(writer);
-        if changed {
-            self.changed();
-        } else if releasing {
+        if changed || releasing {
             // Another window can now fetch what these details still lack.
             crate::engine::wake_all_windows();
         }
@@ -294,9 +287,8 @@ pub(crate) fn new_list(has_storage: bool) -> SharedBookmarks {
 impl BookmarkList {
     /// Fills the list with what storage read at launch.
     pub(crate) fn apply_startup(&self, bookmarks: Bookmarks) {
-        *self.current() = Arc::new(bookmarks);
+        self.publish(bookmarks, None);
         self.ready.store(true, Ordering::Release);
-        self.revision.fetch_add(1, Ordering::Release);
         crate::engine::wake_all_windows();
     }
 }
@@ -469,7 +461,7 @@ impl AppState {
             storage
                 .reload_bookmarks((*current).clone())
                 .map(|replacement| {
-                    *self.bookmarks.list.current() = Arc::new(replacement);
+                    self.bookmarks.list.publish(replacement, None);
                 })
         };
         match result {
@@ -487,8 +479,9 @@ impl AppState {
     }
 
     fn bookmarks_changed(&mut self) {
-        self.bookmarks.seen = self.bookmarks.list.changed();
+        self.bookmarks.seen = self.bookmarks_revision();
         self.prune_bookmark_caches();
+        crate::engine::wake_all_windows();
     }
 
     #[cfg(test)]
