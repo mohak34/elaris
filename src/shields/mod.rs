@@ -230,9 +230,24 @@ impl Service {
     }
 
     /// Whether the saved filters, or a failure to read them, have been published.
+    #[cfg(any(test, feature = "ladybird-bridge"))]
     pub fn ready(&self) -> bool {
         let state = self.state.lock().unwrap();
         state.configuring == 0 && state.rules.is_some()
+    }
+
+    /// A completed load can still be a failure. Keep the profile's first views
+    /// pending until its policy can actually be installed.
+    pub fn can_open(&self, enabled: bool) -> bool {
+        if !self.started() {
+            return true;
+        }
+        let state = self.state.lock().unwrap();
+        state.configuring == 0
+            && state
+                .rules
+                .as_ref()
+                .is_some_and(|rules| !enabled || rules.is_ok())
     }
 
     /// A failed service can support a disabled session, but cannot turn it on.

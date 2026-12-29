@@ -87,7 +87,10 @@ impl AppState {
                 .is_some_and(|engine| engine.waiting_for_shields)
             {
                 shared.apply_filter_writes();
-                shared.shields.ready()
+                let enabled = shared
+                    .read_settings(|settings| settings.content_blocking.enabled)
+                    .unwrap_or(self.settings.content_blocking.enabled);
+                shared.shields.can_open(enabled)
             } else {
                 changed
             }

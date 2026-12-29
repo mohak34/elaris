@@ -187,9 +187,15 @@ impl Browser {
         self.engine.is_some()
     }
 
-    /// Gives the browser the engine that shows its tabs, opening a view for each.
-    #[cfg(any(feature = "ladybird-bridge", test))]
+    #[cfg(test)]
     pub(crate) fn connect(&mut self, engine: Engine) {
+        self.connect_with_pending_profiles(engine, &[]);
+    }
+
+    /// Connect all sessions, keeping the tabs of profiles awaiting Shields in
+    /// the normal view queue. A later sync opens only pages that still exist.
+    #[cfg(any(feature = "ladybird-bridge", test))]
+    pub(crate) fn connect_with_pending_profiles(&mut self, engine: Engine, pending: &[ProfileId]) {
         self.invalidate_tab_views();
         // Whether its views are private is the browser's own, whichever handle it was given.
         let engine = engine.in_mode(self.private).for_browser();
@@ -203,6 +209,9 @@ impl Browser {
             .filter(|(profile, _)| !self.private || *profile == active)
             .map(|(profile, lease)| (*profile, engine.for_profile(*profile, lease.clone())))
             .collect();
+        for &profile in pending {
+            self.defer_profile_views(profile, true);
+        }
         self.engine = self.engines.get(&active).cloned();
         self.settle_extension_page_waits();
         // Ladybird creates each view with its current global appearance. Set it before creating

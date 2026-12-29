@@ -618,7 +618,7 @@ impl Engine {
             Command::SetPermission(origin, kind, state) => {
                 SessionCommand::Permission(origin, kind, state)
             }
-            #[cfg(feature = "ladybird-bridge")]
+            #[cfg(any(test, feature = "ladybird-bridge"))]
             Command::SetPermissions(store) => SessionCommand::Permissions(store),
             other => return other,
         };

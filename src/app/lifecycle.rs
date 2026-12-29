@@ -5,7 +5,7 @@ use elaris_ui::{Key, KeyEvent, Tx};
 
 use super::AppState;
 mod poll;
-#[cfg(feature = "ladybird-bridge")]
+#[cfg(any(test, feature = "ladybird-bridge"))]
 use crate::engine::Engine;
 use crate::omnibox;
 use crate::ui::viewport::focus_key;
@@ -140,17 +140,16 @@ fn start_engine(state: &mut AppState) {
     }
 }
 
-#[cfg(feature = "ladybird-bridge")]
+#[cfg(any(test, feature = "ladybird-bridge"))]
 pub(super) fn connect_engine(state: &mut AppState, engine: Engine) {
     let owner = state.engine_owner();
     let lease = state._profile.as_ref().map(|profile| profile.lease());
     let engine = engine.owned_by(owner).leased_by(lease);
     state.with_shared_preferences(|state| {
-        if !state.send_all_preferences(&engine).is_empty() {
-            state.shields.starting = Some(engine);
-            return;
-        }
-        state.browser.connect(engine);
+        let pending = state.send_all_preferences(&engine);
+        state
+            .browser
+            .connect_with_pending_profiles(engine, &pending);
         crate::startup_perf::mark_once("browser_connected_to_engine");
         state.sync_engine_spare_renderer();
     });

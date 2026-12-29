@@ -2281,6 +2281,133 @@ fn shields_waits_only_for_the_new_profiles_views() {
 }
 
 #[test]
+fn shields_failed_startup_waits_for_disable_before_opening() {
+    check_shields_recovery(false);
+}
+
+#[test]
+fn shields_failed_deferred_profile_waits_for_repaired_rules_before_opening() {
+    check_shields_recovery(true);
+}
+
+fn check_shields_recovery(deferred: bool) {
+    use crate::engine::{Command, Engine, SessionCommand, ViewCommand};
+    use std::time::{Duration, Instant};
+
+    let root = tempfile::tempdir().unwrap();
+    let host = crate::profiles::host(Paths::for_profile_root(root.path())).unwrap();
+    let mut state = AppState::new(Some("https://home.example/"));
+    let profile = if deferred {
+        host.create("Work").unwrap()
+    } else {
+        ProfileId::DEFAULT
+    };
+    let services = host.services(profile).unwrap();
+    let shared = services.shared();
+    let mut settings = shared.settings(Default::default()).0;
+    settings.content_blocking.lists.clear();
+    settings.content_blocking.custom_filters = "||blocked.example^".into();
+    shared.publish_settings(&settings);
+    let path = services.paths().application_dir.join("Shields");
+    std::fs::write(&path, "not a directory").unwrap();
+    let wait = || {
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while !shared.shields.ready() {
+            assert!(Instant::now() < deadline);
+            std::thread::yield_now();
+        }
+    };
+    crate::app::shields::configure(&services);
+    wait();
+    assert!(shared.shields.failure().is_some());
+    let (engine, fake) = Engine::fake();
+    state.browser.note_scale(1.0);
+    state.browser.note_dark(false);
+    state.browser.set_viewport([100.0, 50.0]);
+    let add_page = |state: &mut AppState| {
+        state
+            .browser
+            .restore_tab_into(
+                "https://work.example/",
+                "",
+                false,
+                crate::tab::TabSection::Regular,
+                state.browser.active_space(),
+                profile,
+            )
+            .unwrap()
+    };
+    let tab = if deferred {
+        state.browser.connect(engine);
+        state.represent_profile(profile.raw()).unwrap();
+        let tab = add_page(&mut state);
+        state.activate(tab);
+        tab
+    } else {
+        crate::app::lifecycle::connect_engine(&mut state, engine);
+        state.browser.active_tab().unwrap().id()
+    };
+    let closed = add_page(&mut state);
+    state.browser.close_tab(closed);
+    let target = "https://latest.example/";
+    state.browser.navigate(tab, target).unwrap();
+    for _ in 0..2 {
+        state.poll_shields(&mut Tx::default());
+        state.browser.poll_noticed();
+        assert!(
+            !fake
+                .commands
+                .try_iter()
+                .any(|cmd| matches!(cmd, Command::Open(id, ..) if id == tab || id == closed)),
+            "opened before policy recovery"
+        );
+    }
+    if deferred {
+        std::fs::remove_file(path).unwrap();
+        crate::app::shields::configure(&services);
+    } else {
+        state.set_content_blocking(false);
+    }
+    wait();
+    for _ in 0..2 {
+        state.poll_shields(&mut Tx::default());
+        state.browser.poll_noticed();
+    }
+    let mut ready = false;
+    let mut opened = Vec::new();
+    let mut loaded = Vec::new();
+    for command in fake.commands.try_iter() {
+        match command {
+            Command::InSession(scope, SessionCommand::Shields(policy))
+                if deferred && scope.key.profile() == profile =>
+            {
+                ready = policy.enabled
+                    && policy
+                        .filters()
+                        .unwrap()
+                        .to_str()
+                        .unwrap()
+                        .contains("||blocked.example^");
+            }
+            Command::Shields(key, policy) if !deferred && key.profile() == profile => {
+                ready = !policy.enabled && policy.filters().is_ok();
+            }
+            Command::Open(id, ..) => {
+                assert!(ready);
+                opened.push(id);
+            }
+            Command::View(id, ViewCommand::Load(url) | ViewCommand::Restore(url)) => {
+                loaded.push((id, url))
+            }
+            _ => {}
+        }
+    }
+    assert_eq!(opened, [tab]);
+    assert_eq!(loaded, [(tab, target.to_owned())]);
+    crate::app::unregister_window(state.window_id);
+}
+
+#[test]
 fn shields_cannot_be_enabled_when_the_profile_failed_to_load_its_filters() {
     let root = tempfile::tempdir().unwrap();
     let host = crate::profiles::host(Paths::for_profile_root(root.path())).unwrap();
