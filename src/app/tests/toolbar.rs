@@ -171,7 +171,7 @@ fn toolbar_drop_box_matches_the_landing_slot_without_moving_the_target() {
         (sidebar, "spacer-end-1", "reload", true, "spacer-start-4"),
         (strip, "tile-bookmarks", "extensions", false, "bookmarks"),
         (compact, "back", "reload", true, "back"),
-        (compact, "tile-spacer", "menu", true, "spacer-end-4"),
+        (compact, "tile-spacer", "menu", true, "spacer-end-3"),
     ] {
         let mut state = AppState::new(Some("one.example"));
         state.set_tab_layout(layout);
