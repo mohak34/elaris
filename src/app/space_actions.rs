@@ -323,7 +323,7 @@ impl AppState {
             .map_or(self.browser.active_profile(), |space| {
                 self.browser.space_profile(space.id)
             });
-        self.sync_containers();
+        self.sync_profile_directory();
         self.spaces_ui.editor = Some(SpaceEditor {
             settings: self.draft_settings(profile),
             profile,
@@ -359,7 +359,7 @@ impl AppState {
             return;
         }
         self.represent_profile(profile.raw());
-        self.sync_containers();
+        self.sync_profile_directory();
         let settings = self.space_search_settings(profile).into_owned();
         let window = self.window_profile();
         if let Some(editor) = self.spaces_ui.editor.as_mut() {

@@ -3,12 +3,22 @@
 use super::AppState;
 pub(crate) use crate::browser::opens_in_containers;
 use crate::tab::TabSection;
+use elaris_core::appearance::AccentColor;
 use elaris_core::context::{ContainerId, ProfileId};
 use elaris_core::profiles::ContainerInfo;
+use elaris_session::spaces::SpaceId;
 use elaris_ui::Tx;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 static REVISION: AtomicU64 = AtomicU64::new(1);
+
+pub(crate) struct SignIn<'a> {
+    pub(crate) profile: ProfileId,
+    pub(crate) container: ContainerId,
+    pub(crate) space: Option<SpaceId>,
+    pub(crate) label: &'a str,
+    pub(crate) color: AccentColor,
+}
 
 #[derive(Default)]
 pub(super) struct Directory {
@@ -17,30 +27,94 @@ pub(super) struct Directory {
 }
 
 impl AppState {
+    /// Space order determines menu order. A shared sign-in keeps the oldest Space's name.
+    pub(crate) fn sign_ins(&self) -> Vec<SignIn<'_>> {
+        let mut seen = std::collections::HashSet::new();
+        let spaces = self
+            .browser
+            .spaces()
+            .all()
+            .iter()
+            .filter_map(|s| self.browser.space_sign_in(s.id));
+        let extras = self.openable_profiles().flat_map(|info| {
+            let profile = info.id;
+            std::iter::once((profile, ContainerId::DEFAULT)).chain(
+                self.containers_of(profile)
+                    .unwrap_or_default()
+                    .iter()
+                    .map(move |c| (profile, c.id)),
+            )
+        });
+        spaces
+            .chain(extras)
+            .filter(|key| seen.insert(*key))
+            .filter_map(|(profile, container)| self.sign_in(profile, container))
+            .collect()
+    }
+
+    pub(crate) fn sign_in(&self, profile: ProfileId, container: ContainerId) -> Option<SignIn<'_>> {
+        let owner = self.openable_profiles().find(|info| info.id == profile)?;
+        let named = self
+            .containers_of(profile)
+            .unwrap_or_default()
+            .iter()
+            .find(|c| c.id == container);
+        let space = self
+            .browser
+            .spaces()
+            .all()
+            .iter()
+            .filter(|s| self.browser.space_sign_in(s.id) == Some((profile, container)))
+            .min_by_key(|s| (s.catalog_id.unwrap_or(u64::MAX), s.id.raw()));
+        let label = space
+            .map(|s| &s.name)
+            .or_else(|| named.map(|c| &c.name))
+            .unwrap_or(&owner.name);
+        let color = named
+            .map(|c| c.color)
+            .or_else(|| {
+                space
+                    .and_then(|s| s.color.as_deref())
+                    .or(owner.color.as_deref())
+                    .and_then(AccentColor::from_config_key)
+            })
+            .unwrap_or_default();
+        Some(SignIn {
+            profile,
+            container,
+            space: space.map(|s| s.id),
+            label,
+            color,
+        })
+    }
+
     pub(super) fn sync_containers(&mut self) -> bool {
         if self.browser.private {
             return false;
         }
         let revision = REVISION.load(Ordering::Acquire);
         if revision == self.containers.revision
-            && self
-                .browser
-                .profiles()
-                .eq(self.containers.entries.iter().map(|entry| entry.0))
+            && self.openable_profiles().map(|info| info.id).eq(self
+                .containers
+                .entries
+                .iter()
+                .map(|entry| entry.0))
         {
             return false;
         }
+        let host = crate::profiles::opened();
         self.containers.entries = self
-            .browser
-            .profiles()
-            .map(|profile| {
-                let entries = self
-                    .browser
-                    .profile_lease(profile)
-                    .map_or(Ok(Vec::new()), |lease| {
-                        lease.containers().map_err(|error| error.to_string())
-                    });
-                (profile, entries)
+            .openable_profiles()
+            .map(|info| {
+                let profile = info.id;
+                // A sign-in can outlive the last Space that used its profile.
+                let entries = match self.browser.profile_lease(profile) {
+                    Some(lease) => lease.containers(),
+                    None => host.as_ref().map_or(Ok(Vec::new()), |host| {
+                        host.registry().acquire(profile)?.containers()
+                    }),
+                };
+                (profile, entries.map_err(|error| error.to_string()))
             })
             .collect();
         self.containers.revision = revision;
@@ -79,7 +153,7 @@ impl AppState {
             Ok(_) => {
                 self.close_profile_editor();
                 REVISION.fetch_add(1, Ordering::Release);
-                self.sync_containers();
+                self.sync_profile_directory();
             }
             Err(error) => self.profile_error = Some(error.to_string()),
         }
@@ -108,7 +182,7 @@ impl AppState {
             );
         }
         REVISION.fetch_add(1, Ordering::Release);
-        self.sync_containers();
+        self.sync_profile_directory();
     }
 
     fn remove_container(&mut self, profile: ProfileId, id: ContainerId) -> Result<(), String> {

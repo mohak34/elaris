@@ -9,6 +9,84 @@ use elaris_core::paths::Paths;
 const MAIL: &str = "https://mail.example.test/";
 
 #[test]
+fn sign_ins_group_spaces_by_site_and_keep_the_earliest_name_before_extras() {
+    let root = tempfile::tempdir().unwrap();
+    let host = crate::profiles::host(Paths::for_profile_root(root.path())).unwrap();
+    let home = ProfileId::DEFAULT;
+    let lease = host.services(home).unwrap().lease();
+    let work = lease.create_container("Work", "green").unwrap();
+    let other = host.create("Client").unwrap();
+    host.services(other)
+        .unwrap()
+        .lease()
+        .create_container("Old Gmail", "pink")
+        .unwrap();
+    let mut state = AppState::new(Some(MAIL));
+    let first = state.browser.active_space();
+    state.browser.rename_space(first, "Personal");
+    let reading = state
+        .browser
+        .create_space("Reading", None, None, home)
+        .unwrap();
+    state
+        .browser
+        .set_space_container(reading, Some(ContainerId::DEFAULT.raw()));
+    let university = state
+        .browser
+        .create_space("University", None, None, home)
+        .unwrap();
+    state
+        .browser
+        .set_space_container(university, Some(work.raw()));
+    state.publish_spaces();
+    state.browser.move_space(reading, 0);
+    state.browser.rename_space(first, "Home");
+    state.sync_profile_directory();
+    let list = state.sign_ins();
+    assert_eq!(
+        list.iter().map(|s| s.label).collect::<Vec<_>>(),
+        ["Home", "University", "Client", "Old Gmail"]
+    );
+    assert_eq!(list[0].space, Some(first));
+    assert_eq!((list[1].profile, list[1].container), (home, work));
+    assert_eq!(list[1].color, elaris_core::appearance::AccentColor::Green);
+    assert!(list[2..].iter().all(|s| s.space.is_none()));
+    crate::app::unregister_window(state.window_id);
+}
+
+#[test]
+fn a_saved_space_without_a_container_starts_new_tabs_with_its_own_sign_in() {
+    let root = tempfile::tempdir().unwrap();
+    let host = crate::profiles::host(Paths::for_profile_root(root.path())).unwrap();
+    let home = ProfileId::DEFAULT;
+    let named = host
+        .services(home)
+        .unwrap()
+        .lease()
+        .create_container("Work", "blue")
+        .unwrap();
+    for stored in [None, Some(ContainerId::DEFAULT.raw())] {
+        let mut state = AppState::new(Some(MAIL));
+        state
+            .browser
+            .set_space_container(state.browser.active_space(), stored);
+        state.open_in_container(home, named, MAIL, &mut Tx::default());
+        let saved = elaris_session::encode(&[state.session_snapshot()], true).unwrap();
+        let mut restored = AppState::new(None);
+        restored.restore_session(&elaris_session::decode(&saved).unwrap().unwrap()[0]);
+        assert_eq!(restored.browser.active_tab().unwrap().container_id(), named);
+        let tab = restored.browser.open_tab(MAIL).unwrap();
+        assert_eq!(
+            restored.browser.tab(tab).unwrap().container_id(),
+            ContainerId::DEFAULT
+        );
+        for window in [restored, state] {
+            crate::app::unregister_window(window.window_id);
+        }
+    }
+}
+
+#[test]
 fn a_space_default_applies_to_new_tabs_only_and_survives_a_restart() {
     let root = tempfile::tempdir().unwrap();
     let host = crate::profiles::host(Paths::for_profile_root(root.path())).unwrap();
@@ -332,7 +410,10 @@ fn container_tabs_keep_their_owner_through_navigation_popups_and_transfer() {
     assert!(state.extension_source_tab().is_none());
     let blank = state.browser.open_tab("elaris://newtab").unwrap();
     state.browser.navigate(blank, MAIL).unwrap();
-    assert_eq!(state.browser.tab_engine(blank).unwrap().context(), key);
+    assert_eq!(
+        state.browser.tab_engine(blank).unwrap().context(),
+        ContextKey::Persistent(profile, ContainerId::DEFAULT)
+    );
     state
         .browser
         .navigate_internal(
@@ -348,7 +429,7 @@ fn container_tabs_keep_their_owner_through_navigation_popups_and_transfer() {
         .unwrap();
     state.browser.insert_popup(tab, 9, true);
     let popup = state.browser.active_tab().unwrap().id();
-    for page in [tab, blank, copy, link, popup] {
+    for page in [tab, copy, link, popup] {
         assert_eq!(state.browser.tab_engine(page).unwrap().context(), key);
     }
     state.browser.reload_clearing_cache(tab);
@@ -409,7 +490,11 @@ fn moving_to_a_space_with_the_same_container_number_keeps_the_original_login() {
     crate::app::new_tab(&mut state, &mut tx);
     let child = state.browser.active_tab().unwrap();
     assert_ne!(child.id(), tab);
-    assert_eq!((child.profile(), child.container_id()), (home, personal));
+    assert_eq!(
+        (child.profile(), child.container_id()),
+        (work, ContainerId::DEFAULT)
+    );
+    assert_eq!(state.browser.tab(tab).unwrap().container_id(), personal);
     state.new_tab_in_profile(work, &mut tx);
     let explicit = state.browser.active_tab().unwrap();
     assert_eq!(

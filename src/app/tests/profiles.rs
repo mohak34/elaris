@@ -3731,6 +3731,36 @@ fn windows_share_space_edits_but_keep_their_own_tabs() {
 }
 
 #[test]
+fn changing_a_shared_spaces_profile_reaches_other_windows_without_reloading_tabs() {
+    let root = tempfile::tempdir().unwrap();
+    let host = crate::profiles::host(Paths::for_profile_root(root.path())).unwrap();
+    let mut one = AppState::new(Some(ORIGIN));
+    let first = one.browser.active_space();
+    one.browser.rename_space(first, "Personal");
+    one.persist_session();
+    let mut two = AppState::new_window();
+    let local = two.browser.active_space();
+    let page = two.browser.open_tab(ORIGIN).unwrap();
+    let work = host.create("Client").unwrap();
+    one.represent_profile(work.raw()).unwrap();
+    one.browser.set_space_profile(first, work);
+    one.persist_session_if_changed();
+    two.browser.rename_space(local, "Invoices");
+    assert!(two.sync_space_catalog());
+    assert_eq!(two.browser.active_profile(), work);
+    assert_eq!(two.browser.tab(page).unwrap().profile(), ProfileId::DEFAULT);
+    assert_eq!(two.browser.tab(page).unwrap().url, ORIGIN);
+    let new = two.browser.open_tab(ORIGIN).unwrap();
+    assert_eq!(two.browser.tab(new).unwrap().profile(), work);
+    one.sync_space_catalog();
+    assert_eq!(one.browser.spaces().get(first).unwrap().name, "Invoices");
+    assert_eq!(one.browser.active_profile(), work);
+    for window in [one, two] {
+        crate::app::unregister_window(window.window_id);
+    }
+}
+
+#[test]
 fn pending_space_edits_merge_with_another_windows_changes() {
     for save_first in [false, true] {
         let root = tempfile::tempdir().unwrap();

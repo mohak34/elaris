@@ -449,16 +449,6 @@ impl AppState {
         if self.browser.private {
             return self.browser.open_tab(url);
         }
-        if let Some(tab) = self
-            .browser
-            .active_tab()
-            .filter(|tab| tab.container().is_some() && self.browser.space_container().is_none())
-        {
-            if owner == tab.profile() {
-                return self.browser.open_tab(url);
-            }
-            return self.browser.open_tab_as(url, owner);
-        }
         if owner == self.browser.active_profile() {
             return self.browser.open_tab(url);
         }

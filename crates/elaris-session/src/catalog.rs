@@ -57,7 +57,7 @@ impl SpaceCatalog {
     }
 
     /// Refresh metadata in place. An open window keeps its own tabs and their original owner.
-    pub fn refresh(&self, spaces: &mut Spaces) -> bool {
+    pub fn refresh(&self, spaces: &mut Spaces, available: impl Fn(u64) -> bool) -> bool {
         let before = spaces.clone();
         // Windows opened before the first edit share the untouched initial Space too.
         let profile = spaces.list[0].profile;
@@ -72,7 +72,7 @@ impl SpaceCatalog {
             if let Some(entry) = self
                 .entries
                 .iter()
-                .find(|e| e.catalog_id == space.catalog_id && e.profile == space.profile)
+                .find(|e| e.catalog_id == space.catalog_id && available(e.profile))
             {
                 let id = space.id;
                 space.clone_from(entry);
@@ -105,8 +105,7 @@ impl SpaceCatalog {
         let before = previous.map_or(&[][..], Spaces::all);
         for old in before {
             if !spaces.contains(old.id) && old.catalog_id.is_some() {
-                self.entries
-                    .retain(|e| e.catalog_id != old.catalog_id || e.profile != old.profile);
+                self.entries.retain(|e| e.catalog_id != old.catalog_id);
             }
         }
         for space in &mut spaces.list {
@@ -123,7 +122,7 @@ impl SpaceCatalog {
                 && let Some(entry) = self
                     .entries
                     .iter_mut()
-                    .find(|e| e.catalog_id == space.catalog_id && e.profile == old.profile)
+                    .find(|e| e.catalog_id == space.catalog_id)
             {
                 if old.name != space.name {
                     entry.name.clone_from(&space.name);

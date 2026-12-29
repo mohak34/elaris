@@ -59,13 +59,10 @@ impl Browser {
 
     /// The extension page a New Tab of the active space opens on.
     pub(crate) fn extension_new_tab(&self) -> Option<String> {
-        if self.space_container().map_or_else(
-            || {
-                self.active_tab()
-                    .is_some_and(|tab| tab.container().is_some())
-            },
-            |id| id != ContainerId::DEFAULT,
-        ) {
+        if self
+            .space_container()
+            .is_some_and(|id| id != ContainerId::DEFAULT)
+        {
             return None;
         }
         self.extension_new_tab_of(self.active_profile())
@@ -117,38 +114,29 @@ impl Browser {
 
     /// Opens a tab at the end of the list loading `address`, and makes it active if no tab is.
     pub(crate) fn open_tab(&mut self, address: &str) -> Result<TabId, Error> {
-        let container = self.space_container();
         if let Some(route) = InternalRoute::parse(address) {
             if let Some(id) = self.settings_for_route(&route) {
                 self.navigate_internal(id, route)?;
                 return Ok(id);
             }
-            if container.is_some() && !route.is_new_tab() {
+            if !route.is_new_tab() {
                 return self.open_tab_as(address, self.active_profile());
             }
         }
-        let profile = self.active_profile();
-        let site = match container {
-            Some(ContainerId::DEFAULT) => None,
-            Some(id) => Some(self.site(profile, id).ok_or(Error::Address(
-                "This space’s container is unavailable. Choose another in Edit Space.",
-            ))?),
-            None => self
-                .active_tab()
-                .filter(|page| page.container().is_some())
-                .map(Tab::site),
-        };
-        match site {
-            Some(site) => self.restore_tab_into(
-                address,
-                "",
-                false,
-                TabSection::Regular,
-                self.active_space,
-                site,
-            ),
-            None => self.open_tab_as(address, profile),
+        let site = self.space_site(self.active_space).ok_or(Error::Address(
+            "This Space’s sign-ins are unavailable. Choose another in Edit Space.",
+        ))?;
+        if site.container.is_none() {
+            return self.open_tab_as(address, site.profile);
         }
+        self.restore_tab_into(
+            address,
+            "",
+            false,
+            TabSection::Regular,
+            self.active_space,
+            site,
+        )
     }
 
     /// Opens `address` in a new tab of the active space, browsing with `profile`.

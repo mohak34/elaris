@@ -49,10 +49,9 @@ impl AppState {
 
     /// Reads the profiles again when any window changed them. Cheap when nothing did.
     pub(crate) fn sync_profile_directory(&mut self) -> bool {
-        let containers_changed = self.sync_containers();
         let revision = profiles::directory_revision();
         if revision == self.profile_directory_revision && !self.profile_directory.is_empty() {
-            return containers_changed;
+            return self.sync_containers();
         }
         let first_read = revision != self.profile_directory_revision;
         self.profile_directory_revision = revision;
@@ -63,9 +62,9 @@ impl AppState {
                 if first_read {
                     elaris_core::log::warn!("storage", "could not list the profiles: {error}");
                 }
-                return containers_changed;
+                return self.sync_containers();
             }
-            None => return containers_changed,
+            None => return self.sync_containers(),
         };
         let changed = listed != self.profile_directory;
         if changed {
@@ -78,7 +77,7 @@ impl AppState {
             }
         }
         self.profile_directory = listed;
-        changed || containers_changed
+        changed | self.sync_containers()
     }
 
     /// The registry's record of this window's own profile.

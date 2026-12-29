@@ -638,8 +638,9 @@ impl AppState {
                 self.address_error = Some(error.to_string());
             }
         } else {
-            self.open_tab_in_front_as(InternalPage::NewTab.address(), profile)
-                .expect("valid built-in New Tab route");
+            if let Err(error) = self.open_tab_in_front(InternalPage::NewTab.address()) {
+                self.address_error = Some(error.to_string());
+            }
             self.open_omnibox(omnibox::Mode::New);
         }
         self

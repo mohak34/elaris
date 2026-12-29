@@ -84,6 +84,17 @@ impl AppState {
             return;
         }
         let catalog = Arc::clone(&self.browser.catalog);
+        for entry in catalog.entries() {
+            if self
+                .browser
+                .spaces()
+                .all()
+                .iter()
+                .any(|s| s.catalog_id == entry.catalog_id && s.profile != entry.profile)
+            {
+                self.represent_profile(entry.profile);
+            }
+        }
         let placeholder =
             self.browser.spaces() == &Spaces::starting_in(self.browser.active_profile().raw());
         let replace = fresh && self.browser.tabs().is_empty() && placeholder;

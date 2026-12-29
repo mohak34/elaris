@@ -86,10 +86,12 @@ impl Browser {
     }
 
     pub(crate) fn refresh_space_definitions(&mut self) {
-        if self.catalog.refresh(&mut self.spaces) {
-            self.relayout();
-            self.bump_tab_membership_revision();
-            self.mark_session_changed();
+        if self.catalog.refresh(&mut self.spaces, |raw| {
+            self.profiles.iter().any(|(id, _)| id.raw() == raw)
+        }) {
+            self.engine = self.engines.get(&self.active_profile()).cloned();
+            self.favourites_moved();
+            self.trim_splits();
         }
     }
 
@@ -465,6 +467,22 @@ impl Browser {
         if !self.private && self.spaces.set_default_container(id, container) {
             self.mark_session_changed();
         }
+    }
+
+    pub(crate) fn space_site(&self, id: SpaceId) -> Option<Site> {
+        let (profile, container) = self.space_sign_in(id)?;
+        self.site(profile, container)
+    }
+
+    /// Comparing sign-ins must not acquire a storage lease or open a tab.
+    pub(crate) fn space_sign_in(&self, id: SpaceId) -> Option<(ProfileId, ContainerId)> {
+        let space = self.spaces.get(id)?;
+        let profile = self.profile_by_raw(space.profile)?;
+        let container = space
+            .default_container
+            .and_then(ContainerId::from_raw)
+            .unwrap_or(ContainerId::DEFAULT);
+        Some((profile, container))
     }
 
     pub(crate) fn space_container(&self) -> Option<ContainerId> {
