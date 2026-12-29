@@ -93,13 +93,12 @@ impl AppState {
         self.has_spaces() && self.openable_profiles().count() > 1
     }
 
-    /// Opens a New Tab browsing with `profile`, in the space [`Self::show_space_for`] picks.
+    /// Opens a New Tab browsing with `profile`, in the current Space.
     pub(crate) fn new_tab_in_profile(&mut self, profile: ProfileId, tx: &mut elaris_ui::Tx) {
         let Some(profile) = self.represent_profile(profile.raw()) else {
             self.address_error = Some("This profile cannot be opened.".into());
             return;
         };
-        self.show_space_for(profile, tx);
         super::lifecycle::new_tab_as(self, Some(profile), tx);
     }
 
@@ -114,7 +113,7 @@ impl AppState {
     ) {
         self.dismiss_context_menu();
         self.dismiss_page_menu();
-        if self.copy_to_profile(source, profile, url, tx).is_some() {
+        if self.copy_to_profile(source, profile, url).is_some() {
             super::lifecycle::focus_opened_tab(self, tx);
         } else {
             self.toasts
@@ -123,14 +122,8 @@ impl AppState {
     }
 
     /// The tab [`Self::open_in_profile`] opens. The menu can outlive what it was drawn from, so
-    /// everything it offered is checked again before the space on screen changes.
-    fn copy_to_profile(
-        &mut self,
-        source: TabId,
-        profile: ProfileId,
-        url: &str,
-        tx: &mut elaris_ui::Tx,
-    ) -> Option<TabId> {
+    /// everything it offered is checked again before opening the tab.
+    fn copy_to_profile(&mut self, source: TabId, profile: ProfileId, url: &str) -> Option<TabId> {
         if !self.has_spaces() || self.browser.tab(source).is_none() {
             return None;
         }
@@ -138,24 +131,7 @@ impl AppState {
         self.sync_profile_directory();
         self.openable_profiles().find(|info| info.id == profile)?;
         let profile = self.represent_profile(profile.raw())?;
-        self.show_space_for(profile, tx);
         self.open_tab_in_front_as(address.as_str(), profile).ok()
-    }
-
-    /// Shows the space a new tab of `profile` opens in: the one on screen, or with
-    /// `profile_tabs_in_own_space` the last used Space of that profile. The
-    /// window follows that space's profile at once, whose settings then place the tab.
-    fn show_space_for(&mut self, profile: ProfileId, tx: &mut elaris_ui::Tx) {
-        if !self.app_setting(|settings| settings.profile_tabs_in_own_space) {
-            return;
-        }
-        self.sync_space_catalog();
-        if let Some(space) = self.preferred_space(profile)
-            && space != self.browser.active_space()
-        {
-            self.switch_space(space, tx);
-            self.follow_space_profile();
-        }
     }
 
     /// The default profile's services, which hold every window's saved session. None before

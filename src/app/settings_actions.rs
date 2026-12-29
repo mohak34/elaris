@@ -17,9 +17,8 @@ use elaris_core::permissions::{AutoplayPolicy, PermissionKind, PermissionState, 
 use elaris_core::settings::WindowDecorations;
 use elaris_core::settings::{
     AddressBarPosition, BookmarksBar, CompactToolbarStyle, ContentBlockList, DownloadDirectory,
-    LAYOUT_PRESETS, LayoutPresetId, NewTabPosition, PageStyle, PeekClick, PinnedClose,
-    ProfileSwitchMode, Settings, SettingsChange, SidebarSide, SiteForceDark, StartupMode,
-    TabLayout, Toolbar,
+    LAYOUT_PRESETS, LayoutPresetId, NewTabPosition, PageStyle, PeekClick, PinnedClose, Settings,
+    SettingsChange, SidebarSide, SiteForceDark, StartupMode, TabLayout, Toolbar,
 };
 use elaris_core::shared_settings::SettingsGroup;
 use elaris_session::internal::{InternalPage, InternalRoute};
@@ -61,22 +60,6 @@ impl super::AppState {
         if self.settings.confirm_quit != enabled {
             self.settings.confirm_quit = enabled;
             self.save_setting(SettingsChange::ConfirmQuit(enabled));
-        }
-    }
-
-    pub(crate) fn set_ask_new_tab_profile(&mut self, enabled: bool) {
-        if self.app_setting(|settings| settings.ask_new_tab_profile) != enabled {
-            self.save_app_setting(SettingsChange::AskNewTabProfile(enabled), |settings| {
-                settings.ask_new_tab_profile = enabled;
-            });
-        }
-    }
-
-    pub(crate) fn set_profile_tabs_in_own_space(&mut self, enabled: bool) {
-        if self.app_setting(|settings| settings.profile_tabs_in_own_space) != enabled {
-            self.save_app_setting(SettingsChange::ProfileTabsInOwnSpace(enabled), |settings| {
-                settings.profile_tabs_in_own_space = enabled;
-            });
         }
     }
 
@@ -840,21 +823,6 @@ impl super::AppState {
             self.save_app_setting(SettingsChange::Startup(startup), |settings| {
                 settings.set_startup(startup);
             });
-        }
-    }
-
-    pub(crate) fn set_profile_switch_mode(&mut self, mode: ProfileSwitchMode) {
-        if self.settings.profile_switch_mode == mode {
-            return;
-        }
-        self.settings.profile_switch_mode = mode;
-        self.save_setting(SettingsChange::ProfileSwitchMode(mode));
-    }
-
-    pub(crate) fn set_close_previous_window(&mut self, enabled: bool) {
-        if self.settings.close_previous_window != enabled {
-            self.settings.close_previous_window = enabled;
-            self.save_setting(SettingsChange::ClosePreviousWindow(enabled));
         }
     }
 

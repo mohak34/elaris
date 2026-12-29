@@ -8,21 +8,18 @@ late notifications are discarded.
 
 ## Profiles and Spaces
 
-**Switch Profile** in the sidebar menu, the toolbar profile button and **Switch** in
-Settings take you to the last Space you used in that profile. If the profile has no
-Space, Elaris creates one. Switching leaves the current Space and its tabs intact,
-including unsaved work. Choosing the current profile again leaves the Space alone.
-Settings can open a new window instead. A private or mini window always opens a
-separate ordinary window.
+All ordinary windows share one ordered list of Spaces. Switching Spaces changes
+which profile supplies the window’s settings, history and bookmarks. Open tabs keep
+their sign-ins and unsaved work. A new window uses the same Space definitions and
+keeps its own tabs and folders.
 
-All profiles and regular windows share one list of Spaces. Elaris saves the list, its
-order and the last Space used by each profile alongside the window sessions. Closing
-a window keeps its Spaces available after a restart. Tabs and folders belong to
-individual windows. Private windows keep a separate, temporary Space.
-
-Deleting a Space moves its tabs and folders to a neighbouring Space in each window.
-If another window has no available neighbour or would strand a favourite, it keeps
-its local copy. That copy stays out of the saved list and new windows.
+[**Start in**](configuration.md#starting-space) selects the Space for the first window
+at startup and for new regular windows. **Last used** keeps the restored window’s
+active Space and opens new windows in the last Space used for the current profile.
+The session catalog stores the choice by Space ID. Deleting that Space in any window
+clears the choice, even if another window still has local tabs there. New windows skip
+the deleted Space. Private windows and links opened in their own window keep the
+source’s browsing context.
 
 Over the sidebar, the Back and Forward mouse buttons switch to the previous and next
 Space. They stop at either end. Over a web page, they navigate that page's history.
@@ -46,16 +43,16 @@ tabs. Turn on **Reopen existing tabs** to apply it to regular and pinned web tab
 Otherwise they keep their sign-ins. Popups, Peek and links opened by a page follow the
 opener's container. **Open in Container** opens a separate copy of the address in the selected
 session of the source profile. **Open in Profile**, in the menu of a tab or a link, opens a
-separate copy with the chosen profile’s regular sign-in. **Use the selected profile’s
-space** sends the copy to that profile’s last used Space when available. Only the
-address goes along. The original tab keeps its sign-in, history and form data.
-**Open in Profile** appears once there is more than one profile. Both commands take
-web addresses without sign-in details, and neither is in private or mini windows.
+separate copy in the current Space with the chosen profile’s defaults. The Space can
+override the container when it uses the same profile. Only the address goes along.
+The original tab keeps its sign-in, history and form data. **Open in Profile** appears
+once there is more than one profile. Both commands take web addresses without sign-in
+details, and neither is in private or mini windows.
 
-The New Tab menu can also select a different profile for one tab; one for the default profile
-opens on an extension's New Tab page, when it has one, in any Space. A New Tab opened before
-the engine first says whether an extension has such a page opens on it once shown; if there is
-none then, one installed later leaves that tab alone. The tab list marks tabs that differ from
+Click **New Tab** to use the current Space. Right-click it to choose a different profile
+for one tab. In any Space, tabs for the default profile use an extension’s New Tab page
+when available. If the engine is still checking for one, Elaris opens it when it appears.
+Installing an extension later leaves that tab alone. The tab list marks tabs that differ from
 their Space, on the icon when only that shows. History writes, popups, page downloads,
 searches for selected text and links opened in another window or in split view follow the
 originating tab, even after a switch. Windows using the same profile share its settings, site

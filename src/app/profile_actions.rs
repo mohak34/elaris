@@ -6,7 +6,6 @@
 
 use elaris_core::context::ProfileId;
 use elaris_core::profiles::ProfileInfo;
-use elaris_core::settings::{ProfileSwitchMode, SettingsChange};
 use elaris_ui::Tx;
 use std::time::{Duration, Instant};
 
@@ -31,21 +30,6 @@ impl AppState {
     /// Every profile, the default first, as last read. Empty when profiles are not open.
     pub(crate) fn profile_list(&self) -> &[ProfileInfo] {
         &self.profile_directory
-    }
-
-    pub(crate) fn set_default_profile(&mut self, profile: Option<ProfileId>) {
-        if self.browser.private || profile == self.app_setting(|settings| settings.default_profile)
-        {
-            return;
-        }
-        self.sync_profile_directory();
-        if profile.is_some_and(|id| !self.openable_profiles().any(|info| info.id == id)) {
-            self.profile_error = Some("That profile is no longer available.".into());
-            return;
-        }
-        self.save_app_setting(SettingsChange::DefaultProfile(profile), |settings| {
-            settings.default_profile = profile;
-        });
     }
 
     /// Reads the profiles again when any window changed them. Cheap when nothing did.
@@ -95,68 +79,6 @@ impl AppState {
         super::open_windows_of(id) > 0
     }
 
-    /// Switch without moving the current Space or reloading any of its pages.
-    pub(crate) fn switch_to_profile(&mut self, id: ProfileId, tx: &mut Tx) {
-        self.profile_error = None;
-        if self.profile_switch.is_some() || self.spaces_ui.editor.is_some() {
-            return;
-        }
-        if !self.has_spaces() || self.settings.profile_switch_mode == ProfileSwitchMode::NewWindow {
-            if id == self.window_profile() {
-                return;
-            }
-            match Self::new_window_for_profile(id) {
-                Ok(next) => {
-                    let (window, _) = crate::queue_browser_window(next, None);
-                    if self.has_spaces() && self.settings.close_previous_window {
-                        self.profile_switch = Some((window, Instant::now()));
-                        tx.wake_after(Duration::from_millis(50));
-                    }
-                }
-                Err(error) => self.profile_switch_failed(error, tx),
-            }
-        } else if id != self.browser.active_profile() {
-            match self.space_for_profile(id) {
-                Ok(space) => {
-                    self.switch_space(space, tx);
-                    self.follow_space_profile();
-                }
-                Err(error) => {
-                    self.retire_unused_profiles();
-                    self.profile_switch_failed(error.to_string(), tx);
-                }
-            }
-        }
-    }
-
-    pub(super) fn space_for_profile(
-        &mut self,
-        profile: ProfileId,
-    ) -> Result<elaris_session::spaces::SpaceId, crate::browser::Error> {
-        use crate::browser::Error;
-        self.represent_profile(profile.raw())
-            .ok_or(Error::Address("This profile cannot be opened."))?;
-        self.sync_space_catalog();
-        if let Some(space) = self.preferred_space(profile) {
-            return Ok(space);
-        }
-        self.sync_profile_directory();
-        let name = self
-            .profile_directory
-            .iter()
-            .find(|info| info.id == profile)
-            .map_or("", |info| info.name.as_str());
-        self.browser
-            .create_space(name, None, None, profile)
-            .ok_or(Error::Address("No room for another Space in this window."))
-    }
-
-    /// Profiles can be switched where Settings, which shows `profile_error`, is not on screen.
-    fn profile_switch_failed(&mut self, error: String, tx: &mut Tx) {
-        self.toasts.show(tx, error.as_str());
-        self.profile_error = Some(error);
-    }
-
     /// Opens a separate window of `id`, whose settings, history and website data are its own.
     pub(crate) fn open_profile_window(&mut self, id: ProfileId) {
         match Self::new_window_for_profile(id) {
@@ -166,24 +88,6 @@ impl AppState {
             }
             Err(error) => self.profile_error = Some(error),
         }
-    }
-
-    /// Closes this window once the one a profile switch opened in its place is ready.
-    pub(super) fn poll_profile_switch(&mut self, tx: &mut Tx) -> bool {
-        let Some((window, started)) = self.profile_switch.take() else {
-            return false;
-        };
-        if window.is_ready() {
-            self.confirm_window_close(tx);
-            self.replaced_by_window = true;
-        } else if started.elapsed() < Duration::from_secs(10) {
-            self.profile_switch = Some((window, started));
-            tx.wake_after(Duration::from_millis(50));
-            return false;
-        } else {
-            self.profile_error = Some("The new window did not become ready.".into());
-        }
-        true
     }
 
     /// The profile of the space on screen, which the window's settings, history and data follow.
@@ -248,7 +152,7 @@ impl AppState {
     }
 
     pub(super) fn report_profile_sharing_issue(&mut self, issue: String, tx: &mut Tx) {
-        let toast = Toast::new("Profiles don't share settings yet");
+        let toast = Toast::new("Spaces don’t share settings yet");
         self.toasts.show(tx, toast.detail(issue.clone()));
         self.configuration_issue = Some(issue);
     }
@@ -359,9 +263,6 @@ impl AppState {
                 .delete(id)
                 .map_err(Into::into)
         });
-        if result.is_ok() && self.app_setting(|settings| settings.default_profile) == Some(id) {
-            self.set_default_profile(None);
-        }
         self.sync_profile_directory();
         result
     }

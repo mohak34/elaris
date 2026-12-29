@@ -27,42 +27,29 @@ pub(super) static PROFILES: Entry = Entry::new(
 )
 .keywords(&["accounts", "people", "users", "switch", "work", "personal", "sign-ins", "new profile", "edit", "delete"]);
 
-pub(super) static DEFAULT_PROFILE: Entry = Entry::new(
-    "default-profile",
-    "Default profile",
-    "Choose which profile opens at startup and in new windows. Automatic keeps your last space at startup and uses the current profile for new windows.",
+pub(super) static START_IN: Entry = Entry::new(
+    "start-in",
+    "Start in",
+    "Opens at startup and in new windows.",
 )
-.keywords(&["launch", "start", "new window", "profile"])
-.when(|state| !state.browser.private && (state.openable_profiles().count() > 1 || state.app_setting(|settings| settings.default_profile.is_some())));
+.keywords(&["launch", "default space", "last used", "new window"])
+.when(AppState::has_spaces);
 
 pub(super) static SHARE_SETTINGS: Entry = Entry::new(
     "share-settings",
-    "Share settings across profiles",
-    "Choose which settings apply to all profiles. Turn off sharing to restore each profile’s own settings.",
-)
-.keywords(&["sync", "same", "all profiles", "appearance", "tabs", "search", "shortcuts"])
-.when(AppState::can_share_settings);
-
-pub(super) static ASK_NEW_TAB_PROFILE: Entry = Entry::new(
-    "ask-new-tab-profile",
-    "Ask which profile to use",
-    "If you have more than one profile, clicking New Tab shows a menu. The keyboard shortcut skips it.",
-)
-.keywords(&["for each new tab", "profile", "new tabs", "container", "menu"]);
-
-pub(super) static PROFILE_TABS_IN_OWN_SPACE: Entry = Entry::new(
-    "profile-tabs-in-own-space",
-    "Use the selected profile’s space",
-    "When you choose another profile, open the tab in that profile’s last active space if available.",
+    "Share settings",
+    "Choose which settings to share with Spaces that use Separate everything.",
 )
 .keywords(&[
-    "new tab",
-    "move",
-    "tabs of another profile",
-    "that profile's space",
-    "that profile’s space",
-    "own space",
-]);
+    "sync",
+    "same",
+    "all profiles",
+    "appearance",
+    "tabs",
+    "search",
+    "shortcuts",
+])
+.when(|state| state.can_share_settings() && state.openable_profiles().count() > 1);
 
 pub(super) static SITE_CONTAINERS: Entry = Entry::new(
     "site-containers",
@@ -99,38 +86,21 @@ pub(super) fn profiles(cx: &mut PageContext) -> El {
     for profile in cx.state.profile_list() {
         rows.push(profile_row(cx, profile));
     }
-    if (DEFAULT_PROFILE.visible)(cx.state) {
-        let current = cx.state.app_setting(|settings| settings.default_profile);
-        let mut choices = vec![(None, "Automatic".to_owned())];
+    if (START_IN.visible)(cx.state) {
+        let mut choices = vec![(None, "Last used".to_owned())];
         choices.extend(
             cx.state
-                .openable_profiles()
-                .map(|info| (Some(info.id), info.name.clone())),
+                .start_space_choices()
+                .map(|space| (Some(space.id), space.name.clone())),
         );
-        if current.is_some() && !choices.iter().any(|(key, _)| *key == current) {
-            choices.push((current, "Unavailable profile".to_owned()));
-        }
-        let select = Dropdown::setting("settings-default-profile", DEFAULT_PROFILE.title)
+        let select = Dropdown::setting("settings-start-in", START_IN.title)
             .width(super::shell::control_width(cx))
-            .current(current)
+            .current(cx.state.start_space())
             .options(choices)
-            .on_choose(AppState::set_default_profile)
+            .on_choose(AppState::set_start_space)
             .build(cx.state, cx.theme, cx.overlays);
-        rows.push(super::row::setting(cx, &DEFAULT_PROFILE, select));
+        rows.push(super::row::setting(cx, &START_IN, select));
     }
-    rows.extend(super::general::profile_switch(cx));
-    rows.push(super::row::preference(
-        cx,
-        &ASK_NEW_TAB_PROFILE,
-        |state| state.app_setting(|settings| settings.ask_new_tab_profile),
-        AppState::set_ask_new_tab_profile,
-    ));
-    rows.push(super::row::preference(
-        cx,
-        &PROFILE_TABS_IN_OWN_SPACE,
-        |state| state.app_setting(|settings| settings.profile_tabs_in_own_space),
-        AppState::set_profile_tabs_in_own_space,
-    ));
     if (SHARE_SETTINGS.visible)(cx.state) {
         rows.push(super::sharing::row(cx));
     }
@@ -274,8 +244,6 @@ fn profile_row(cx: &mut PageContext, profile: &ProfileInfo) -> El {
         Some("Not ready")
     } else if current {
         Some("This space")
-    } else if cx.state.app_setting(|settings| settings.default_profile) == Some(id) {
-        Some("Opens on startup")
     } else {
         None
     };
@@ -285,13 +253,6 @@ fn profile_row(cx: &mut PageContext, profile: &ProfileInfo) -> El {
         .single_line()
         .truncate()
         .min_w(0.0);
-    let switch = (!current && active).then(|| {
-        Button::new("Switch")
-            .variant(ButtonVariant::GhostMuted)
-            .on_press_tx(move |state: &mut AppState, tx| state.switch_to_profile(id, tx))
-            .build(&cx.kit)
-            .label(format!("Switch to {}", profile.name))
-    });
     let line = row()
         .w_full()
         .center_y()
@@ -314,14 +275,9 @@ fn profile_row(cx: &mut PageContext, profile: &ProfileInfo) -> El {
         .animated_changes();
     column = if cx.narrow() {
         let copy = col().grow(1.0).min_w(0.0).child(name).children(status);
-        column.child(line.child(copy).child(menu)).children(switch)
+        column.child(line.child(copy).child(menu))
     } else {
-        column.child(
-            line.child(name.grow(1.0))
-                .children(status)
-                .children(switch)
-                .child(menu),
-        )
+        column.child(line.child(name.grow(1.0)).children(status).child(menu))
     };
     if cx.state.profile_delete_confirm == Some(id) {
         column = column.child(delete_confirmation(cx, profile));

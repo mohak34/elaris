@@ -19,6 +19,26 @@ pub(super) fn load_sessions(path: &Path) -> io::Result<Option<elaris_session::Sa
     elaris_session::read(&bytes).map(Some)
 }
 
+/// Commit the catalog first. If removing the old key fails, a retry keeps the saved choice.
+pub(super) fn migrate_default_profile(
+    paths: &elaris_core::paths::Paths,
+    saved: Option<&mut elaris_session::SavedWindows>,
+    profile: elaris_core::context::ProfileId,
+) -> Result<(), String> {
+    if let Some(saved) = saved
+        && saved.catalog.start_in().is_none()
+        && let Some(key) = saved.catalog.last_used(profile.raw())
+    {
+        std::sync::Arc::make_mut(&mut saved.catalog).set_start_in(Some(key));
+        let bytes = saved.encode().map_err(|error| error.to_string())?;
+        write_private_atomic(&paths.session_file, &bytes, "session")
+            .map_err(|error| format!("Cannot save the starting Space: {error}"))?;
+    }
+    elaris_core::config::write_changes(&paths.config_file, &[])
+        .map(|_| ())
+        .map_err(elaris_core::config::WriteError::into_message)
+}
+
 pub(super) fn write_sessions_atomic(path: &Path, sessions: &WindowSessions) -> io::Result<()> {
     write_private_atomic(path, &sessions.encode()?, "session")
 }

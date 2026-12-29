@@ -146,13 +146,8 @@ type BookmarkHintCache = ((ProfileId, u64, Option<u64>), Rc<[omnibox::BookmarkHi
 pub(crate) struct AppState {
     pub(crate) window_id: u64,
     pub(super) extension_window: super::extension_windows::Window,
-    /// The window a profile switch opened, and since when this one waits for it to be ready
-    /// before it closes.
-    pub(super) profile_switch: Option<(elaris_ui::WindowHandle, std::time::Instant)>,
     /// The profile the user confirmed deleting, and when, until its last writes finish.
     pub(super) profile_deletion: Option<(ProfileId, std::time::Instant)>,
-    /// A profile switch asked this window to close once its replacement was ready.
-    pub(super) replaced_by_window: bool,
     pub(crate) omnibox: omnibox::State,
     pub(crate) gallery: crate::ui::internal::Gallery,
     pub(super) bookmark_hint_cache: RefCell<Option<BookmarkHintCache>>,
