@@ -124,19 +124,14 @@ fn shields_first_load() {
     load(&mut runtime, "Elaris Shields blocked this page.");
     let launch = std::env::var("ELARIS_TEST_SHIELDS_LAUNCH").unwrap();
     eprintln!("{launch} first blocked request {:?}", start.elapsed());
-    let saved = |previous: Option<u64>| {
-        let deadline = Instant::now() + Duration::from_secs(5);
-        loop {
-            if let Ok(meta) = fs::metadata(&cache)
-                && previous != Some(meta.ino())
-            {
-                return meta.ino();
-            }
-            assert!(Instant::now() < deadline);
-            std::thread::sleep(Duration::from_millis(1));
-        }
+    // The worker publishes before saving. Wait for that write before comparing inodes.
+    let saved = || {
+        let (tx, rx) = std::sync::mpsc::channel();
+        assert!(service.submit(crate::shields::Job::Barrier(tx)));
+        rx.recv_timeout(Duration::from_secs(10)).unwrap();
+        fs::metadata(&cache).unwrap().ino()
     };
-    let snapshot = saved(None);
+    let snapshot = saved();
     if launch == "warm" {
         assert_eq!(
             previous,
@@ -155,7 +150,7 @@ fn shields_first_load() {
             apply.elapsed()
         );
         load(&mut runtime, "This page could not be loaded.");
-        saved(Some(snapshot));
+        assert_ne!(saved(), snapshot);
     }
     runtime.close();
 }

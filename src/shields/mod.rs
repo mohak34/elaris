@@ -108,6 +108,8 @@ pub(crate) enum Job {
     Remove(String),
     Update(String),
     Refresh,
+    #[cfg(all(test, feature = "ladybird-bridge"))]
+    Barrier(mpsc::Sender<()>),
 }
 
 #[derive(Default)]

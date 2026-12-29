@@ -125,6 +125,11 @@ pub(super) fn run(lease: Arc<ProfileLease>, receiver: mpsc::Receiver<Job>, state
                 }
                 None
             }
+            #[cfg(all(test, feature = "ladybird-bridge"))]
+            Ok(Job::Barrier(done)) => {
+                let _ = done.send(());
+                continue;
+            }
             Ok(Job::Refresh) => {
                 force = true;
                 rebuild = false;
