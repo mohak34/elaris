@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
-use elaris_core::context::ProfileId;
+use crate::tab::Site;
 use elaris_ui::{Key, KeyEvent, Tx};
 
 use super::AppState;
@@ -246,18 +246,17 @@ fn asks_new_tab_profile(state: &mut AppState, tx: &Tx) -> bool {
     asks
 }
 
-/// A New Tab button's secondary press: the profiles a New Tab can browse with, or the tab list's
-/// own menu when there is no choice.
+/// A secondary press offers sign-ins and destinations in regular windows.
 pub(crate) fn open_new_tab_menu(state: &mut AppState, point: elaris_ui::PointerPress, _: &mut Tx) {
-    if state.offers_new_tab_profiles() {
+    if state.has_spaces() {
         state.open_new_tab_menu(point);
     } else {
         state.open_context_menu(None, point);
     }
 }
 
-/// A new tab browsing with `profile`, or with its space's when None.
-pub(crate) fn new_tab_as(state: &mut AppState, profile: Option<ProfileId>, tx: &mut Tx) {
+/// Opens a New Tab with the chosen sign-in, defaulting to the active Space’s.
+pub(super) fn new_tab_as(state: &mut AppState, site: Option<Site>, tx: &mut Tx) {
     if state.mini {
         return;
     }
@@ -266,8 +265,8 @@ pub(crate) fn new_tab_as(state: &mut AppState, profile: Option<ProfileId>, tx: &
         tx.motion(crate::ui::TAB_REORDER_MOTION);
     }
     let address = InternalPage::NewTab.address();
-    let opened = match profile {
-        Some(profile) => state.open_tab_in_front_as(address, profile),
+    let opened = match site {
+        Some(site) => state.open_tab_in_front_as(address, site),
         None => state.open_tab_in_front(address),
     };
     if let Err(error) = opened {

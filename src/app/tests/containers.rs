@@ -453,6 +453,62 @@ fn links_open_in_the_preferred_space_but_keep_their_source_login() {
 }
 
 #[test]
+fn opening_here_or_in_another_space_preserves_the_source_and_uses_the_requested_site() {
+    let root = tempfile::tempdir().unwrap();
+    let host = crate::profiles::host(Paths::for_profile_root(root.path())).unwrap();
+    let profile = ProfileId::DEFAULT;
+    let lease = host.services(profile).unwrap().lease();
+    let mut state = AppState::new(Some(MAIL));
+    let mut tx = Tx::default();
+    let home = state.browser.active_space();
+    let source = state.browser.active_tab().unwrap().id();
+    let university = state
+        .browser
+        .create_space("University", None, None, profile)
+        .unwrap();
+    let id = lease.create_container("Campus", "pink").unwrap();
+    state
+        .browser
+        .set_space_container(university, Some(id.raw()));
+    state.open_in_container(profile, id, MAIL, &mut tx);
+    let here = state.browser.active_tab().unwrap();
+    assert_eq!((here.space(), here.container_id()), (home, id));
+    let mut other = state.window_for_space(university).unwrap();
+    assert_eq!(other.browser.active_tab().unwrap().container_id(), id);
+    assert_eq!(other.browser.tabs().len(), 1);
+    state.open_in_space(university, MAIL, &mut tx);
+    let there = state.browser.active_tab().unwrap();
+    assert_eq!((there.space(), there.container_id()), (university, id));
+    assert_eq!(
+        state.browser.tab(source).unwrap().container_id(),
+        ContainerId::DEFAULT
+    );
+    other.sync_space_catalog();
+    for window in [other, state] {
+        crate::app::unregister_window(window.window_id);
+    }
+}
+
+#[test]
+fn a_new_sign_in_opens_the_address_and_remains_available_as_an_extra() {
+    let root = tempfile::tempdir().unwrap();
+    let _host = crate::profiles::host(Paths::for_profile_root(root.path())).unwrap();
+    let mut state = AppState::new(Some(MAIL));
+    let original = state.browser.active_tab().unwrap().id();
+    state.new_sign_in(MAIL);
+    state.profile_name = elaris_ui::TextEdit::new("Old Gmail");
+    state.save_profile(&mut Tx::default());
+    let tab = state.browser.active_tab().unwrap();
+    assert_ne!(tab.id(), original);
+    assert_eq!(tab.url, MAIL);
+    let entries = state.sign_ins();
+    let extra = entries.iter().find(|s| s.label == "Old Gmail").unwrap();
+    assert_eq!(extra.space, None);
+    assert_eq!(extra.container, tab.container_id());
+    crate::app::unregister_window(state.window_id);
+}
+
+#[test]
 fn container_tabs_keep_their_owner_through_navigation_popups_and_transfer() {
     let root = tempfile::tempdir().unwrap();
     let _host = crate::profiles::host(Paths::for_profile_root(root.path())).unwrap();
@@ -562,12 +618,6 @@ fn moving_to_a_space_with_the_same_container_number_keeps_the_original_login() {
         (work, ContainerId::DEFAULT)
     );
     assert_eq!(state.browser.tab(tab).unwrap().container_id(), personal);
-    state.new_tab_in_profile(work, &mut tx);
-    let explicit = state.browser.active_tab().unwrap();
-    assert_eq!(
-        (explicit.profile(), explicit.container_id()),
-        (work, ContainerId::DEFAULT)
-    );
     let saved = state.session_snapshot();
     assert!(saved.is_supported());
     let mut restored = AppState::new(None);
@@ -617,7 +667,7 @@ fn opening_a_container_tab_in_a_profile_uses_the_default_container() {
     let rows = crate::ui::components::menu::open_submenu(
         &mut runtime,
         "sidebar-context-menu",
-        "Open in Profile",
+        "Open Here as",
     );
     runtime.frame(0.1);
     let choices: Vec<_> = runtime
@@ -631,11 +681,12 @@ fn opening_a_container_tab_in_a_profile_uses_the_default_container() {
                     .is_some_and(|key| key.starts_with(&rows))
         })
         .collect();
-    assert_eq!(choices.len(), 2);
+    assert_eq!(choices.len(), 4);
     assert!(choices.iter().all(|choice| choice.focusable));
 
     for profile in [home, work] {
-        runtime.update(|state, tx| state.open_in_profile(source, profile, MAIL, tx));
+        runtime
+            .update(|state, tx| state.open_in_container(profile, ContainerId::DEFAULT, MAIL, tx));
         let browser = &runtime.state.browser;
         let copy = browser.active_tab().unwrap();
         assert_ne!(copy.id(), source);

@@ -56,6 +56,12 @@ impl PageMenuState {
         true
     }
 
+    #[cfg(test)]
+    pub(crate) fn show_for_capture(&mut self, tab: TabId, point: PointerPress, menu: PageMenu) {
+        self.anchor = Some((tab, point, menu.press));
+        assert!(self.receive(tab, menu));
+    }
+
     pub(crate) fn open(&self) -> bool {
         self.current.is_some() || self.internal.is_some()
     }
@@ -413,8 +419,7 @@ pub(crate) fn view(state: &AppState, theme: &Theme, layer: &mut Vec<El>) {
             let source = CopySource::Link { tab: id, request };
             menu = link_destinations(menu, state, id, request, &url);
             menu = menu.separator();
-            menu = crate::ui::profiles::container_menu(state, menu, source, &url);
-            menu = crate::ui::profiles::profile_menu(state, menu, source, &url);
+            menu = crate::ui::profiles::sign_in_menu(state, menu, source, &url);
             menu = secondary_link_actions(menu, id, request, &url);
         }
         // Private windows keep nothing on disk they weren't asked to, and only web addresses
@@ -489,6 +494,12 @@ pub(crate) fn view(state: &AppState, theme: &Theme, layer: &mut Vec<El>) {
                 s.browser.take_screenshot(id, true)
             }))
             .separator();
+        menu = crate::ui::profiles::sign_in_menu(
+            state,
+            menu,
+            CopySource::Link { tab: id, request },
+            &tab.url,
+        );
         menu = bookmark_item(menu, state, tab).separator();
         let reader = crate::ui::reader::action(state).filter(|(target, _)| *target == id);
         let label = reader.map_or(SiteControlAction::Reader.label(), |(_, label)| label);

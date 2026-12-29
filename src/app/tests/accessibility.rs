@@ -135,11 +135,11 @@ fn site_containers_name_their_tabs_editor_settings_and_menus() {
         (
             "containers-editor",
             &[
-                ("dialog", "Create a new container"),
-                ("text-input", "Container name"),
-                ("radio-group", "Container colour"),
+                ("dialog", "New Sign-in"),
+                ("text-input", "Sign-in name"),
+                ("radio-group", "Sign-in colour"),
                 ("radio-button", "Blue"),
-                ("button", "Create Container"),
+                ("button", "Save"),
             ],
         ),
         (
@@ -154,7 +154,7 @@ fn site_containers_name_their_tabs_editor_settings_and_menus() {
         assert_names(key, &runtime, expected);
     }
 
-    for (on_tab, trigger) in [(true, "Open in Container"), (false, "New Tab in Container")] {
+    for (on_tab, trigger) in [(true, "Open Here as"), (false, "New Tab as")] {
         let mut state = super::settings_shots::fixture("containers-tabs");
         let tab = state.browser.active_tab().unwrap().id();
         let point = elaris_ui::PointerPress { x: 120.0, y: 160.0 };
@@ -173,13 +173,11 @@ fn site_containers_name_their_tabs_editor_settings_and_menus() {
         assert_names(
             trigger,
             &runtime,
-            &[
-                ("menu-item", trigger),
-                ("menu-item", "New Container\u{2026}"),
-            ],
+            &[("menu-item", trigger), ("menu-item", "New sign-in...")],
         );
         let tree = runtime.accessibility_json();
-        for name in ["Default", "Personal", "Work"] {
+        let current = if on_tab { "Work" } else { "Space 1" };
+        for name in ["Space 1", "Personal", "Work"] {
             let mut found = false;
             walk(&tree, &mut |node| {
                 found |= node["name"] == name
@@ -187,7 +185,7 @@ fn site_containers_name_their_tabs_editor_settings_and_menus() {
                         .as_str()
                         .is_some_and(|role| role.starts_with("menu-item"));
             });
-            assert!(found, "{trigger} does not offer {name}");
+            assert_eq!(found, name != current, "{trigger} choice {name}");
         }
     }
 }

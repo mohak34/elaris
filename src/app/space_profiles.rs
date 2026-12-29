@@ -29,17 +29,21 @@ use crate::tab::{Tab, TabId, TabSection};
 pub(crate) enum CopySource {
     /// Nothing: its address is a New Tab.
     NewTab,
+    Bookmark(elaris_core::bookmarks::BookmarkId),
     /// A tab, for the page it shows.
     Tab(TabId),
     /// A link on the page of `tab`, in the page menu the engine answered `request` with.
-    Link { tab: TabId, request: u64 },
+    Link {
+        tab: TabId,
+        request: u64,
+    },
 }
 
 impl CopySource {
     /// The tab the address comes from.
     pub(crate) fn tab(self) -> Option<TabId> {
         match self {
-            Self::NewTab => None,
+            Self::NewTab | Self::Bookmark(_) => None,
             Self::Tab(tab) | Self::Link { tab, .. } => Some(tab),
         }
     }
@@ -57,6 +61,9 @@ impl AppState {
     ) {
         let current = match source {
             CopySource::NewTab => true,
+            CopySource::Bookmark(id) => {
+                self.bookmarks().get(id).and_then(|item| item.url()) == Some(url)
+            }
             CopySource::Tab(tab) => self.browser.tab(tab).is_some_and(|tab| tab.url == url),
             CopySource::Link { tab, request } => self.page_menu_answers(tab, request),
         };
@@ -68,13 +75,13 @@ impl AppState {
         }
     }
 
-    /// Opens the New Tab button's list of profiles where `point` was pressed.
+    /// Opens the New Tab button’s sign-in and Space menu where `point` was pressed.
     pub(crate) fn open_new_tab_menu(&mut self, point: elaris_ui::PointerPress) {
         self.open_context_menu(None, point);
         self.context_new_tab = true;
     }
 
-    /// Whether the open sidebar menu is the New Tab button's list of profiles.
+    /// Whether the open sidebar menu belongs to the New Tab button.
     pub(crate) fn new_tab_menu_open(&self) -> bool {
         self.context_menu.is_some() && self.context_new_tab
     }
@@ -90,71 +97,6 @@ impl AppState {
     /// profile that can open.
     pub(crate) fn offers_new_tab_profiles(&self) -> bool {
         self.has_spaces() && self.openable_profiles().count() > 1
-    }
-
-    /// Opens a New Tab browsing with `profile`, in the space [`Self::show_space_for`] picks.
-    pub(crate) fn new_tab_in_profile(&mut self, profile: ProfileId, tx: &mut elaris_ui::Tx) {
-        let Some(profile) = self.represent_profile(profile.raw()) else {
-            self.address_error = Some("This profile cannot be opened.".into());
-            return;
-        };
-        self.show_space_for(profile, tx);
-        super::lifecycle::new_tab_as(self, Some(profile), tx);
-    }
-
-    /// Opens the web page `url`, picked from a menu of the tab `source`, in a new tab of
-    /// `profile`'s default container. Only the address goes along; `source` stays as it is.
-    pub(crate) fn open_in_profile(
-        &mut self,
-        source: TabId,
-        profile: ProfileId,
-        url: &str,
-        tx: &mut elaris_ui::Tx,
-    ) {
-        self.dismiss_context_menu();
-        self.dismiss_page_menu();
-        if self.copy_to_profile(source, profile, url, tx).is_some() {
-            super::lifecycle::focus_opened_tab(self, tx);
-        } else {
-            self.toasts
-                .show(tx, "Could not open this page in the selected profile");
-        }
-    }
-
-    /// The tab [`Self::open_in_profile`] opens. The menu can outlive what it was drawn from, so
-    /// everything it offered is checked again before the space on screen changes.
-    fn copy_to_profile(
-        &mut self,
-        source: TabId,
-        profile: ProfileId,
-        url: &str,
-        tx: &mut elaris_ui::Tx,
-    ) -> Option<TabId> {
-        if !self.has_spaces() || self.browser.tab(source).is_none() {
-            return None;
-        }
-        let address = crate::browser::web_address(url)?;
-        self.sync_profile_directory();
-        self.openable_profiles().find(|info| info.id == profile)?;
-        let profile = self.represent_profile(profile.raw())?;
-        self.show_space_for(profile, tx);
-        self.open_tab_in_front_as(address.as_str(), profile).ok()
-    }
-
-    /// Shows the space a new tab of `profile` opens in: the one on screen, or with
-    /// `profile_tabs_in_own_space` the last used Space of that profile. The
-    /// window follows that space's profile at once, whose settings then place the tab.
-    fn show_space_for(&mut self, profile: ProfileId, tx: &mut elaris_ui::Tx) {
-        if !self.app_setting(|settings| settings.profile_tabs_in_own_space) {
-            return;
-        }
-        self.sync_space_catalog();
-        if let Some(space) = self.preferred_space(profile)
-            && space != self.browser.active_space()
-        {
-            self.switch_space(space, tx);
-            self.follow_space_profile();
-        }
     }
 
     /// The default profile's services, which hold every window's saved session. None before
@@ -446,10 +388,7 @@ impl AppState {
         url: &str,
         owner: ProfileId,
     ) -> Result<TabId, crate::browser::Error> {
-        if self.browser.private {
-            return self.browser.open_tab(url);
-        }
-        if owner == self.browser.active_profile() {
+        if self.browser.private || owner == self.browser.active_profile() {
             return self.browser.open_tab(url);
         }
         let space = self.browser.active_space();

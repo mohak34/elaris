@@ -2,7 +2,6 @@
 
 use super::AppState;
 pub(crate) use crate::browser::opens_in_containers;
-use crate::tab::TabSection;
 use elaris_core::appearance::AccentColor;
 use elaris_core::context::{ContainerId, ProfileId};
 use elaris_core::profiles::ContainerInfo;
@@ -132,7 +131,7 @@ impl AppState {
     pub(crate) fn edit_container(&mut self, profile: ProfileId) {
         if !self.browser.private && self.browser.profile_lease(profile).is_some() {
             self.edit_profile(None);
-            self.container_editor = Some(profile);
+            self.container_editor = Some((profile, None));
             self.profile_color = Some("blue".into());
         }
     }
@@ -142,22 +141,26 @@ impl AppState {
         self.sync_profile_directory();
     }
 
-    pub(super) fn save_container(&mut self, profile: ProfileId) {
+    pub(super) fn save_container(&mut self, profile: ProfileId, tx: &mut Tx) {
         let Some(lease) = self
             .browser
             .profile_lease(profile)
             .filter(|_| !self.browser.private)
         else {
-            self.profile_error = Some("This profile is unavailable.".into());
+            self.profile_error = Some("These sign-ins are unavailable.".into());
             return;
         };
         match lease.create_container(
             &self.profile_name.text,
             self.profile_color.as_deref().unwrap_or_default(),
         ) {
-            Ok(_) => {
+            Ok(id) => {
+                let url = self.container_editor.take().and_then(|(_, url)| url);
                 self.close_profile_editor();
                 self.containers_changed();
+                if let Some(url) = url {
+                    self.open_in_container(profile, id, &url, tx);
+                }
             }
             Err(error) => self.profile_error = Some(error.to_string()),
         }
@@ -179,7 +182,7 @@ impl AppState {
             self.profile_error.is_some() && self.session_shared().sessions().skipped().any(holds);
         if saved {
             self.offer_skipped_windows(
-                "Saved windows still use this container",
+                "Saved windows still use this sign-in",
                 "Reopen them to change their defaults or close tabs",
                 holds,
                 tx,
@@ -199,7 +202,7 @@ impl AppState {
             windows.store(self.window_id, self.session_snapshot());
         }
         if windows.catalog.uses_container(profile.raw(), id.raw()) {
-            return Err("Choose another container in Edit Space first.".into());
+            return Err("Choose other sign-ins in Edit Space first.".into());
         }
         if windows
             .open()
@@ -207,7 +210,7 @@ impl AppState {
             .any(|session| session.uses_container(profile.raw(), id.raw()))
         {
             return Err(
-                "Choose another default in Edit Space and close this container’s tabs, including in saved windows.".into(),
+                "Choose other sign-ins in Edit Space and close tabs using this sign-in, including in saved windows.".into(),
             );
         }
         // A queued save can still refer to the container if the app exits during deletion.
@@ -216,14 +219,83 @@ impl AppState {
         }
         self.browser
             .profile_lease(profile)
-            .ok_or("This profile is unavailable.")?
+            .ok_or("These sign-ins are unavailable.")?
             .delete_container(id)
             .map_err(|error| match error.kind() {
                 std::io::ErrorKind::WouldBlock => {
-                    "Close this container’s tabs and finish its downloads, then try again.".into()
+                    "Close tabs using this sign-in and finish its downloads, then try again.".into()
                 }
                 _ => error.to_string(),
             })
+    }
+
+    pub(crate) fn window_for_space(&mut self, space: SpaceId) -> Option<Self> {
+        if !self.has_spaces() {
+            return None;
+        }
+        self.publish_spaces();
+        self.sync_space_catalog();
+        let key = self.browser.spaces().get(space)?.catalog_id;
+        let profile = self.browser.space_profile(space);
+        let mut window = self.empty_window_in(profile)?;
+        window.enter_preferred_space(profile);
+        let id = window
+            .browser
+            .spaces()
+            .all()
+            .iter()
+            .find(|s| s.catalog_id == key && s.profile == profile.raw())
+            .map(|s| s.id);
+        if let Some(id) = id {
+            window.browser.focus_space(id);
+            if window
+                .open_tab_in_front(elaris_session::internal::InternalPage::NewTab.address())
+                .is_ok()
+            {
+                window.sync_omnibox_tab();
+                return Some(window);
+            }
+        }
+        super::unregister_window(window.window_id);
+        None
+    }
+
+    fn dismiss_sign_in_menu(&mut self) {
+        self.dismiss_context_menu();
+        self.dismiss_page_menu();
+        self.bookmarks.row_menu = None;
+        self.bookmarks.close_bar_menus();
+    }
+
+    pub(crate) fn new_sign_in(&mut self, url: &str) {
+        self.dismiss_sign_in_menu();
+        if !self.has_spaces() || !opens_in_containers(url) {
+            return;
+        }
+        let profile = self.browser.active_profile();
+        if self.browser.profile_lease(profile).is_some() {
+            self.edit_container(profile);
+            self.container_editor = Some((profile, Some(url.to_owned())));
+        }
+    }
+
+    pub(crate) fn open_in_space(&mut self, space: SpaceId, url: &str, tx: &mut Tx) {
+        self.dismiss_sign_in_menu();
+        if !self.has_spaces() || !opens_in_containers(url) {
+            return;
+        }
+        self.sync_space_catalog();
+        if self.browser.space_site(space).is_none() {
+            self.toasts.show(tx, "This Space is unavailable");
+            return;
+        }
+        self.switch_space(space, tx);
+        self.follow_space_profile();
+        if let Err(error) = self.open_tab_in_front(url) {
+            self.toasts.show(tx, error.to_string());
+            return;
+        }
+        super::lifecycle::focus_opened_tab(self, tx);
     }
 
     pub(crate) fn open_in_container(
@@ -233,24 +305,25 @@ impl AppState {
         url: &str,
         tx: &mut Tx,
     ) {
-        self.dismiss_context_menu();
-        self.dismiss_page_menu();
-        let space = self.browser.active_space();
-        let opened = self
-            .browser
-            .site(profile, id)
-            .filter(|_| !self.browser.private && !self.is_mini() && opens_in_containers(url))
-            .and_then(|site| {
-                self.browser
-                    .restore_tab_into(url, "", false, TabSection::Regular, space, site)
-                    .ok()
-            })
-            .and_then(|tab| self.bring_to_front(tab, true).ok());
-        if opened.is_none() {
-            self.toasts
-                .show(tx, "Could not open this page in the selected container");
-            return;
+        self.dismiss_sign_in_menu();
+        self.sync_profile_directory();
+        let available = self.openable_profiles().any(|p| p.id == profile);
+        if self.has_spaces()
+            && opens_in_containers(url)
+            && available
+            && self.represent_profile(profile.raw()).is_some()
+            && let Some(site) = self.browser.site(profile, id)
+        {
+            if url == elaris_session::internal::InternalPage::NewTab.address() {
+                super::lifecycle::new_tab_as(self, Some(site), tx);
+                return;
+            }
+            if self.open_tab_in_front_as(url, site).is_ok() {
+                super::lifecycle::focus_opened_tab(self, tx);
+                return;
+            }
         }
-        super::lifecycle::focus_opened_tab(self, tx);
+        self.toasts
+            .show(tx, "Could not open this page with the selected sign-in");
     }
 }

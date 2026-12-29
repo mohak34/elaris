@@ -23,9 +23,13 @@ const CHIP_RADIUS: f32 = 5.0;
 const CHIP_FILL_ALPHA: f32 = 0.08;
 
 pub(super) fn container_dot(info: &ContainerInfo) -> El {
+    sign_in_dot(info.color)
+}
+
+fn sign_in_dot(color: elaris_core::appearance::AccentColor) -> El {
     el().size(space::S2, space::S2)
         .radius(space::S1)
-        .fill(theme::accent_color(info.color))
+        .fill(theme::accent_color(color))
         .a11y_hidden()
 }
 
@@ -54,78 +58,85 @@ pub(super) fn container_chip(info: &ContainerInfo, theme: &Theme) -> El {
         )
 }
 
-pub(super) fn container_menu(state: &AppState, menu: Menu, source: CopySource, url: &str) -> Menu {
-    use elaris_core::context::ContainerId;
-    let page = source.tab().and_then(|tab| state.browser.tab(tab));
-    let profile = page.map_or_else(|| state.browser.active_profile(), crate::tab::Tab::profile);
-    if state.browser.private
-        || state.is_mini()
-        || state.browser.profile_lease(profile).is_none()
-        || !crate::app::opens_in_containers(url)
-    {
+pub(super) fn sign_in_menu(
+    state: &AppState,
+    mut menu: Menu,
+    source: CopySource,
+    url: &str,
+) -> Menu {
+    if !state.has_spaces() || !crate::app::opens_in_containers(url) {
         return menu;
     }
-    let mut choices = Submenu::new(if page.is_some() {
-        "Open in Container"
+    let active = state.browser.active_space();
+    let new_tab = matches!(source, CopySource::NewTab);
+    let current = source
+        .tab()
+        .and_then(|tab| state.browser.tab(tab))
+        .map(|tab| (tab.profile(), tab.container_id()))
+        .or_else(|| state.browser.space_sign_in(active));
+    let mut choices = Submenu::new(if new_tab {
+        "New Tab as"
     } else {
-        "New Tab in Container"
+        "Open Here as"
     });
-    let current = page.map(crate::tab::Tab::container_id);
-    let item = |id, name: &str| {
-        let url = url.to_owned();
-        MenuItem::new(name)
-            .checked(current == Some(id))
-            .disabled(current == Some(id))
-            .on_select_tx(move |state: &mut AppState, tx| {
-                state.copy_address(source, &url, tx, |state, tx| {
-                    state.open_in_container(profile, id, &url, tx)
-                })
-            })
-    };
-    choices = choices.item(item(ContainerId::DEFAULT, "Default"));
-    if let Ok(entries) = state.containers_of(profile) {
-        for info in entries {
-            choices = choices.item(item(info.id, &info.name).lead(container_dot(info)));
+    let mut has_choice = false;
+    for sign_in in state.sign_ins() {
+        let (profile, container) = (sign_in.profile, sign_in.container);
+        if current == Some((profile, container)) {
+            continue;
         }
-    }
-    menu.nested(
-        choices
-            .separator()
-            .item(
-                MenuItem::new("New Container…").on_select(move |state: &mut AppState| {
-                    state.dismiss_context_menu();
-                    state.dismiss_page_menu();
-                    state.edit_container(profile);
-                }),
-            ),
-    )
-}
-
-/// "Open in Profile" for `url`, the address of the tab `source` names or of a link on it: every
-/// profile that can open, with the session that tab already uses checked. Left out for anything
-/// but a web address without sign-in details, and where there is no choice of profile.
-pub(super) fn profile_menu(state: &AppState, menu: Menu, source: CopySource, url: &str) -> Menu {
-    let Some(page) = source.tab().and_then(|tab| state.browser.tab(tab)) else {
-        return menu;
-    };
-    if !state.offers_new_tab_profiles() || crate::browser::web_address(url).is_none() {
-        return menu;
-    }
-    let tab = page.id();
-    let profiles = state.openable_profiles().map(|profile| {
-        let id = profile.id;
-        let current = id == page.profile() && page.container().is_none();
         let url = url.to_owned();
-        MenuItem::new(profile.name.clone())
-            .checked(current)
-            .disabled(current)
-            .on_select_tx(move |state: &mut AppState, tx| {
-                state.copy_address(source, &url, tx, |state, tx| {
-                    state.open_in_profile(tab, id, &url, tx)
-                })
-            })
-    });
-    menu.nested(Submenu::new("Open in Profile").items(profiles))
+        choices = choices.item(
+            MenuItem::new(sign_in.label)
+                .lead(sign_in_dot(sign_in.color))
+                .on_select_tx(move |state: &mut AppState, tx| {
+                    state.copy_address(source, &url, tx, |state, tx| {
+                        state.open_in_container(profile, container, &url, tx);
+                    })
+                }),
+        );
+        has_choice = true;
+    }
+    if state
+        .browser
+        .profile_lease(state.browser.active_profile())
+        .is_some()
+    {
+        if has_choice {
+            choices = choices.separator();
+        }
+        let url = url.to_owned();
+        choices = choices.item(MenuItem::new("New sign-in...").on_select_tx(
+            move |state: &mut AppState, tx| {
+                state.copy_address(source, &url, tx, |state, _| state.new_sign_in(&url));
+            },
+        ));
+        has_choice = true;
+    }
+    if has_choice {
+        menu = menu.nested(choices);
+    }
+    let spaces = state.browser.spaces();
+    if spaces.len() > 1 {
+        let mut destinations = Submenu::new(if new_tab {
+            "New Tab in Space"
+        } else {
+            "Open in Space"
+        });
+        for space in spaces.all().iter().filter(|s| s.id != active) {
+            let id = space.id;
+            let url = url.to_owned();
+            destinations = destinations.item(MenuItem::new(space.name.clone()).on_select_tx(
+                move |state: &mut AppState, tx| {
+                    state.copy_address(source, &url, tx, |state, tx| {
+                        state.open_in_space(id, &url, tx)
+                    });
+                },
+            ));
+        }
+        menu = menu.nested(destinations);
+    }
+    menu
 }
 
 /// A badge's diameter in the sidebar and the profile menu, its glyph, and the dot that marks a

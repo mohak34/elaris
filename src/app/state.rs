@@ -328,7 +328,7 @@ pub(crate) struct AppState {
     pub(crate) site_filter: TextEdit,
     pub(crate) spaces_ui: super::space_actions::SpaceUi,
     pub(crate) profile_editor: bool,
-    pub(crate) container_editor: Option<elaris_core::context::ProfileId>,
+    pub(crate) container_editor: Option<(elaris_core::context::ProfileId, Option<String>)>,
     pub(crate) container_delete: Option<(
         elaris_core::context::ProfileId,
         elaris_core::context::ContainerId,

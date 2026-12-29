@@ -211,8 +211,8 @@ impl AppState {
     }
 
     pub(crate) fn save_profile(&mut self, tx: &mut Tx) {
-        if let Some(profile) = self.container_editor {
-            self.save_container(profile);
+        if let Some((profile, _)) = self.container_editor {
+            self.save_container(profile, tx);
             return;
         }
         let name = self.profile_name.text.trim();

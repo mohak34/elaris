@@ -20,7 +20,7 @@ pub(in crate::ui) fn view(state: &AppState, theme: &Theme, overlays: &mut Vec<El
     let creating = state.profile_target.is_none();
     let container = state.container_editor.is_some();
     let field_label = if container {
-        "Container name"
+        "Sign-in name"
     } else {
         "Profile name"
     };
@@ -48,7 +48,7 @@ pub(in crate::ui) fn view(state: &AppState, theme: &Theme, overlays: &mut Vec<El
     .autofocus();
     let field = crate::ui::components::widgets::field_frame(theme, field);
     let title = if container {
-        "Create a new container"
+        "New Sign-in"
     } else if creating {
         "Create a new profile"
     } else {
@@ -128,13 +128,11 @@ pub(in crate::ui) fn view(state: &AppState, theme: &Theme, overlays: &mut Vec<El
     );
     if container {
         intro = intro.child(
-            text(
-                "Sign in separately while sharing this profile’s bookmarks, history and settings.",
-            )
-            .font(type_::BODY)
-            .color(theme.text_muted)
-            .wrap()
-            .w_full(),
+            text("Start signed out and keep sharing this Space’s bookmarks, history and settings.")
+                .font(type_::BODY)
+                .color(theme.text_muted)
+                .wrap()
+                .w_full(),
         );
     } else if creating {
         intro = intro.child(text("Keep work and personal browsing separate. Each profile has its own history, bookmarks, cookies and settings.").font(type_::BODY).color(theme.text_muted).wrap().w_full());
@@ -147,7 +145,7 @@ pub(in crate::ui) fn view(state: &AppState, theme: &Theme, overlays: &mut Vec<El
     if container {
         let mut colors = row()
             .role("radiogroup")
-            .label("Container colour")
+            .label("Sign-in colour")
             .focus_group()
             .gap(space::S1)
             .flex_wrap();
@@ -206,9 +204,7 @@ pub(in crate::ui) fn view(state: &AppState, theme: &Theme, overlays: &mut Vec<El
                 .on_press(AppState::close_profile_editor)
                 .build(&kit)
                 .key("profile-cancel"),
-            controls::editor_submit(if container {
-                "Create Container"
-            } else if creating {
+            controls::editor_submit(if creating && !container {
                 "Create Profile"
             } else {
                 "Save"

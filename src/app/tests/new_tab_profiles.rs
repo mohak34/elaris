@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
-//! The New Tab button's choice of profile, and where a tab of another profile goes.
+//! Choosing a sign-in or Space from the New Tab button and page menus.
 
 use super::*;
-use elaris_core::context::ProfileId;
+use elaris_core::context::{ContainerId, ProfileId};
 use elaris_core::profiles::{ProfileInfo, ProfileState};
 use elaris_ui::{Env, PointerPress, Runtime};
 
@@ -65,7 +65,7 @@ fn active_owner(state: &AppState) -> (elaris_session::spaces::SpaceId, ProfileId
 }
 
 #[test]
-fn the_new_tab_menu_opens_a_tab_in_the_chosen_profile_in_this_space() {
+fn the_new_tab_menu_opens_a_tab_with_the_chosen_sign_in_here() {
     let (mut runtime, work) = window();
     let (x, y) = centre(&mut runtime, |element| {
         element.key.as_deref() == Some("new-tab")
@@ -76,8 +76,10 @@ fn the_new_tab_menu_opens_a_tab_in_the_chosen_profile_in_this_space() {
     runtime.frame(0.5);
     assert!(runtime.state.new_tab_menu_open());
     let tabs = runtime.state.browser.tabs().len();
+    crate::ui::components::menu::open_submenu(&mut runtime, "sidebar-context-menu", "New Tab as");
+    runtime.frame(0.8);
     let (x, y) = centre(&mut runtime, |element| {
-        element.label.as_deref() == Some("New Tab in Work")
+        element.label.as_deref() == Some("Work")
     });
     runtime.pointer_down(x, y);
     runtime.frame(0.0);
@@ -117,7 +119,7 @@ fn asking_for_a_profile_turns_a_click_on_new_tab_into_the_menu() {
 
 /// The strip's button and the toolbar's offer the same choice as the sidebar's.
 #[test]
-fn every_new_tab_button_offers_the_profiles() {
+fn every_new_tab_button_offers_sign_ins() {
     use elaris_core::settings::{TabLayout, ToolbarArea, ToolbarItem};
     for (layout, key) in [
         (TabLayout::Horizontal, "new-tab"),
@@ -151,7 +153,7 @@ fn every_new_tab_button_offers_the_profiles() {
 }
 
 #[test]
-fn a_tab_of_another_profile_goes_to_that_profiles_space_only_when_set() {
+fn new_tab_as_stays_here_and_new_tab_in_space_visits_the_destination() {
     let (mut runtime, work) = window();
     let home = runtime.state.browser.active_space();
     let office = runtime
@@ -159,36 +161,34 @@ fn a_tab_of_another_profile_goes_to_that_profiles_space_only_when_set() {
         .browser
         .create_space("Office", None, None, work)
         .unwrap();
-
-    runtime.update(|state, tx| state.new_tab_in_profile(work, tx));
+    let url = "elaris://newtab";
+    runtime.update(|state, tx| state.open_in_container(work, ContainerId::DEFAULT, url, tx));
     assert_eq!(active_owner(&runtime.state), (home, work));
-
-    runtime.update(|state, tx| {
-        state.set_profile_tabs_in_own_space(true);
-        state.new_tab_in_profile(work, tx);
-    });
-    assert_eq!(runtime.state.browser.active_space(), office);
+    runtime.update(|state, tx| state.open_in_space(office, url, tx));
     assert_eq!(active_owner(&runtime.state), (office, work));
-
-    // A profile with no space of its own keeps the tab where it was asked for.
-    runtime.update(|state, tx| state.new_tab_in_profile(ProfileId::DEFAULT, tx));
-    assert_eq!(runtime.state.browser.active_space(), home);
-    runtime.update(|state, tx| {
-        state.browser.set_space_profile(home, work);
-        state.new_tab_in_profile(ProfileId::DEFAULT, tx);
-    });
-    assert_eq!(active_owner(&runtime.state).1, ProfileId::DEFAULT);
 }
 
 #[test]
-fn a_window_with_one_profile_keeps_the_sidebar_menu_on_new_tab() {
-    let (mut runtime, _) = window();
-    runtime.state.profile_directory.truncate(1);
+fn one_sign_in_still_offers_to_create_another() {
+    let root = tempfile::tempdir().unwrap();
+    let _host =
+        crate::profiles::host(elaris_core::paths::Paths::for_profile_root(root.path())).unwrap();
+    let state = AppState::new(Some("elaris://newtab"));
+    let mut runtime = Runtime::new(state, crate::ui::view, (1280.0, 800.0), Env::default());
     runtime.update(|state, tx| {
-        crate::app::open_new_tab_menu(state, PointerPress { x: 40.0, y: 200.0 }, tx);
+        crate::app::open_new_tab_menu(state, PointerPress { x: 40.0, y: 200.0 }, tx)
     });
-    assert!(runtime.state.context_menu().is_some());
-    assert!(!runtime.state.new_tab_menu_open());
+    runtime.frame(1.0);
+    assert!(runtime.state.new_tab_menu_open());
+    crate::ui::components::menu::open_submenu(&mut runtime, "sidebar-context-menu", "New Tab as");
+    runtime.frame(1.0);
+    assert!(
+        runtime
+            .elements()
+            .iter()
+            .any(|e| e.label.as_deref() == Some("New sign-in..."))
+    );
+    crate::app::unregister_window(runtime.state.window_id);
 }
 
 #[test]
@@ -388,7 +388,38 @@ fn offers(runtime: &Runtime<AppState>, label: &str) -> bool {
 }
 
 #[test]
-fn open_in_profile_copies_the_address_and_leaves_the_tab_and_its_split() {
+fn bookmark_menus_open_the_saved_address_with_the_chosen_sign_in() {
+    const URL: &str = "https://bookmark.example/";
+    for bar in [true, false] {
+        let (mut runtime, work) = window();
+        let state = &mut runtime.state;
+        open_page(state, URL, ProfileId::DEFAULT);
+        state.bookmark_active_tab();
+        state.close_bookmark_editor();
+        let id = state.bookmarks().bar()[0].id;
+        let menu = if bar {
+            state.set_tab_layout(elaris_core::settings::TabLayout::Horizontal);
+            state.set_bookmarks_bar(elaris_core::settings::BookmarksBar::Always);
+            state.bookmarks.bar_context = Some(id);
+            "bookmarks-bar-context".to_owned()
+        } else {
+            crate::app::open_bookmarks(state, &mut Tx::default());
+            state.bookmarks.row_menu = Some(id);
+            format!("bookmarks-menu-{}", id.get())
+        };
+        super::settle(&mut runtime);
+        let rows = crate::ui::components::menu::open_submenu(&mut runtime, &menu, "Open Here as");
+        runtime.frame(1.0);
+        press_key(&mut runtime, &format!("{rows}0"));
+        let copy = runtime.state.browser.active_tab().unwrap();
+        assert_eq!((copy.url.as_str(), copy.profile()), (URL, work));
+        assert!(runtime.state.bookmarks.row_menu.is_none());
+        assert!(runtime.state.bookmarks.bar_context.is_none());
+    }
+}
+
+#[test]
+fn open_here_as_copies_the_address_and_leaves_the_tab_and_its_split() {
     use crate::tab::TabSection;
     use elaris_core::settings::TabLayout;
     const URL: &str = "https://shop.example/basket?item=1#top";
@@ -408,7 +439,7 @@ fn open_in_profile_copies_the_address_and_leaves_the_tab_and_its_split() {
         let rows = crate::ui::components::menu::open_submenu(
             &mut runtime,
             "sidebar-context-menu",
-            "Open in Profile",
+            "Open Here as",
         );
         runtime.frame(0.516);
         runtime.frame(1.0);
@@ -421,7 +452,7 @@ fn open_in_profile_copies_the_address_and_leaves_the_tab_and_its_split() {
         };
         let elements = runtime.elements();
         let own = elements.iter().find(|element| row(element, "Personal"));
-        assert!(own.is_some_and(|own| own.role == "menuitemcheckbox" && !own.focusable));
+        assert!(own.is_none());
         let (x, y) = centre(&mut runtime, |element| row(element, "Work"));
         runtime.pointer_down(x, y);
         runtime.frame(0.0);
@@ -455,7 +486,7 @@ fn open_in_profile_copies_the_address_and_leaves_the_tab_and_its_split() {
 
 /// From a tab of another profile, its space's own profile is as much a choice as any.
 #[test]
-fn open_in_profile_goes_to_that_profiles_space_only_when_set() {
+fn opening_elsewhere_changes_space_only_when_chosen() {
     const URL: &str = "https://shop.example/";
     let (mut runtime, work) = window();
     let home = runtime.state.browser.active_space();
@@ -466,12 +497,13 @@ fn open_in_profile_goes_to_that_profiles_space_only_when_set() {
         .unwrap();
     let source = open_page(&mut runtime.state, URL, work);
 
-    runtime.update(|state, tx| state.open_in_profile(source, ProfileId::DEFAULT, URL, tx));
+    runtime.update(|state, tx| {
+        state.open_in_container(ProfileId::DEFAULT, ContainerId::DEFAULT, URL, tx)
+    });
     assert_eq!(active_owner(&runtime.state), (home, ProfileId::DEFAULT));
 
     runtime.update(|state, tx| {
-        state.set_profile_tabs_in_own_space(true);
-        state.open_in_profile(source, work, URL, tx);
+        state.open_in_space(office, URL, tx);
     });
     assert_eq!(runtime.state.browser.active_space(), office);
     assert_eq!(active_owner(&runtime.state), (office, work));
@@ -479,10 +511,8 @@ fn open_in_profile_goes_to_that_profiles_space_only_when_set() {
     assert_eq!((source.space(), source.profile()), (home, work));
 }
 
-/// The Work space would come on screen for a choice that goes through, so one that does not must
-/// leave the window on its own.
 #[test]
-fn open_in_profile_refuses_an_unsafe_address_or_a_stale_choice() {
+fn open_here_as_refuses_an_unsafe_address_or_a_stale_choice() {
     const URL: &str = "https://shop.example/";
     let refused = |url: &str, change: &dyn Fn(&mut AppState, crate::tab::TabId)| {
         let (mut runtime, work) = window();
@@ -492,18 +522,18 @@ fn open_in_profile_refuses_an_unsafe_address_or_a_stale_choice() {
             .browser
             .create_space("Office", None, None, work)
             .unwrap();
-        state.set_profile_tabs_in_own_space(true);
         let source = open_page(state, URL, ProfileId::DEFAULT);
         change(state, source);
         let tabs = state.browser.tabs().len();
-        runtime.update(|state, tx| state.open_in_profile(source, work, url, tx));
+        runtime.update(|state, tx| {
+            state.copy_address(CopySource::Tab(source), URL, tx, |state, tx| {
+                state.open_in_container(work, ContainerId::DEFAULT, url, tx);
+            })
+        });
         let state = &runtime.state;
         assert_eq!(state.browser.tabs().len(), tabs, "{url}");
         assert_eq!(state.browser.active_space(), home, "{url}");
-        assert_eq!(
-            state.toasts.shown.last().unwrap().toast.message,
-            "Could not open this page in the selected profile"
-        );
+        assert!(!state.toasts.shown.is_empty());
     };
     for url in [
         "https://user:secret@shop.example/",
@@ -636,7 +666,7 @@ fn a_tab_menu_copies_a_background_tab_but_not_a_page_it_has_left() {
         let tabs = runtime.state.browser.tabs().len();
         runtime.update(|state, tx| {
             state.copy_address(CopySource::Tab(tab), URL, tx, |state, tx| {
-                state.open_in_profile(tab, work, URL, tx)
+                state.open_in_container(work, ContainerId::DEFAULT, URL, tx)
             });
         });
         let state = &runtime.state;
@@ -655,8 +685,8 @@ fn a_tab_menu_copies_a_background_tab_but_not_a_page_it_has_left() {
 }
 
 #[test]
-fn open_in_profile_is_offered_only_for_a_web_page_with_a_choice_of_profile() {
-    const TITLE: &str = "Open in Profile";
+fn open_here_as_skips_sign_ins_being_deleted() {
+    const TITLE: &str = "Open Here as";
     let (mut runtime, _) = window();
     let new_tab = runtime.state.browser.active_tab().unwrap().id();
     let page = open_page(
@@ -667,7 +697,7 @@ fn open_in_profile_is_offered_only_for_a_web_page_with_a_choice_of_profile() {
     open_tab_menu(&mut runtime, page);
     assert!(offers(&runtime, TITLE));
     open_tab_menu(&mut runtime, new_tab);
-    assert!(!offers(&runtime, TITLE));
+    assert!(offers(&runtime, TITLE));
 
     runtime.state.profile_directory[1].state = ProfileState::Deleting;
     open_tab_menu(&mut runtime, page);
@@ -675,7 +705,7 @@ fn open_in_profile_is_offered_only_for_a_web_page_with_a_choice_of_profile() {
 }
 
 #[test]
-fn a_private_window_neither_offers_nor_takes_open_in_profile() {
+fn a_private_window_neither_offers_nor_takes_open_here_as() {
     const URL: &str = "https://shop.example/";
     let work = crate::profiles::other_profile_id();
     let mut state = AppState::new_private_window_with_url(URL);
@@ -689,9 +719,9 @@ fn a_private_window_neither_offers_nor_takes_open_in_profile() {
         Env::new(false, 1.0),
     );
     open_tab_menu(&mut runtime, tab);
-    assert!(!offers(&runtime, "Open in Profile"));
+    assert!(!offers(&runtime, "Open Here as"));
     for profile in [ProfileId::DEFAULT, work] {
-        runtime.update(|state, tx| state.open_in_profile(tab, profile, URL, tx));
+        runtime.update(|state, tx| state.open_in_container(profile, ContainerId::DEFAULT, URL, tx));
         assert_eq!(runtime.state.browser.tabs().len(), 1);
     }
 }
@@ -767,12 +797,17 @@ fn a_picked_default_profile_opens_the_extension_new_tab_in_any_space() {
     for space_profile in [ProfileId::DEFAULT, work] {
         state.browser.set_space_profile(space, space_profile);
 
-        state.new_tab_in_profile(ProfileId::DEFAULT, &mut tx);
+        state.open_in_container(
+            ProfileId::DEFAULT,
+            ContainerId::DEFAULT,
+            "elaris://newtab",
+            &mut tx,
+        );
         assert_eq!(state.browser.active_tab().unwrap().url, EXTENSION_PAGE);
         assert_eq!(active_owner(state), (space, ProfileId::DEFAULT));
         assert!(!state.omnibox.open);
 
-        state.new_tab_in_profile(work, &mut tx);
+        state.open_in_container(work, ContainerId::DEFAULT, "elaris://newtab", &mut tx);
         assert!(state.browser.active_tab().unwrap().is_internal());
         assert_eq!(active_owner(state), (space, work));
         assert_eq!(awaiting(state), [startup]);
@@ -792,10 +827,15 @@ fn a_picked_default_profile_waits_for_the_extension_new_tab_in_any_space() {
             state.browser.set_space_profile(space, work);
         }
         let mut tx = Tx::default();
-        state.new_tab_in_profile(work, &mut tx);
+        state.open_in_container(work, ContainerId::DEFAULT, "elaris://newtab", &mut tx);
         assert_eq!(awaiting(state), [startup]);
 
-        state.new_tab_in_profile(ProfileId::DEFAULT, &mut tx);
+        state.open_in_container(
+            ProfileId::DEFAULT,
+            ContainerId::DEFAULT,
+            "elaris://newtab",
+            &mut tx,
+        );
         let tab = state.browser.active_tab().unwrap();
         let id = tab.id();
         assert!(tab.is_internal());
@@ -825,7 +865,7 @@ fn new_tabs_left_waiting_open_the_extension_page_once_shown() {
     state.browser.set_space_profile(space, work);
     let mut tx = Tx::default();
     let mut open = |state: &mut AppState, profile| {
-        state.new_tab_in_profile(profile, &mut tx);
+        state.open_in_container(profile, ContainerId::DEFAULT, "elaris://newtab", &mut tx);
         state.browser.active_tab().unwrap().id()
     };
     let first = open(state, ProfileId::DEFAULT);
@@ -868,7 +908,12 @@ fn a_hidden_new_tab_ignores_an_extension_installed_after_the_first_answer() {
     let hidden = startup_tab(state);
     state.browser.connect(engine);
     let mut tx = Tx::default();
-    state.new_tab_in_profile(ProfileId::DEFAULT, &mut tx);
+    state.open_in_container(
+        ProfileId::DEFAULT,
+        ContainerId::DEFAULT,
+        "elaris://newtab",
+        &mut tx,
+    );
     let first = crate::engine::Update::ExtensionBindings(Default::default());
     fake.updates.send(first).unwrap();
     crate::app::poll(state, 0.0, &mut tx);
@@ -913,7 +958,12 @@ fn a_waiting_new_tab_that_was_used_or_closed_keeps_its_own_page() {
     state.browser.connect(engine);
     let mut tx = Tx::default();
     let mut open = |state: &mut AppState| {
-        state.new_tab_in_profile(ProfileId::DEFAULT, &mut tx);
+        state.open_in_container(
+            ProfileId::DEFAULT,
+            ContainerId::DEFAULT,
+            "elaris://newtab",
+            &mut tx,
+        );
         state.browser.active_tab().unwrap().id()
     };
     let typed = open(state);

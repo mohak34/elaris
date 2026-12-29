@@ -289,6 +289,9 @@ fn settings_screenshots() {
                 "containers-new-separate",
                 "containers-new-everything",
                 "containers-reload",
+                "containers-tab-menu",
+                "containers-link-menu",
+                "containers-new-tab-menu",
                 "containers-default-profile",
                 "containers-settings",
                 "spaces",
@@ -414,6 +417,45 @@ fn settings_screenshots() {
                 if key.starts_with("profiles") {
                     runtime.frame(0.0);
                     runtime.update(|_, tx| tx.scroll_into_view("profile-2"));
+                }
+                if matches!(
+                    key,
+                    "containers-tab-menu" | "containers-link-menu" | "containers-new-tab-menu"
+                ) {
+                    let link = key == "containers-link-menu";
+                    let new_tab = key == "containers-new-tab-menu";
+                    runtime.frame(0.0);
+                    runtime.update(|state, _| {
+                        let tab = state.browser.active_tab().unwrap().id();
+                        let point = elaris_ui::PointerPress { x: 145.0, y: 160.0 };
+                        if link {
+                            state.page_menu.show_for_capture(
+                                tab,
+                                point,
+                                super::page_menu::link("https://mail.example/"),
+                            );
+                        } else if new_tab {
+                            state.open_new_tab_menu(point);
+                        } else {
+                            state.open_context_menu(Some(tab), point);
+                        }
+                    });
+                    runtime.frame(0.2);
+                    if size_name == "wide" {
+                        crate::ui::components::menu::open_submenu(
+                            &mut runtime,
+                            if link {
+                                "page-context-menu"
+                            } else {
+                                "sidebar-context-menu"
+                            },
+                            if new_tab {
+                                "New Tab as"
+                            } else {
+                                "Open Here as"
+                            },
+                        );
+                    }
                 }
                 if key == "profiles-menu" {
                     crate::ui::components::menu::open_submenu(
@@ -662,14 +704,38 @@ pub(super) fn fixture(key: &'static str) -> AppState {
         let mut state = AppState::new(Some("https://news.example/"));
         state.settings.glass_enabled = false;
         let mut tx = elaris_ui::Tx::default();
-        for (name, color) in [("Personal", "green"), ("Work", "blue")] {
+        let extra = if key.ends_with("-menu") {
+            "Old Gmail"
+        } else {
+            "Personal"
+        };
+        for (name, color) in [(extra, "green"), ("Work", "blue")] {
             let id = lease.create_container(name, color).unwrap();
             state.open_in_container(profile, id, "https://mail.example/", &mut tx);
             let tab = state.browser.active_tab().unwrap().id();
             state.browser.tab_mut(tab).unwrap().title = "Inbox (12) – Mail".into();
         }
-        state.sync_profile_directory();
+        state.containers_changed();
         match key {
+            "containers-tab-menu" | "containers-link-menu" | "containers-new-tab-menu" => {
+                state
+                    .browser
+                    .rename_space(state.browser.active_space(), "Personal");
+                let office = state
+                    .browser
+                    .create_space("University", None, None, profile)
+                    .unwrap();
+                let id = state.browser.active_tab().unwrap().container_id();
+                state.browser.set_space_container(office, Some(id.raw()));
+                let home = state
+                    .browser
+                    .tabs()
+                    .iter()
+                    .find(|t| t.container().is_none())
+                    .unwrap()
+                    .id();
+                state.browser.activate_tab(home);
+            }
             "containers-editor" => state.edit_container(profile),
             "containers-space"
             | "containers-new-space"

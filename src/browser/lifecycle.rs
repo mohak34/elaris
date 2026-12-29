@@ -126,8 +126,21 @@ impl Browser {
         let site = self.space_site(self.active_space).ok_or(Error::Address(
             "This Space’s sign-ins are unavailable. Choose another in Edit Space.",
         ))?;
-        if site.container.is_none() {
-            return self.open_tab_as(address, site.profile);
+        self.open_tab_as(address, site)
+    }
+
+    /// Opens a tab in the active Space with the selected sign-in.
+    pub(crate) fn open_tab_as(
+        &mut self,
+        address: &str,
+        site: impl Into<Site>,
+    ) -> Result<TabId, Error> {
+        let site = site.into();
+        if address == InternalPage::NewTab.address()
+            && site.container.is_none()
+            && let Some(url) = self.extension_new_tab_of(site.profile)
+        {
+            return Ok(self.insert_tab(url, site.profile));
         }
         self.restore_tab_into(
             address,
@@ -137,21 +150,6 @@ impl Browser {
             self.active_space,
             site,
         )
-    }
-
-    /// Opens `address` in a new tab of the active space, browsing with `profile`.
-    pub(crate) fn open_tab_as(
-        &mut self,
-        address: &str,
-        profile: ProfileId,
-    ) -> Result<TabId, Error> {
-        if address == InternalPage::NewTab.address()
-            && let Some(url) = self.extension_new_tab_of(profile)
-        {
-            return Ok(self.insert_tab(url, profile));
-        }
-        let (space, section) = (self.active_space, TabSection::Regular);
-        self.restore_tab_into(address, "", false, section, space, profile)
     }
 
     /// Opens `url` exactly as given in a new tab of the active space, browsing with `profile`.

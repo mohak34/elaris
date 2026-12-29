@@ -1066,9 +1066,8 @@ fn a_tab_sent_to_its_profiles_space_is_placed_by_that_profile() {
                 own.tab_layout = layout;
             });
             desk.state.sync_shared_settings();
-            desk.state.set_profile_tabs_in_own_space(true);
             let browser = &mut desk.state.browser;
-            let source = browser.open_tab(URL).unwrap();
+            browser.open_tab(URL).unwrap();
             let regular = TabSection::Regular;
             for url in ["https://one.example/", "https://two.example/"] {
                 browser
@@ -1077,11 +1076,11 @@ fn a_tab_sent_to_its_profiles_space_is_placed_by_that_profile() {
             }
 
             let mut tx = Tx::default();
-            if copied {
-                desk.state.open_in_profile(source, work, URL, &mut tx);
-            } else {
-                desk.state.new_tab_in_profile(work, &mut tx);
-            }
+            desk.state.open_in_space(
+                office,
+                if copied { URL } else { "elaris://newtab" },
+                &mut tx,
+            );
 
             assert_eq!(desk.state.window_profile(), work);
             let opened = desk.state.browser.active_tab().unwrap();

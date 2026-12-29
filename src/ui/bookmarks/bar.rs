@@ -156,6 +156,10 @@ fn context_menu(
                 state.open_bookmark(id, true, tx);
             }),
         );
+        if let Some(url) = item.url() {
+            menu =
+                crate::ui::profiles::sign_in_menu(state, menu, app::CopySource::Bookmark(id), url);
+        }
     }
     menu.separator()
         .item(MenuItem::new("Edit…").on_select_tx(move |state, tx| {

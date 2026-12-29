@@ -35,9 +35,14 @@ pub(crate) fn context_menu(state: &AppState, theme: &Theme, layer: &mut Vec<El>)
     let window_height = crate::ui::window::size(state)[1];
     let menu = menu_at("sidebar-context-menu", el(), Some(point), window_height)
         .on_close(|state: &mut AppState| state.dismiss_context_menu());
-    // Drawn by Elaris rather than the system, so each profile shows its colour and icon.
     if state.new_tab_menu_open() {
-        new_tab_profiles(state, theme, menu).build(state, theme, layer);
+        crate::ui::profiles::sign_in_menu(
+            state,
+            menu,
+            CopySource::NewTab,
+            elaris_session::internal::InternalPage::NewTab.address(),
+        )
+        .build(state, theme, layer);
         return;
     }
     let opening = state.context_menu_opening();
@@ -156,8 +161,7 @@ pub(crate) fn context_menu(state: &AppState, theme: &Theme, layer: &mut Vec<El>)
                 || page.url == elaris_session::internal::InternalPage::NewTab.address())
         {
             let source = CopySource::Tab(tab);
-            menu = crate::ui::profiles::container_menu(state, menu, source, &page.url);
-            menu = crate::ui::profiles::profile_menu(state, menu, source, &page.url);
+            menu = crate::ui::profiles::sign_in_menu(state, menu, source, &page.url);
         }
         // Private windows keep no favourites or pinned tabs.
         if !state.browser.private {
@@ -244,7 +248,7 @@ pub(crate) fn context_menu(state: &AppState, theme: &Theme, layer: &mut Vec<El>)
                     app::new_tab(state, tx);
                 }),
         );
-        menu = crate::ui::profiles::container_menu(
+        menu = crate::ui::profiles::sign_in_menu(
             state,
             menu,
             CopySource::NewTab,
@@ -599,36 +603,6 @@ fn folder_items(
         );
     }
     menu
-}
-
-/// "New Tab in" each profile that can open, the space's own first.
-fn new_tab_profiles(state: &AppState, theme: &Theme, mut menu: Menu) -> Menu {
-    let own = state.browser.active_profile();
-    let mut profiles: Vec<_> = state.openable_profiles().collect();
-    profiles.sort_by_key(|profile| profile.id != own);
-    for profile in profiles {
-        let id = profile.id;
-        menu = menu.item(
-            MenuItem::new(format!("New Tab in {}", profile.name))
-                .lead(crate::ui::profiles::disc(
-                    profile,
-                    false,
-                    theme,
-                    state.reduced_motion(),
-                    theme::ICON,
-                ))
-                .on_select_tx(move |state: &mut AppState, tx: &mut Tx| {
-                    state.dismiss_context_menu();
-                    state.new_tab_in_profile(id, tx);
-                }),
-        );
-    }
-    crate::ui::profiles::container_menu(
-        state,
-        menu,
-        CopySource::NewTab,
-        elaris_session::internal::InternalPage::NewTab.address(),
-    )
 }
 
 fn profile_submenu(state: &AppState, mut menu: Menu) -> Menu {
@@ -1331,8 +1305,8 @@ mod tests {
         state.sync_profile_directory();
         let tab = state.browser.active_tab().unwrap().id();
         state.open_context_menu(Some(tab), PointerPress { x: 120.0, y: 160.0 });
-        let (focused, prefix) = keyboard_focus(state, "Open in Container", &[Key::Right]);
-        assert_eq!(focused, [Some(format!("{prefix}1"))]);
+        let (focused, prefix) = keyboard_focus(state, "Open Here as", &[Key::Right]);
+        assert_eq!(focused, [Some(format!("{prefix}0"))]);
     }
 
     #[test]
@@ -1353,8 +1327,8 @@ mod tests {
             .to_vec();
         let tab = state.browser.active_tab().unwrap().id();
         state.open_context_menu(Some(tab), PointerPress { x: 120.0, y: 160.0 });
-        let (focused, prefix) = keyboard_focus(state, "Open in Profile", &[Key::Right]);
-        assert_eq!(focused, [Some(format!("{prefix}1"))]);
+        let (focused, prefix) = keyboard_focus(state, "Open Here as", &[Key::Right]);
+        assert_eq!(focused, [Some(format!("{prefix}0"))]);
     }
 
     #[test]

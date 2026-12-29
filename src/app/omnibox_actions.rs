@@ -753,13 +753,13 @@ impl super::AppState {
         self.bring_to_front(tab, added)
     }
 
-    /// Opens `url` in a new active tab in the space on screen, browsing with `profile`.
+    /// Opens a new active tab in the Space on screen with the selected sign-in.
     pub(crate) fn open_tab_in_front_as(
         &mut self,
         url: &str,
-        profile: elaris_core::context::ProfileId,
+        site: impl Into<crate::tab::Site>,
     ) -> Result<TabId, crate::browser::Error> {
-        let tab = self.browser.open_tab_as(url, profile)?;
+        let tab = self.browser.open_tab_as(url, site)?;
         self.bring_to_front(tab, true)
     }
 
