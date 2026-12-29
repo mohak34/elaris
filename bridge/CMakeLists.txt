@@ -23,15 +23,21 @@ if(EXISTS "${pdfjs_source}/web/viewer.html")
 endif()
 
 set(ELARIS_RUST_DIR "${CMAKE_BINARY_DIR}/elaris-rust-dependencies")
-file(GLOB_RECURSE compositor_sources CONFIGURE_DEPENDS RELATIVE "${CMAKE_SOURCE_DIR}"
+# Older build directories link all Libraries into the checkout. Never stage a crate through that link.
+if(IS_SYMLINK "${ELARIS_RUST_DIR}/compiled/Libraries")
+    file(REMOVE "${ELARIS_RUST_DIR}/compiled/Libraries")
+endif()
+file(GLOB_RECURSE rust_sources CONFIGURE_DEPENDS RELATIVE "${CMAKE_SOURCE_DIR}"
+    "${CMAKE_SOURCE_DIR}/Libraries/LibWebView/Rust/*"
     "${CMAKE_SOURCE_DIR}/Services/Compositor/Rust/*.rs"
     "${CMAKE_SOURCE_DIR}/Services/Compositor/Rust/*.toml")
 elaris_stage_ladybird("${ELARIS_RUST_DIR}"
-    "Cargo.lock;Cargo.toml;Meta/CMake/rust_crate.cmake;Meta/CMake/licenses.cmake;${compositor_sources}"
-    rust-dependencies compact-tile-surfaces live-content-frame-size ctrl-wheel-compositor peek-compositor)
-file(GLOB rust_peers RELATIVE "${CMAKE_SOURCE_DIR}" "${CMAKE_SOURCE_DIR}/Services/*" "${CMAKE_SOURCE_DIR}/Meta/*")
-list(REMOVE_ITEM rust_peers Services/Compositor Meta/CMake)
-foreach(peer IN ITEMS AK Libraries Tests Utilities ${rust_peers})
+    "Cargo.lock;Cargo.toml;Meta/CMake/rust_crate.cmake;Meta/CMake/licenses.cmake;${rust_sources}"
+    rust-dependencies compact-tile-surfaces live-content-frame-size ctrl-wheel-compositor peek-compositor extension-copies-rust)
+file(GLOB rust_peers RELATIVE "${CMAKE_SOURCE_DIR}"
+    "${CMAKE_SOURCE_DIR}/Libraries/*" "${CMAKE_SOURCE_DIR}/Services/*" "${CMAKE_SOURCE_DIR}/Meta/*")
+list(REMOVE_ITEM rust_peers Libraries/LibWebView Services/Compositor Meta/CMake)
+foreach(peer IN ITEMS AK Tests Utilities ${rust_peers})
     if(IS_DIRECTORY "${CMAKE_SOURCE_DIR}/${peer}")
         file(CREATE_LINK "${CMAKE_SOURCE_DIR}/${peer}" "${ELARIS_RUST_DIR}/compiled/${peer}" SYMBOLIC)
     endif()
@@ -62,14 +68,33 @@ function(elaris_add_ladybird_bridge)
         Libraries/LibWebView/WorkerAgentManager.cpp
         Libraries/LibWebView/WorkerAgentManager.h
         Libraries/LibWebView/WebWorkerClient.cpp
-        THEN passkey-ceremony-succeeded session-broadcast view-session-header download-session session-policies-network extension-resources shields-count-header)
+        THEN passkey-ceremony-succeeded session-broadcast view-session-header download-session session-policies-network extension-resources shields-count-header extension-copies-page)
     # Only the default session owns the profile's extension registry.
     elaris_patch_ladybird(extension-sessions
         Libraries/LibWebView/Extension.cpp
         Libraries/LibWebView/ExtensionContentScripts.cpp
         Libraries/LibWebView/ExtensionTabs.cpp
         Libraries/LibWebView/ExtensionWebRequests.cpp
-        Libraries/LibWebView/WebUI/ExtensionsUI.cpp)
+        Libraries/LibWebView/WebUI/ExtensionsUI.cpp
+        # Runs a copy of an extension in each persistent session that it was turned on for.
+        Libraries/LibWebView/Extension.h
+        Libraries/LibWebView/ExtensionActions.cpp
+        Libraries/LibWebView/ExtensionBackgroundPage.cpp
+        Libraries/LibWebView/ExtensionCookies.cpp
+        Libraries/LibWebView/ExtensionCookies.h
+        Libraries/LibWebView/ExtensionDownloads.cpp
+        Libraries/LibWebView/ExtensionDownloads.h
+        Libraries/LibWebView/ExtensionMenus.cpp
+        Libraries/LibWebView/ExtensionPlaces.cpp
+        Libraries/LibWebView/ExtensionPopup.cpp
+        Libraries/LibWebView/ExtensionPorts.cpp
+        Libraries/LibWebView/ExtensionRegistry.cpp
+        Libraries/LibWebView/ExtensionRegistry.h
+        Libraries/LibWebView/ExtensionSidebar.cpp
+        Libraries/LibWebView/ExtensionTabs.h
+        Libraries/LibWebView/ExtensionWebNavigation.cpp
+        Libraries/LibWebView/ExtensionWebRequests.h
+        THEN extension-copies)
     # A frame of an extension stays transparent over a page of another color scheme, as its prompts and icons expect.
     elaris_patch_ladybird(extension-frame-canvas Libraries/LibWeb/Painting/PaintingRustBridge.cpp)
     elaris_patch_ladybird(file-picker-document Libraries/LibWeb/Page/Page.cpp)
@@ -81,7 +106,7 @@ function(elaris_add_ladybird_bridge)
         Libraries/LibWebView/ViewImplementation.cpp
         Libraries/LibWebView/HeadlessWebView.cpp
         Libraries/LibWebView/HeadlessWebView.h
-        THEN view-session save-session session-policies-view shields-count ctrl-wheel-view)
+        THEN view-session save-session session-policies-view shields-count ctrl-wheel-view extension-copies-view)
     elaris_patch_ladybird(ctrl-wheel Libraries/LibWebCommon/Page/InputEvent.h)
     # The audio and camera servers get the platform devices, not the synthetic ones a manual headless view would pick.
     elaris_patch_ladybird(audio-output Libraries/LibWebView/HelperProcess.cpp THEN camera-source)
@@ -127,7 +152,7 @@ function(elaris_add_ladybird_bridge)
         Libraries/LibWebView/ServiceWorkerStoredFiles.h
         Libraries/LibWebView/FileDownloader.cpp
         Libraries/LibWebView/FileDownloader.h
-        THEN renderer-session persistent-session session-permissions session-downloader session-policies session-download-path extension-registry application-restart)
+        THEN renderer-session persistent-session session-permissions session-downloader session-policies session-download-path extension-registry application-restart extension-copies-session)
     elaris_patch_ladybird(session-filter-loader
         Libraries/LibFetch/Loader/ContentBlocker.h
         Libraries/LibFetch/Fetch/Engine/NetworkLoader.h
@@ -136,7 +161,8 @@ function(elaris_add_ladybird_bridge)
         Libraries/LibWebView/FetchController.cpp
         Libraries/LibWebView/ExtensionIdentity.cpp
         Libraries/LibWebView/ServiceWorkerNavigationPreload.cpp
-        Libraries/LibWebView/ServiceWorkerScriptFetch.cpp)
+        Libraries/LibWebView/ServiceWorkerScriptFetch.cpp
+        THEN extension-copies-fetch)
     get_source_file_property(fetch_dependencies
         "${LADYBIRD_SOURCE_DIR}/Libraries/LibFetch/Fetch/Fetching/Fetching.cpp"
         TARGET_DIRECTORY LibFetch OBJECT_DEPENDS)
@@ -396,7 +422,7 @@ function(elaris_add_ladybird_bridge)
             target_link_options(elaris_ladybird_engine_features PRIVATE "-Wl,-rpath,${ELARIS_VCPKG_PREFIX}/lib")
         endif()
         set(extension_fixture "${CMAKE_BINARY_DIR}/elaris-fixture.xpi")
-        set(extension_files manifest.json sidebar.html popup.html popup.js frame.html frame.js inner.html inner.js icon.png background.js login.js)
+        set(extension_files manifest.json sidebar.html popup.html popup.js frame.html frame.js inner.html inner.js icon.png background.js login.js granted.js)
         foreach(file IN LISTS extension_files)
             set_property(TARGET elaris_ladybird_engine_features APPEND PROPERTY LINK_DEPENDS "${ELARIS_BRIDGE_DIR}/tests/extension/${file}")
         endforeach()
