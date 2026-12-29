@@ -771,10 +771,14 @@ extern "C" void elaris_ladybird_destroy(ElarisLadybird* bridge) {
         item.second->cookie_jar = WebView::CookieJar::create();
     }
     (void)close_private_downloads(*bridge);
+    auto default_session = WebView::Application::default_session().make_weak_ptr();
     WebView::Application::default_session().cookie_jar = WebView::CookieJar::create();
     s_application->host = nullptr;
     delete bridge;
     s_application = nullptr;
+    // Deferred client cleanup can outlive the application and race an immediate restart.
+    if (auto session = default_session.strong_ref())
+        session->close_profile_stores();
     s_download_directory_override.clear();
 }
 

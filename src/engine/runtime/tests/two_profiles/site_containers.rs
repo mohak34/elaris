@@ -307,6 +307,11 @@ fn run_phase(phase: &str, base: &Path, origin: String) {
     assert_ne!(work_roots.cache, personal_roots.cache);
 
     let ordinary_tab = browser.open(&ordinary);
+    if phase == "restart" {
+        browser.expect(&ordinary, ordinary_tab, &signed_in("ordinary"));
+        // Drop the last view and application without a grace period, as a direct bridge user can.
+        return;
+    }
     let site_data = elaris::engine_api::BrowsingData {
         site_data: true,
         ..Default::default()
@@ -459,14 +464,17 @@ fn run_phase(phase: &str, base: &Path, origin: String) {
 }
 
 /// Two containers of one profile and the ordinary session visit one origin, sign in as different
-/// people, and keep their own cookies, storage and service worker, also after a restart. Every
-/// phase is a fresh process, because the ordinary session closes only with its engine. An engine
-/// without service workers fails the test rather than skipping them.
+/// people, and keep their own cookies, storage and service worker across a process restart and
+/// an immediate restart of the engine in the same process.
 #[test]
 fn site_containers_keep_one_origins_sign_ins_storage_and_workers_apart() {
     if let Ok(phase) = std::env::var(PHASE) {
         let base = PathBuf::from(std::env::var_os(HOME).unwrap());
-        run_phase(&phase, &base, std::env::var(ORIGIN).unwrap());
+        let origin = std::env::var(ORIGIN).unwrap();
+        if phase == "reopen" {
+            run_phase("restart", &base, origin.clone());
+        }
+        run_phase(&phase, &base, origin);
         std::fs::write(base.join(phase), "").unwrap();
         return;
     }

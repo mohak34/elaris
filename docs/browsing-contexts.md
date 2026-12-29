@@ -46,7 +46,8 @@ While the parent holds Default's file system lock, a fresh process can still see
 ordinary session's cookie and local storage. Its IndexedDB, service workers and Cache
 Storage start empty and stay in memory. A site data clear must report failure in that
 process, and its startup must leave the owner's session cookie intact. After the lock is
-released, the next process must see all three logins. A competing SQLite writer must
+released, the next process opens Default, drops its last view and application without
+waiting, then restarts the engine. It must see all three logins. A competing SQLite writer must
 prevent both page-initiated deletion and a successful site data clear. The test closes
 a tab holding a deleted cache while that writer is active. A trigger then forces deletion
 of a named cache's items to fail and verifies the name survives. The test also blocks

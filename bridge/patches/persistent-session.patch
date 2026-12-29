@@ -17,7 +17,7 @@
  enum class IsPrivate : u8 {
      No,
      Yes,
-@@ -41,8 +44,20 @@
+@@ -41,8 +44,21 @@
      , public Weakable<BrowsingSession> {
  public:
      static NonnullRefPtr<BrowsingSession> create(IsPrivate);
@@ -30,6 +30,7 @@
 +    bool extensions_enabled() const;
 +    bool retired() const { return m_retired; }
 +    void retire() { m_retired = true; }
++    void close_profile_stores();
 +    bool clear_site_data_since(UnixDateTime);
 +    // Reports whether the host still owns this session's storage directories. Child processes
 +    // reopen them by path, so they must not start once the host has lost them.
@@ -38,7 +39,7 @@
      IsPrivate is_private() const { return m_is_private; }
 
      // No two sessions of the application share an ID.
-@@ -91,6 +106,10 @@
+@@ -91,6 +107,10 @@
 
      u64 m_id { 0 };
      IsPrivate m_is_private { IsPrivate::No };
@@ -69,10 +70,23 @@
  #include <LibWebView/FileSystemStore.h>
  #include <LibWebView/HSTSStore.h>
  #include <LibWebView/IndexedDBRegistry.h>
-@@ -45,6 +49,69 @@
+@@ -45,6 +49,82 @@
      IndexedDBRegistry::the().remove_session(m_id);
  }
 
++void BrowsingSession::close_profile_stores()
++{
++    retire();
++    // The backends borrow their stores. Destroy them and flush pending registrations while
++    // the file system store still holds the exclusive lock.
++    IndexedDBRegistry::the().remove_session(m_id);
++    indexed_db_store = nullptr;
++    service_worker_registry = make<ServiceWorkerRegistry>(*this);
++    service_worker_store = nullptr;
++    service_worker_cache_store = nullptr;
++    file_system_store = nullptr;
++}
++
 +ErrorOr<NonnullRefPtr<BrowsingSession>> BrowsingSession::create_persistent(ByteString const& data, ByteString const& cache, bool restore_session_cookies)
 +{
 +    auto session = create(IsPrivate::No);
