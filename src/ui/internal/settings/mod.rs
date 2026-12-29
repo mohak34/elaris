@@ -38,8 +38,9 @@ pub(in crate::ui) use visual::layout_sketch;
 mod tests;
 
 use elaris_ui::tok::{space, type_};
-use elaris_ui::{El, Span, col, icon, rich, row, text};
+use elaris_ui::{El, Span, Tx, col, icon, rich, row, text};
 
+use crate::app::AppState;
 use crate::ui::icons;
 use crate::ui::theme::{self, Theme};
 
@@ -75,7 +76,7 @@ static CATEGORIES: &[Category] = &[
             short: "General",
             icon: &icons::SETTINGS,
         },
-        summary: "Choose what opens at launch, where files go and how you switch profiles.",
+        summary: "Set the default browser, startup options, downloads and profiles.",
         entries: general::ENTRIES,
         sections: general::sections,
     },
@@ -86,7 +87,7 @@ static CATEGORIES: &[Category] = &[
             short: "Style",
             icon: &icons::PALETTE,
         },
-        summary: "Change the colours, type and window effects you see in Elaris.",
+        summary: "Choose colours, fonts, window effects and how websites look.",
         entries: appearance::ENTRIES,
         sections: appearance::sections,
     },
@@ -97,7 +98,7 @@ static CATEGORIES: &[Category] = &[
             short: "Tabs",
             icon: &icons::SIDEBAR,
         },
-        summary: "Arrange your tabs, address bar and split panes.",
+        summary: "Arrange tabs and the address bar, and choose how tabs and links open.",
         entries: layout::ENTRIES,
         sections: layout::sections,
     },
@@ -108,7 +109,7 @@ static CATEGORIES: &[Category] = &[
             short: "Search",
             icon: &icons::SEARCH,
         },
-        summary: "Choose where the address bar sends your searches.",
+        summary: "Choose a default search engine and set up search keywords.",
         entries: engines::ENTRIES,
         sections: engines::sections,
     },
@@ -119,7 +120,7 @@ static CATEGORIES: &[Category] = &[
             short: "Privacy",
             icon: &icons::LOCK,
         },
-        summary: "Control what websites can track and what Elaris remembers.",
+        summary: "Clear browsing data, send privacy requests and block ads and trackers.",
         entries: privacy::ENTRIES,
         sections: privacy::sections,
     },
@@ -130,7 +131,7 @@ static CATEGORIES: &[Category] = &[
             short: "Sites",
             icon: &icons::SITE_CONTROLS,
         },
-        summary: "Set page zoom and autoplay, or review permissions for a single site.",
+        summary: "Set zoom and autoplay defaults, or review permissions for individual sites.",
         entries: sites::ENTRIES,
         sections: sites::sections,
     },
@@ -141,7 +142,7 @@ static CATEGORIES: &[Category] = &[
             short: "Memory",
             icon: &icons::ACTIVITY,
         },
-        summary: "Put idle tabs to sleep and choose which sites stay active.",
+        summary: "Put inactive tabs to sleep and choose which sites stay awake.",
         entries: memory::ENTRIES,
         sections: memory::sections,
     },
@@ -152,7 +153,7 @@ static CATEGORIES: &[Category] = &[
             short: "Import",
             icon: &icons::STAR,
         },
-        summary: "Bring your bookmarks, open tabs and history into Elaris.",
+        summary: "Import bookmarks, tabs and history, or export bookmarks to a file.",
         entries: bookmarks::ENTRIES,
         sections: bookmarks::sections,
     },
@@ -163,7 +164,7 @@ static CATEGORIES: &[Category] = &[
             short: "Shortcuts",
             icon: &icons::KEYBOARD,
         },
-        summary: "Find a command and change the keys you use to run it.",
+        summary: "Find, change or reset keyboard shortcuts.",
         entries: keyboard::ENTRIES,
         sections: keyboard::sections,
     },
@@ -196,7 +197,7 @@ static CATEGORIES: &[Category] = &[
             short: "About",
             icon: &icons::INFO,
         },
-        summary: "Check your version of Elaris and see if an update is available.",
+        summary: "Check the installed version of Elaris and look for updates.",
         entries: about::ENTRIES,
         sections: about::sections,
     },
@@ -235,6 +236,11 @@ pub(crate) fn route_for(category: &str) -> InternalRoute {
 /// What the About category lists, for the standalone About page.
 pub(super) fn about_sections(cx: &mut PageContext) -> Vec<El> {
     about::sections(cx)
+}
+
+pub(super) fn open_bookmark_import(state: &mut AppState, tx: &mut Tx) {
+    crate::app::open_settings(state, tx);
+    nav::open_category(state, "settings-bookmarks", tx);
 }
 
 pub(super) fn view(cx: &mut PageContext) -> El {
