@@ -202,11 +202,12 @@ fn pin(cx: &PageContext, item: &InstalledExtension) -> El {
     .label(format!("{label}: {}", item.name))
     .help(label)
     .pressed(pinned)
-    .on_press(move |state: &mut AppState| {
+    .on_press_tx(move |state: &mut AppState, tx| {
         if pinned {
             state.set_extension_pinned(&id, false);
         } else {
             state.set_address_pin(&id, &name, true);
+            crate::ui::toolbar::reveal_extension_pin(&id, tx);
         }
     })
     .build(&cx.kit)

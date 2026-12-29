@@ -257,8 +257,11 @@ fn extension_row(state: &AppState, theme: &Theme, id: &str, name: &str, serial: 
         theme,
     );
     let id = id.to_owned();
-    line.child(pin.on_press(move |state: &mut AppState| {
+    line.child(pin.on_press_tx(move |state: &mut AppState, tx| {
         state.set_toolbar_pin(&pin_id, &name, !pinned);
+        if !pinned {
+            super::reveal_extension_pin(&pin_id, tx);
+        }
     }))
     .child(more.on_press_tx(move |state: &mut AppState, tx| {
         state.open_dropdown = None;

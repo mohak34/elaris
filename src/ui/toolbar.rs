@@ -866,7 +866,7 @@ fn button(
             .radius(theme::ICON_BUTTON_RADIUS)
             .child(
                 row()
-                    .key("horizontal-extension-pins")
+                    .key(EXTENSION_PINS)
                     .w(horizontal_pin_width(state, pins.len()))
                     .h(theme::ICON_BUTTON)
                     .scroll_x()
@@ -903,6 +903,18 @@ pub(in crate::ui) fn compact_tab_room(window: f32) -> f32 {
     } else {
         theme::HORIZONTAL_COMPACT_TAB
     }
+}
+
+/// The horizontal toolbar's row of pins, which scrolls when it is too narrow for them all.
+const EXTENSION_PINS: &str = "horizontal-extension-pins";
+
+fn pinned_extension_key(id: &str) -> String {
+    format!("toolbar-pinned-extension-{id}")
+}
+
+/// Scrolls the button of an extension the user just pinned into view.
+pub(crate) fn reveal_extension_pin(id: &str, tx: &mut elaris_ui::Tx) {
+    tx.scroll_into_view_in(EXTENSION_PINS, pinned_extension_key(id));
 }
 
 fn horizontal_pin_width(state: &AppState, pins: usize) -> f32 {
@@ -1380,7 +1392,7 @@ fn pinned_extension_button(state: &AppState, theme: &Theme, pin: &PinnedExtensio
     let live = state
         .pinned_extension_target(&pin.id)
         .map(|(_, button)| button);
-    let key = format!("toolbar-pinned-extension-{}", pin.id);
+    let key = pinned_extension_key(&pin.id);
     let inactive = state
         .browser
         .active_tab()

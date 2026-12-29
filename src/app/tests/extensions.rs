@@ -889,6 +889,60 @@ fn a_pin_without_a_button_in_this_layout_can_be_pinned_again() {
     assert_eq!(window.state.pinned_extensions().len(), 1);
 }
 
+/// The narrowest toolbar has room for one pin, so it scrolls to the one just added.
+#[test]
+fn pinning_in_a_crowded_toolbar_shows_the_new_button_and_keeps_the_order() {
+    use elaris_core::settings::{TabLayout, ToolbarItem};
+    let mut state = AppState::new(Some("elaris://extensions"));
+    state.extensions_page.list = Some(vec![extension("a", true), extension("b", true)]);
+    state.set_address_pin("a", "Extension a", true);
+    state.set_address_pin("b", "Extension b", true);
+    state.set_tab_layout(TabLayout::Horizontal);
+    state.set_compact_tabs(true);
+    state.settings.hide_idle_downloads_button = false;
+    state.edit_toolbar(|toolbar| {
+        use ToolbarItem::*;
+        toolbar.start = vec![Back, Forward, Reload];
+        toolbar.end = vec![
+            Downloads, Bookmarks, Settings, History, Spaces, Profile, Menu,
+        ];
+    });
+    let mut window = elaris_ui::Runtime::new(
+        state,
+        crate::ui::view,
+        (crate::ui::theme::WINDOW_MIN_SIZE.0, 800.0),
+        elaris_ui::Env::new(false, 1.0),
+    );
+    window.frame(0.0);
+    window.frame(1.0);
+    let label = "Pin to toolbar: Extension b";
+    let [x, y, w, h] = window
+        .elements()
+        .into_iter()
+        .find(|element| element.label.as_deref() == Some(label))
+        .expect("offers the pin")
+        .rect;
+    window.pointer_move(x + w / 2.0, y + h / 2.0);
+    window.pointer_down(x + w / 2.0, y + h / 2.0);
+    window.pointer_up(x + w / 2.0, y + h / 2.0);
+    window.frame(0.0);
+    window.frame(1.0);
+
+    let [left, _, room, _] = window.presented("horizontal-extension-pins").unwrap().0;
+    assert_eq!(room, crate::ui::theme::ICON_BUTTON, "room for one pin");
+    let inside = |id: &str| {
+        let key = format!("toolbar-pinned-extension-{id}");
+        window
+            .presented(&key)
+            .is_some_and(|([x, _, w, _], _)| x >= left - 0.5 && x + w <= left + room + 0.5)
+    };
+    assert!(inside("b"));
+    assert!(!inside("a"));
+    let pins = window.state.pinned_extensions();
+    let order: Vec<_> = pins.iter().map(|pin| pin.id.as_str()).collect();
+    assert_eq!(order, ["a", "b"]);
+}
+
 /// A toolbar pin has its button in the sidebar's row, or in the toolbar a hidden sidebar leaves.
 #[test]
 fn a_toolbar_pin_shown_with_vertical_tabs_is_unpinned_rather_than_moved() {

@@ -212,13 +212,7 @@ impl SiteControlPresentation {
             autoplay_default: settings.autoplay,
             force_dark,
             horizontal: state.horizontal_tabs(),
-            pins: PinnedExtensions::new(
-                state
-                    .pinned_extensions()
-                    .iter()
-                    .filter(|pin| state.extension_pin_shown(&pin.id))
-                    .cloned(),
-            ),
+            pins: state.shown_extension_pins(),
             extensions: state
                 .extension_actions_allowed()
                 .then(|| {
@@ -362,6 +356,9 @@ impl AppState {
                 };
                 if current {
                     self.set_address_pin(&button.id, &button.name, pinned);
+                    if pinned {
+                        crate::ui::toolbar::reveal_extension_pin(&button.id, tx);
+                    }
                 }
             }
             SiteControlEvent::OpenExtension(serial) | SiteControlEvent::RemoveExtension(serial) => {

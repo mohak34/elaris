@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 use super::{AppState, TabId, open_extensions};
-use elaris_core::pinned_extensions::PinnedExtensions;
+use elaris_core::pinned_extensions::{PinnedExtension, PinnedExtensions};
 use elaris_core::settings::{SettingsChange, ToolbarArea, ToolbarItem};
 use elaris_ui::{Pixels, Tx};
 
@@ -38,15 +38,29 @@ impl AppState {
     /// or the address bar. Controls that pin offer to unpin only then, since a layout without the
     /// button must offer to add it.
     pub(crate) fn extension_pin_shown(&self, id: &str) -> bool {
+        let shown = self.pin_shown();
+        self.app_setting(|settings| {
+            let mut pins = settings.pinned_extensions.iter();
+            pins.any(|pin| pin.id == id && shown(pin))
+        })
+    }
+
+    /// The pinned extensions the window's tab layout has buttons for.
+    pub(crate) fn shown_extension_pins(&self) -> PinnedExtensions {
+        let shown = self.pin_shown();
+        self.app_setting(|settings| {
+            let pins = settings.pinned_extensions.iter();
+            PinnedExtensions::new(pins.filter(|pin| shown(pin)).cloned())
+        })
+    }
+
+    fn pin_shown(&self) -> impl Fn(&PinnedExtension) -> bool {
         let item = ToolbarItem::Extensions;
         // A hidden sidebar's toolbar ends like the horizontal one.
         let toolbar = self.toolbar().contains(item)
             || (self.collapsed_bar() && self.settings.horizontal_toolbar.end.contains(&item));
         let address_bar = !self.horizontal_tabs();
-        self.app_setting(|settings| {
-            let mut pins = settings.pinned_extensions.iter();
-            pins.any(|pin| pin.id == id && (toolbar || (address_bar && pin.address_bar)))
-        })
+        move |pin| toolbar || (address_bar && pin.address_bar)
     }
 
     pub(crate) fn extension_popup_pin(&self) -> Option<&str> {
