@@ -1104,16 +1104,23 @@
  }
 
  ServiceWorkerStoredFiles::FileId ServiceWorkerStoredFiles::remove_all_but(HashTable<FileId> const& named)
-@@ -87,6 +94,8 @@
+@@ -87,7 +94,14 @@
          return greatest_id;
      }
 
+-    Core::DirIterator iterator { *m_directory, Core::DirIterator::SkipParentAndBaseDir };
 +    // Reconcile with current rows instead of queuing failed IDs that could be reused.
++    auto flags = static_cast<Core::DirIterator::Flags>(Core::DirIterator::SkipParentAndBaseDir | Core::DirIterator::NoStat);
++    Core::DirIterator iterator { *m_directory, flags };
++    if (iterator.has_error()) {
++        m_needs_cleanup = iterator.error().code() != ENOENT;
++        return greatest_id;
++    }
 +    m_needs_cleanup = false;
-     Core::DirIterator iterator { *m_directory, Core::DirIterator::SkipParentAndBaseDir };
      while (iterator.has_next()) {
          auto name = iterator.next_path();
-@@ -95,8 +104,15 @@
+         auto id = name.to_number<FileId>();
+@@ -95,8 +109,15 @@
              greatest_id = max(greatest_id, *id);
          if (id.has_value() && named.contains(*id))
              continue;
@@ -1125,7 +1132,7 @@
 +        }
 +        remove_file(ByteString::formatted("{}/{}", *m_directory, name));
      }
-+    if (iterator.has_error() && iterator.error().code() != ENOENT)
++    if (iterator.has_error())
 +        m_needs_cleanup = true;
      return greatest_id;
  }
