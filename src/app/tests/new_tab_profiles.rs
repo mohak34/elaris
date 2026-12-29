@@ -47,10 +47,6 @@ fn centre(
     (x + w / 2.0, y + h / 2.0)
 }
 
-fn press_new_tab_button(runtime: &mut Runtime<AppState>) {
-    press_key(runtime, "new-tab");
-}
-
 fn press_key(runtime: &mut Runtime<AppState>, key: &str) {
     let (x, y) = centre(runtime, |element| element.key.as_deref() == Some(key));
     runtime.pointer_down(x, y);
@@ -92,34 +88,12 @@ fn the_new_tab_menu_opens_a_tab_in_the_chosen_profile_in_this_space() {
     assert!(!state.new_tab_menu_open());
 }
 
-#[test]
-fn asking_for_a_profile_turns_a_click_on_new_tab_into_the_menu() {
-    let (mut runtime, _) = window();
-    let tabs = runtime.state.browser.tabs().len();
-    press_new_tab_button(&mut runtime);
-    assert_eq!(runtime.state.browser.tabs().len(), tabs);
-    assert!(runtime.state.omnibox.open);
-    runtime.state.omnibox.close();
-
-    runtime.update(|state, _| state.set_ask_new_tab_profile(true));
-    press_new_tab_button(&mut runtime);
-    assert!(runtime.state.new_tab_menu_open());
-    assert_eq!(runtime.state.browser.tabs().len(), tabs);
-
-    // The shortcut never asks.
-    runtime.update(|state, tx| {
-        state.dismiss_context_menu();
-        crate::app::new_tab(state, tx);
-    });
-    assert_eq!(runtime.state.browser.tabs().len(), tabs + 1);
-    assert_eq!(active_owner(&runtime.state).1, ProfileId::DEFAULT);
-}
-
 /// The strip's button and the toolbar's offer the same choice as the sidebar's.
 #[test]
 fn every_new_tab_button_offers_the_profiles() {
     use elaris_core::settings::{TabLayout, ToolbarArea, ToolbarItem};
     for (layout, key) in [
+        (TabLayout::Vertical, "new-tab"),
         (TabLayout::Horizontal, "new-tab"),
         (TabLayout::Horizontal, "toolbar-new-tab"),
         (TabLayout::Vertical, "toolbar-new-tab"),
@@ -139,22 +113,22 @@ fn every_new_tab_button_offers_the_profiles() {
         runtime.frame(0.016);
         assert!(runtime.state.new_tab_menu_open(), "{layout:?} {key}");
 
-        runtime.update(|state, _| {
-            state.dismiss_context_menu();
-            state.set_ask_new_tab_profile(true);
-        });
+        runtime.update(|state, _| state.dismiss_context_menu());
         runtime.frame(1.0);
         press_key(&mut runtime, key);
-        assert!(runtime.state.new_tab_menu_open(), "{layout:?} {key}");
-        assert_eq!(runtime.state.browser.tabs().len(), tabs);
+        assert!(!runtime.state.new_tab_menu_open(), "{layout:?} {key}");
+        assert_eq!(
+            runtime.state.browser.tabs().len(),
+            tabs + usize::from(layout == TabLayout::Horizontal)
+        );
     }
 }
 
 #[test]
-fn a_tab_of_another_profile_goes_to_that_profiles_space_only_when_set() {
+fn a_tab_of_another_profile_stays_in_the_current_space() {
     let (mut runtime, work) = window();
     let home = runtime.state.browser.active_space();
-    let office = runtime
+    runtime
         .state
         .browser
         .create_space("Office", None, None, work)
@@ -162,13 +136,6 @@ fn a_tab_of_another_profile_goes_to_that_profiles_space_only_when_set() {
 
     runtime.update(|state, tx| state.new_tab_in_profile(work, tx));
     assert_eq!(active_owner(&runtime.state), (home, work));
-
-    runtime.update(|state, tx| {
-        state.set_profile_tabs_in_own_space(true);
-        state.new_tab_in_profile(work, tx);
-    });
-    assert_eq!(runtime.state.browser.active_space(), office);
-    assert_eq!(active_owner(&runtime.state), (office, work));
 
     // A profile with no space of its own keeps the tab where it was asked for.
     runtime.update(|state, tx| state.new_tab_in_profile(ProfileId::DEFAULT, tx));
@@ -455,11 +422,11 @@ fn open_in_profile_copies_the_address_and_leaves_the_tab_and_its_split() {
 
 /// From a tab of another profile, its space's own profile is as much a choice as any.
 #[test]
-fn open_in_profile_goes_to_that_profiles_space_only_when_set() {
+fn open_in_profile_keeps_the_copy_in_the_current_space() {
     const URL: &str = "https://shop.example/";
     let (mut runtime, work) = window();
     let home = runtime.state.browser.active_space();
-    let office = runtime
+    runtime
         .state
         .browser
         .create_space("Office", None, None, work)
@@ -469,18 +436,12 @@ fn open_in_profile_goes_to_that_profiles_space_only_when_set() {
     runtime.update(|state, tx| state.open_in_profile(source, ProfileId::DEFAULT, URL, tx));
     assert_eq!(active_owner(&runtime.state), (home, ProfileId::DEFAULT));
 
-    runtime.update(|state, tx| {
-        state.set_profile_tabs_in_own_space(true);
-        state.open_in_profile(source, work, URL, tx);
-    });
-    assert_eq!(runtime.state.browser.active_space(), office);
-    assert_eq!(active_owner(&runtime.state), (office, work));
+    runtime.update(|state, tx| state.open_in_profile(source, work, URL, tx));
+    assert_eq!(active_owner(&runtime.state), (home, work));
     let source = runtime.state.browser.tab(source).unwrap();
     assert_eq!((source.space(), source.profile()), (home, work));
 }
 
-/// The Work space would come on screen for a choice that goes through, so one that does not must
-/// leave the window on its own.
 #[test]
 fn open_in_profile_refuses_an_unsafe_address_or_a_stale_choice() {
     const URL: &str = "https://shop.example/";
@@ -492,7 +453,6 @@ fn open_in_profile_refuses_an_unsafe_address_or_a_stale_choice() {
             .browser
             .create_space("Office", None, None, work)
             .unwrap();
-        state.set_profile_tabs_in_own_space(true);
         let source = open_page(state, URL, ProfileId::DEFAULT);
         change(state, source);
         let tabs = state.browser.tabs().len();

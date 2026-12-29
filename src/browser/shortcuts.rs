@@ -390,11 +390,9 @@ pub(crate) fn dispatch_with_repeat(
             app::open_history(state, tx);
             state.open_clear_data();
         }
-        Shortcut::CustomizeToolbar | Shortcut::CustomizeAppearance | Shortcut::NewProfile
-            if state.is_mini() => {}
+        Shortcut::CustomizeToolbar | Shortcut::CustomizeAppearance if state.is_mini() => {}
         Shortcut::CustomizeToolbar => state.open_toolbar_customize(tx),
         Shortcut::CustomizeAppearance => state.open_customize(),
-        Shortcut::NewProfile => state.edit_profile(None),
         Shortcut::DuplicateTab
         | Shortcut::CloseOtherTabs
         | Shortcut::ExitSplit

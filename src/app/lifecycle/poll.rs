@@ -11,9 +11,6 @@ mod window;
 
 /// Rune's per-frame hook: forwards UI changes to the browser and shows what it reported.
 pub(crate) fn poll(state: &mut AppState, clock: f64, tx: &mut Tx) -> bool {
-    if state.poll_profile_switch(tx) {
-        return true;
-    }
     #[cfg(any(target_os = "linux", target_os = "macos"))]
     if super::super::termination::take_request() {
         // A SIGTERM quits as the Quit command does, so the session is saved first.

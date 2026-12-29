@@ -12,10 +12,10 @@ use crate::app::AppState;
 use crate::ui::components::menu::Dropdown;
 use crate::ui::components::widgets::actions;
 use crate::ui::internal::PageContext;
-use elaris_core::settings::{DownloadDirectory, ProfileSwitchMode, StartupMode};
+use elaris_core::settings::{DownloadDirectory, StartupMode};
 
 use super::entry::Entry;
-use super::row::{described, page_link, preference, setting, with_detail};
+use super::row::{described, page_link, preference, with_detail};
 use super::section;
 
 const STARTUP: Entry = Entry::new(
@@ -49,19 +49,6 @@ const DOWNLOADS: Entry = Entry::new(
     "Choose the folder where Elaris saves downloads.",
 )
 .keywords(&["download location", "directory", "save"]);
-const PROFILE_SWITCH: Entry = Entry::new(
-    "profile-switch",
-    "When switching profiles",
-    "Go to the profile’s Space here or open it in a new window.",
-)
-.keywords(&["profiles", "window", "personal", "work"]);
-const CLOSE_PREVIOUS: Entry = Entry::new(
-    "close-previous-window",
-    "Close previous window",
-    "Close this window when the new profile opens.",
-)
-.when(|state| state.settings.profile_switch_mode == ProfileSwitchMode::NewWindow);
-
 const FEEDBACK_BAR: Entry = Entry::new(
     "feedback-button",
     "Show the feedback button in the sidebar",
@@ -88,11 +75,7 @@ pub(super) const ENTRIES: &[&Entry] = &[
     &ASK_DOWNLOAD_LOCATION,
     &HIDE_IDLE_DOWNLOADS,
     &super::profiles::PROFILES,
-    &super::profiles::DEFAULT_PROFILE,
-    &PROFILE_SWITCH,
-    &CLOSE_PREVIOUS,
-    &super::profiles::ASK_NEW_TAB_PROFILE,
-    &super::profiles::PROFILE_TABS_IN_OWN_SPACE,
+    &super::profiles::START_IN,
     &super::profiles::SHARE_SETTINGS,
     &super::profiles::SITE_CONTAINERS,
     &FEEDBACK_BAR,
@@ -158,25 +141,6 @@ fn startup(cx: &mut PageContext) -> El {
         .on_choose(AppState::set_startup)
         .build(cx.state, cx.theme, cx.overlays);
     described(cx, &STARTUP, description, select)
-}
-
-pub(super) fn profile_switch(cx: &mut PageContext) -> Vec<El> {
-    let select = Dropdown::setting("settings-profile-switch", PROFILE_SWITCH.title)
-        .width(super::shell::control_width(cx))
-        .options(ProfileSwitchMode::ALL.map(|mode| (mode, mode.label())))
-        .current(cx.state.settings.profile_switch_mode)
-        .on_choose(AppState::set_profile_switch_mode)
-        .build(cx.state, cx.theme, cx.overlays);
-    let mut rows = vec![setting(cx, &PROFILE_SWITCH, select)];
-    if (CLOSE_PREVIOUS.visible)(cx.state) {
-        rows.push(preference(
-            cx,
-            &CLOSE_PREVIOUS,
-            |state| state.settings.close_previous_window,
-            AppState::set_close_previous_window,
-        ));
-    }
-    rows
 }
 
 fn default_browser(cx: &PageContext) -> El {

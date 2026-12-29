@@ -105,6 +105,7 @@ pub fn write_changes(
         None => editable_document(DEFAULT_CONFIG)?,
     };
     let before = document.to_string();
+    remove_default_profile(&mut document);
     let written: Vec<_> = changes
         .iter()
         .map(|change| change.apply(&mut document))
@@ -113,6 +114,18 @@ pub fn write_changes(
         save(path, &document)?;
     }
     Ok(written)
+}
+
+fn remove_default_profile(document: &mut DocumentMut) {
+    if let Some(table) = document
+        .get_mut("profiles")
+        .and_then(Item::as_table_like_mut)
+    {
+        table.remove("default");
+        if table.is_empty() {
+            document.remove("profiles");
+        }
+    }
 }
 
 /// A filter editor or Undo may have been open while the file changed. Compare and
@@ -126,6 +139,7 @@ pub fn replace_custom_filters(
         Some(document) => document,
         None => editable_document(DEFAULT_CONFIG)?,
     };
+    remove_default_profile(&mut document);
     let current = document
         .get("content_blocking")
         .and_then(|section| section.get("custom_filters"))
@@ -538,21 +552,6 @@ fn set_setting(document: &mut DocumentMut, change: &SettingsChange) -> Result<()
         SettingsChange::ConfirmFolderDelete(value) => {
             ("general", "confirm_folder_delete", value.to_string())
         }
-        SettingsChange::AskNewTabProfile(value) => {
-            ("general", "ask_new_tab_profile", value.to_string())
-        }
-        SettingsChange::DefaultProfile(Some(profile)) => {
-            ("profiles", "default", profile.raw().to_string())
-        }
-        SettingsChange::DefaultProfile(None) => {
-            if let Some(table) = document.get_mut("profiles").and_then(Item::as_table_mut) {
-                table.remove("default");
-            }
-            return Ok(());
-        }
-        SettingsChange::ProfileTabsInOwnSpace(value) => {
-            ("general", "profile_tabs_in_own_space", value.to_string())
-        }
         SettingsChange::ShowSpaceName(value) => {
             ("appearance", "show_space_name", value.to_string())
         }
@@ -617,12 +616,6 @@ fn set_setting(document: &mut DocumentMut, change: &SettingsChange) -> Result<()
                 StartupMode::BlankWindow => "blank".to_owned(),
             },
         ),
-        SettingsChange::ProfileSwitchMode(value) => {
-            ("profiles", "switch", value.config_key().to_owned())
-        }
-        SettingsChange::ClosePreviousWindow(value) => {
-            ("profiles", "close_previous_window", value.to_string())
-        }
         SettingsChange::GlassEnabled(value) => ("appearance", "glass", value.to_string()),
         SettingsChange::GlassStyle(value) => {
             ("appearance", "glass_style", value.config_key().to_owned())
@@ -680,22 +673,13 @@ fn set_setting(document: &mut DocumentMut, change: &SettingsChange) -> Result<()
         || key == "other_sites_in_new_tab"
         || key == "separate_favourites"
         || key == "confirm_folder_delete"
-        || key == "ask_new_tab_profile"
-        || key == "profile_tabs_in_own_space"
-        || key == "close_previous_window"
         || key == "show_space_name"
         || key == "switch_to_link_tabs"
     {
         Value::from(value == "true")
     } else if matches!(
         key,
-        "tint_opacity"
-            | "grain"
-            | "max_panes"
-            | "zoom"
-            | "sidebar_width"
-            | "archive_hours"
-            | "default"
+        "tint_opacity" | "grain" | "max_panes" | "zoom" | "sidebar_width" | "archive_hours"
     ) {
         Value::from(
             value

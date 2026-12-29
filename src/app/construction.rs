@@ -196,9 +196,7 @@ impl AppState {
         let mut state = Self {
             window_id,
             extension_window: Default::default(),
-            profile_switch: None,
             profile_deletion: None,
-            replaced_by_window: false,
             omnibox: omnibox::State::new(owner),
             gallery: Default::default(),
             bookmark_hint_cache: std::cell::RefCell::new(None),
@@ -513,9 +511,8 @@ impl AppState {
     pub(crate) fn new_window() -> Self {
         let mut state = Self::build(None, false);
         state.adopt_closed_pins();
-        if let Err(error) = state.select_default_profile(false) {
-            state.address_error = Some(error.to_string());
-        } else if !state
+        state.select_start_space(false);
+        if !state
             .browser
             .active_tab()
             .is_some_and(|tab| tab.url == InternalPage::NewTab.address())
@@ -588,7 +585,12 @@ impl AppState {
         if url.is_none()
             && !private
             && !self.browser.private
-            && self.app_setting(|settings| settings.default_profile.is_some())
+            && self
+                .session_shared()
+                .sessions()
+                .catalog
+                .start_in()
+                .is_some()
         {
             return Some(Self::new_window());
         }
@@ -831,43 +833,6 @@ impl AppState {
         std::mem::take(&mut self.restored_windows)
     }
 
-    fn select_default_profile(&mut self, restore_tabs: bool) -> Result<(), crate::browser::Error> {
-        if self.browser.private {
-            return Ok(());
-        }
-        let default = self.app_setting(|settings| settings.default_profile);
-        let profile = default.unwrap_or_else(|| self.browser.active_profile());
-        if self.represent_profile(profile.raw()).is_none() {
-            return Err(crate::browser::Error::Address(
-                "The default profile is unavailable. Choose another in Settings → General → Profiles.",
-            ));
-        }
-        let fresh = self.browser.tabs().is_empty()
-            && self.browser.spaces() == &elaris_session::spaces::Spaces::default();
-        if fresh && profile != ProfileId::DEFAULT {
-            self.browser
-                .set_space_profile(self.browser.active_space(), profile);
-        }
-        if fresh || default.is_some() || self.spaces_ui.published.is_some() {
-            self.load_catalog_spaces(profile, fresh);
-        }
-        if !fresh && default.is_none() {
-            return Ok(());
-        }
-        if let Some(space) = self.preferred_space(profile) {
-            if restore_tabs {
-                self.browser.focus_space(space);
-            } else {
-                self.browser.enter_space(space);
-            }
-        } else {
-            let space = self.space_for_profile(profile)?;
-            self.browser.focus_space(space);
-        }
-        self.follow_space_profile();
-        Ok(())
-    }
-
     pub(super) fn open_start_page(&mut self, start: Option<&str>, session: Option<&Session>) {
         let restore_tabs = start.is_none()
             && self.app_setting(|settings| settings.startup) == StartupMode::RestoreSession;
@@ -878,11 +843,10 @@ impl AppState {
                 self.restore_persistent_tabs(session);
             }
         }
-        let opened = self.select_default_profile(restore_tabs).and_then(|()| {
-            start
-                .map(|address| self.open_start_argument(address))
-                .transpose()
-        });
+        self.select_start_space(restore_tabs);
+        let opened = start
+            .map(|address| self.open_start_argument(address))
+            .transpose();
         if let Err(error) = opened {
             if start.is_some()
                 && let Some(session) = session

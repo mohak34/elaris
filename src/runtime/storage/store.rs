@@ -155,7 +155,7 @@ impl Storage {
             })
         })?;
         let mut config_saves = ConfigSaves::new(paths.config_file.clone(), unsaved);
-        let config_load =
+        let mut config_load =
             crate::startup_perf::measure_once("configuration_load", || config_saves.open());
         if let Some(choice) = &global_privacy_control {
             choice.store(
@@ -176,37 +176,45 @@ impl Storage {
             (false, true) => SessionMigration::Unrecorded,
             (false, false) => SessionMigration::Pending,
         };
-        let mut space_catalog = Arc::default();
-        let (session, skipped_windows, session_migration, session_writable) =
-            match crate::startup_perf::measure_once("session_deserialization", || {
-                session::load_sessions(&paths.session_file).inspect(|saved| {
-                    if let Some(saved) = saved {
-                        space_catalog = Arc::clone(&saved.catalog);
-                    }
-                })
-            }) {
-                Ok(Some(saved)) if !saved.restore_on_launch => {
-                    let mut skipped = saved.windows;
-                    skipped.extend(saved.skipped);
-                    (None, skipped, migration(saved.merged), true)
-                }
-                Ok(Some(saved)) => (
-                    (!saved.windows.is_empty()).then_some(saved.windows),
-                    saved.skipped,
-                    migration(saved.merged),
-                    true,
-                ),
-                Ok(None) if migrated => (None, Vec::new(), SessionMigration::SnapshotLost, true),
-                Ok(None) => (None, Vec::new(), SessionMigration::Pending, true),
-                Err(error) => {
-                    elaris_core::log::warn!(
-                        "storage",
-                        "leaving unreadable session untouched {}: {error}",
-                        display_path(&paths.session_file)
-                    );
-                    (None, Vec::new(), SessionMigration::Done, false)
-                }
-            };
+        let mut saved = crate::startup_perf::measure_once("session_deserialization", || {
+            session::load_sessions(&paths.session_file)
+        });
+        if let Ok(load) = &mut config_load
+            && let Some(profile) = load.legacy_default_profile.take()
+            && let Ok(windows) = &mut saved
+            && let Err(error) = session::migrate_default_profile(&paths, windows.as_mut(), profile)
+        {
+            load.issues.push(error);
+        }
+        let space_catalog = saved
+            .as_ref()
+            .ok()
+            .and_then(Option::as_ref)
+            .map(|windows| Arc::clone(&windows.catalog))
+            .unwrap_or_default();
+        let (session, skipped_windows, session_migration, session_writable) = match saved {
+            Ok(Some(saved)) if !saved.restore_on_launch => {
+                let mut skipped = saved.windows;
+                skipped.extend(saved.skipped);
+                (None, skipped, migration(saved.merged), true)
+            }
+            Ok(Some(saved)) => (
+                (!saved.windows.is_empty()).then_some(saved.windows),
+                saved.skipped,
+                migration(saved.merged),
+                true,
+            ),
+            Ok(None) if migrated => (None, Vec::new(), SessionMigration::SnapshotLost, true),
+            Ok(None) => (None, Vec::new(), SessionMigration::Pending, true),
+            Err(error) => {
+                elaris_core::log::warn!(
+                    "storage",
+                    "leaving unreadable session untouched {}: {error}",
+                    display_path(&paths.session_file)
+                );
+                (None, Vec::new(), SessionMigration::Done, false)
+            }
+        };
         let session_writable = Arc::new(AtomicBool::new(session_writable));
         let worker_session_writable = Arc::clone(&session_writable);
         let (commands, receiver) = mpsc::channel();

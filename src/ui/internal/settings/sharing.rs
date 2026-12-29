@@ -36,7 +36,7 @@ pub(super) fn row(cx: &mut PageContext) -> El {
     let description = if on {
         let labels: Vec<_> = shared.into_iter().map(SettingsGroup::label).collect();
         format!(
-            "Shared by all profiles: {}. Turn off sharing to restore each profile’s own settings.",
+            "Spaces that use Separate everything also share {}. Turn off sharing to restore their own settings.",
             labels.join(", ")
         )
     } else {
@@ -80,14 +80,10 @@ fn dialog(cx: &mut PageContext) {
             .wrap()
             .w_full()
     };
-    let whose = cx
-        .state
-        .window_profile_info()
-        .map_or("this profile".to_owned(), |profile| profile.name.clone());
     let start = if cx.state.shared_groups().is_empty() {
-        format!("Start with settings from {whose}. Changes apply to all profiles.")
+        "Start with this Space’s settings. Changes apply to all Spaces, including those that use Separate everything."
     } else {
-        format!("New selections use settings from {whose}. Changes apply to all profiles.")
+        "New selections use this Space’s settings. Changes apply to all Spaces, including those that use Separate everything."
     };
     let choices = SettingsGroup::ALL
         .into_iter()
@@ -136,7 +132,7 @@ fn dialog(cx: &mut PageContext) {
         .min_h(0.0)
         .px(theme::DIALOG_INSET)
         .scroll(ScrollSpec::default())
-        .child(note(start))
+        .child(note(start.to_owned()))
         // The rows' hover reaches past the text, which stays on the dialog's edge.
         .child(col().w_full().children(choices))
         .child(note(

@@ -13,10 +13,10 @@ use std::path::PathBuf;
 const ORIGIN: &str = "https://example.test";
 
 #[test]
-fn the_chosen_default_opens_its_space_and_new_windows_without_reassigning_tabs() {
+fn start_in_opens_the_chosen_space_without_reassigning_tabs() {
     let root = tempfile::tempdir().unwrap();
     let paths = Paths::for_profile_root(root.path());
-    let host = crate::profiles::host(paths.clone()).unwrap();
+    let host = crate::profiles::host(paths).unwrap();
     let home = ProfileId::DEFAULT;
     let work = host.create("Work").unwrap();
     let mut state = AppState::new(Some(ORIGIN));
@@ -25,21 +25,14 @@ fn the_chosen_default_opens_its_space_and_new_windows_without_reassigning_tabs()
         .browser
         .create_space("Office", None, None, work)
         .unwrap();
-    let saved = state.session_snapshot();
-    state.set_default_profile(Some(work));
+    let other = state.browser.create_space("Lab", None, None, work).unwrap();
+    state.switch_space(other, &mut Tx::default());
+    state.persist_session();
+    state.switch_space(state.browser.spaces().first(), &mut Tx::default());
+    state.set_start_space(Some(space));
     assert_eq!(state.window_profile(), home);
-    host.services(home)
-        .unwrap()
-        .storage()
-        .flush_on_close()
-        .unwrap();
-    assert_eq!(
-        elaris_core::config::load_or_create(&paths.config_file)
-            .unwrap()
-            .settings
-            .default_profile,
-        Some(work)
-    );
+    assert_eq!(state.preferred_space(work), Some(other));
+    let saved = state.session_snapshot();
     let mut launch = AppState::new(None);
     launch.open_start_page(None, Some(&saved));
     assert_eq!(launch.browser.active_space(), space);
@@ -48,19 +41,156 @@ fn the_chosen_default_opens_its_space_and_new_windows_without_reassigning_tabs()
     assert_eq!(launch.browser.tabs()[0].profile(), home);
     let fresh = state.related_window(None, false).unwrap();
     assert_eq!(fresh.browser.active_tab().unwrap().profile(), work);
+    assert_eq!(fresh.browser.active_space(), space);
+    let link = state.related_window(Some(ORIGIN), false).unwrap();
+    assert_eq!(link.browser.active_tab().unwrap().profile(), home);
     let explicit = AppState::new_window_for_profile(home).unwrap();
     assert_eq!(explicit.browser.active_tab().unwrap().profile(), home);
     let private = state.related_window(None, true).unwrap();
     assert_eq!(private.browser.active_profile(), home);
     assert!(private.browser.private);
-    launch.set_default_profile(None);
-    assert_eq!(
-        launch.app_setting(|settings| settings.default_profile),
-        None
-    );
-    for window in [private, explicit, fresh, launch, state] {
+    launch.set_start_space(None);
+    assert!(state.sync_space_catalog());
+    assert_eq!(state.start_space(), None);
+    for window in [private, link, explicit, fresh, launch, state] {
         crate::app::unregister_window(window.window_id);
     }
+}
+
+#[test]
+fn start_in_ignores_an_unknown_catalog_id_at_launch_and_in_new_windows() {
+    let root = tempfile::tempdir().unwrap();
+    let paths = Paths::for_profile_root(root.path());
+    let host = crate::profiles::host(paths.clone()).unwrap();
+    let mut state = AppState::new(Some(ORIGIN));
+    let last = state
+        .browser
+        .create_space("Reading", None, None, ProfileId::DEFAULT)
+        .unwrap();
+    state.switch_space(last, &mut Tx::default());
+    state.persist_session();
+    host.services(ProfileId::DEFAULT)
+        .unwrap()
+        .storage()
+        .flush_on_close()
+        .unwrap();
+    crate::app::unregister_window(state.window_id);
+    drop((state, host));
+
+    let file = &paths.session_file;
+    let mut saved: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(file).unwrap()).unwrap();
+    saved["catalog"]["start_in"] = 999.into();
+    std::fs::write(file, serde_json::to_vec(&saved).unwrap()).unwrap();
+    let _host = crate::profiles::host(paths).unwrap();
+    let launch = AppState::new(None);
+    assert_eq!(launch.start_space(), None);
+    assert_eq!(launch.browser.active_space(), last);
+    let fresh = launch.related_window(None, false).unwrap();
+    assert_eq!(fresh.browser.active_space(), last);
+    crate::app::unregister_window(fresh.window_id);
+    crate::app::unregister_window(launch.window_id);
+}
+
+#[test]
+fn deleting_the_start_space_in_another_window_clears_it_for_every_window() {
+    let root = tempfile::tempdir().unwrap();
+    let paths = Paths::for_profile_root(root.path());
+    let host = crate::profiles::host(paths.clone()).unwrap();
+    let mut one = AppState::new(Some(ORIGIN));
+    let home = one.browser.active_space();
+    let office = one
+        .browser
+        .create_space("Office", None, None, ProfileId::DEFAULT)
+        .unwrap();
+    one.set_start_space(Some(office));
+    let mut two = AppState::new_window();
+    assert_eq!(two.browser.active_space(), office);
+    two.browser.delete_space(office).unwrap();
+    two.persist_session_if_changed();
+    assert!(one.sync_space_catalog());
+    assert_eq!(one.start_space(), None);
+    // A stale local copy and a late save cannot reinstate the choice.
+    one.set_start_space(Some(office));
+    let fresh = one.related_window(None, false).unwrap();
+    assert_eq!(fresh.browser.active_space(), home);
+    assert_eq!(fresh.browser.spaces().len(), 1);
+    host.services(ProfileId::DEFAULT)
+        .unwrap()
+        .storage()
+        .flush_on_close()
+        .unwrap();
+    let saved = elaris_session::read(&std::fs::read(paths.session_file).unwrap()).unwrap();
+    assert_eq!(saved.catalog.start_in(), None);
+    for window in [one, two, fresh] {
+        crate::app::unregister_window(window.window_id);
+    }
+}
+
+#[test]
+fn start_in_migrates_the_old_default_profiles_last_space_only_once() {
+    let root = tempfile::tempdir().unwrap();
+    let paths = Paths::for_profile_root(root.path());
+    let host = crate::profiles::host(paths.clone()).unwrap();
+    let work = host.create("Work").unwrap();
+    let mut state = AppState::new(Some(ORIGIN));
+    let home = state.browser.active_space();
+    state.represent_profile(work.raw()).unwrap();
+    state
+        .browser
+        .create_space("First", None, None, work)
+        .unwrap();
+    let office = state
+        .browser
+        .create_space("Office", None, None, work)
+        .unwrap();
+    state.switch_space(office, &mut Tx::default());
+    state.persist_session();
+    state.switch_space(home, &mut Tx::default());
+    state.persist_session();
+    host.services(ProfileId::DEFAULT)
+        .unwrap()
+        .storage()
+        .flush_on_close()
+        .unwrap();
+    crate::app::unregister_window(state.window_id);
+    drop((state, host));
+
+    std::fs::write(
+        &paths.config_file,
+        format!(
+            "# keep\n[startup]\nmode = \"restore\"\n[profiles]\ndefault = {}\n",
+            work.raw()
+        ),
+    )
+    .unwrap();
+    let host = crate::profiles::host(paths.clone()).unwrap();
+    let mut launch = AppState::new(None);
+    assert_eq!(launch.browser.active_space(), office);
+    assert_eq!(launch.start_space(), Some(office));
+    let config = std::fs::read_to_string(&paths.config_file).unwrap();
+    assert!(
+        config.contains("# keep") && !config.contains("default"),
+        "{config}"
+    );
+    let saved = elaris_session::read(&std::fs::read(&paths.session_file).unwrap()).unwrap();
+    assert_eq!(saved.catalog.start_in().unwrap().name, "Office");
+    launch.set_start_space(None);
+    launch.switch_space(home, &mut Tx::default());
+    launch.persist_session();
+    host.services(ProfileId::DEFAULT)
+        .unwrap()
+        .storage()
+        .flush_on_close()
+        .unwrap();
+    crate::app::unregister_window(launch.window_id);
+    drop((launch, host));
+
+    let _host = crate::profiles::host(paths).unwrap();
+    let next = AppState::new(None);
+    assert_eq!(next.start_space(), None);
+    assert_eq!(next.browser.active_space(), home);
+    crate::app::unregister_window(next.window_id);
 }
 
 fn profile_window(services: std::sync::Arc<crate::profiles::ProfileServices>) -> AppState {
@@ -297,7 +427,7 @@ fn switching_visits_the_profiles_space_and_keeps_permissions_and_dialogs_apart()
     let late = state.profile_dialog(|_, _, _| panic!("old profile dialog was accepted"));
     let mut tx = Tx::default();
 
-    state.switch_to_profile(work, &mut tx);
+    state.switch_space(office, &mut tx);
     state.follow_space_profile();
     late(&mut state, Ok(None), &mut tx);
     assert_eq!(state.window_id, id);
@@ -332,7 +462,7 @@ fn switching_visits_the_profiles_space_and_keeps_permissions_and_dialogs_apart()
         PermissionState::Allow
     );
 
-    state.switch_to_profile(default, &mut tx);
+    state.switch_space(personal, &mut tx);
     state.follow_space_profile();
     assert_eq!(state.window_id, id);
     assert_eq!(state.window_profile(), default);
@@ -426,37 +556,6 @@ fn clearing_data_stays_with_the_profile_the_dialog_opened_for() {
     crate::app::unregister_window(state.window_id);
 }
 
-#[test]
-fn switching_to_a_profile_without_a_space_creates_one_unless_it_was_removed() {
-    let root = tempfile::tempdir().unwrap();
-    let paths = elaris_core::paths::Paths::for_profile_root(root.path());
-    let host = crate::profiles::host(paths).unwrap();
-    let work = host.create("Work").unwrap();
-    let removed = host.create("Removed").unwrap();
-    host.delete(removed).unwrap();
-    let mut state = AppState::new(Some("https://personal.example/"));
-    state.sync_profile_directory();
-    let tab = state.browser.active_tab().unwrap().id();
-    let mut tx = Tx::default();
-
-    state.switch_to_profile(removed, &mut tx);
-    assert!(state.profile_error.is_some());
-    assert_eq!(state.browser.active_tab().unwrap().id(), tab);
-
-    state.switch_to_profile(work, &mut tx);
-    assert!(state.profile_error.is_none());
-    assert!(state.spaces_ui.editor.is_none());
-    assert_eq!(state.browser.spaces().len(), 2);
-    assert_eq!(state.browser.active_profile(), work);
-    assert_eq!(
-        state.browser.tab(tab).unwrap().profile(),
-        ProfileId::DEFAULT
-    );
-    state.switch_to_profile(work, &mut tx);
-    assert_eq!(state.browser.spaces().len(), 2);
-    crate::app::unregister_window(state.window_id);
-}
-
 /// A window with a "Work" profile open beside its own and nothing on disk.
 fn window_beside_work() -> (AppState, elaris_core::context::ProfileId) {
     let mut state = AppState::new(Some("https://first.example/"));
@@ -498,15 +597,14 @@ fn switching_keeps_mixed_tabs_and_space_owners_intact() {
         .unwrap();
     let before = state.browser.spaces().clone();
 
-    state.switch_to_profile(work, &mut tx);
+    state.switch_space(others[0], &mut tx);
     assert_eq!(state.browser.active_space(), others[0]);
     assert_eq!(state.browser.spaces(), &before);
     assert_eq!(state.browser.tab(first).unwrap().space(), home);
     assert_eq!(state.browser.tab(matching).unwrap().space(), home);
     state.switch_space(others[1], &mut tx);
     state.switch_space(home, &mut tx);
-    state.switch_to_profile(work, &mut tx);
-    assert_eq!(state.browser.active_space(), others[1]);
+    assert_eq!(state.preferred_space(work), Some(others[1]));
 }
 
 #[test]
@@ -551,68 +649,6 @@ fn editing_the_profile_waits_for_pages_and_reports_why_it_cannot_start() {
         let profile = if stays { ProfileId::DEFAULT } else { work };
         assert_eq!(state.browser.active_profile(), profile);
     }
-}
-
-#[test]
-fn switching_during_an_edit_leaves_the_draft_intact() {
-    let (mut state, work) = window_beside_work();
-    let home = state.browser.active_space();
-    let mut tx = Tx::default();
-    state.open_space_editor(Some(home), &mut tx);
-    state.spaces_ui.editor.as_mut().unwrap().name = elaris_ui::TextEdit::new("Draft");
-    state.switch_to_profile(work, &mut tx);
-    assert_eq!(state.browser.active_space(), home);
-    let editor = state.spaces_ui.editor.as_ref().unwrap();
-    assert_eq!(editor.name.text, "Draft");
-    assert_eq!(editor.profile, ProfileId::DEFAULT);
-}
-
-#[test]
-#[ignore = "opens native windows, run alone"]
-fn profile_switch_actions_keep_or_create_native_hosts() {
-    use elaris_core::context::ProfileId;
-    use elaris_core::settings::ProfileSwitchMode;
-    let root = tempfile::tempdir().unwrap();
-    let host =
-        crate::profiles::host(elaris_core::paths::Paths::for_profile_root(root.path())).unwrap();
-    let default = ProfileId::DEFAULT;
-    let work = host.create("Work").unwrap();
-    let mut state = AppState::new(None);
-    let id = state.window_id;
-    let mut tx = Tx::default();
-    let personal = state.browser.active_space();
-    state.represent_profile(work.raw()).unwrap();
-    state
-        .browser
-        .create_space("Office", None, None, work)
-        .unwrap();
-    let window = elaris_ui::open_window(elaris_ui::WindowSpec::from_app(
-        "profile-switch-test",
-        elaris_ui::App::new(crate::app_spec(AppState::new_window, false)),
-    ));
-    crate::app::register_window(id, window);
-    state.switch_to_profile(work, &mut tx);
-    state.follow_space_profile();
-    assert_eq!(state.window_id, id);
-    assert_ne!(state.browser.active_space(), personal);
-    assert_eq!(crate::app::open_windows_of(work), 1);
-    assert_eq!(crate::app::open_windows_of(default), 0);
-    state.switch_to_profile(default, &mut tx);
-    state.follow_space_profile();
-    assert_eq!(state.browser.active_space(), personal);
-    state.switch_to_profile(work, &mut tx);
-    state.follow_space_profile();
-    state.set_profile_switch_mode(ProfileSwitchMode::NewWindow);
-    state.switch_to_profile(default, &mut tx);
-    assert_eq!(crate::app::open_windows_of(default), 1);
-    assert!(state.profile_switch.is_none());
-    state.set_close_previous_window(true);
-    state.switch_to_profile(default, &mut tx);
-    assert_eq!(crate::app::open_windows_of(default), 2);
-    assert_eq!(crate::app::open_windows_of(work), 1);
-    assert!(!state.poll_profile_switch(&mut tx));
-    assert!(state.profile_switch.is_some());
-    assert_eq!(state.window_profile(), work);
 }
 
 #[test]
@@ -3607,19 +3643,16 @@ fn shared_spaces_and_each_profiles_last_space_survive_new_windows_and_a_restart(
         .unwrap();
     state.switch_space(clients, &mut tx);
     state.persist_session_if_changed();
-    state.switch_to_profile(home, &mut tx);
-    assert_eq!(state.browser.active_space(), personal);
+    state.switch_space(personal, &mut tx);
     state.persist_session_if_changed();
-    state.switch_to_profile(work, &mut tx);
-    assert_eq!(state.browser.active_space(), clients);
-    state.set_default_profile(Some(work));
+    assert_eq!(state.preferred_space(work), Some(clients));
+    state.set_start_space(Some(clients));
     let fresh = AppState::new_window();
     assert_eq!(fresh.browser.spaces(), state.browser.spaces());
     assert_eq!(fresh.browser.active_space(), clients);
     assert_eq!(fresh.browser.tabs().len(), 1);
     let private = AppState::new_private_window();
     assert_eq!(private.browser.spaces().len(), 1);
-    state.switch_space(personal, &mut tx);
     state.persist_session();
     host.services(home)
         .unwrap()
@@ -3651,21 +3684,6 @@ fn shared_spaces_and_each_profiles_last_space_survive_new_windows_and_a_restart(
     assert_eq!(next.browser.spaces(), restored.browser.spaces());
     crate::app::unregister_window(next.window_id);
     crate::app::unregister_window(restored.window_id);
-}
-
-#[test]
-fn a_full_window_refuses_a_profile_switch_without_changing_its_tabs() {
-    let (mut state, work) = window_beside_work();
-    while state.browser.spaces().can_create() {
-        state
-            .browser
-            .create_space("", None, None, ProfileId::DEFAULT)
-            .unwrap();
-    }
-    let before = state.session_snapshot();
-    state.switch_to_profile(work, &mut Tx::default());
-    assert!(state.profile_error.is_some());
-    assert_eq!(before, state.session_snapshot());
 }
 
 #[test]
