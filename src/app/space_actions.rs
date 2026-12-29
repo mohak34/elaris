@@ -512,6 +512,12 @@ impl AppState {
             SpaceData::SignIns => SpaceTarget::SignIns(editor.profile),
             SpaceData::Everything => SpaceTarget::Everything,
         };
+        let source = self
+            .browser
+            .spaces()
+            .get(editor.source)
+            .and_then(|s| s.catalog_id);
+        self.check_space_source(source, &target)?;
         if let Some(id) = editor.target {
             if let Some(error) = self.space_edit_refusal(id) {
                 return Err(error);
@@ -548,7 +554,14 @@ impl AppState {
                     return Ok(());
                 }
                 if reload == Some(true) && !tabs.is_empty() {
-                    self.begin_close(tabs, CloseAction::SpaceProfile(Box::new(edit), target));
+                    self.begin_close(
+                        tabs,
+                        CloseAction::SpaceProfile {
+                            edit: Box::new(edit),
+                            target,
+                            source,
+                        },
+                    );
                 } else {
                     self.commit_space_edit(edit, target, None)?;
                 }
@@ -691,13 +704,48 @@ impl AppState {
         self.publish_spaces();
     }
 
+    /// The editor keeps its local copy while other windows can change or delete the source.
+    fn check_space_source(&self, source: Option<u64>, target: &SpaceTarget) -> Result<(), String> {
+        let Some(key) = source else {
+            return Ok(());
+        };
+        let shared = self.session_shared();
+        let sessions = shared.sessions();
+        let current = sessions
+            .catalog
+            .entries()
+            .iter()
+            .find(|entry| entry.catalog_id == Some(key));
+        let valid = match target {
+            SpaceTarget::Existing(site) => current.is_some_and(|entry| {
+                let container = entry
+                    .default_container
+                    .unwrap_or(ContainerId::DEFAULT.raw());
+                entry.profile == site.profile.raw() && container == site.container_id().raw()
+            }),
+            SpaceTarget::SignIns(profile) => {
+                current.is_some_and(|entry| entry.profile == profile.raw())
+            }
+            SpaceTarget::Everything => true,
+        };
+        if valid {
+            Ok(())
+        } else {
+            Err("The chosen Space changed in another window. Reopen the editor.".into())
+        }
+    }
+
     pub(super) fn finish_space_profile(
         &mut self,
         edit: Space,
         target: SpaceTarget,
+        source: Option<u64>,
         approved: &[crate::tab::TabId],
     ) {
-        if let Err(error) = self.commit_space_edit(edit, target, Some(approved)) {
+        if let Err(error) = self
+            .check_space_source(source, &target)
+            .and_then(|()| self.commit_space_edit(edit, target, Some(approved)))
+        {
             self.address_error = Some(error);
         }
     }

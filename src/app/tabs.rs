@@ -23,10 +23,11 @@ pub(super) enum CloseAction {
     Archive,
     ReloadAs(SpaceId, crate::tab::Site),
     /// Reopen the Space’s tabs with fresh identities after all their pages agree.
-    SpaceProfile(
-        Box<elaris_session::spaces::Space>,
-        crate::browser::SpaceTarget,
-    ),
+    SpaceProfile {
+        edit: Box<elaris_session::spaces::Space>,
+        target: crate::browser::SpaceTarget,
+        source: Option<u64>,
+    },
     Tabs {
         keep: Option<TabId>,
     },
@@ -74,7 +75,7 @@ pub(super) struct ClosingTabs {
 impl ClosingTabs {
     pub(super) fn space_edit(&self) -> Option<&elaris_session::spaces::Space> {
         match &self.action {
-            CloseAction::SpaceProfile(edit, _) => Some(edit),
+            CloseAction::SpaceProfile { edit, .. } => Some(edit),
             _ => None,
         }
     }
@@ -767,7 +768,7 @@ impl super::AppState {
         let (closes, keep) = match action {
             CloseAction::Tabs { keep } => (true, keep),
             CloseAction::Archive
-            | CloseAction::SpaceProfile(..)
+            | CloseAction::SpaceProfile { .. }
             | CloseAction::DeleteSpace(_)
             | CloseAction::ReloadAs(..)
             | CloseAction::Window { .. }
@@ -839,8 +840,12 @@ impl super::AppState {
                 }
                 return false;
             }
-            CloseAction::SpaceProfile(edit, target) => {
-                self.finish_space_profile(*edit, target, &close.targets);
+            CloseAction::SpaceProfile {
+                edit,
+                target,
+                source,
+            } => {
+                self.finish_space_profile(*edit, target, source, &close.targets);
                 return false;
             }
             CloseAction::Archive => {
@@ -1017,7 +1022,7 @@ impl super::AppState {
                     !matches!(
                         close.action,
                         CloseAction::Archive
-                            | CloseAction::SpaceProfile(..)
+                            | CloseAction::SpaceProfile { .. }
                             | CloseAction::DeleteSpace(_)
                             | CloseAction::ReloadAs(..)
                     ),

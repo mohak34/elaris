@@ -586,6 +586,61 @@ fn a_space_deleted_in_another_window_cannot_be_edited() {
 }
 
 #[test]
+fn a_new_space_cannot_share_another_spaces_old_sign_ins() {
+    let mut desk = Desk::new();
+    let state = &mut desk.state;
+    state.persist_session();
+    let mut other = AppState::new_window();
+    let tx = &mut Tx::default();
+    state.open_space_editor(None, tx);
+    state.spaces_ui.editor.as_mut().unwrap().name.text = "Reading".into();
+    other
+        .browser
+        .set_space_container(other.browser.active_space(), None);
+    other.publish_spaces();
+    state.save_space_editor(tx);
+    assert!(state.spaces_ui.editor.as_ref().unwrap().error.is_some());
+    assert_eq!(state.browser.spaces().len(), 2);
+    crate::app::unregister_window(other.window_id);
+}
+
+#[test]
+fn a_deleted_source_stops_a_reload_while_pages_are_deciding() {
+    let mut desk = Desk::new();
+    let state = &mut desk.state;
+    state.persist_session();
+    let mut other = AppState::new_window();
+    let home = state.browser.spaces().first();
+    state.browser.focus_space(home);
+    let tab = state.browser.active_tab().unwrap().id();
+    let (engine, fake) = Engine::fake();
+    state.browser.connect(engine);
+    state.browser.tab_mut(tab).unwrap().engine.pending_load = None;
+    let tx = &mut Tx::default();
+    state.open_space_editor(Some(home), tx);
+    state.pick_shared_space(desk.space);
+    state.save_space_editor(tx);
+    state.answer_space_reload(true, tx);
+    assert!(state.browser.tab(tab).unwrap().awaiting_close);
+
+    other
+        .browser
+        .delete_space(other.browser.active_space())
+        .unwrap();
+    other.publish_spaces();
+    fake.updates.send(Update::CloseDecision(tab, true)).unwrap();
+    let polled = state.browser.poll();
+    state.poll_tab_close(&polled, tx);
+    assert!(state.address_error.is_some());
+    assert_eq!(state.browser.active_tab().unwrap().id(), tab);
+    assert_eq!(
+        state.browser.space_sign_in(home),
+        Some((HOME, ContainerId::DEFAULT))
+    );
+    crate::app::unregister_window(other.window_id);
+}
+
+#[test]
 fn recovery_offer_protects_a_sign_in_until_dismissed() {
     let mut desk = Desk::new();
     desk.tab();
