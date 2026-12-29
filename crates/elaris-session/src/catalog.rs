@@ -12,6 +12,8 @@ pub struct SpaceCatalog {
     next: u64,
     entries: Vec<Space>,
     last_used: BTreeMap<u64, u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    start_in: Option<u64>,
 }
 
 impl SpaceCatalog {
@@ -40,6 +42,21 @@ impl SpaceCatalog {
 
     pub fn last_used(&self, profile: u64) -> Option<u64> {
         self.last_used.get(&profile).copied()
+    }
+
+    pub fn start_in(&self) -> Option<&Space> {
+        let key = self.start_in?;
+        self.entries
+            .iter()
+            .find(|entry| entry.catalog_id == Some(key))
+    }
+
+    pub fn set_start_in(&mut self, key: Option<u64>) {
+        self.start_in = key.filter(|id| {
+            self.entries
+                .iter()
+                .any(|entry| entry.catalog_id == Some(*id))
+        });
     }
 
     pub fn entries(&self) -> &[Space] {
@@ -97,6 +114,7 @@ impl SpaceCatalog {
     pub(crate) fn forget_profile(&mut self, profile: u64) {
         self.entries.retain(|entry| entry.profile != profile);
         self.last_used.remove(&profile);
+        self.set_start_in(self.start_in);
     }
 
     /// Compare with this window's last publication, never with another window's whole list.
@@ -108,6 +126,8 @@ impl SpaceCatalog {
                 self.entries.retain(|e| e.catalog_id != old.catalog_id);
             }
         }
+        // Clear a deleted or unknown key before allocating ids for new Spaces.
+        self.set_start_in(self.start_in);
         for space in &mut spaces.list {
             let old = before.iter().find(|s| s.id == space.id);
             if space.catalog_id.is_none() {
@@ -195,6 +215,24 @@ mod tests {
     use super::*;
     use crate::{WindowSessions, read};
     use std::sync::Arc;
+
+    #[test]
+    fn an_unknown_start_id_cannot_select_a_later_space_or_invalidate_the_session() {
+        let mut windows = WindowSessions::default();
+        let catalog = Arc::make_mut(&mut windows.catalog);
+        let mut spaces = Spaces::default();
+        let first = spaces.first();
+        catalog.publish(&mut spaces, None, first);
+        catalog.start_in = Some(2);
+        let saved = read(&windows.encode().unwrap()).unwrap();
+        assert_eq!(saved.catalog.start_in(), None);
+        assert_eq!(saved.catalog.last_used(1), Some(1));
+        let mut catalog = Arc::unwrap_or_clone(saved.catalog);
+        let before = spaces.clone();
+        spaces.create("Other", None, None, 1).unwrap();
+        catalog.publish(&mut spaces, Some(&before), first);
+        assert_eq!(catalog.start_in(), None);
+    }
 
     #[test]
     fn windows_can_reuse_local_ids_without_overwriting_another_layout() {

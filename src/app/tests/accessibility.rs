@@ -418,6 +418,13 @@ fn the_folder_picker_is_a_named_dialog_of_radio_groups() {
 fn the_shared_settings_dialog_names_its_checkboxes_and_actions() {
     use elaris_core::shared_settings::SettingsGroup;
     let mut state = AppState::new(Some(InternalPage::Settings.address()));
+    let dir = tempfile::tempdir().unwrap();
+    let registry = elaris_core::profiles::ProfileRegistry::open(
+        elaris_core::paths::Paths::for_profile_root(dir.path()),
+    )
+    .unwrap();
+    registry.create("Work").unwrap();
+    state.profile_directory = registry.list().unwrap();
     let groups = SettingsGroup::ALL.into_iter();
     state.sharing_editor = Some(groups.filter(|g| *g != SettingsGroup::Search).collect());
     let runtime = scene(state, (1280.0, 800.0));

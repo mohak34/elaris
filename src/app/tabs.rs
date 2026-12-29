@@ -19,6 +19,7 @@ use elaris_session::spaces::SpaceId;
 const CLOSE_DECISION_TIMEOUT: Duration = Duration::from_secs(2);
 
 pub(super) enum CloseAction {
+    DeleteSpace(Box<super::space_delete::DeleteSpace>),
     Archive,
     ReloadAs(SpaceId, crate::tab::Site),
     /// Reopen the Space’s tabs with fresh identities after all their pages agree.
@@ -670,7 +671,6 @@ impl super::AppState {
     /// Rune's close request (the close button, the system's Close): closes now when no page
     /// objects, otherwise once every page has agreed to unload.
     pub(crate) fn close_requested(&mut self, _: &mut Tx) -> bool {
-        self.replaced_by_window = false;
         #[cfg(target_os = "linux")]
         if self.holds_close_for_quit_dialog(crate::app::open_window_count()) {
             return false;
@@ -699,7 +699,6 @@ impl super::AppState {
     }
 
     pub(super) fn request_window_unload(&mut self, quit: bool, tx: &mut Tx) {
-        self.replaced_by_window = false;
         let targets = self.browser.tabs().iter().map(Tab::id).collect();
         if !self.closing_tabs.is_empty() {
             self.show_unload_prompt();
@@ -769,6 +768,7 @@ impl super::AppState {
             CloseAction::Tabs { keep } => (true, keep),
             CloseAction::Archive
             | CloseAction::SpaceProfile(..)
+            | CloseAction::DeleteSpace(_)
             | CloseAction::ReloadAs(..)
             | CloseAction::Window { .. }
             | CloseAction::Folder { .. } => (true, None),
@@ -825,6 +825,10 @@ impl super::AppState {
         }
 
         let keep = match close.action {
+            CloseAction::DeleteSpace(delete) => {
+                self.spaces_ui.approved_delete = Some(delete);
+                return false;
+            }
             CloseAction::ReloadAs(space, site) => {
                 if let Some(copies) = self.browser.reload_as_space(close.targets[0], space, site) {
                     self.rebind_reloaded_tabs(&copies);
@@ -969,6 +973,7 @@ impl super::AppState {
         {
             self.retire_unused_profiles();
         }
+        self.finish_space_deletion(tx);
         self.show_closed_toasts(tx);
     }
 
@@ -1013,6 +1018,7 @@ impl super::AppState {
                         close.action,
                         CloseAction::Archive
                             | CloseAction::SpaceProfile(..)
+                            | CloseAction::DeleteSpace(_)
                             | CloseAction::ReloadAs(..)
                     ),
                 )

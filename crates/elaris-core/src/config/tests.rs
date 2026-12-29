@@ -12,9 +12,8 @@ use crate::keybindings::Chord;
 use crate::permissions::{AutoplayPolicy, PermissionKind, PermissionState, PermissionStore};
 use crate::settings::{
     AddressBarPosition, BookmarksBar, BrowsingDataKind, CompactToolbarStyle, ContentBlockList,
-    DownloadDirectory, NewTabPosition, PageStyle, PeekClick, PinnedClose, ProfileSwitchMode,
-    Settings, SettingsChange, SidebarSide, SiteForceDark, StartupMode, Toolbar, ToolbarArea,
-    ToolbarItem, WindowDecorations,
+    DownloadDirectory, NewTabPosition, PageStyle, PeekClick, PinnedClose, Settings, SettingsChange,
+    SidebarSide, SiteForceDark, StartupMode, Toolbar, ToolbarArea, ToolbarItem, WindowDecorations,
 };
 
 use crate::shared_settings::{SettingsGroup, SharedSettings};
@@ -687,43 +686,56 @@ fn pinned_tab_settings_default_like_zen_and_round_trip() {
 }
 
 #[test]
-fn profile_switching_defaults_to_same_window_and_round_trips() {
-    let directory = std::env::temp_dir().join(format!(
-        "elaris-config-profile-switch-{}-{}",
-        std::process::id(),
-        NEXT_TEMP_FILE.fetch_add(1, Ordering::Relaxed)
-    ));
-    let path = directory.join("config.toml");
-    assert!(!parse("").unwrap().settings.close_previous_window);
-    assert!(
-        !parse(DEFAULT_CONFIG)
-            .unwrap()
-            .settings
-            .close_previous_window
-    );
-    for close in [true, false] {
-        write_change(&path, &SettingsChange::ClosePreviousWindow(close)).unwrap();
-        let parsed = parse(&fs::read_to_string(&path).unwrap()).unwrap();
-        assert!(parsed.issues.is_empty());
-        assert_eq!(parsed.settings.close_previous_window, close);
+fn retired_profile_controls_load_silently_and_disappear_on_write() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("config.toml");
+    for (mode, enabled) in [("same-window", false), ("new-window", true)] {
+        fs::write(
+            &path,
+            format!(
+                r#"# keep me
+[general]
+ask_new_tab_profile = {enabled}
+profile_tabs_in_own_space = {enabled}
+[profiles]
+default = 2
+switch = "{mode}"
+close_previous_window = {enabled}
+[toolbar]
+start = ["back", "spacer", "profile", "spacer", "reload"]
+[horizontal_toolbar]
+end = ["downloads", "profile", "menu"]
+[keybindings]
+new_profile = "mod+shift+p"
+find = "mod+j"
+"#
+            ),
+        )
+        .unwrap();
+        let load = load_or_create(&path).unwrap();
+        assert!(load.issues.is_empty(), "{:?}", load.issues);
+        assert_eq!(load.legacy_default_profile.unwrap().raw(), 2);
+        use ToolbarItem::{Back, Downloads, Menu, Reload, Spacer};
+        assert_eq!(load.settings.toolbar.start, [Back, Spacer, Reload]);
+        assert_eq!(load.settings.horizontal_toolbar.end, [Downloads, Menu]);
+        assert_eq!(load.settings.keybindings.len(), 1);
+        assert!(load.settings.keybindings.contains_key("find"));
+        write_change(&path, &SettingsChange::ConfirmQuit(false)).unwrap();
+        let saved = fs::read_to_string(&path).unwrap();
+        assert!(saved.contains("# keep me"));
+        assert!(saved.contains("find = \"mod+j\""));
+        for key in [
+            "default =",
+            "ask_new_tab_profile",
+            "profile_tabs_in_own_space",
+            "switch =",
+            "close_previous_window",
+            "\"profile\"",
+            "new_profile",
+        ] {
+            assert!(!saved.contains(key), "{saved}");
+        }
     }
-    assert_eq!(
-        parse(DEFAULT_CONFIG).unwrap().settings.profile_switch_mode,
-        ProfileSwitchMode::SameWindow
-    );
-    write_change(
-        &path,
-        &SettingsChange::ProfileSwitchMode(ProfileSwitchMode::NewWindow),
-    )
-    .unwrap();
-    assert_eq!(
-        parse(&fs::read_to_string(&path).unwrap())
-            .unwrap()
-            .settings
-            .profile_switch_mode,
-        ProfileSwitchMode::NewWindow
-    );
-    fs::remove_dir_all(directory).unwrap();
 }
 
 #[test]
@@ -1856,25 +1868,6 @@ fn update_preferences_have_independent_defaults_and_round_trip() {
     let second = load_or_create(&path).unwrap().settings;
     assert!(!second.automatic_update_checks);
     assert!(!second.automatic_update_downloads);
-    fs::remove_dir_all(directory).unwrap();
-}
-
-#[test]
-fn new_tab_profile_choices_default_off_and_round_trip() {
-    let directory = std::env::temp_dir().join(format!(
-        "elaris-config-new-tab-profile-{}-{}",
-        std::process::id(),
-        NEXT_TEMP_FILE.fetch_add(1, Ordering::Relaxed)
-    ));
-    let path = directory.join("config.toml");
-    let first = load_or_create(&path).unwrap().settings;
-    assert!(!first.ask_new_tab_profile);
-    assert!(!first.profile_tabs_in_own_space);
-    write_change(&path, &SettingsChange::AskNewTabProfile(true)).unwrap();
-    write_change(&path, &SettingsChange::ProfileTabsInOwnSpace(true)).unwrap();
-    let second = load_or_create(&path).unwrap().settings;
-    assert!(second.ask_new_tab_profile);
-    assert!(second.profile_tabs_in_own_space);
     fs::remove_dir_all(directory).unwrap();
 }
 

@@ -1176,6 +1176,23 @@ pub struct SavedWindows {
     pub merged: bool,
 }
 
+impl SavedWindows {
+    /// Rewrites a catalog without changing which windows reopen or replaying a migration.
+    pub fn encode(&self) -> io::Result<Vec<u8>> {
+        encode_collection(
+            &self.windows,
+            self.restore_on_launch,
+            (!self.skipped.is_empty()).then_some(&self.skipped),
+            Arc::clone(&self.catalog),
+            if self.merged {
+                COLLECTION_FORMAT
+            } else {
+                LEGACY_COLLECTION_FORMAT
+            },
+        )
+    }
+}
+
 /// Reads a session file, including ones that do not reopen at launch.
 pub fn read(bytes: &[u8]) -> io::Result<SavedWindows> {
     let invalid = |error: serde_json::Error| io::Error::new(io::ErrorKind::InvalidData, error);
@@ -1239,7 +1256,13 @@ pub fn decode(bytes: &[u8]) -> io::Result<Option<Vec<Session>>> {
 }
 
 pub fn encode(sessions: &[Session], restore_on_launch: bool) -> io::Result<Vec<u8>> {
-    encode_collection(sessions, restore_on_launch, None, Arc::default())
+    encode_collection(
+        sessions,
+        restore_on_launch,
+        None,
+        Arc::default(),
+        COLLECTION_FORMAT,
+    )
 }
 
 /// A session file whose `windows` reopen at launch, and whose `skipped` ones are only kept.
@@ -1253,6 +1276,7 @@ pub(crate) fn encode_with_skipped(
         true,
         (!skipped.is_empty()).then_some(skipped),
         catalog,
+        COLLECTION_FORMAT,
     )
 }
 
@@ -1261,9 +1285,10 @@ fn encode_collection<T: Serialize>(
     restore_on_launch: bool,
     skipped: Option<&[T]>,
     catalog: Arc<SpaceCatalog>,
+    format: u8,
 ) -> io::Result<Vec<u8>> {
     let collection = SessionCollection {
-        format: COLLECTION_FORMAT,
+        format,
         catalog,
         restore_on_launch,
         windows,

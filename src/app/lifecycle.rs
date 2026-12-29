@@ -212,40 +212,6 @@ pub(crate) fn new_tab(state: &mut AppState, tx: &mut Tx) {
     new_tab_as(state, None, tx);
 }
 
-/// The New Tab button of the sidebar and the toolbar: asks which profile when the setting says so
-/// and there is a choice, else a New Tab like Cmd+T.
-pub(crate) fn press_new_tab(state: &mut AppState, tx: &mut Tx) {
-    if !asks_new_tab_profile(state, tx) {
-        open_new_tab_omnibox(state, tx);
-    }
-}
-
-/// The horizontal strip's New Tab button: asks as [`press_new_tab`] does, else opens the tab at
-/// once.
-pub(crate) fn press_strip_new_tab(state: &mut AppState, tx: &mut Tx) {
-    if !asks_new_tab_profile(state, tx) {
-        new_tab(state, tx);
-    }
-}
-
-/// Shows the profiles to choose from at the press when the setting asks for one and there is a
-/// choice. Activated from the keyboard a button has no point to show the menu at, so nothing is
-/// asked; Shift+F10 shows the menu.
-fn asks_new_tab_profile(state: &mut AppState, tx: &Tx) -> bool {
-    let Some(point) = tx.press_point() else {
-        return false;
-    };
-    let asks = state.app_setting(|settings| settings.ask_new_tab_profile)
-        && state.offers_new_tab_profiles();
-    if asks {
-        state.open_new_tab_menu(elaris_ui::PointerPress {
-            x: point.window_x,
-            y: point.window_y,
-        });
-    }
-    asks
-}
-
 /// A secondary press offers sign-ins and destinations in regular windows.
 pub(crate) fn open_new_tab_menu(state: &mut AppState, point: elaris_ui::PointerPress, _: &mut Tx) {
     if state.has_spaces() {
@@ -602,15 +568,9 @@ pub(crate) fn window_closed(state: &mut AppState, _: &mut Tx) {
         && let Some(storage) = state.session_storage()
     {
         let shared = state.session_shared();
-        // A profile switch that closed this window keeps its tabs for the next launch.
-        let kept = state.replaced_by_window
-            && state
-                .last_saved_session
-                .as_ref()
-                .is_some_and(elaris_session::Session::has_restorable_tabs);
         if super::open_ordinary_windows() == 0 {
             super::save_closed_final_session(&shared, state.window_id, &storage);
-        } else if !kept {
+        } else {
             super::remove_window_session(&shared, state.window_id, &storage);
         }
     }

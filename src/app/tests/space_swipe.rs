@@ -988,7 +988,7 @@ fn the_last_space_of_a_profile_can_change_it_but_not_be_deleted_with_its_favouri
         .unwrap();
     let tx = &mut Tx::default();
     state.open_space_editor(Some(space), tx);
-    state.ask_delete_space();
+    state.ask_delete_space(tx);
     state.delete_space_confirmed(tx);
     let error = state.spaces_ui.editor.as_ref().unwrap().error.as_deref();
     assert!(error.is_some_and(|error| error.contains("Work mail")));

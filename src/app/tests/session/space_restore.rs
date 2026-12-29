@@ -332,8 +332,13 @@ fn hidden_favourites_survive_a_restart_and_come_back_with_their_profile() {
         let mut tx = Tx::default();
         let home = state.browser.active_space();
         state.browser.set_separate_favourites(separate);
-        for (profile, url) in [(default, "ours.example"), (work, "theirs.example")] {
-            state.switch_to_profile(profile, &mut tx);
+        state.represent_profile(work.raw()).unwrap();
+        let office = state
+            .browser
+            .create_space("Office", None, None, work)
+            .unwrap();
+        for (space, url) in [(home, "ours.example"), (office, "theirs.example")] {
+            state.switch_space(space, &mut tx);
             state.follow_space_profile();
             let tab = state.browser.open_tab(url).unwrap();
             state
@@ -359,11 +364,11 @@ fn hidden_favourites_survive_a_restart_and_come_back_with_their_profile() {
                 .is_none_or(|tab| tab.profile() == work)
         );
 
-        for (profile, url) in [
-            (default, "https://ours.example"),
-            (work, "https://theirs.example"),
+        for (space, url) in [
+            (home, "https://ours.example"),
+            (office, "https://theirs.example"),
         ] {
-            restored.switch_to_profile(profile, &mut tx);
+            restored.switch_space(space, &mut tx);
             restored.follow_space_profile();
             assert_eq!(shown(&restored), [url]);
         }

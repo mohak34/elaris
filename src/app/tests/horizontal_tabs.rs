@@ -244,7 +244,7 @@ fn a_full_compact_toolbar_keeps_the_active_tab_and_a_pin_visible() {
         state.edit_toolbar(|toolbar| {
             toolbar.start = vec![Back, Forward, Reload];
             toolbar.end = vec![
-                Downloads, Bookmarks, Settings, History, Spaces, Profile, Menu,
+                Downloads, Bookmarks, Settings, History, Spaces, NewTab, Menu,
             ];
         });
         for i in 1..tabs {
@@ -288,7 +288,7 @@ fn crowded_window(mut state: AppState) -> Runtime<AppState> {
     state.edit_toolbar(|toolbar| {
         toolbar.start = vec![Back, Forward, Reload];
         toolbar.end = vec![
-            Extensions, Downloads, Bookmarks, Settings, History, Spaces, Profile, Menu,
+            Extensions, Downloads, Bookmarks, Settings, History, Spaces, NewTab, Menu,
         ];
     });
     for i in 1..12 {
@@ -1886,6 +1886,7 @@ fn horizontal_spaces_switch_reorder_and_open_the_editor() {
             .as_ref()
             .unwrap()
             .confirm_delete
+            .is_some()
     );
     assert_eq!(window.state.browser.spaces().len(), 2);
 }

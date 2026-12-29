@@ -47,10 +47,6 @@ fn centre(
     (x + w / 2.0, y + h / 2.0)
 }
 
-fn press_new_tab_button(runtime: &mut Runtime<AppState>) {
-    press_key(runtime, "new-tab");
-}
-
 fn press_key(runtime: &mut Runtime<AppState>, key: &str) {
     let (x, y) = centre(runtime, |element| element.key.as_deref() == Some(key));
     runtime.pointer_down(x, y);
@@ -94,34 +90,12 @@ fn the_new_tab_menu_opens_a_tab_with_the_chosen_sign_in_here() {
     assert!(!state.new_tab_menu_open());
 }
 
-#[test]
-fn asking_for_a_profile_turns_a_click_on_new_tab_into_the_menu() {
-    let (mut runtime, _) = window();
-    let tabs = runtime.state.browser.tabs().len();
-    press_new_tab_button(&mut runtime);
-    assert_eq!(runtime.state.browser.tabs().len(), tabs);
-    assert!(runtime.state.omnibox.open);
-    runtime.state.omnibox.close();
-
-    runtime.update(|state, _| state.set_ask_new_tab_profile(true));
-    press_new_tab_button(&mut runtime);
-    assert!(runtime.state.new_tab_menu_open());
-    assert_eq!(runtime.state.browser.tabs().len(), tabs);
-
-    // The shortcut never asks.
-    runtime.update(|state, tx| {
-        state.dismiss_context_menu();
-        crate::app::new_tab(state, tx);
-    });
-    assert_eq!(runtime.state.browser.tabs().len(), tabs + 1);
-    assert_eq!(active_owner(&runtime.state).1, ProfileId::DEFAULT);
-}
-
 /// The strip's button and the toolbar's offer the same choice as the sidebar's.
 #[test]
 fn every_new_tab_button_offers_sign_ins() {
     use elaris_core::settings::{TabLayout, ToolbarArea, ToolbarItem};
     for (layout, key) in [
+        (TabLayout::Vertical, "new-tab"),
         (TabLayout::Horizontal, "new-tab"),
         (TabLayout::Horizontal, "toolbar-new-tab"),
         (TabLayout::Vertical, "toolbar-new-tab"),
@@ -141,14 +115,14 @@ fn every_new_tab_button_offers_sign_ins() {
         runtime.frame(0.016);
         assert!(runtime.state.new_tab_menu_open(), "{layout:?} {key}");
 
-        runtime.update(|state, _| {
-            state.dismiss_context_menu();
-            state.set_ask_new_tab_profile(true);
-        });
+        runtime.update(|state, _| state.dismiss_context_menu());
         runtime.frame(1.0);
         press_key(&mut runtime, key);
-        assert!(runtime.state.new_tab_menu_open(), "{layout:?} {key}");
-        assert_eq!(runtime.state.browser.tabs().len(), tabs);
+        assert!(!runtime.state.new_tab_menu_open(), "{layout:?} {key}");
+        assert_eq!(
+            runtime.state.browser.tabs().len(),
+            tabs + usize::from(layout == TabLayout::Horizontal)
+        );
     }
 }
 
@@ -156,7 +130,7 @@ fn every_new_tab_button_offers_sign_ins() {
 fn new_tab_as_stays_here_and_new_tab_in_space_visits_the_destination() {
     let (mut runtime, work) = window();
     let home = runtime.state.browser.active_space();
-    let office = runtime
+    runtime
         .state
         .browser
         .create_space("Office", None, None, work)
@@ -490,7 +464,7 @@ fn opening_elsewhere_changes_space_only_when_chosen() {
     const URL: &str = "https://shop.example/";
     let (mut runtime, work) = window();
     let home = runtime.state.browser.active_space();
-    let office = runtime
+    runtime
         .state
         .browser
         .create_space("Office", None, None, work)

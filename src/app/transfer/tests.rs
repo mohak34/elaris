@@ -1609,6 +1609,7 @@ fn a_space_keeps_its_profile_while_its_favourite_moves() {
     source.save_space_editor(tx);
     let editor = source.spaces_ui.editor.as_ref().unwrap();
     assert_eq!(editor.error.as_deref(), Some(WAIT));
+    source.ask_delete_space(tx);
     source.delete_space_confirmed(tx);
     let editor = source.spaces_ui.editor.as_ref().unwrap();
     assert_eq!(editor.error.as_deref(), Some(WAIT));
@@ -1619,6 +1620,7 @@ fn a_space_keeps_its_profile_while_its_favourite_moves() {
         source.browser.tab(tab).unwrap().section(),
         TabSection::Favourite
     );
+    source.ask_delete_space(tx);
     source.delete_space_confirmed(tx);
     let editor = source.spaces_ui.editor.as_ref().unwrap();
     assert!(editor.error.as_ref().unwrap().contains("No other space"));

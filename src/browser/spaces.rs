@@ -502,14 +502,25 @@ impl Browser {
         }
     }
 
-    /// Deletes a space, folders and all moving into its nearest neighbour so no page is lost.
-    /// Its splits then fit the pane limit of the neighbour's profile.
-    /// That neighbour, or `None` for the last space, which stays.
+    /// Prefer another Space with the same sign-ins, including when another window deleted it.
+    pub(crate) fn space_successor(&self, id: SpaceId) -> Option<SpaceId> {
+        let space = self.spaces.get(id)?;
+        self.spaces
+            .all()
+            .iter()
+            .find(|other| {
+                other.id != id
+                    && other.profile == space.profile
+                    && other.default_container.unwrap_or(1) == space.default_container.unwrap_or(1)
+            })
+            .map(|other| other.id)
+            .or_else(|| self.spaces.neighbour(id, -1))
+            .or_else(|| self.spaces.neighbour(id, 1))
+    }
+
+    /// Move the remaining tabs, folders and splits together. The last Space stays.
     pub(crate) fn delete_space(&mut self, id: SpaceId) -> Option<SpaceId> {
-        let target = self
-            .spaces
-            .neighbour(id, -1)
-            .or_else(|| self.spaces.neighbour(id, 1))?;
+        let target = self.space_successor(id)?;
         if self.active_space == id {
             self.focus_space(target);
         }

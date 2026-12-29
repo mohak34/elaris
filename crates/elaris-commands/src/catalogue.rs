@@ -34,7 +34,6 @@ pub enum Shortcut {
     CustomizeToolbar,
     CustomizeAppearance,
     OpenClearData,
-    NewProfile,
     NewWindow,
     NewPrivateWindow,
     NewTab,
@@ -480,7 +479,6 @@ const GROUPS: &[(&str, &[Action])] = &[
                 "open_clear_data",
                 "Clear browsing data dialog",
             ),
-            (NewProfile, "new_profile", "New profile"),
             (OpenTaskManager, "open_task_manager", "Task manager"),
             (
                 OpenShortcutCheatsheet,

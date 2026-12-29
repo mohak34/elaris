@@ -74,45 +74,31 @@ it can be changed from any of them, but only the default profile's ordinary tabs
 keep_spare_renderer = false
 ```
 
-## Switching profiles
+## Starting Space
 
-To start in a particular profile, choose **Settings → General → Profiles → Default profile**.
-Elaris shows a space for that profile in the first window, creating one if needed, and uses
-it for new regular windows. It doesn't change the profiles of saved tabs. Choose **Automatic**
-to return to your last space at startup and open new windows in the current profile.
-This choice doesn't move extensions or change which profile stores shared application data.
+In **Settings → General → Start in**, choose the Space to show at startup and in new
+regular windows. **Last used** is the default. It keeps the Space that was active in the
+restored window and uses the last Space for the current profile in a new window.
+Choosing a Space leaves existing tabs and their sign-ins alone. **On startup** still
+controls whether Elaris restores tabs or opens a blank window.
 
-In **Settings → General → Profiles**, **Same window** takes you to the last Space you
-used in the selected profile. If the profile has no Space, Elaris creates one. Switching
-keeps your tabs open and leaves each Space assigned to its profile. Use **Edit Space**
-to change that assignment. **New window** opens the selected profile in a fresh window.
-Turn on **Close previous window** to request closing the original once the new one is
-ready. Pages can still ask about unsaved work. These preferences belong to the profile
-you switch from.
-
-All profiles share one saved list of Spaces. Every regular window has its own tabs and
-folders, even when two windows show the same Space. Closing a window keeps its Spaces
-available in other windows and after a restart.
-
-```toml
-[profiles]
-switch = "same-window" # or "new-window"
-close_previous_window = false
-```
+Elaris saves this choice with the Space list in the session file. Renaming or reordering
+a Space keeps the choice. Deleting it in any window returns **Start in** to **Last used**.
+On upgrade, Elaris uses the last Space of the profile previously chosen under
+`[profiles].default` if available, then removes the old key from `config.toml`.
 
 ## Sharing settings across profiles
 
-Profiles share the browser's controls: Appearance, Tabs & sidebar, Performance and Keyboard
-shortcuts. Changing one of these in any profile changes it in all of them and in every open window,
-so the sidebar stays on its side as you move between spaces. Sharing starts when you create a second
-profile, from what the default profile uses then. The sidebar's width, and whether it is hidden, are
-what new windows start with. Windows already open keep their own.
+**Share settings** appears when you have more than one profile. By default, Spaces
+that use **Separate everything** still share Appearance, Tabs & sidebar, Performance
+and Keyboard shortcuts. These groups start with the settings in effect when you create
+the second profile. Changes apply to every window. Open windows keep their own sidebar
+width and visibility until you change them there.
 
-Under **Settings → General → Profiles → Share settings across profiles**, **Edit…** changes what is
-shared, and can add Search. Groups that stay shared keep their values, and a newly chosen one starts
-from the profile on screen. Leaving a group out, or turning the switch off, gives each profile back
-the settings it had. Elaris keeps your choice, including sharing nothing. Private windows follow
-shared settings but can't choose what is shared.
+Choose **Edit…** to change the groups you share or add Search. Newly shared groups
+use the current Space’s settings. Groups that stay shared keep their values. Leave a
+group out or turn off sharing to restore each profile’s own settings. Elaris remembers
+the choice. Private windows follow shared settings but can’t change which groups you share.
 
 While Search is shared, a space that chose its own search engine keeps using it, including one only
 its profile has. Spaces set to **Default** use the shared engine.
@@ -375,7 +361,7 @@ close_window_with_last_tab = true
 
 [horizontal_toolbar]
 start = ["back", "forward", "reload"]
-end = ["downloads", "extensions", "profile", "menu"]
+end = ["downloads", "extensions", "menu"]
 ```
 
 With horizontal tabs, right-click empty space on the tab strip or toolbar and open
@@ -613,7 +599,6 @@ in Peek. Escape closes the preview without replacing the original tab.
 | `customize_toolbar` | Unassigned |
 | `customize_appearance` | Unassigned |
 | `open_clear_data` | Unassigned |
-| `new_profile` | Unassigned |
 | `new_window` | `mod+n` |
 | `new_private_window` | `mod+shift+n` |
 | `new_tab` | `mod+t` (opens a tab immediately in horizontal layouts; toggles the new-tab omnibox in vertical layouts) |

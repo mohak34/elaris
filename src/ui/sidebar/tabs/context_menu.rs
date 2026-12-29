@@ -270,7 +270,6 @@ pub(crate) fn context_menu(state: &AppState, theme: &Theme, layer: &mut Vec<El>)
             CopySource::NewTab,
             elaris_session::internal::InternalPage::NewTab.address(),
         );
-        menu = profile_submenu(state, menu);
         menu = new_folder_items(state, menu);
         if state.has_spaces() {
             menu = menu.item(
@@ -621,35 +620,6 @@ fn folder_items(
     menu
 }
 
-fn profile_submenu(state: &AppState, mut menu: Menu) -> Menu {
-    if let Some(current) = state.window_profile_info() {
-        let mut profiles = Submenu::new("Switch Profile");
-        for profile in state.profile_list() {
-            let id = profile.id;
-            profiles = profiles.item(
-                MenuItem::new(profile.name.clone())
-                    .checked(id == current.id)
-                    .disabled(profile.state != elaris_core::profiles::ProfileState::Active)
-                    .on_select_tx(move |state: &mut AppState, tx: &mut Tx| {
-                        state.dismiss_context_menu();
-                        state.switch_to_profile(id, tx);
-                    }),
-            );
-        }
-        menu = menu.nested(
-            profiles.separator().item(
-                MenuItem::new("New Profile…")
-                    .shortcut_of(Shortcut::NewProfile)
-                    .on_select(|state: &mut AppState| {
-                        state.dismiss_context_menu();
-                        state.edit_profile(None);
-                    }),
-            ),
-        );
-    }
-    menu
-}
-
 /// "Move to Space", listing every space with the tab's own checked, for a window with more than
 /// one.
 fn space_submenu(state: &AppState, menu: Menu, tab: TabId) -> Menu {
@@ -869,7 +839,6 @@ mod tests {
         assert!(tab_labels.iter().any(|label| label == "Close Tab"));
         assert!(tab_labels.iter().any(|label| label == "Split View"));
         for chrome_item in [
-            "Switch Profile",
             "Browser Layout",
             "Customize…",
             "Customize Toolbar…",

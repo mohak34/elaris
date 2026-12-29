@@ -502,7 +502,7 @@ pub(super) fn heading(
                 .on_select_tx(move |state: &mut AppState, tx| {
                     state.spaces_ui.menu_open = false;
                     state.open_space_editor(Some(id), tx);
-                    state.ask_delete_space();
+                    state.ask_delete_space(tx);
                 }),
         );
     Some(heading.child(menu.build(state, theme, layer)))

@@ -51,7 +51,6 @@ use std::path::PathBuf;
 
 use crate::address::{CustomSearchEngine, SearchEngine};
 use crate::appearance::{Accent, AccentColor, GlassStyle};
-use crate::context::ProfileId;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum StartupMode {
@@ -65,31 +64,6 @@ impl StartupMode {
         match self {
             Self::RestoreSession => "Restore previous session",
             Self::BlankWindow => "Open a blank window",
-        }
-    }
-}
-
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum ProfileSwitchMode {
-    #[default]
-    SameWindow,
-    NewWindow,
-}
-
-impl ProfileSwitchMode {
-    pub const ALL: [Self; 2] = [Self::SameWindow, Self::NewWindow];
-
-    pub fn label(self) -> &'static str {
-        match self {
-            Self::SameWindow => "Same window",
-            Self::NewWindow => "New window",
-        }
-    }
-
-    pub fn config_key(self) -> &'static str {
-        match self {
-            Self::SameWindow => "same-window",
-            Self::NewWindow => "new-window",
         }
     }
 }
@@ -266,14 +240,13 @@ pub enum ToolbarItem {
     Spaces,
     /// One button for each extension pinned to the toolbar.
     Extensions,
-    Profile,
     Menu,
     /// Empty room between groups of buttons. A row holds as many as it has room for.
     Spacer,
 }
 
 impl ToolbarItem {
-    pub const ALL: [Self; 14] = [
+    pub const ALL: [Self; 13] = [
         Self::SidebarToggle,
         Self::Back,
         Self::Forward,
@@ -285,7 +258,6 @@ impl ToolbarItem {
         Self::Settings,
         Self::Spaces,
         Self::Extensions,
-        Self::Profile,
         Self::Menu,
         Self::Spacer,
     ];
@@ -303,7 +275,6 @@ impl ToolbarItem {
             Self::Settings => "Settings",
             Self::Spaces => "Spaces",
             Self::Extensions => "Pinned Extensions",
-            Self::Profile => "Profiles",
             Self::Menu => "Browser menu",
             Self::Spacer => "Spacer",
         }
@@ -322,7 +293,6 @@ impl ToolbarItem {
             Self::Settings => "settings",
             Self::Spaces => "spaces",
             Self::Extensions => "extensions",
-            Self::Profile => "profile",
             Self::Menu => "menu",
             Self::Spacer => "spacer",
         }
@@ -394,7 +364,6 @@ impl Toolbar {
             end: vec![
                 ToolbarItem::Downloads,
                 ToolbarItem::Extensions,
-                ToolbarItem::Profile,
                 ToolbarItem::Menu,
             ],
         }
@@ -892,11 +861,6 @@ pub struct Settings {
     pub confirm_quit: bool,
     /// Deleting a folder that holds tabs asks first.
     pub confirm_folder_delete: bool,
-    /// A left click on the New Tab button asks which profile the tab browses with.
-    pub ask_new_tab_profile: bool,
-    pub default_profile: Option<ProfileId>,
-    /// A tab opened in another profile from the New Tab menu goes to that profile's space.
-    pub profile_tabs_in_own_space: bool,
     pub show_space_name: bool,
     pub automatic_update_checks: bool,
     pub automatic_update_downloads: bool,
@@ -982,8 +946,6 @@ pub struct Settings {
     pub ask_download_location: bool,
     pub hide_idle_downloads_button: bool,
     pub startup: StartupMode,
-    pub profile_switch_mode: ProfileSwitchMode,
-    pub close_previous_window: bool,
     pub glass_enabled: bool,
     pub glass_style: GlassStyle,
     /// How much of the window's colour tints the glass, 0 through 100. The settings page shows
@@ -1011,9 +973,6 @@ impl Default for Settings {
         Self {
             confirm_quit: true,
             confirm_folder_delete: true,
-            ask_new_tab_profile: false,
-            default_profile: None,
-            profile_tabs_in_own_space: false,
             show_space_name: true,
             automatic_update_checks: true,
             automatic_update_downloads: true,
@@ -1072,8 +1031,6 @@ impl Default for Settings {
             ask_download_location: false,
             hide_idle_downloads_button: false,
             startup: StartupMode::RestoreSession,
-            profile_switch_mode: ProfileSwitchMode::default(),
-            close_previous_window: false,
             glass_enabled: !cfg!(target_os = "linux"),
             glass_style: GlassStyle::Frosted,
             tint_opacity: 20,
@@ -1349,9 +1306,6 @@ impl Settings {
 pub enum SettingsChange {
     ConfirmQuit(bool),
     ConfirmFolderDelete(bool),
-    AskNewTabProfile(bool),
-    DefaultProfile(Option<ProfileId>),
-    ProfileTabsInOwnSpace(bool),
     ShowSpaceName(bool),
     AutomaticUpdate {
         checks: bool,
@@ -1406,8 +1360,6 @@ pub enum SettingsChange {
     AskDownloadLocation(bool),
     HideIdleDownloadsButton(bool),
     Startup(StartupMode),
-    ProfileSwitchMode(ProfileSwitchMode),
-    ClosePreviousWindow(bool),
     GlassEnabled(bool),
     GlassStyle(GlassStyle),
     TintOpacity(u8),

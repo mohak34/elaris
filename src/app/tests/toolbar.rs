@@ -355,7 +355,7 @@ fn a_drop_in_the_gap_between_buttons_lands_between_them() {
     }
     for (area, target, index) in [
         (ToolbarArea::Start, "forward", 1),
-        (ToolbarArea::End, "profile", 2),
+        (ToolbarArea::End, "menu", 2),
     ] {
         assert_history_lands_before(&mut horizontal(), area, target, index);
     }
@@ -579,7 +579,7 @@ fn the_horizontal_end_takes_a_drop_during_the_first_preview_frame() {
     settle(&mut window);
     assert_eq!(
         window.state.toolbar().end,
-        [Downloads, Bookmarks, Extensions, Profile, Menu]
+        [Downloads, Bookmarks, Extensions, Menu]
     );
 }
 

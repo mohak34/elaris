@@ -99,6 +99,7 @@ mod shields_picker;
 mod site_exceptions;
 pub(crate) mod space_actions;
 mod space_catalog;
+pub(crate) mod space_delete;
 mod space_profiles;
 pub(crate) use space_profiles::CopySource;
 pub(crate) mod space_swipe;
@@ -122,8 +123,8 @@ pub(crate) use extensions::{CatalogAddon, ExtensionFilter, open_extensions};
 pub(crate) use lifecycle::{
     focus_opened_tab, new_tab, omnibox_input_change, omnibox_input_key, on_reopen, on_window_focus,
     open_from_launcher, open_history, open_new_tab_menu, open_new_tab_omnibox, open_privacy_notice,
-    open_settings, poll, press_new_tab, press_strip_new_tab, search_bookmarks, setup_headless,
-    shut_down, start_workers, submit_omnibox, window_closed,
+    open_settings, poll, search_bookmarks, setup_headless, shut_down, start_workers,
+    submit_omnibox, window_closed,
 };
 pub(crate) use performance_inspector::open as open_performance_inspector;
 pub(crate) use task_manager::open_task_manager;
