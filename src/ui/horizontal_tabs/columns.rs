@@ -41,7 +41,12 @@ pub(in crate::ui) fn reveal_key(state: &AppState, tab: &Tab) -> String {
     if tab.section() != TabSection::Regular {
         return super::key(tab.id());
     }
-    if let Some(panes) = split_tabs::members(state, tab.section(), tab.id()) {
+    let browser = &state.browser;
+    if let Some(panes) = split_tabs::members(state, tab.section(), tab.id())
+        && panes
+            .iter()
+            .all(|&id| browser.tab(id).is_some_and(|pane| browser.shows(pane)))
+    {
         // The column mounts the split. Its pane can still be outside the viewport.
         format!(
             "{}/{}/{}",

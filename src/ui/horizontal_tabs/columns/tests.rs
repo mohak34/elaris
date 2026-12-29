@@ -309,6 +309,31 @@ fn switching_between_icons_folders_and_splits_keeps_reveal_targets() {
 }
 
 #[test]
+fn a_parked_split_across_spaces_reveals_its_visible_tab_alone() {
+    let mut window = strip();
+    let [favourite, first, target] = [0, 2, 180].map(|i| window.state.browser.tabs()[i].id());
+    window.update(|state, _| {
+        let browser = &mut state.browser;
+        let other = browser
+            .create_space("Work", None, None, browser.active_profile())
+            .unwrap();
+        browser.begin_split(favourite, 0);
+        browser.place_split(target, 1);
+        browser.focus_space(other);
+        browser
+            .move_tab_to(favourite, TabSection::Regular, 0)
+            .unwrap();
+        state.activate(first);
+    });
+    settle(&mut window);
+    assert!(window.presented(&key(target)).is_none());
+    window.update(|state, _| state.activate(target));
+    settle(&mut window);
+    assert!(check_visible(&window).contains(&target));
+    assert!(window.presented(&key(favourite)).is_none());
+}
+
+#[test]
 fn a_split_wider_than_the_strip_reveals_the_selected_pane_and_keeps_it_on_resize() {
     let mut window = strip();
     window.set_system_reduced_motion(true);
