@@ -942,7 +942,9 @@ mod tests {
         request(&source, &destination, &[tab], 0);
         source.extension_window.moving = Some((9, tab, false));
         assert!(destination.advance_tab_transfer(&mut tx));
-        source.switch_to_profile(work, &mut tx);
+        source.open_space_editor(Some(source.browser.active_space()), &mut tx);
+        source.pick_space_profile(work);
+        source.save_space_editor(&mut tx);
         assert!(source.browser.tab(tab).is_none(), "reopened as a new tab");
         assert!(source.advance_tab_transfer(&mut tx));
         assert!(!in_progress());

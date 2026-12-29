@@ -8,11 +8,11 @@ late notifications are discarded.
 
 ## Profiles and Spaces
 
-**Set Profile** in the sidebar's menu, the toolbar's profile button and **Switch** in
-Settings give the current Space that profile, exactly as choosing it in **Edit Space**
-does. The Space keeps its name and color, and other Spaces keep their profiles, so several
-can share one. Settings can open a new window instead. A private or mini window always
-opens a separate ordinary window.
+**Switch Profile** in the sidebar menu, the toolbar profile button and **Switch** in
+Settings take you to that profile’s last Space. If it has no Space in this window, Elaris
+creates one. Switching keeps the original tabs open, including unsaved work. Choosing
+the current profile again leaves the Space alone. Settings can open a new window
+instead. A private or mini window always opens a separate ordinary window.
 
 Over the sidebar, the Back and Forward mouse buttons switch to the previous and next
 Space. They stop at either end. Over a web page, they navigate that page's history.

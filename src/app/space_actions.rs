@@ -55,7 +55,7 @@ impl SpaceEditor {
 }
 
 /// `engine`, a provider's key, unless `settings` have no such provider.
-pub(super) fn offered_engine(engine: Option<String>, settings: &Settings) -> Option<String> {
+fn offered_engine(engine: Option<String>, settings: &Settings) -> Option<String> {
     engine
         .filter(|key| SearchEngine::from_config_key(key, &settings.custom_search_engines).is_some())
 }
@@ -583,7 +583,7 @@ impl AppState {
     /// Saves `edit` with its profile, reopening the space's pinned and regular tabs of other
     /// profiles once their pages agree to close. Why it cannot start now otherwise, having
     /// opened no profile.
-    pub(super) fn reprofile_space(
+    fn reprofile_space(
         &mut self,
         edit: Space,
         site: Option<crate::tab::Site>,

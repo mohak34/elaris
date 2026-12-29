@@ -1311,14 +1311,14 @@ fn opening_the_editor_reveals_only_the_selected_profiles_choices() {
 fn profile_switching_is_in_the_sidebar_context_menu() {
     use elaris_core::settings::ProfileSwitchMode::{NewWindow, SameWindow};
     let (_dir, listed) = two_profiles();
-    for (mode, label) in [(SameWindow, "Set Profile"), (NewWindow, "Switch Profile")] {
+    for mode in [SameWindow, NewWindow] {
         let mut state = settings_state("settings-general");
         state.profile_directory.clone_from(&listed);
         state.settings.profile_switch_mode = mode;
         state.open_context_menu(None, elaris_ui::PointerPress { x: 32.0, y: 120.0 });
         let mut ui = runtime(state);
         assert!(!keys(&ui).contains(&"profile-switcher".to_owned()));
-        let rows = open_submenu(&mut ui, "sidebar-context-menu", label);
+        let rows = open_submenu(&mut ui, "sidebar-context-menu", "Switch Profile");
         ui.frame(0.016);
         for title in ["Default", "Work", "New Profile…"] {
             menu_row(&ui, &rows, title);
@@ -1344,7 +1344,7 @@ fn profile_editor_round_trip() {
                 state.open_context_menu(None, elaris_ui::PointerPress { x: 32.0, y: 120.0 });
             });
             ui.frame(0.016);
-            let rows = open_submenu(&mut ui, "sidebar-context-menu", "Set Profile");
+            let rows = open_submenu(&mut ui, "sidebar-context-menu", "Switch Profile");
             for _ in 0..30 {
                 ui.frame(0.016);
             }
@@ -1405,9 +1405,9 @@ fn profile_editor_round_trip() {
     }
 }
 
-/// Set Profile in the sidebar's own menu, for a profile made in Settings after the space was.
+/// Switch Profile in the sidebar's own menu, for a profile made in Settings after the space was.
 #[test]
-fn a_profile_made_in_settings_is_set_on_the_space_on_screen() {
+fn a_profile_made_in_settings_gets_its_own_space() {
     use elaris_core::context::ProfileId;
     use elaris_session::internal::InternalPage;
 
@@ -1477,7 +1477,7 @@ fn a_profile_made_in_settings_is_set_on_the_space_on_screen() {
         ui.secondary_down(x, y);
         ui.secondary_up(x, y);
         settle(&mut ui);
-        let rows = open_submenu(&mut ui, "sidebar-context-menu", "Set Profile");
+        let rows = open_submenu(&mut ui, "sidebar-context-menu", "Switch Profile");
         settle(&mut ui);
         let row = menu_row(&ui, &rows, "Work");
         click(&mut ui, &row);
@@ -1489,24 +1489,27 @@ fn a_profile_made_in_settings_is_set_on_the_space_on_screen() {
 
         let check = |state: &AppState, when: &str| {
             let browser = &state.browser;
-            assert_eq!(browser.spaces().len(), 2, "{case}, {when}");
-            assert_eq!(browser.active_space(), made, "{case}, {when}");
-            assert_eq!(browser.space_profile(made), work, "{case}, {when}");
+            assert_eq!(browser.spaces().len(), 3, "{case}, {when}");
+            assert_eq!(browser.active_profile(), work, "{case}, {when}");
+            assert_eq!(
+                browser.space_profile(made),
+                ProfileId::DEFAULT,
+                "{case}, {when}"
+            );
             assert_eq!(
                 browser.space_profile(home),
                 ProfileId::DEFAULT,
                 "{case}, {when}"
             );
             assert_eq!(browser.space_tab_count(made), tabs, "{case}, {when}");
-            assert_eq!(
+            assert!(
                 browser
                     .internal_tab_of(InternalPage::Settings, work)
-                    .is_some(),
-                settings_only,
+                    .is_none(),
                 "{case}, {when}"
             );
         };
-        check(&ui.state, "after Set Profile");
+        check(&ui.state, "after Switch Profile");
 
         ui.state.persist_session_if_changed();
         host.services(ProfileId::DEFAULT)

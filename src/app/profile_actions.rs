@@ -94,19 +94,14 @@ impl AppState {
         super::open_windows_of(id) > 0
     }
 
-    /// Whether choosing a profile sets that of the space on screen rather than open a window.
-    pub(crate) fn sets_space_profile(&self) -> bool {
-        self.has_spaces() && self.settings.profile_switch_mode == ProfileSwitchMode::SameWindow
-    }
-
-    /// Gives the space on screen the profile `id`, as saving it in Edit Space does: its other
-    /// pinned and regular tabs reopen in `id` once their pages agree, and no other space changes.
-    /// When Settings ask for it, and from a private or mini window, a separate window opens
-    /// instead.
+    /// Switch without moving the current Space or reloading any of its pages.
     pub(crate) fn switch_to_profile(&mut self, id: ProfileId, tx: &mut Tx) {
         self.profile_error = None;
-        if !self.sets_space_profile() {
-            if id == self.window_profile() || self.profile_switch.is_some() {
+        if self.profile_switch.is_some() || self.spaces_ui.editor.is_some() {
+            return;
+        }
+        if !self.has_spaces() || self.settings.profile_switch_mode == ProfileSwitchMode::NewWindow {
+            if id == self.window_profile() {
                 return;
             }
             match Self::new_window_for_profile(id) {
@@ -119,21 +114,39 @@ impl AppState {
                 }
                 Err(error) => self.profile_switch_failed(error, tx),
             }
-        } else if let Some(space) = self.browser.spaces().get(self.browser.active_space()) {
-            let mut edit = space.clone();
-            if edit.profile != id.raw() {
-                edit.default_container = None;
+        } else if id != self.browser.active_profile() {
+            match self.space_for_profile(id) {
+                Ok(space) => {
+                    self.switch_space(space, tx);
+                    self.follow_space_profile();
+                }
+                Err(error) => {
+                    self.retire_unused_profiles();
+                    self.profile_switch_failed(error.to_string(), tx);
+                }
             }
-            edit.profile = id.raw();
-            edit.search_engine = super::space_actions::offered_engine(
-                edit.search_engine,
-                &self.space_search_settings(id),
-            );
-            if let Err(error) = self.reprofile_space(edit, None) {
-                self.profile_switch_failed(error, tx);
-            }
-            self.retire_unused_profiles();
         }
+    }
+
+    pub(super) fn space_for_profile(
+        &mut self,
+        profile: ProfileId,
+    ) -> Result<elaris_session::spaces::SpaceId, crate::browser::Error> {
+        use crate::browser::Error;
+        self.represent_profile(profile.raw())
+            .ok_or(Error::Address("This profile cannot be opened."))?;
+        if let Some(space) = self.browser.last_space_of(profile) {
+            return Ok(space);
+        }
+        self.sync_profile_directory();
+        let name = self
+            .profile_directory
+            .iter()
+            .find(|info| info.id == profile)
+            .map_or("", |info| info.name.as_str());
+        self.browser
+            .create_space(name, None, None, profile)
+            .ok_or(Error::Address("No room for another Space in this window."))
     }
 
     /// Profiles can be switched where Settings, which shows `profile_error`, is not on screen.

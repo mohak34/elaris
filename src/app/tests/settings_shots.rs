@@ -410,7 +410,7 @@ fn settings_screenshots() {
                     crate::ui::components::menu::open_submenu(
                         &mut runtime,
                         "sidebar-context-menu",
-                        "Set Profile",
+                        "Switch Profile",
                     );
                 }
                 if key == "context-menu-split" {

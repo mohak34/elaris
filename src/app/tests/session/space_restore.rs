@@ -311,7 +311,7 @@ fn favourites_come_back_in_their_spaces_whether_or_not_they_are_separate() {
     }
 }
 
-/// One space switching between two profiles, each with a favourite of its own.
+/// Two profiles, each with a favourite of its own.
 #[test]
 fn hidden_favourites_survive_a_restart_and_come_back_with_their_profile() {
     let root = tempfile::tempdir().unwrap();
@@ -348,7 +348,8 @@ fn hidden_favourites_survive_a_restart_and_come_back_with_their_profile() {
         restored.browser.set_separate_favourites(separate);
         restored.restore_session(&session);
         restored.follow_space_profile();
-        assert_eq!(restored.browser.space_profile(home), work);
+        assert_eq!(restored.browser.space_profile(home), default);
+        assert_eq!(restored.browser.active_profile(), work);
         assert_eq!(shown(&restored), ["https://theirs.example"]);
         assert!(
             restored
