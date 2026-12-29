@@ -1617,3 +1617,54 @@ fn bookmark_input_does_not_delay_a_save_error_or_undo_during_scrolling() {
         assert_eq!(runtime.state.bookmarks().get(id).is_some(), conflict);
     }
 }
+
+fn open_stored_bookmark(
+    runtime: &mut elaris_ui::Runtime<AppState>,
+    dir: &tempfile::TempDir,
+) -> Arc<crate::storage::Storage> {
+    runtime.set_on_key_capture(Some(crate::shortcuts::capture));
+    runtime.poll = Some(|state, _, tx| state.poll_bookmarks() | state.poll_bookmark_edit(tx));
+    runtime.state.set_tab_layout(TabLayout::Horizontal);
+    let storage = stored_bookmarks(&mut runtime.state, dir);
+    let url = active_url(&runtime.state).to_owned();
+    let id = runtime
+        .state
+        .bookmarks()
+        .add_link(BookmarkId::BAR, "Saved", &url, 1)
+        .unwrap();
+    storage
+        .save_bookmarks(runtime.state.bookmarks().encode_toml())
+        .unwrap();
+    runtime.update(|_, tx| tx.focus("bookmark-star", true));
+    settle(runtime);
+    runtime.update(|state, tx| {
+        state.edit_bookmark(id, BookmarkEditorOrigin::Address);
+        tx.focus(crate::ui::BOOKMARK_EDITOR_TITLE, true);
+    });
+    settle(runtime);
+    storage
+}
+
+#[test]
+fn bookmark_dismissal_after_done_survives_a_queued_location_shortcut() {
+    use elaris_ui::{Key, KeyEvent};
+
+    let dir = tempfile::tempdir().unwrap();
+    let (mut runtime, _fake) = super::page_undo::window();
+    let storage = open_stored_bookmark(&mut runtime, &dir);
+    let resume = storage.stall();
+    runtime.update(AppState::save_bookmark_editor_with_toast);
+    drop(resume);
+    storage.flush_on_close().unwrap();
+    runtime.key(KeyEvent {
+        key: Key::Command('l'),
+        mods: super::page_undo::primary(false),
+    });
+    settle(&mut runtime);
+    assert!(runtime.state.bookmarks.editor.is_none());
+    assert!(runtime.state.omnibox.open);
+    assert_eq!(
+        runtime.state.toasts.shown.last().unwrap().toast.message,
+        "Bookmark saved"
+    );
+}

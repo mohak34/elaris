@@ -539,8 +539,7 @@ impl AppState {
 
     /// A delayed save must not redirect subsequent typing to a new editor.
     pub(crate) fn cancel_pending_bookmark_focus(&mut self) {
-        self.bookmarks.deferred_editor = None;
-        if !self.bookmarks.pending_edits.is_empty() {
+        if self.bookmarks.deferred_editor.is_some() || !self.bookmarks.pending_edits.is_empty() {
             self.bookmarks.input_revision = self.bookmarks.input_revision.wrapping_add(1);
         }
     }
