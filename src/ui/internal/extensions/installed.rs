@@ -280,6 +280,8 @@ fn details(cx: &mut PageContext, item: &InstalledExtension) -> El {
         .key(format!("extension-permissions-list-{}", item.id))
         .children((!item.removal_pending).then(|| private_access(cx, item)))
         .children((!item.removal_pending).then(|| hairline(theme.separator)))
+        .children((!item.removal_pending).then(|| works_in(cx, item)))
+        .children((!item.removal_pending).then(|| hairline(theme.separator)))
         .child(permissions)
         .child(
             text(format!("ID: {}", item.id))
@@ -340,6 +342,59 @@ fn private_access(cx: &mut PageContext, item: &InstalledExtension) -> El {
         "This extension may read and change pages you visit in private windows.",
         switch,
     )
+}
+
+/// The sign-ins this extension runs in, with a switch for each but the ordinary one.
+fn works_in(cx: &mut PageContext, item: &InstalledExtension) -> El {
+    let theme = cx.theme;
+    let mut section = col()
+        .w_full()
+        .gap(space::S3)
+        .key(format!("extension-works-in-{}", item.id))
+        .child(
+            text("Works in")
+                .font(theme::PAGE_SECTION_TITLE)
+                .role("heading")
+                .color(theme.text),
+        );
+    let sign_ins = cx.state.sign_ins().to_vec();
+    let others = sign_ins.len() > 1;
+    for sign_in in sign_ins {
+        if sign_in.is_ordinary() {
+            let always = text("Always allowed").font(type_::BODY).color(theme.text_muted);
+            let label = widgets::row_title(&sign_in.label, theme)
+                .grow(1.0)
+                .min_w(0.0)
+                .wrap();
+            section = section.child(widgets::inline_setting(cx, label, always));
+            continue;
+        }
+        let label = sign_in.label.clone();
+        let on = cx.state.extension_works_in(&item.id, &sign_in);
+        let id = item.id.clone();
+        let switch = cx.switch(
+            &format!(
+                "extension-works-in-{id}-{}-{}",
+                sign_in.profile.raw(),
+                sign_in.container.raw()
+            ),
+            &format!("Use {} in {label}", item.name),
+            move |_| on,
+            move |state, next, _| state.set_extension_works_in(&id, &sign_in, next),
+        );
+        section = section.child(widgets::switch_setting(cx, &label, "", switch));
+    }
+    section.child(hint(
+        theme,
+        if others {
+            "Each sign-in keeps its own extension data, so you may need to log in to the \
+             extension again. Reload open pages after you turn access on. Turning it off stops \
+             the extension there at once, but pages it already changed stay that way until you \
+             reload them."
+        } else {
+            "Other sign-ins you add appear here."
+        },
+    ))
 }
 
 fn permission_group(group: &ExtensionPermissions, cx: &PageContext) -> El {

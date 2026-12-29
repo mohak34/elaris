@@ -6,7 +6,7 @@ use crate::ui::{DISCOVER_SEARCH, EXTENSIONS_SEARCH};
 use elaris_ui::{Key, KeyEvent, Mods};
 
 impl Page {
-    fn press(&mut self, key: &str) {
+    pub(super) fn press(&mut self, key: &str) {
         self.runtime.settle_all();
         self.runtime.frame(0.0);
         let (x, y) = self
