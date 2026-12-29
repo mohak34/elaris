@@ -47,11 +47,9 @@ impl AppState {
 
     /// The pinned extensions the window's tab layout has buttons for.
     pub(crate) fn shown_extension_pins(&self) -> PinnedExtensions {
-        let shown = self.pin_shown();
-        self.app_setting(|settings| {
-            let pins = settings.pinned_extensions.iter();
-            PinnedExtensions::new(pins.filter(|pin| shown(pin)).cloned())
-        })
+        let mut pins = self.pinned_extensions();
+        pins.retain(self.pin_shown());
+        pins
     }
 
     fn pin_shown(&self) -> impl Fn(&PinnedExtension) -> bool {
