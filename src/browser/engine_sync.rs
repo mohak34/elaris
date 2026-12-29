@@ -581,8 +581,7 @@ impl Browser {
     /// without an engine, which has no processes to describe.
     pub(crate) fn request_processes(&self, tab: TabId) -> bool {
         self.tab_engine(tab)
-            .map(|engine| engine.application().send(Command::Processes(tab)))
-            .is_some()
+            .is_some_and(|engine| engine.application().request_processes(tab))
     }
 
     /// Asks the engine to do `action` and list the installed extensions after.

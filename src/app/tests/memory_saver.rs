@@ -374,29 +374,15 @@ fn private_mini_and_internal_tabs_do_not_sleep_now() {
 
 #[test]
 fn the_memory_a_sleeping_tab_held_counts_as_freed() {
-    let (mut state, _fake, background) = window();
-    let mut process = elaris_core::processes::Process {
-        id: 2,
-        pid: 102,
-        kind: "WebContent".into(),
-        private: false,
-        title: None,
-        site: "example.org".into(),
-        owner: None,
-        cpu: 0.0,
-        memory: 300,
-        spare: false,
-        tabs: Vec::new(),
-        frames: Vec::new(),
-        contexts: Vec::new(),
-    };
-    process.tabs.push(elaris_core::processes::ProcessTab {
-        view: background.raw(),
-        title: String::new(),
-    });
+    let (state, _fake, background) = window();
     let (bytes, tabs) = crate::app::memory_saver_freed();
+    state
+        .browser
+        .engine()
+        .unwrap()
+        .tab_memory()
+        .record([(background.raw(), 300)].into());
     let polled = crate::browser::Polled {
-        processes: Some((background, Ok(vec![process]))),
         slept: vec![background],
         ..Default::default()
     };
@@ -404,4 +390,39 @@ fn the_memory_a_sleeping_tab_held_counts_as_freed() {
     let (freed_bytes, freed_tabs) = crate::app::memory_saver_freed();
     assert!(freed_bytes >= bytes + 300);
     assert!(freed_tabs > tabs);
+}
+
+#[test]
+fn memory_saver_shares_one_measurement_only_for_sleep_candidates() {
+    let (engine, fake) = crate::engine::Engine::fake();
+    let mut windows: Vec<_> = (0..4)
+        .map(|_| {
+            let mut state = AppState::new(Some("https://active.example/"));
+            state.browser.connect(engine.clone());
+            state
+        })
+        .collect();
+    let requests = |windows: &mut [AppState]| {
+        fake.commands.try_iter().count();
+        for state in windows {
+            state.memory_saver.check_now();
+            state.poll_memory_saver(&mut Tx::default());
+        }
+        fake.commands.try_iter().count()
+    };
+    let active = requests(&mut windows);
+    for state in &mut windows {
+        let id = state.browser.open_tab("https://idle.example/").unwrap();
+        let tab = state.browser.tab_mut(id).unwrap();
+        tab.engine.pending_load = None;
+        tab.loading = false;
+        tab.playing_audio = true;
+    }
+    let playing = requests(&mut windows);
+    for state in &mut windows {
+        let id = state.browser.tabs().last().unwrap().id();
+        state.browser.tab_mut(id).unwrap().playing_audio = false;
+    }
+    let idle = requests(&mut windows);
+    assert_eq!((active, playing, idle), (0, 0, 1));
 }
