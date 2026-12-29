@@ -165,7 +165,8 @@ pub(in crate::ui) fn editor(state: &AppState, theme: &Theme, overlays: &mut Vec<
             ButtonVariant::Ghost
         })
         .on_press_tx(move |state: &mut AppState, tx| state.remove_bookmark_with_toast(id, tx))
-        .build(&kit);
+        .build(&kit)
+        .key("bookmark-editor-remove");
     let done = Button::new("Done")
         .variant(ButtonVariant::Submit)
         .on_press_tx(|state: &mut AppState, tx| state.save_bookmark_editor_with_toast(tx))

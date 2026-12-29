@@ -1668,3 +1668,39 @@ fn bookmark_dismissal_after_done_survives_a_queued_location_shortcut() {
         "Bookmark saved"
     );
 }
+
+#[test]
+fn bookmark_dismissal_after_remove_keeps_queued_space_off_the_star() {
+    use elaris_ui::{Key, KeyEvent};
+
+    let dir = tempfile::tempdir().unwrap();
+    let (mut runtime, _fake) = super::page_undo::window();
+    runtime.set_full_keyboard_access(true);
+    let storage = open_stored_bookmark(&mut runtime, &dir);
+    runtime.update(|_, tx| tx.focus("bookmark-editor-remove", true));
+    settle(&mut runtime);
+    assert_eq!(
+        runtime.presented_focus_key(),
+        Some("bookmark-editor-remove")
+    );
+    let space = || KeyEvent {
+        key: Key::Text(" ".into()),
+        mods: Default::default(),
+    };
+    let resume = storage.stall();
+    runtime.key(space());
+    runtime.frame(0.0);
+    drop(resume);
+    storage.flush_on_close().unwrap();
+    assert!(bookmark_on(&runtime.state).is_none());
+    runtime.settle_all();
+    runtime.key(space());
+    runtime.frame(0.0);
+    let toast = &runtime.state.toasts.shown.last().unwrap().toast;
+    assert_eq!(toast.action.as_ref().unwrap().label, "Undo");
+    storage.flush_on_close().unwrap();
+    settle(&mut runtime);
+    assert!(bookmark_on(&runtime.state).is_none());
+    assert!(runtime.state.bookmarks.editor.is_none());
+    assert!(runtime.state.bookmarks.error.is_none());
+}

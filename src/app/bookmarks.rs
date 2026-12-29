@@ -951,6 +951,9 @@ impl AppState {
         let Some(editor) = &self.bookmarks.editor else {
             return;
         };
+        if self.removed_editor_waiting_to_close(editor.id) {
+            return;
+        }
         let (id, title, folder) = (editor.id, editor.title.text.clone(), editor.folder);
         let url = editor.url.text.trim().to_owned();
         let saved = self.edit_list(
@@ -1008,20 +1011,36 @@ impl AppState {
         self.remove_bookmark_with_toast(id, &mut Tx::default());
     }
 
+    fn editing_bookmark(&self, id: BookmarkId) -> bool {
+        self.bookmarks
+            .editor
+            .as_ref()
+            .is_some_and(|editor| editor.id == id)
+    }
+
+    // Queued presses still reach the old editor until focus can safely return to the star.
+    fn removed_editor_waiting_to_close(&self, id: BookmarkId) -> bool {
+        self.bookmarks.deferred_editor.is_some()
+            && self.editing_bookmark(id)
+            && self.bookmarks().get(id).is_none()
+    }
+
     /// Removes a bookmark or folder and offers Undo after storage accepts it.
     pub(crate) fn remove_bookmark_with_toast(&mut self, id: BookmarkId, tx: &mut Tx) {
+        if self.removed_editor_waiting_to_close(id) {
+            return;
+        }
         match self.change_bookmarks(|bookmarks| bookmarks.remove_many(&[id].into())) {
             Ok(removed) => {
                 let list = self.bookmarks.shared_list();
                 self.show_bookmarks_removed(removed, self.bookmark_owner(), &list, tx);
-                self.after_save(tx, move |state, _| {
-                    if state
-                        .bookmarks
-                        .editor
-                        .as_ref()
-                        .is_some_and(|editor| editor.id == id)
-                    {
-                        state.close_bookmark_editor();
+                self.after_save(tx, move |state, tx| {
+                    if state.editing_bookmark(id) {
+                        state.after_bookmark_input(tx, move |state, _| {
+                            if state.editing_bookmark(id) {
+                                state.close_bookmark_editor();
+                            }
+                        });
                     }
                 });
             }
