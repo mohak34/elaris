@@ -77,15 +77,17 @@ Upstream now handles sandboxed extension resources and the accessibility selecti
 The remaining accessibility patch supports selection in documents outside editable controls.
 
 Elaris uses manual headless mode to drive Ladybird's event loop. The
-[persistent-session patch](patches/persistent-session.patch) opens Default's origin private file system
-first. Its exclusive lock lets the ordinary session persist IndexedDB, service worker
-registrations and Cache Storage. A process that falls back to a temporary file system
-keeps these stores in memory and cannot clear the owner's site data or discard its
-session cookies. Startup fails if Ladybird cannot read stored worker or cache IDs, so it
-cannot reuse an ID belonging to another origin. A failed database, worker or cache
-deletion rejects the clear and leaves the entry available to retry. The lock does not
-enable Ladybird's session recovery. Remove this part of the patch when Ladybird supports
-exclusive site storage for embedded browsers.
+[persistent-session patch](patches/persistent-session.patch) opens Default's origin
+private file system first. Its exclusive lock lets the ordinary session persist
+IndexedDB, service worker registrations and Cache Storage. A process that falls back
+to a temporary file system keeps these stores in memory and cannot clear the owner's
+site data or discard its session cookies. The lock leaves session recovery disabled.
+
+Startup fails if Ladybird cannot read stored worker or cache IDs, so it cannot reuse
+an ID belonging to another origin. Clearing these stores stops at the first failure
+to avoid waiting for the SQLite busy timeout on every entry. Cache names and items
+are deleted in one transaction. Remove these changes once Ladybird supports exclusive
+storage for embedded browsers and reports failures loading or clearing these stores.
 
 Elaris tells the engine whether it is restoring tabs when opening each persistent session.
 On shutdown the bridge releases the disk-backed cookie jars before deferred session cleanup,

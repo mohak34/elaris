@@ -128,8 +128,8 @@
 +    authentication_store.remove_entries_created_since(since);
 +    if (file_system_store)
 +        file_system_store->remove_storage_keys_modified_since(since);
-+    bool databases_cleared = IndexedDBRegistry::the().clear_site_data_since(*this, since);
-+    return service_worker_registry->clear_site_data_since(since) && databases_cleared;
++    // These stores share a database. Avoid paying its busy timeout again for each remaining deletion.
++    return IndexedDBRegistry::the().clear_site_data_since(*this, since) && service_worker_registry->clear_site_data_since(since);
 +}
 +
  NonnullRefPtr<BrowsingSession> BrowsingSession::create(IsPrivate is_private)
@@ -607,51 +607,57 @@
  }
 
  // https://w3c.github.io/ServiceWorker/#get-newest-worker-algorithm
-@@ -3704,8 +3708,9 @@
+@@ -3704,7 +3708,7 @@
      m_cache_storage.remove_caches_of_partitions_matching([&](Partition const& partition) { return is_of_test(partition); });
  }
 
 -void ServiceWorkerRegistry::clear_registrations_matching(Function<bool(Registration const&)> const& matches)
 +bool ServiceWorkerRegistry::clear_registrations_matching(Function<bool(Registration const&)> const& matches)
  {
-+    bool cleared = true;
      Vector<RegistrationKey> registration_keys;
      for (auto& [key, registration] : m_registration_map) {
-         if (matches(*registration))
-@@ -3715,7 +3720,11 @@
+@@ -3715,7 +3719,10 @@
          auto registration = m_registration_map.take(key);
          if (!registration.has_value())
              continue;
 -        forget_stored_registration(**registration, KeepWorkersRunnable::No);
 +        if (!forget_stored_registration(**registration, KeepWorkersRunnable::No)) {
 +            m_registration_map.set(key, registration.release_value());
-+            cleared = false;
-+            continue;
++            return false;
 +        }
          clear_registration(**registration);
      }
 
-@@ -3728,15 +3737,16 @@
+@@ -3728,15 +3735,14 @@
      }
      for (auto& registration : unregistered_registrations)
          clear_registration(*registration);
-+    return cleared;
++    return true;
  }
 
  // FIXME: Clear the registrations of an origin whose response has the `Clear-Site-Data` header with "storage".
 -void ServiceWorkerRegistry::clear_site_data_since(UnixDateTime since)
 +bool ServiceWorkerRegistry::clear_site_data_since(UnixDateTime since)
  {
-     // A registration that changed is written, with the time of the change, once what changed it is done.
-     store_changed_registrations();
+-    // A registration that changed is written, with the time of the change, once what changed it is done.
+-    store_changed_registrations();
 -    clear_registrations_matching([&](Registration const& registration) { return registration.last_write >= since; });
 -    m_cache_storage.remove_caches_written_since(since);
-+    bool registrations_cleared = clear_registrations_matching([&](Registration const& registration) { return registration.last_write >= since; });
-+    return m_cache_storage.remove_caches_written_since(since) && registrations_cleared;
++    return clear_registrations_matching([&](Registration const& registration) { return registration.last_write >= since; })
++        && m_cache_storage.remove_caches_written_since(since);
  }
 
  void ServiceWorkerRegistry::clear_site_data_of(Web::StorageAPI::StorageKey const& storage_key)
-@@ -3840,10 +3850,10 @@
+@@ -3747,6 +3753,8 @@
+
+ void ServiceWorkerRegistry::schedule_storing(Registration& registration)
+ {
++    // A clear can include pending changes without first writing every registration to disk.
++    registration.last_write = UnixDateTime::now();
+     if (!m_registrations_to_store.contains_slow(registration.id))
+         m_registrations_to_store.append(registration.id);
+     if (m_storing_is_scheduled)
+@@ -3840,10 +3848,10 @@
      }
  }
 
@@ -664,7 +670,7 @@
      auto* store = m_session.service_worker_store.ptr();
      VERIFY(store);
 
-@@ -3856,15 +3866,20 @@
+@@ -3856,15 +3864,20 @@
              auto& worker = **m_service_workers.get(*worker_id);
              if (!worker.script_resources_are_stored)
                  continue;
@@ -688,7 +694,7 @@
  }
 
  Optional<Vector<ServiceWorkerScriptResource>> ServiceWorkerRegistry::script_resource_map_of(ServiceWorkerRecord const& worker) const
-@@ -3881,26 +3896,27 @@
+@@ -3881,26 +3894,27 @@
      return script_resources.release_value();
  }
 
@@ -723,7 +729,7 @@
      }
 
      m_next_registration_id = max(m_next_registration_id, stored.value().greatest_registration_id);
-@@ -3973,6 +3989,7 @@
+@@ -3973,6 +3987,7 @@
          if (auto* registry = weak_this.ptr())
              registry->continue_activation_of_loaded_registrations(loaded_registrations);
      });
@@ -792,7 +798,7 @@
  }
 
  void IndexedDBRegistry::clear_site_data_of(BrowsingSession& session, String const& storage_key)
-@@ -121,7 +121,7 @@
+@@ -121,27 +121,28 @@
      clear_storage_keys(session, ReadonlySpan<String> { &storage_key, 1 });
  }
 
@@ -800,18 +806,30 @@
 +bool IndexedDBRegistry::clear_storage_keys(BrowsingSession& session, ReadonlySpan<String> storage_keys)
  {
      // NB: A session that no agent used IndexedDB in yet has no backend, and only rows from earlier runs.
-     Vector<String> kept;
-@@ -138,10 +138,11 @@
-     // Delete unloaded keys too, preserving failed deletions so persisted rows still match the backend.
+-    Vector<String> kept;
+     if (auto backend = m_backends.get(session.id()); backend.has_value()) {
+         for (auto const& storage_key : storage_keys) {
+             if (!(*backend)->clear_storage_key(storage_key)) {
+                 warnln("Unable to delete the IndexedDB databases of {} from the profile; they stay", storage_key);
+-                kept.append(storage_key);
++                deliver_events(**backend);
++                return false;
+             }
+         }
+         deliver_events(**backend);
+     }
+
+-    // Delete unloaded keys too, preserving failed deletions so persisted rows still match the backend.
++    // Delete unloaded keys too.
      if (session.indexed_db_store) {
          for (auto const& storage_key : storage_keys) {
 -            if (!kept.contains_slow(storage_key))
 -                session.indexed_db_store->delete_storage_key(storage_key);
-+            if (!kept.contains_slow(storage_key) && !session.indexed_db_store->delete_storage_key(storage_key))
-+                kept.append(storage_key);
++            if (!session.indexed_db_store->delete_storage_key(storage_key))
++                return false;
          }
      }
-+    return kept.is_empty();
++    return true;
  }
 
  void IndexedDBRegistry::deliver_events(Web::IndexedDB::Backend& backend)
