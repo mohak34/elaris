@@ -34,6 +34,16 @@ impl AppState {
         self.app_setting(|settings| settings.pinned_extensions.is_pinned(id))
     }
 
+    /// Whether the window's tab layout has a button for the pinned extension `id`. Controls that
+    /// pin offer to unpin only then, since a layout without the button must offer to add it.
+    pub(crate) fn extension_pin_shown(&self, id: &str) -> bool {
+        if self.horizontal_tabs() {
+            self.toolbar().contains(ToolbarItem::Extensions) && self.is_extension_pinned(id)
+        } else {
+            self.app_setting(|settings| settings.pinned_extensions.in_address_bar(id))
+        }
+    }
+
     pub(crate) fn extension_popup_pin(&self) -> Option<&str> {
         let (source, id) = self.extensions_page.pin_launch.as_ref()?;
         let popup = self.browser.extension_popup()?;
@@ -50,7 +60,7 @@ impl AppState {
         .then_some(id)
     }
 
-    /// Pins an installed extension to the toolbar, or takes it off. The first pin also puts the
+    /// Pins an installed extension to the toolbar, or takes it off. Pinning also puts the
     /// Pinned Extensions button on the toolbar if the user had removed it.
     pub(crate) fn set_extension_pinned(&mut self, id: &str, pinned: bool) {
         let Some(name) = self
@@ -69,10 +79,9 @@ impl AppState {
     pub(crate) fn set_toolbar_pin(&mut self, id: &str, name: &str, pinned: bool) {
         self.sync_shared_settings();
         let mut pins = self.pinned_extensions();
-        if !pins.set_pinned(id, name, pinned) {
-            return;
+        if pins.set_pinned(id, name, pinned) {
+            self.save_pinned_extensions(pins);
         }
-        self.save_pinned_extensions(pins);
         if pinned && !self.toolbar().contains(ToolbarItem::Extensions) {
             self.edit_toolbar(|toolbar| {
                 toolbar.place(ToolbarItem::Extensions, None, (ToolbarArea::End, 0));

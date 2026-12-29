@@ -179,12 +179,7 @@ fn card(cx: &mut PageContext, item: &InstalledExtension) -> El {
 
 fn pin(cx: &PageContext, item: &InstalledExtension) -> El {
     let horizontal = cx.state.horizontal_tabs();
-    let pinned = !item.enabled
-        || if horizontal {
-            cx.state.is_extension_pinned(&item.id)
-        } else {
-            cx.state.pinned_extensions().in_address_bar(&item.id)
-        };
+    let pinned = !item.enabled || cx.state.extension_pin_shown(&item.id);
     let label = if pinned {
         "Unpin"
     } else if horizontal {

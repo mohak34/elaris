@@ -937,11 +937,7 @@ fn extension_choices(
         }
         _ => unreachable!(),
     };
-    let pinned = if site.horizontal {
-        site.pins.is_pinned(&id)
-    } else {
-        site.pins.in_address_bar(&id)
-    };
+    let pinned = site.pins.contains(&id);
     let label = if site.horizontal {
         if pinned {
             "Unpin from Toolbar"

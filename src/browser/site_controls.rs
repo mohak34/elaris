@@ -114,7 +114,8 @@ pub(crate) struct SiteControlPresentation {
     pub(crate) horizontal: bool,
     pub(crate) tab: Option<TabId>,
     pub(crate) extensions: Option<Vec<std::sync::Arc<crate::tab::TabExtensionButton>>>,
-    pub(crate) pins: elaris_core::pinned_extensions::PinnedExtensions,
+    /// The ids of the pinned extensions the window's tab layout has a button for.
+    pub(crate) pins: Vec<String>,
     pub(crate) url: Option<String>,
     /// What the Reader View action does now, or `None` where the page cannot use it.
     pub(crate) reader: Option<&'static str>,
@@ -210,7 +211,12 @@ impl SiteControlPresentation {
             autoplay_default: settings.autoplay,
             force_dark,
             horizontal: state.horizontal_tabs(),
-            pins: state.pinned_extensions(),
+            pins: state
+                .pinned_extensions()
+                .iter()
+                .filter(|pin| state.extension_pin_shown(&pin.id))
+                .map(|pin| pin.id.clone())
+                .collect(),
             extensions: state
                 .extension_actions_allowed()
                 .then(|| {

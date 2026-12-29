@@ -848,6 +848,47 @@ fn pinning_an_extension_puts_its_button_on_the_toolbar_and_unpinning_keeps_the_r
     assert!(state.is_extension_pinned("a"));
 }
 
+/// A pin made with vertical tabs has no button in horizontal tabs once Extensions is off that bar.
+#[test]
+fn a_pin_without_a_button_in_this_layout_can_be_pinned_again() {
+    use elaris_core::settings::{TabLayout, ToolbarItem};
+    let mut state = AppState::new(Some("elaris://extensions"));
+    state.extensions_page.list = Some(vec![extension("a", true)]);
+    state.set_address_pin("a", "Extension a", true);
+    assert!(state.extension_pin_shown("a"));
+    state.set_tab_layout(TabLayout::Horizontal);
+    state.edit_toolbar(|toolbar| {
+        toolbar.remove(ToolbarItem::Extensions, None);
+    });
+    let mut window = elaris_ui::Runtime::new(
+        state,
+        crate::ui::view,
+        (1280.0, 800.0),
+        elaris_ui::Env::new(false, 1.0),
+    );
+    window.frame(0.0);
+    window.frame(1.0);
+    const PIN: &str = "toolbar-pinned-extension-a";
+    let button = |window: &elaris_ui::Runtime<AppState>, label: &str| {
+        window
+            .elements()
+            .into_iter()
+            .find(|element| element.label.as_deref() == Some(label))
+            .map(|element| element.rect)
+    };
+    assert!(window.presented(PIN).is_none());
+
+    let [x, y, w, h] = button(&window, "Pin to toolbar: Extension a").expect("offers the pin");
+    window.pointer_move(x + w / 2.0, y + h / 2.0);
+    window.pointer_down(x + w / 2.0, y + h / 2.0);
+    window.pointer_up(x + w / 2.0, y + h / 2.0);
+    window.frame(0.0);
+    window.frame(1.0);
+    assert!(window.presented(PIN).is_some());
+    assert!(button(&window, "Unpin: Extension a").is_some());
+    assert_eq!(window.state.pinned_extensions().len(), 1);
+}
+
 #[test]
 fn a_removed_extension_loses_its_pin() {
     let mut state = AppState::new(Some("elaris://extensions"));
@@ -914,7 +955,7 @@ fn pins_are_the_default_profiles_in_a_space_of_another() {
     assert!(pinned(ProfileId::DEFAULT));
     assert!(!pinned(work));
     let site = crate::site_controls::SiteControlPresentation::from_state(&state);
-    assert!(site.pins.in_address_bar("a"));
+    assert_eq!(site.pins, ["a"]);
 
     // The engine lists the default profile's extensions, so a removed one loses its pin here too.
     state.extensions_page.list = Some(vec![extension("b", true)]);
