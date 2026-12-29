@@ -904,7 +904,7 @@ fn pinning_in_a_crowded_toolbar_shows_the_new_button_and_keeps_the_order() {
         use ToolbarItem::*;
         toolbar.start = vec![Back, Forward, Reload];
         toolbar.end = vec![
-            Downloads, Bookmarks, Settings, History, Spaces, Profile, Menu,
+            NewTab, Spacer, Downloads, Bookmarks, Settings, History, Spaces, Profile, Menu,
         ];
     });
     let mut window = elaris_ui::Runtime::new(

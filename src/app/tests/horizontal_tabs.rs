@@ -278,9 +278,8 @@ fn a_full_compact_toolbar_keeps_the_active_tab_and_a_pin_visible() {
     }
 }
 
-/// Fills the compact toolbar around the active tab, which leaves its address field crowded at the
-/// minimum window width.
-fn crowd_compact_toolbar(state: &mut AppState) {
+/// Fill the compact toolbar, using spacers for the room left by absent window controls.
+fn crowded_window(mut state: AppState) -> Runtime<AppState> {
     use elaris_core::settings::ToolbarItem::*;
     let tab = state.browser.active_tab().unwrap().id();
     state.set_tab_layout(TabLayout::Horizontal);
@@ -297,6 +296,29 @@ fn crowd_compact_toolbar(state: &mut AppState) {
     }
     state.activate(tab);
     state.set_toolbar_pin("a", "Extension a", true);
+    let mut window = runtime(state, theme::WINDOW_MIN_SIZE.0);
+    let missing = ["minimize-window", "maximize-window", "close-window"]
+        .iter()
+        .filter(|key| window.presented(key).is_none())
+        .count();
+    if missing > 0 {
+        let mut space = missing as f32 * (theme::ICON_BUTTON + theme::NAV_GAP);
+        window.update(|state, _| {
+            state.edit_toolbar(|toolbar| {
+                for area in [&mut toolbar.start, &mut toolbar.end] {
+                    for at in (1..area.len()).rev() {
+                        if space <= 0.0 {
+                            return;
+                        }
+                        area.insert(at, Spacer);
+                        space -= theme::HEADER_GROUP_GAP;
+                    }
+                }
+            });
+        });
+        settle(&mut window);
+    }
+    window
 }
 
 /// A field too narrow for every control keeps the URL and leaves zoom and translate to the menus.
@@ -306,10 +328,9 @@ fn a_crowded_compact_address_field_keeps_its_url_and_controls_inside() {
     use elaris_core::settings::ToolbarItem::{NewTab, Spacer};
     let mut state = AppState::new(Some("https://example.org/"));
     let tab = state.browser.active_tab().unwrap().id();
-    crowd_compact_toolbar(&mut state);
     state.change_page_zoom(tab, 10);
     state.browser.tab_mut(tab).unwrap().translation.offered = true;
-    let mut window = runtime(state, theme::WINDOW_MIN_SIZE.0);
+    let mut window = crowded_window(state);
     let activity = ["Microphone in use", "Camera in use"];
     for (width, squeezed, used, roomy) in [
         (theme::WINDOW_MIN_SIZE.0, false, 0, false),
@@ -416,8 +437,7 @@ fn a_crowded_container_field_keeps_the_url_and_activity_inside() {
     state.open_in_container(profile, id, URL, &mut tx);
     let tab = state.browser.active_tab().unwrap().id();
     assert!(state.browser.tab(tab).unwrap().container().is_some());
-    crowd_compact_toolbar(&mut state);
-    let mut window = runtime(state, theme::WINDOW_MIN_SIZE.0);
+    let mut window = crowded_window(state);
     let labels = ["Microphone in use", "Camera in use"];
     for (width, used) in [
         (theme::WINDOW_MIN_SIZE.0, 0),
@@ -481,9 +501,9 @@ fn closing_the_zoom_popover_beside_a_crowded_field_focuses_the_page() {
         crate::profiles::ProfileShared::reset_test_windows();
         let mut state = AppState::new(Some("https://example.org/"));
         let tab = state.browser.active_tab().unwrap().id();
-        crowd_compact_toolbar(&mut state);
         state.change_page_zoom(tab, 10);
-        let mut window = runtime(state, width);
+        let mut window = crowded_window(state);
+        window.set_viewport((width, 640.0), 1.0);
         window.set_full_keyboard_access(true);
         // The zoom's own notice expires first.
         for _ in 0..3 {
