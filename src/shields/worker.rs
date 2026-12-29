@@ -34,6 +34,7 @@ fn publish_rules(
             && Arc::ptr_eq(&overlay, &current.private.rules)
         {
             current.private.prepared = Some(rules);
+            current.private.pending = false;
             break;
         }
         drop(current);
@@ -45,15 +46,22 @@ fn publish_rules(
 }
 
 fn update_private(state: &State) {
-    let Some(Ok(base)) = state.lock().unwrap().rules.clone() else {
+    // A concurrent base publication may already have applied this edit.
+    let current = state.lock().unwrap();
+    if !current.private.pending {
+        return;
+    }
+    let Some(Ok(base)) = current.rules.clone() else {
         return;
     };
+    drop(current);
     let Some((overlay, rules)) = prepare_private(state, &base) else {
         return;
     };
     let mut current = state.lock().unwrap();
     if Arc::ptr_eq(&overlay, &current.private.rules) {
         current.private.prepared = Some(rules);
+        current.private.pending = false;
         current.revision += 1;
         drop(current);
         crate::engine::wake_all_windows();
@@ -312,6 +320,16 @@ mod tests {
         };
         commit(prepared);
         check("||new.example^\nnews.example###last\n");
+        // The edit also queued a private update. Publication already compiled it.
+        let private = || {
+            service
+                .policy(&ContentBlocking::default(), true)
+                .rules
+                .unwrap()
+        };
+        let published = private();
+        update_private(&service.state);
+        assert!(Arc::ptr_eq(&published, &private()));
 
         let prepared = prepare_private(&service.state, &base);
         service.replace_private_filters(last, "").unwrap();

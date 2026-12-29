@@ -163,6 +163,7 @@ struct PrivateFilters {
     text: String,
     rules: Arc<str>,
     prepared: Option<Snapshot>,
+    pending: bool,
 }
 
 #[derive(Default)]
@@ -303,14 +304,16 @@ impl Service {
         if state.private.text != original {
             return Err("Filters changed. Review the current rules before trying again.".into());
         }
-        if !rules.is_empty() && self.started() && !self.submit(Job::Private) {
+        let pending = !rules.is_empty() && self.started();
+        if pending && !self.submit(Job::Private) {
             return Err("Cannot update private filters".into());
         }
+        state.private.pending = pending;
         state.private.text = filters.to_owned();
         state.private.rules = rules.into();
         if state.private.rules.is_empty() {
             state.private.prepared = None;
-        } else if !self.started() {
+        } else if !pending {
             // UI-only windows have no worker or saved lists.
             let source = CString::new(state.private.rules.as_bytes())
                 .map_err(|_| "Invalid private filters")?;
