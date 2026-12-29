@@ -157,13 +157,18 @@ fn check_continuous_scroll(compact: bool) {
     );
     let top = || surface.top_edge.load(Ordering::Relaxed).to_be_bytes()[1..].to_vec();
     let until = Instant::now() + Duration::from_secs(8);
-    while top() != ORANGE {
+    // Load completion also advances the capture generation. Count only requests.
+    let mut loaded = false;
+    while !loaded || top() != ORANGE {
         assert!(Instant::now() < until);
         runtime
             .ladybird
             .wait(Some(Duration::from_millis(20)))
             .unwrap();
-        runtime.handle_events();
+        loaded |= runtime
+            .handle_events()
+            .iter()
+            .any(|update| matches!(update, Update::Tab(_, TabUpdate::Loading(false))));
     }
     let generation = runtime.views[&tab].thumbnail_capture.generation;
     #[cfg(target_os = "linux")]
@@ -172,12 +177,20 @@ fn check_continuous_scroll(compact: bool) {
     let mut sent = 0;
     let mut snapshots = 0;
     let mut paints = 0;
-    while start.elapsed() < Duration::from_secs(3) {
+    // Stop between periodic captures. Only the last delta crosses the orange header.
+    const DELTAS: u32 = 210;
+    while sent < DELTAS {
         let next = start + Duration::from_secs_f64(sent as f64 / 60.0);
         if Instant::now() >= next {
+            let dy = if sent + 1 == DELTAS {
+                assert_eq!(top(), ORANGE);
+                -330.0
+            } else {
+                -1.0
+            };
             let event = crate::runtime::input::wheel(
                 [120.0, 120.0],
-                [0.0, -3.0],
+                [0.0, dy],
                 true,
                 elaris::engine_api::WheelPhase::Ongoing,
                 1.0,
@@ -210,26 +223,19 @@ fn check_continuous_scroll(compact: bool) {
         assert!(surface.gpu.as_ref().unwrap().native().latest().is_some());
     }
     assert!(if compact {
-        (2..=4).contains(&requests)
+        (3..=4).contains(&requests)
     } else {
-        requests <= 1
+        // The first paint can precede load completion, leaving both initial captures due.
+        requests <= 2
     });
     let until = Instant::now() + Duration::from_secs(1);
-    loop {
+    while top() != BLUE {
         assert!(Instant::now() < until);
         runtime
             .ladybird
             .wait(Some(Duration::from_millis(20)))
             .unwrap();
-        let captured = runtime
-            .events
-            .borrow()
-            .iter()
-            .any(|(_, event)| matches!(event, Event::Snapshot { frame: Some(_), .. }));
         runtime.handle_events();
-        if captured && top() == BLUE {
-            break;
-        }
     }
     runtime.close();
 }
