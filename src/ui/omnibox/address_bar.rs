@@ -25,11 +25,22 @@ pub(crate) fn editing(state: &AppState) -> bool {
         && state.tab_switcher.is_none()
 }
 
+/// Whether the compact tabs left the field `crowded` when it was last laid out. Zoom and bookmark
+/// popovers then hand focus to the page, as the buttons they hang from can leave with them.
+pub(in crate::ui) fn crowded_out(state: &AppState) -> bool {
+    state.compact_tabs()
+        && elaris_ui::memo::layout_size("toolbar-address-bar")
+            .is_some_and(|[width, _]| width < theme::TOOLBAR_ADDRESS_MIN)
+}
+
+/// The toolbar's address field. A `crowded` one has less than its usual minimum width, so while
+/// idle it leaves out the controls that menus also offer.
 pub(in crate::ui) fn address_bar(
     state: &AppState,
     cx: &mut Cx<AppState>,
     theme: &Theme,
     reduced: bool,
+    crowded: bool,
     overlays: &mut Vec<El>,
 ) -> El {
     let editing = editing(state);
@@ -120,6 +131,7 @@ pub(in crate::ui) fn address_bar(
             state,
             theme,
             reduced,
+            crowded,
             overlays,
         )
         .on_hover_change(move |state: &mut AppState, inside, tx| {
@@ -163,12 +175,12 @@ pub(in crate::ui) fn address_bar(
                     true,
                     "toolbar-address-bar",
                     radius,
-                    launcher(bar, state, theme, reduced, overlays),
+                    launcher(bar, state, theme, reduced, crowded, overlays),
                 );
             }
             bar = bar.system_material(elaris_ui::SystemMaterial::Glass);
         }
-        return launcher(bar, state, theme, reduced, overlays);
+        return launcher(bar, state, theme, reduced, crowded, overlays);
     }
 
     // The field becomes the omnibox: it takes the panel's surface and a focus ring while empty.
@@ -278,17 +290,40 @@ fn address_slot() -> El {
 }
 
 /// The idle bar: the page's address and the controls that sit in it.
-fn launcher(bar: El, state: &AppState, theme: &Theme, reduced: bool, overlays: &mut Vec<El>) -> El {
+fn launcher(
+    bar: El,
+    state: &AppState,
+    theme: &Theme,
+    reduced: bool,
+    crowded: bool,
+    overlays: &mut Vec<El>,
+) -> El {
     let tab = state.browser.active_tab();
     let address = tab.and_then(crate::tab::Tab::display_address);
     let label = address
         .map(crate::omnibox::compact_address)
         .unwrap_or("Search or type a URL".into());
-    let zoom = sidebar::header::zoom_indicator(state, theme, overlays);
-    let container = container_chip(state, theme);
+    // An open menu keeps the button it hangs from.
+    let zoom = (!crowded || state.zoom_menu.is_some())
+        .then(|| sidebar::header::zoom_indicator(state, theme, overlays))
+        .flatten();
     let activity = tab
         .map(|tab| permission_prompt::address_indicators(tab, theme))
         .unwrap_or_default();
+    // Crowded, the chip is only its dot, which keeps its name for its tooltip and takes the star's
+    // place. Camera, microphone and location use take the place of both.
+    let container = container_chip(state, theme)
+        .filter(|_| !crowded || activity.is_empty())
+        .map(|chip| {
+            if crowded {
+                chip.max_w(theme::CLOSE_BUTTON)
+            } else {
+                chip
+            }
+        });
+    let starred = !crowded
+        || (container.is_none() && activity.is_empty())
+        || state.address_bookmark_editor_open();
     let launcher = address_slot();
     let bar = bar
         .role("button")
@@ -375,8 +410,12 @@ fn launcher(bar: El, state: &AppState, theme: &Theme, reduced: bool, overlays: &
         )
         .children(container.map(|chip| chip.ml(theme::NAV_GAP)))
     } else {
-        let translate = translate::button(state, theme, overlays);
-        let star = bookmarks::star(state, theme, overlays);
+        let translate = (!crowded || state.translate_menu.is_some())
+            .then(|| translate::button(state, theme, overlays))
+            .flatten();
+        let star = starred
+            .then(|| bookmarks::star(state, theme, overlays))
+            .flatten();
         // Standing in for the sidebar's launcher, the toolbar keeps its copy button.
         let copy_link = address
             .filter(|_| !state.horizontal_tabs())

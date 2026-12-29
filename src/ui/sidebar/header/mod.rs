@@ -368,7 +368,7 @@ fn header_content(
             inset
         };
         let floating = crate::ui::viewport::floating_toolbar(state);
-        let field = crate::ui::omnibox::address_bar(state, cx, theme, reduced, overlays)
+        let field = crate::ui::omnibox::address_bar(state, cx, theme, reduced, false, overlays)
             .max_w(crate::ui::viewport::field_width(state));
         // Expand around the address so it stays under the pointer.
         let bar = row()
@@ -459,7 +459,7 @@ fn header_content(
     header = header.child(lead);
     if state.toolbar_address_bar() {
         header = header.w_full().pr(theme::SIDEBAR_PADDING).child(
-            crate::ui::omnibox::address_bar(state, cx, theme, reduced, overlays)
+            crate::ui::omnibox::address_bar(state, cx, theme, reduced, false, overlays)
                 .min_w(theme::TOOLBAR_ADDRESS_MIN),
         );
     } else if spans_window || revealed {

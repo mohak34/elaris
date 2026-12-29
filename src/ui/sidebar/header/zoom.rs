@@ -217,6 +217,7 @@ fn zoom_control(
             if !state.is_mini()
                 && state.browser.fullscreen_tab().is_none()
                 && !viewport::toolbar_shrunk(state)
+                && !crate::ui::omnibox::crowded_out(state)
                 && (!state.toolbar_hidden() || state.sidebar.peeking) =>
         {
             "zoom-indicator"
