@@ -43,7 +43,6 @@ impl Session {
             && self.spaces.iter().all(|space| {
                 space.profile.is_none()
                     && space.default_container.is_none()
-                    && !space.follow_active
                     && space.catalog_id.is_none()
                     && space.tabs.iter().all(|index| *index < self.tabs.len())
             })
@@ -110,7 +109,6 @@ impl Session {
             };
             if space.id.raw() == 0
                 || space.default_container == Some(0)
-                || (space.follow_active && space.default_container.is_some())
                 || space.catalog_id == Some(0)
                 || self.spaces[..position].iter().any(|other| {
                     other.id == space.id

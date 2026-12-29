@@ -309,22 +309,8 @@ fn container_options(
         fields::container_picker(state, theme, editor, width, menus),
         theme,
     ));
-    let effective = editor.container.resolve(&state.browser, editor.profile);
     let hint = match state.containers_of(editor.profile) {
         Err(_) => "Couldn’t load containers for this profile.",
-        Ok(containers) if editor.reopen_tabs => {
-            let target = match effective {
-                Some(elaris_core::context::ContainerId::DEFAULT) => "without a container",
-                Some(id) => match containers.iter().find(|entry| entry.id == id) {
-                    Some(entry) => &format!("in {}", entry.name),
-                    None => "in an unavailable container",
-                },
-                None => "without a container",
-            };
-            &format!(
-                "Web tabs reload {target} on Save. Pins and folders stay in place. Save any unfinished work first."
-            )
-        }
         Ok(_)
             if editor
                 .target
@@ -332,22 +318,14 @@ fn container_options(
         {
             "Changing profile reopens tabs outside named containers. Other containers keep their sign-ins."
         }
-        Ok(containers) => match effective {
-            Some(elaris_core::context::ContainerId::DEFAULT) => {
-                "New tabs use this profile without a container."
-            }
-            Some(id) => match containers.iter().find(|entry| entry.id == id) {
-                Some(entry) => &format!(
-                    "New tabs use {}. Existing tabs keep their sign-ins.",
-                    entry.name
-                ),
-                None => "This container is unavailable. Choose another container.",
-            },
-            None if containers.is_empty() => "Create a container in Settings → General → Profiles.",
-            None => "New tabs follow the active tab’s container within this profile.",
-        },
+        Ok([]) => "Create a container in Settings → General → Profiles.",
+        Ok(_) if editor.target.is_none() => return Some(options),
+        Ok(_) if editor.container.is_none() => {
+            "New tabs use the active tab’s container, if it has one."
+        }
+        Ok(_) => "New tabs use this choice. Existing tabs keep their sign-ins.",
     };
-    let can_reopen = effective.is_some()
+    let can_reopen = editor.container.is_some()
         && editor
             .target
             .is_some_and(|id| state.browser.space_tab_count(id) > 0);
@@ -360,16 +338,16 @@ fn container_options(
             .key("space-reopen-tabs");
         options = options.child(field_row("Reopen existing tabs", switch, theme).pr(space::S2));
     }
-    Some(
-        options.child(
-            text(hint)
-                .font(TextStyle::new(11.5, 400.0).lh(16.0))
-                .color(theme.text_muted)
-                .w_full()
-                .px(space::S2)
-                .wrap(),
-        ),
-    )
+    Some(options.child(
+        text(if editor.reopen_tabs {
+            "Web tabs reload on Save. Pins and folders stay in place. Save any unfinished work first."
+        } else { hint })
+        .font(TextStyle::new(11.5, 400.0).lh(16.0))
+        .color(theme.text_muted)
+        .w_full()
+        .px(space::S2)
+        .wrap(),
+    ))
 }
 
 fn pickers(state: &AppState, theme: &Theme, kit: &Kit, menus: &mut Vec<El>) -> El {
@@ -405,10 +383,9 @@ fn edit_options(
         .is_some_and(|editor| editor.confirm_delete)
     {
         let moved = state.browser.space_tab_count(space.id);
-        let heir = state
-            .browser
-            .adjacent_space(space.id, -1)
-            .or_else(|| state.browser.adjacent_space(space.id, 1))
+        let heir = spaces
+            .neighbour(space.id, -1)
+            .or_else(|| spaces.neighbour(space.id, 1))
             .and_then(|id| spaces.get(id))
             .map_or("another space", |space| space.name.as_str());
         return col().w_full().px(14.0).child(
@@ -441,11 +418,11 @@ fn edit_options(
                 .grow(1.0),
         );
     }
-    if state.browser.listed_spaces().count() > 1 {
+    if spaces.len() > 1 {
         let id = space.id;
         let mover = |label, step| {
             Button::new(label)
-                .disabled(state.browser.adjacent_space(id, step).is_none())
+                .disabled(spaces.neighbour(id, step).is_none())
                 .on_press_tx(move |state: &mut AppState, tx| state.move_space(id, step, tx))
                 .build(kit)
                 .key(format!("space-move-{step}"))

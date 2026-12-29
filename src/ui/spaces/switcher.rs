@@ -61,7 +61,7 @@ pub(in crate::ui) fn switcher(
             state.open_dropdown = None;
         } else {
             state.open_keyed_dropdown(KEY);
-            let index = state.browser.space_index(active).unwrap_or_default();
+            let index = state.browser.spaces().index_of(active).unwrap_or_default();
             tx.focus_when_shown(format!("{KEY}-item{index}"), false);
         }
     });
@@ -97,9 +97,9 @@ pub(in crate::ui) fn switcher(
         .open(open)
         .on_close(|state: &mut AppState| state.open_dropdown = None);
     let menu = if open {
-        let label = state
-            .browser
-            .listed_spaces()
+        let label = spaces
+            .all()
+            .iter()
             .map(|space| elaris_ui::text::advance(&space.name, type_::BODY))
             .fold(0.0, f32::max)
             .ceil()
@@ -122,7 +122,7 @@ pub(in crate::ui) fn space_items(
     symbol: impl Fn(Option<&str>) -> El,
 ) -> impl Iterator<Item = MenuItem> {
     let active = state.browser.active_space();
-    state.browser.listed_spaces().map(move |space| {
+    state.browser.spaces().all().iter().map(move |space| {
         let id = space.id;
         MenuItem::new(space.name.clone())
             .label_limit(theme::HORIZONTAL_TAB_MAX)
@@ -137,6 +137,7 @@ pub(in crate::ui) fn space_items(
 }
 
 pub(in crate::ui) fn management_menu(state: &AppState, theme: &Theme, menu: Menu) -> Menu {
+    let spaces = state.browser.spaces();
     let active = state.browser.active_space();
     let menu = space_items(state, |token| mark(token, theme.icon)).fold(menu, Menu::item);
     let mover = |label, step| {
@@ -171,7 +172,7 @@ pub(in crate::ui) fn management_menu(state: &AppState, theme: &Theme, menu: Menu
         .item(
             MenuItem::new("Delete this space")
                 .icon(&icons::TRASH)
-                .disabled(state.browser.listed_spaces().count() == 1)
+                .disabled(spaces.len() == 1)
                 .on_select_tx(move |state, tx| {
                     state.open_dropdown = None;
                     state.open_space_editor(Some(active), tx);

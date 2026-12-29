@@ -99,7 +99,6 @@ impl SpaceTheme {
 
 /// How a space is named and drawn.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct Space {
     pub id: SpaceId,
     /// Shared by copies in different windows. Local ids still address tabs and folders.
@@ -128,8 +127,6 @@ pub struct Space {
     pub profile: u64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub default_container: Option<u64>,
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub follow_active: bool,
 }
 
 /// A window's spaces in the order the switcher shows them. Never empty.
@@ -168,7 +165,6 @@ impl Spaces {
                 search_engine: None,
                 profile,
                 catalog_id: None,
-                follow_active: false,
                 default_container: None,
             }],
             next: Some(SpaceId::FIRST.0 + 1),
@@ -272,7 +268,6 @@ impl Spaces {
             search_engine,
             profile,
             catalog_id: None,
-            follow_active: false,
             default_container: None,
         });
         Some(id)
@@ -304,7 +299,6 @@ impl Spaces {
             Some(space) if profile != 0 && space.profile != profile => {
                 space.profile = profile;
                 space.default_container = None;
-                space.follow_active = false;
                 space.import_source = None;
                 true
             }
@@ -336,18 +330,9 @@ impl Spaces {
         }
     }
 
-    pub fn set_default_container(
-        &mut self,
-        id: SpaceId,
-        container: Option<u64>,
-        follow: bool,
-    ) -> bool {
+    pub fn set_default_container(&mut self, id: SpaceId, container: Option<u64>) -> bool {
         match self.list.iter_mut().find(|space| space.id == id) {
-            Some(space)
-                if container != Some(0)
-                    && (space.default_container != container || space.follow_active != follow) =>
-            {
-                space.follow_active = follow && container.is_none();
+            Some(space) if container != Some(0) && space.default_container != container => {
                 space.default_container = container;
                 true
             }
@@ -562,7 +547,6 @@ mod tests {
             search_engine: None,
             profile: 1,
             catalog_id: None,
-            follow_active: false,
             default_container: None,
         };
         let no_profile = Space {

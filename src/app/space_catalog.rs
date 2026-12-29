@@ -3,8 +3,7 @@
 //! New windows take Space definitions from the session store without taking another window's tabs.
 
 use super::AppState;
-use elaris_core::context::{ContainerId, ProfileId};
-use elaris_session::SpaceCatalog;
+use elaris_core::context::ProfileId;
 use elaris_session::spaces::{SpaceId, Spaces};
 use std::sync::Arc;
 
@@ -18,8 +17,7 @@ impl AppState {
         if Arc::ptr_eq(&catalog, &self.browser.catalog) {
             return false;
         }
-        let changed = catalog.entries() != self.browser.catalog.entries()
-            || catalog.separate != self.browser.catalog.separate;
+        let changed = catalog.entries() != self.browser.catalog.entries();
         self.browser.catalog = catalog;
         if changed {
             let profile = self.browser.active_profile();
@@ -58,16 +56,14 @@ impl AppState {
     }
 
     /// Called before snapshotting so the window stores the same keys as the catalog.
-    pub(super) fn publish_spaces(&mut self, include_placeholder: bool) {
+    pub(super) fn publish_spaces(&mut self) {
         let active = self.browser.active_space();
         let spaces = self.browser.spaces();
         if let Some((last, id)) = &self.spaces_ui.published {
             if last == spaces && *id == active {
                 return;
             }
-        } else if !include_placeholder
-            && spaces == &Spaces::starting_in(self.browser.active_profile().raw())
-        {
+        } else if spaces == &Spaces::starting_in(self.browser.active_profile().raw()) {
             return;
         }
         let shared = self.session_shared();
@@ -80,77 +76,18 @@ impl AppState {
         self.spaces_ui.published = Some((self.browser.spaces().clone(), active));
     }
 
-    fn update_catalog(&mut self, change: impl FnOnce(&mut SpaceCatalog)) {
-        if self.session_persistence_blocked() {
-            return;
-        }
-        self.publish_spaces(false);
-        let shared = self.session_shared();
-        {
-            let mut windows = shared.sessions();
-            change(Arc::make_mut(&mut windows.catalog));
-            self.browser.catalog = Arc::clone(&windows.catalog);
-        }
-        self.persist_session();
-    }
-
-    pub(crate) fn set_share_spaces(&mut self, share: bool) {
-        self.update_catalog(|catalog| catalog.separate = !share);
-        if share && self.has_spaces() {
-            self.load_catalog_spaces(self.browser.active_profile(), false);
-        }
-    }
-
-    pub(crate) fn set_default_space(&mut self, (profile, id): (ProfileId, Option<SpaceId>)) {
-        if self.window_profile() != profile || self.session_persistence_blocked() {
-            return;
-        }
-        self.publish_spaces(id.is_some());
-        let key = match id {
-            Some(id) => {
-                let Some(space) = self
-                    .browser
-                    .spaces()
-                    .get(id)
-                    .filter(|s| s.profile == profile.raw())
-                else {
-                    return;
-                };
-                let Some(key) = space.catalog_id else { return };
-                Some(key)
-            }
-            None => None,
-        };
-        self.update_catalog(|catalog| catalog.set_space(profile.raw(), key));
-    }
-
-    pub(crate) fn set_default_container(
-        &mut self,
-        (profile, id): (ProfileId, Option<ContainerId>),
-    ) {
-        if self.window_profile() == profile
-            && id.is_none_or(|id| self.browser.site(profile, id).is_some())
-        {
-            self.update_catalog(|catalog| {
-                catalog.set_container(profile.raw(), id.map(ContainerId::raw))
-            });
-        }
-    }
-
     pub(super) fn preferred_space(&self, profile: ProfileId) -> Option<SpaceId> {
-        let defaults = self.browser.catalog.defaults(profile.raw());
-        let find = |key| {
-            self.browser
-                .spaces()
-                .all()
-                .iter()
-                .find(|space| space.profile == profile.raw() && space.catalog_id == Some(key))
-                .map(|space| space.id)
-        };
-        defaults
-            .space
-            .and_then(find)
-            .or_else(|| defaults.last.and_then(find))
+        self.browser
+            .catalog
+            .last_used(profile.raw())
+            .and_then(|key| {
+                self.browser
+                    .spaces()
+                    .all()
+                    .iter()
+                    .find(|space| space.profile == profile.raw() && space.catalog_id == Some(key))
+                    .map(|space| space.id)
+            })
             .or_else(|| self.browser.last_space_of(profile))
     }
 
@@ -180,26 +117,19 @@ impl AppState {
             .entries()
             .iter()
             .filter(|entry| {
-                (entry.profile == profile.raw() || !catalog.separate)
-                    && !self
-                        .browser
-                        .spaces()
-                        .all()
-                        .iter()
-                        .any(|s| s.catalog_id == entry.catalog_id)
+                !self
+                    .browser
+                    .spaces()
+                    .all()
+                    .iter()
+                    .any(|s| s.catalog_id == entry.catalog_id)
             })
             .collect();
         let room =
             elaris_session::spaces::MAX_SPACES - self.browser.spaces().len() + usize::from(replace);
         if entries.len() > room {
-            let defaults = catalog.defaults(profile.raw());
-            entries.sort_by_key(|entry| {
-                (
-                    entry.profile != profile.raw(),
-                    entry.catalog_id != defaults.space,
-                    entry.catalog_id != defaults.last,
-                )
-            });
+            let last = catalog.last_used(profile.raw());
+            entries.sort_by_key(|entry| (entry.profile != profile.raw(), entry.catalog_id != last));
         }
         let mut first = replace && entries.iter().any(|entry| entry.profile == profile.raw());
         for entry in entries {

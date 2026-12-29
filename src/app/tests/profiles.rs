@@ -3585,19 +3585,12 @@ fn deleting_a_profile_takes_it_out_of_an_empty_saved_window() {
 }
 
 #[test]
-fn profile_defaults_and_separate_lists_survive_new_windows_and_a_restart() {
-    use elaris_core::context::ContainerId;
+fn shared_spaces_and_each_profiles_last_space_survive_new_windows_and_a_restart() {
     let root = tempfile::tempdir().unwrap();
     let paths = Paths::for_profile_root(root.path());
     let host = crate::profiles::host(paths.clone()).unwrap();
     let home = ProfileId::DEFAULT;
     let work = host.create("Work").unwrap();
-    let team = host
-        .services(work)
-        .unwrap()
-        .lease()
-        .create_container("Team", "blue")
-        .unwrap();
     let mut state = AppState::new(Some(ORIGIN));
     let mut tx = Tx::default();
     let personal = state.browser.active_space();
@@ -3612,44 +3605,21 @@ fn profile_defaults_and_separate_lists_survive_new_windows_and_a_restart() {
         .browser
         .create_space("Clients", None, None, work)
         .unwrap();
-    state.switch_to_profile(work, &mut tx);
-    state.set_default_space((work, Some(office)));
-    state.set_default_container((work, Some(team)));
-    state.set_share_spaces(false);
-    assert_eq!(state.neighbour_space(-1), None);
-    assert_eq!(state.neighbour_space(1), Some(clients));
     state.switch_space(clients, &mut tx);
     state.persist_session_if_changed();
     state.switch_to_profile(home, &mut tx);
-    assert_eq!(state.browser.listed_spaces().count(), 1);
     assert_eq!(state.browser.active_space(), personal);
-    assert_eq!(
-        state.browser.active_tab().unwrap().container_id(),
-        ContainerId::DEFAULT
-    );
+    state.persist_session_if_changed();
     state.switch_to_profile(work, &mut tx);
-    assert_eq!(state.browser.active_space(), office);
+    assert_eq!(state.browser.active_space(), clients);
     state.set_default_profile(Some(work));
     let fresh = AppState::new_window();
-    assert_eq!(fresh.browser.spaces().len(), 2);
+    assert_eq!(fresh.browser.spaces(), state.browser.spaces());
+    assert_eq!(fresh.browser.active_space(), clients);
     assert_eq!(fresh.browser.tabs().len(), 1);
-    assert_eq!(fresh.browser.active_tab().unwrap().container_id(), team);
-    assert_eq!(
-        fresh
-            .browser
-            .spaces()
-            .get(fresh.browser.active_space())
-            .unwrap()
-            .name,
-        "Projects"
-    );
     let private = AppState::new_private_window();
     assert_eq!(private.browser.spaces().len(), 1);
-    assert_eq!(
-        private.browser.active_tab().unwrap().container_id(),
-        ContainerId::DEFAULT
-    );
-    state.switch_space(clients, &mut tx);
+    state.switch_space(personal, &mut tx);
     state.persist_session();
     host.services(home)
         .unwrap()
@@ -3662,26 +3632,23 @@ fn profile_defaults_and_separate_lists_survive_new_windows_and_a_restart() {
     drop(host);
 
     let _host = crate::profiles::host(paths).unwrap();
-    let mut restored = AppState::new(None);
+    let restored = AppState::new(None);
     assert_eq!(restored.browser.active_profile(), work);
-    assert_eq!(restored.browser.active_space(), office);
-    assert_eq!(restored.browser.listed_spaces().count(), 2);
-    assert_eq!(restored.browser.space_container(), Some(team));
-    restored.set_share_spaces(true);
-    assert_eq!(restored.browser.listed_spaces().count(), 3);
-    restored.set_default_space((work, None));
-    restored.switch_space(clients, &mut tx);
-    restored.persist_session_if_changed();
-    let next = AppState::new_window_for_profile(work).unwrap();
+    assert_eq!(restored.browser.active_space(), clients);
+    assert_eq!(restored.browser.spaces().len(), 3);
     assert_eq!(
-        next.browser
+        restored
+            .browser
             .spaces()
-            .get(next.browser.active_space())
+            .get(office)
             .unwrap()
-            .name,
-        "Clients"
+            .icon
+            .as_deref(),
+        Some("folder")
     );
-    assert_eq!(next.browser.spaces().len(), 3);
+    let next = AppState::new_window_for_profile(home).unwrap();
+    assert_eq!(next.browser.active_space(), personal);
+    assert_eq!(next.browser.spaces(), restored.browser.spaces());
     crate::app::unregister_window(next.window_id);
     crate::app::unregister_window(restored.window_id);
 }
@@ -3710,7 +3677,6 @@ fn windows_share_space_edits_but_keep_their_own_tabs() {
     let mut two = AppState::new_window();
     let tab = two.browser.active_tab().unwrap().id();
     let first = one.browser.active_space();
-    one.set_default_space((home, Some(first)));
     let second = one
         .browser
         .create_space("Reading", None, None, home)
@@ -3731,7 +3697,9 @@ fn windows_share_space_edits_but_keep_their_own_tabs() {
     assert!(two.sync_space_catalog());
     let names = |s: &AppState| {
         s.browser
-            .listed_spaces()
+            .spaces()
+            .all()
+            .iter()
             .map(|e| e.name.clone())
             .collect::<Vec<_>>()
     };
@@ -3752,7 +3720,6 @@ fn windows_share_space_edits_but_keep_their_own_tabs() {
     two.persist_session();
     one.browser.delete_space(first).unwrap();
     one.persist_session_if_changed();
-    assert_eq!(one.browser.catalog.defaults(home.raw()).space, None);
     two.persist_session();
     let fresh = AppState::new_window_for_profile(home).unwrap();
     assert_eq!(names(&fresh), ["Books"]);

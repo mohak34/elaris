@@ -61,9 +61,8 @@ impl Browser {
     pub(crate) fn extension_new_tab(&self) -> Option<String> {
         if self.space_container().map_or_else(
             || {
-                self.active_tab().is_some_and(|tab| {
-                    tab.profile() == self.active_profile() && tab.container().is_some()
-                })
+                self.active_tab()
+                    .is_some_and(|tab| tab.container().is_some())
             },
             |id| id != ContainerId::DEFAULT,
         ) {
@@ -118,30 +117,17 @@ impl Browser {
 
     /// Opens a tab at the end of the list loading `address`, and makes it active if no tab is.
     pub(crate) fn open_tab(&mut self, address: &str) -> Result<TabId, Error> {
-        if let Some(route) = InternalRoute::parse(address)
-            && let Some(id) = self.settings_for_route(&route)
-        {
-            self.navigate_internal(id, route)?;
-            return Ok(id);
+        let container = self.space_container();
+        if let Some(route) = InternalRoute::parse(address) {
+            if let Some(id) = self.settings_for_route(&route) {
+                self.navigate_internal(id, route)?;
+                return Ok(id);
+            }
+            if container.is_some() && !route.is_new_tab() {
+                return self.open_tab_as(address, self.active_profile());
+            }
         }
-        self.open_with_defaults(address, self.active_profile(), true)
-    }
-
-    /// Explicit profile choices never borrow an active tab's sign-in.
-    pub(crate) fn open_with_defaults(
-        &mut self,
-        address: &str,
-        profile: ProfileId,
-        follow: bool,
-    ) -> Result<TabId, Error> {
-        if InternalRoute::parse(address).is_some_and(|route| !route.is_new_tab()) {
-            return self.open_tab_as(address, profile);
-        }
-        let container = if profile == self.active_profile() {
-            self.space_container()
-        } else {
-            self.profile_container(profile)
-        };
+        let profile = self.active_profile();
         let site = match container {
             Some(ContainerId::DEFAULT) => None,
             Some(id) => Some(self.site(profile, id).ok_or(Error::Address(
@@ -149,7 +135,7 @@ impl Browser {
             ))?),
             None => self
                 .active_tab()
-                .filter(|page| follow && page.profile() == profile && page.container().is_some())
+                .filter(|page| page.container().is_some())
                 .map(Tab::site),
         };
         match site {

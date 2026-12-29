@@ -85,6 +85,7 @@ impl super::AppState {
             .filter(|tab| {
                 !self.browser.private
                     && (self.omnibox.mode != omnibox::Mode::New
+                        || (tab.container().is_some() && self.browser.space_container().is_none())
                         || tab.internal.as_ref().is_some_and(InternalRoute::is_new_tab))
             })
             .map_or_else(|| self.browser.active_profile(), Tab::profile)
@@ -167,8 +168,7 @@ impl super::AppState {
             )?;
             return self.bring_to_front(tab, true);
         }
-        let tab = self.browser.open_tab_as(&url, profile)?;
-        self.bring_to_front(tab, true)
+        self.open_tab_in_front_as(&url, profile)
     }
 
     /// The profile the page in `source` browses with, or the space's once it has closed.
@@ -760,7 +760,7 @@ impl super::AppState {
         url: &str,
         profile: elaris_core::context::ProfileId,
     ) -> Result<TabId, crate::browser::Error> {
-        let tab = self.browser.open_with_defaults(url, profile, false)?;
+        let tab = self.browser.open_tab_as(url, profile)?;
         self.bring_to_front(tab, true)
     }
 

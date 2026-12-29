@@ -11,7 +11,7 @@ pub mod split;
 pub mod tabs;
 
 mod catalog;
-pub use catalog::{ProfileDefaults, SpaceCatalog};
+pub use catalog::SpaceCatalog;
 mod session;
 mod windows;
 

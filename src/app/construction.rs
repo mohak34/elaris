@@ -638,9 +638,8 @@ impl AppState {
                 self.address_error = Some(error.to_string());
             }
         } else {
-            if let Err(error) = self.open_tab_in_front_as(InternalPage::NewTab.address(), profile) {
-                self.address_error = Some(error.to_string());
-            }
+            self.open_tab_in_front_as(InternalPage::NewTab.address(), profile)
+                .expect("valid built-in New Tab route");
             self.open_omnibox(omnibox::Mode::New);
         }
         self
@@ -849,11 +848,10 @@ impl AppState {
             self.browser
                 .set_space_profile(self.browser.active_space(), profile);
         }
-        let fixed = self.browser.catalog.defaults(profile.raw()).space.is_some();
-        if fresh || default.is_some() || fixed || self.spaces_ui.published.is_some() {
+        if fresh || default.is_some() || self.spaces_ui.published.is_some() {
             self.load_catalog_spaces(profile, fresh);
         }
-        if !fresh && default.is_none() && !fixed {
+        if !fresh && default.is_none() {
             return Ok(());
         }
         if let Some(space) = self.preferred_space(profile) {

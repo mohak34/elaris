@@ -89,7 +89,6 @@ pub struct Session {
 /// A space and the tabs in it, as positions in the session's tabs. Favourites belong to no
 /// space. Before version 7 a tab listed nowhere belongs to the first.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct SessionSpace {
     pub id: SpaceId,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -111,8 +110,6 @@ pub struct SessionSpace {
     pub profile: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub default_container: Option<u64>,
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub follow_active: bool,
     #[serde(
         default,
         deserialize_with = "SpaceTheme::read",
@@ -424,7 +421,6 @@ impl Session {
                     || space.symbol.is_some()
                     || space.search_engine.is_some()
                     || space.default_container.is_some()
-                    || space.follow_active
                     || space
                         .profile
                         .is_some_and(|profile| profile != crate::spaces::DEFAULT_PROFILE)
@@ -493,7 +489,6 @@ impl Session {
                 search_engine: space.search_engine.clone(),
                 profile: Some(space.profile),
                 catalog_id: space.catalog_id,
-                follow_active: space.follow_active,
                 default_container: space.default_container,
                 theme: space.theme,
                 tabs: Vec::new(),
@@ -592,7 +587,6 @@ impl Session {
             search_engine: space.search_engine.clone(),
             profile: space.profile.unwrap_or(owner),
             catalog_id: space.catalog_id,
-            follow_active: space.follow_active,
             default_container: space.default_container,
         }))
     }
@@ -840,7 +834,6 @@ impl Session {
             if space.profile == Some(profile) {
                 space.profile = Some(crate::spaces::DEFAULT_PROFILE);
                 space.default_container = None;
-                space.follow_active = false;
                 space.import_source = None;
             }
         }
@@ -889,7 +882,6 @@ impl Session {
                 search_engine: None,
                 profile: None,
                 catalog_id: None,
-                follow_active: false,
                 default_container: None,
                 theme: None,
                 tabs: Vec::new(),
@@ -1400,14 +1392,10 @@ mod tests {
     }
 
     #[test]
-    fn spaces_reject_ambiguous_container_choices_and_duplicate_catalog_keys() {
+    fn spaces_reject_duplicate_catalog_keys() {
         let mut spaces = Spaces::default();
         spaces.create("Other", None, None, 1).unwrap();
         let mut session = v7(1, &spaces);
-        session.spaces[0].follow_active = true;
-        session.spaces[0].default_container = Some(2);
-        assert!(!session.is_supported());
-        session.spaces[0].default_container = None;
         session.spaces[0].catalog_id = Some(1);
         session.spaces[1].catalog_id = Some(1);
         assert!(!session.is_supported());

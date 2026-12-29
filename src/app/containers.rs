@@ -121,7 +121,7 @@ impl AppState {
             windows.store(self.window_id, self.session_snapshot());
         }
         if windows.catalog.uses_container(profile.raw(), id.raw()) {
-            return Err("Choose another default container in Settings or Edit Space first.".into());
+            return Err("Choose another container in Edit Space first.".into());
         }
         if windows
             .open()

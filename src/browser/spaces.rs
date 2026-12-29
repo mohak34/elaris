@@ -77,26 +77,6 @@ impl Browser {
         &self.spaces
     }
 
-    /// The switcher and its shortcuts show only this profile's Spaces when lists are separate.
-    pub(crate) fn listed_spaces(
-        &self,
-    ) -> impl Iterator<Item = &elaris_session::spaces::Space> + Clone {
-        let filter = self.catalog.separate.then(|| self.active_profile().raw());
-        self.spaces
-            .all()
-            .iter()
-            .filter(move |s| filter.is_none_or(|profile| s.profile == profile))
-    }
-
-    pub(crate) fn space_index(&self, id: SpaceId) -> Option<usize> {
-        self.listed_spaces().position(|space| space.id == id)
-    }
-
-    pub(crate) fn adjacent_space(&self, id: SpaceId, step: isize) -> Option<SpaceId> {
-        let index = self.space_index(id)?.checked_add_signed(step)?;
-        self.listed_spaces().nth(index).map(|s| s.id)
-    }
-
     pub(crate) fn publish_spaces(
         &mut self,
         catalog: &mut elaris_session::SpaceCatalog,
@@ -481,39 +461,17 @@ impl Browser {
         }
     }
 
-    pub(crate) fn set_space_container(
-        &mut self,
-        id: SpaceId,
-        container: Option<u64>,
-        follow: bool,
-    ) {
-        if !self.private && self.spaces.set_default_container(id, container, follow) {
+    pub(crate) fn set_space_container(&mut self, id: SpaceId, container: Option<u64>) {
+        if !self.private && self.spaces.set_default_container(id, container) {
             self.mark_session_changed();
         }
     }
 
-    pub(crate) fn profile_container(&self, profile: ProfileId) -> Option<ContainerId> {
-        if self.private {
-            return None;
-        }
-        self.catalog
-            .defaults(profile.raw())
-            .container
-            .and_then(ContainerId::from_raw)
-    }
-
     pub(crate) fn space_container(&self) -> Option<ContainerId> {
-        if self.private {
-            return None;
-        }
-        let space = self.spaces.get(self.active_space)?;
-        if space.follow_active {
-            return None;
-        }
-        space
+        self.spaces
+            .get(self.active_space)?
             .default_container
             .and_then(ContainerId::from_raw)
-            .or_else(|| self.profile_container(self.active_profile()))
     }
 
     pub(crate) fn set_space_icon(&mut self, id: SpaceId, icon: Option<String>) {
@@ -547,8 +505,9 @@ impl Browser {
     /// That neighbour, or `None` for the last space, which stays.
     pub(crate) fn delete_space(&mut self, id: SpaceId) -> Option<SpaceId> {
         let target = self
-            .adjacent_space(id, -1)
-            .or_else(|| self.adjacent_space(id, 1))?;
+            .spaces
+            .neighbour(id, -1)
+            .or_else(|| self.spaces.neighbour(id, 1))?;
         if self.active_space == id {
             self.focus_space(target);
         }

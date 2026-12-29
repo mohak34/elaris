@@ -663,13 +663,13 @@ fn profile_submenu(state: &AppState, mut menu: Menu) -> Menu {
 /// "Move to Space", listing every space with the tab's own checked, for a window with more than
 /// one.
 fn space_submenu(state: &AppState, menu: Menu, tab: TabId) -> Menu {
-    let spaces = state.browser.listed_spaces();
-    if !state.has_spaces() || spaces.clone().count() < 2 {
+    let spaces = state.browser.spaces();
+    if !state.has_spaces() || spaces.len() < 2 {
         return menu;
     }
     let current = state.browser.tab(tab).map(Tab::space);
     let mut list = Submenu::new("Move to Space");
-    for space in spaces {
+    for space in spaces.all() {
         let id = space.id;
         let mut item = MenuItem::new(space.name.clone());
         for (step, shortcut) in [

@@ -350,7 +350,7 @@ impl super::AppState {
             return;
         }
         self.retire_unused_profiles();
-        self.publish_spaces(false);
+        self.publish_spaces();
         let session = self
             .selection_snapshot()
             .unwrap_or_else(|| self.session_snapshot());
@@ -396,7 +396,7 @@ impl super::AppState {
         {
             elaris_core::log::warn!("storage", "cannot save window size: {error}");
         }
-        self.publish_spaces(false);
+        self.publish_spaces();
         let session = self.session_snapshot();
         self.queue_session(session);
     }

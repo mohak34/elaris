@@ -4,23 +4,14 @@
 
 use crate::spaces::{Space, SpaceId, Spaces};
 use serde::{Deserialize, Serialize};
-use std::collections::{BTreeMap, HashSet};
-
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(default, deny_unknown_fields)]
-pub struct ProfileDefaults {
-    pub space: Option<u64>,
-    pub last: Option<u64>,
-    pub container: Option<u64>,
-}
+use std::collections::{BTreeMap, HashMap};
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(default, deny_unknown_fields)]
+#[serde(default)]
 pub struct SpaceCatalog {
-    pub separate: bool,
     next: u64,
     entries: Vec<Space>,
-    profiles: BTreeMap<u64, ProfileDefaults>,
+    last_used: BTreeMap<u64, u64>,
 }
 
 impl SpaceCatalog {
@@ -29,40 +20,26 @@ impl SpaceCatalog {
     }
 
     pub(crate) fn valid(&self) -> bool {
-        let mut keys = HashSet::new();
+        let mut owners = HashMap::new();
         self.entries.iter().all(|entry| {
-            entry
-                .catalog_id
-                .is_some_and(|key| key > 0 && key <= self.next)
+            let Some(key) = entry.catalog_id else {
+                return false;
+            };
+            key > 0
+                && key <= self.next
                 && entry.profile != 0
                 && entry.default_container != Some(0)
-                && !(entry.follow_active && entry.default_container.is_some())
                 && !entry.name.trim().is_empty()
                 && entry.name.chars().count() <= crate::spaces::MAX_NAME_CHARS
-                && keys.insert(entry.catalog_id)
+                && owners.insert(key, entry.profile).is_none()
         }) && self
-            .profiles
+            .last_used
             .iter()
-            .all(|(&id, defaults)| id != 0 && defaults.container != Some(0))
+            .all(|(&profile, &key)| owners.get(&key) == Some(&profile))
     }
 
-    pub fn defaults(&self, profile: u64) -> ProfileDefaults {
-        self.profiles.get(&profile).copied().unwrap_or_default()
-    }
-
-    pub fn set_container(&mut self, profile: u64, id: Option<u64>) {
-        self.profiles.entry(profile).or_default().container = id;
-    }
-
-    pub fn set_space(&mut self, profile: u64, key: Option<u64>) {
-        if key.is_none()
-            || self
-                .entries
-                .iter()
-                .any(|e| e.profile == profile && e.catalog_id == key)
-        {
-            self.profiles.entry(profile).or_default().space = key;
-        }
+    pub fn last_used(&self, profile: u64) -> Option<u64> {
+        self.last_used.get(&profile).copied()
     }
 
     pub fn entries(&self) -> &[Space] {
@@ -102,16 +79,14 @@ impl SpaceCatalog {
     }
 
     pub fn uses_container(&self, profile: u64, container: u64) -> bool {
-        self.defaults(profile).container == Some(container)
-            || self
-                .entries
-                .iter()
-                .any(|e| e.profile == profile && e.default_container == Some(container))
+        self.entries
+            .iter()
+            .any(|e| e.profile == profile && e.default_container == Some(container))
     }
 
     pub(crate) fn forget_profile(&mut self, profile: u64) {
         self.entries.retain(|entry| entry.profile != profile);
-        self.profiles.remove(&profile);
+        self.last_used.remove(&profile);
     }
 
     /// Compare with this window's last publication, never with another window's whole list.
@@ -155,13 +130,10 @@ impl SpaceCatalog {
                 if old.search_engine != space.search_engine {
                     entry.search_engine.clone_from(&space.search_engine);
                 }
-                if old.profile != space.profile
-                    || old.default_container != space.default_container
-                    || old.follow_active != space.follow_active
+                if old.profile != space.profile || old.default_container != space.default_container
                 {
                     entry.profile = space.profile;
                     entry.default_container = space.default_container;
-                    entry.follow_active = space.follow_active;
                     entry.import_source.clone_from(&space.import_source);
                 }
             }
@@ -194,25 +166,17 @@ impl SpaceCatalog {
                 }
             }
         }
-        for (&profile, defaults) in &mut self.profiles {
-            for key in [&mut defaults.space, &mut defaults.last] {
-                if key.is_some()
-                    && !self
-                        .entries
-                        .iter()
-                        .any(|e| e.profile == profile && e.catalog_id == *key)
-                {
-                    *key = None;
-                }
-            }
-        }
-        if let Some(space) = spaces.get(active)
-            && self
-                .entries
+        let exists = |profile, key| {
+            self.entries
                 .iter()
-                .any(|e| e.profile == space.profile && e.catalog_id == space.catalog_id)
+                .any(|entry| entry.profile == profile && entry.catalog_id == Some(key))
+        };
+        self.last_used.retain(|&profile, key| exists(profile, *key));
+        if let Some(space) = spaces.get(active)
+            && let Some(key) = space.catalog_id
+            && exists(space.profile, key)
         {
-            self.profiles.entry(space.profile).or_default().last = space.catalog_id;
+            self.last_used.insert(space.profile, key);
         }
     }
 }
@@ -232,22 +196,18 @@ mod tests {
         let id = first.first();
         first.rename(id, "Work");
         second.rename(id, "Home");
+        second.set_default_container(id, Some(3));
         catalog.publish(&mut first, None, id);
         catalog.publish(&mut second, None, id);
         let stale = first.clone();
         first.rename(id, "Projects");
         catalog.publish(&mut first, Some(&stale), id);
         catalog.publish(&mut stale.clone(), Some(&stale), id);
-        catalog.set_space(1, first.get(id).unwrap().catalog_id);
-        catalog.set_container(2, Some(3));
         let saved = read(&windows.encode().unwrap()).unwrap();
         assert!(saved.windows.is_empty());
         assert_eq!(saved.catalog, windows.catalog);
         assert_eq!(saved.catalog.entries()[0].name, "Projects");
-        assert_ne!(
-            saved.catalog.defaults(1).space,
-            saved.catalog.defaults(2).last
-        );
+        assert_ne!(saved.catalog.last_used(1), saved.catalog.last_used(2));
         assert!(saved.catalog.uses_container(2, 3));
         assert!(!saved.catalog.uses_container(1, 3));
     }

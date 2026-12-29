@@ -438,11 +438,10 @@ pub(crate) fn dispatch_with_repeat(
             state.open_space_editor(target, tx);
         }
         Shortcut::SelectSpace(index) => {
-            let space = state.browser.listed_spaces().nth(index).map(|s| s.id);
             if state.has_spaces()
-                && let Some(id) = space
+                && let Some(space) = state.browser.spaces().all().get(index)
             {
-                state.switch_space(id, tx);
+                state.switch_space(space.id, tx);
             }
         }
         Shortcut::MoveSpaceLeft | Shortcut::MoveSpaceRight => {

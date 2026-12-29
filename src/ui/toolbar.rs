@@ -157,7 +157,7 @@ pub(in crate::ui) fn area_with_glass(
         let minimum_dock = minimum_dock_width(state, bar);
         let spacing = size.shown_spacing(state.sidebar.width, reserved, minimum_dock, bar);
         let dock_width = if docks && size.docks > 0 {
-            let count = state.browser.listed_spaces().count() as f32;
+            let count = state.browser.spaces().len() as f32;
             // A Start row outside the sidebar is not constrained by the remembered sidebar width.
             let budget = if area == ToolbarArea::Start && !header::start_in_sidebar(state) {
                 None
@@ -585,7 +585,7 @@ impl RowSize {
 
 fn minimum_dock_width(state: &AppState, bar: Bar) -> f32 {
     if bar == Bar::Vertical {
-        state.browser.listed_spaces().count() as f32 * theme::SPACE_DOT_SQUEEZED
+        state.browser.spaces().len() as f32 * theme::SPACE_DOT_SQUEEZED
     } else {
         theme::ICON_BUTTON
     }
