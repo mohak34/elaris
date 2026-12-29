@@ -446,9 +446,8 @@ fn last_view_retires_its_session_before_reopen() {
         lease: None,
     };
     let (mut runtime, _) = Runtime::start(engine, None).unwrap();
-    let url = format!(
-        "file://{}/benchmarks/pages/idle.html",
-        env!("CARGO_MANIFEST_DIR")
+    let url = elaris_core::address::file_url(
+        &Path::new(env!("CARGO_MANIFEST_DIR")).join("benchmarks/pages/idle.html"),
     );
     for (name, context) in [
         ("profile", persistent(registry.acquire(other).unwrap())),
@@ -467,8 +466,13 @@ fn last_view_retires_its_session_before_reopen() {
             let opened = start.elapsed();
             let view = &mut runtime.views.get_mut(&tab).unwrap().view;
             assert_eq!(view.context().key(), context.key);
-            if view.is_private() {
-                assert!(private_downloads.read_dir().unwrap().next().is_some());
+            match context.key {
+                ContextKey::Persistent(..) => assert!(runtime.sessions.contains_key(&context.key)),
+                ContextKey::Private(_) => {
+                    let mut entries = private_downloads.read_dir().unwrap();
+                    let generation = entries.next().unwrap().unwrap();
+                    assert!(generation.file_type().unwrap().is_dir());
+                }
             }
             view.resize(320, 240, 1.0).unwrap();
             view.load(&url).unwrap();
@@ -492,8 +496,12 @@ fn last_view_retires_its_session_before_reopen() {
             runtime.apply(Command::Close(tab));
             runtime.handle_events();
             let closed = close.elapsed();
-            assert!(!runtime.sessions.contains_key(&context.key));
-            assert!(private_downloads.read_dir().unwrap().next().is_none());
+            match context.key {
+                ContextKey::Persistent(..) => assert!(!runtime.sessions.contains_key(&context.key)),
+                ContextKey::Private(_) => {
+                    assert!(private_downloads.read_dir().unwrap().next().is_none());
+                }
+            }
             eprintln!(
                 "{name} {sample} open_us={} title_us={} close_us={}",
                 opened.as_micros(),
