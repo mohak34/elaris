@@ -1377,6 +1377,10 @@ fn profile_editor_round_trip() {
         assert!(work.color.is_none());
         let id = work.id.raw();
         let actions = format!("profile-actions-{id}");
+        ui.update(|_, tx| tx.scroll_into_view(actions.clone()));
+        for _ in 0..30 {
+            ui.frame(0.016);
+        }
         click(&mut ui, &actions);
         click(&mut ui, &format!("{actions}-menu-item0"));
         assert_eq!(ui.state.profile_name.text, "Work");
