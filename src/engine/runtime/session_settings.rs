@@ -101,6 +101,8 @@ impl Runtime {
                 changed.then(|| policy.filters()).transpose()?,
             )?;
         }
+        let mut policy = policy;
+        policy.release_if_retired();
         settings.shields = Some(policy);
         Ok(())
     }

@@ -63,6 +63,26 @@ use elaris::ladybird::ShieldsRules as Rules;
 #[cfg(not(feature = "ladybird-bridge"))]
 type Rules = CString;
 
+// The runtime keeps session settings across idle retirement. Reclaim prepared files
+// when a service goes away without walking every profile on every engine tick.
+#[cfg(feature = "ladybird-bridge")]
+pub(crate) static RETIRED: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(false);
+
+#[derive(Clone, Default)]
+pub(crate) struct Owner(Option<std::sync::Weak<Lifetime>>);
+
+impl PartialEq for Owner {
+    fn eq(&self, other: &Self) -> bool {
+        match (&self.0, &other.0) {
+            (None, None) => true,
+            (Some(a), Some(b)) => a.ptr_eq(b),
+            _ => false,
+        }
+    }
+}
+impl Eq for Owner {}
+
 type Snapshot = Result<Arc<Rules>, &'static str>;
 
 #[derive(Clone, PartialEq, Eq)]
@@ -70,6 +90,7 @@ pub(crate) struct Policy {
     pub enabled: bool,
     pub exceptions: Vec<String>,
     pub rules: Snapshot,
+    pub owner: Owner,
 }
 
 impl Default for Policy {
@@ -78,11 +99,25 @@ impl Default for Policy {
             enabled: false,
             exceptions: Vec::new(),
             rules: Ok(Arc::default()),
+            owner: Owner::default(),
         }
     }
 }
 
 impl Policy {
+    #[cfg(feature = "ladybird-bridge")]
+    pub(crate) fn release_if_retired(&mut self) {
+        if self
+            .owner
+            .0
+            .as_ref()
+            .is_some_and(|owner| owner.strong_count() == 0)
+        {
+            self.rules = Err("Filter service retired");
+            self.exceptions.clear();
+        }
+    }
+
     #[cfg(any(test, feature = "ladybird-bridge"))]
     pub fn filters(&self) -> Result<&Rules, &'static str> {
         self.rules.as_deref().map_err(|error| *error)
@@ -132,8 +167,19 @@ struct PrivateFilters {
 
 #[derive(Default)]
 pub(crate) struct Service {
+    owner: Arc<Lifetime>,
     sender: OnceLock<mpsc::Sender<Job>>,
     state: Arc<Mutex<Published>>,
+}
+
+#[derive(Default)]
+struct Lifetime;
+
+#[cfg(feature = "ladybird-bridge")]
+impl Drop for Lifetime {
+    fn drop(&mut self) {
+        RETIRED.store(true, std::sync::atomic::Ordering::Release);
+    }
 }
 
 #[derive(Default)]
@@ -282,6 +328,7 @@ impl Service {
         }
         Policy {
             enabled: config.enabled,
+            owner: Owner(Some(Arc::downgrade(&self.owner))),
             exceptions: config
                 .disabled_sites
                 .union(&state.pauses[usize::from(private)])
@@ -415,6 +462,19 @@ mod tests {
                 .filters()
                 .is_err()
         );
+    }
+
+    #[test]
+    fn retired_profiles_release_the_saved_snapshot_and_require_a_new_policy() {
+        let service = Service::default();
+        let mut policy = service.policy(&ContentBlocking::default(), false);
+        let saved = Arc::downgrade(policy.rules.as_ref().unwrap());
+        policy.release_if_retired();
+        assert!(saved.upgrade().is_some());
+        drop(service);
+        policy.release_if_retired();
+        assert!(saved.upgrade().is_none());
+        assert!(policy.filters().is_err());
     }
 
     #[test]

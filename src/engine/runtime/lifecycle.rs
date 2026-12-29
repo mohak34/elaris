@@ -129,6 +129,13 @@ impl Runtime {
     /// fails to close, stays open with its lease, so its profile cannot be deleted under it, and
     /// is tried again at the next pass.
     pub(super) fn retire_idle(&mut self) {
+        if crate::shields::RETIRED.swap(false, std::sync::atomic::Ordering::Acquire) {
+            for settings in self.session_settings.values_mut() {
+                if let Some(policy) = &mut settings.shields {
+                    policy.release_if_retired();
+                }
+            }
+        }
         let wanted = |key: ContextKey| {
             let ContextKey::Persistent(profile, container) = key else {
                 return true;
