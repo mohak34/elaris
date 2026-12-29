@@ -21,12 +21,6 @@ fn signed_in(who: &str) -> String {
     )
 }
 
-/// What the ordinary session reports after a restart. Elaris runs Ladybird headless, and a headless
-/// Ladybird keeps the ordinary session's IndexedDB, service workers and Cache Storage in memory
-/// only, because another process may share its profile.
-const ORDINARY_RESTARTED: &str = "sent=who=ordinary local=ordinary database=null workers=0 \
-                                  controller=none cache=none token=network";
-
 /// `SENT` is the Cookie header this page's own request carried. The sign-in cookie is HttpOnly,
 /// so the network is the only place it can be seen.
 const PAGE: &str = r#"<!doctype html><script>
@@ -281,6 +275,25 @@ fn run_phase(phase: &str, base: &Path, origin: String) {
     assert_ne!(work_roots.cache, personal_roots.cache);
 
     let ordinary_tab = browser.open(&ordinary);
+    let site_data = elaris::engine_api::BrowsingData {
+        site_data: true,
+        ..Default::default()
+    };
+    if phase == "contended" {
+        // Cookies and local storage still use SQLite. The exclusive stores must stay in memory.
+        browser.expect(
+            &ordinary,
+            ordinary_tab,
+            "sent=who=ordinary local=ordinary database=null workers=0 controller=none cache=none token=network",
+        );
+        let error = browser
+            .runtime
+            .clear_on_quit(vec![(None, site_data)])
+            .unwrap_err();
+        assert!(error.contains("could not clear"), "{error}");
+        browser.runtime.close();
+        return;
+    }
     let work_tab = browser.open(&work);
     let personal_tab = browser.open(&personal);
     let sessions = [
@@ -322,7 +335,11 @@ fn run_phase(phase: &str, base: &Path, origin: String) {
         assert_eq!(
             reports,
             [
-                ORDINARY_RESTARTED.to_owned(),
+                if phase == "cleared" {
+                    EMPTY.to_owned()
+                } else {
+                    signed_in("ordinary")
+                },
                 signed_in("work"),
                 signed_in("personal"),
             ]
@@ -330,14 +347,19 @@ fn run_phase(phase: &str, base: &Path, origin: String) {
         browser.close(&work, &[work_tab]);
     }
     browser.close(&personal, &[personal_tab]);
+    if phase == "reopen" {
+        browser
+            .runtime
+            .clear_on_quit(vec![(None, site_data)])
+            .unwrap();
+    }
     browser.runtime.close();
 }
 
 /// Two containers of one profile and the ordinary session visit one origin, sign in as different
-/// people, and keep their own cookies, storage and service worker. After a restart both containers
-/// still have all of it, and the ordinary session has its cookies and local storage. Every phase
-/// is a fresh process, because the ordinary session closes only with its engine. An engine without
-/// service workers fails the test rather than skipping them.
+/// people, and keep their own cookies, storage and service worker, also after a restart. Every
+/// phase is a fresh process, because the ordinary session closes only with its engine. An engine
+/// without service workers fails the test rather than skipping them.
 #[test]
 fn site_containers_keep_one_origins_sign_ins_storage_and_workers_apart() {
     if let Ok(phase) = std::env::var(PHASE) {
@@ -351,7 +373,13 @@ fn site_containers_keep_one_origins_sign_ins_storage_and_workers_apart() {
     let base = home.path().canonicalize().unwrap();
     let server = CacheServer::serve(std::net::SocketAddr::from(([127, 0, 0, 1], 0)), answer);
     let origin = format!("http://{}", server.address);
-    for phase in ["seed", "reopen"] {
+    for phase in ["seed", "contended", "reopen", "cleared"] {
+        let _owner = (phase == "contended").then(|| {
+            let profile = Paths::for_profile_root(&base.join("app")).profile_dir;
+            let file = std::fs::File::open(profile.join("data/FileSystem/Lock")).unwrap();
+            file.try_lock().unwrap();
+            file
+        });
         let mut child = std::process::Command::new(std::env::current_exe().unwrap())
             .args(["--exact", TEST, "--nocapture"])
             .env(PHASE, phase)

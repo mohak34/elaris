@@ -290,7 +290,19 @@
 
 --- a/Libraries/LibWebView/Application.cpp
 +++ b/Libraries/LibWebView/Application.cpp
-@@ -3065,7 +3065,9 @@
+@@ -3007,6 +3007,11 @@
+     if (!m_browser_options.headless_mode.has_value() && !m_browser_options.webdriver_browser_endpoint.has_value())
+         m_tab_discarder = make<TabDiscarder>();
+
++    // NB: The entries of the origin private file systems are kept with the profile, unless nothing of it is.
++    auto file_system_store = m_browser_options.disable_sql_database == DisableSQLDatabase::No
++        ? FileSystemStore::create(LexicalPath::join(profile().paths().data, "FileSystem"sv).string())
++        : FileSystemStore::create_temporary();
++
+     if (m_browser_options.disable_sql_database == DisableSQLDatabase::No) {
+         auto database_path = profile().paths().data;
+         auto database = TRY(Database::Database::create(database_path, "Ladybird"sv));
+@@ -3065,7 +3070,9 @@
              // FIXME: The UI decides which windows to restore after the Hub opens the jar. Account for an explicit
              //        restart and for recovery stopping after repeated crashes.
              auto previous_session_cookies = CookieJar::PreviousSessionCookies::Discard;
@@ -301,13 +313,46 @@
                  previous_session_cookies = CookieJar::PreviousSessionCookies::Ignore;
              else if (m_settings->restore_previous_session())
                  previous_session_cookies = CookieJar::PreviousSessionCookies::Restore;
-@@ -4328,20 +4330,26 @@
+@@ -3084,11 +3091,14 @@
+         else
+             m_default_session->storage_jar = StorageJar::create();
+
+-        // Backends sharing a profile would overwrite each other's records; potentially shared profiles use memory only.
+-        if (indexed_db_outcome == Database::MigrationOutcome::Success && !might_share_profile)
++        // Elaris embeds Ladybird in manual mode. Only the process holding the persistent file system store's
++        // exclusive lock may use these backends. The temporary fallback below never grants ownership.
++        auto manual_session = m_browser_options.headless_mode == HeadlessMode::Manual && !m_browser_options.webdriver_browser_endpoint.has_value() && !m_stats_log && !profile().is_temporary();
++        auto keeps_records = !file_system_store.is_error() && (!might_share_profile || manual_session);
++        if (indexed_db_outcome == Database::MigrationOutcome::Success && keeps_records)
+             m_default_session->indexed_db_store = TRY(IndexedDBStore::create(database));
+
+-        if (service_workers_outcome == Database::MigrationOutcome::Success && !might_share_profile) {
++        if (service_workers_outcome == Database::MigrationOutcome::Success && keeps_records) {
+             auto service_worker_directory = LexicalPath::join(profile().paths().data, "ServiceWorkers"sv).string();
+             m_default_session->service_worker_store = TRY(ServiceWorkerStore::create(database, service_worker_directory));
+             m_default_session->service_worker_cache_store = TRY(ServiceWorkerCacheStore::create(database, service_worker_directory));
+@@ -3116,10 +3126,6 @@
+
+     m_default_session->blob_url_store = make<BlobURLStore>();
+
+-    // NB: The entries of the origin private file systems are kept with the profile, unless nothing of it is.
+-    auto file_system_store = m_browser_options.disable_sql_database == DisableSQLDatabase::No
+-        ? FileSystemStore::create(LexicalPath::join(profile().paths().data, "FileSystem"sv).string())
+-        : FileSystemStore::create_temporary();
+     // NB: A browser that is already running on the profile has its store, as a headless run finds, for one.
+     if (file_system_store.is_error() && m_browser_options.disable_sql_database == DisableSQLDatabase::No)
+         file_system_store = FileSystemStore::create_temporary();
+@@ -4328,20 +4334,30 @@
  {
      RefPtr<Core::Promise<Empty>> promise;
      bool did_change_history = false;
 +    auto& target = options.session ? *options.session : *m_default_session;
 +    if (target.storage_guard && !target.storage_guard())
 +        return Core::Promise<Empty>::rejected(Error::from_string_literal("Session storage is no longer owned"));
++    // Clearing only the temporary stores would leave the profile's data behind.
++    if (options.delete_site_data == ClearBrowsingDataOptions::Delete::Yes && !options.session && !target.indexed_db_store
++        && m_browser_options.headless_mode == HeadlessMode::Manual && m_browser_options.disable_sql_database == DisableSQLDatabase::No && !profile().is_temporary())
++        return Core::Promise<Empty>::rejected(Error::from_string_literal("Default site data is unavailable"));
 
      if (options.delete_cached_files == ClearBrowsingDataOptions::Delete::Yes) {
 -        promise = m_request_server_manager->clear_cache(options.since);
@@ -331,7 +376,7 @@
          if (auto result = CrashReportStore::the().remove_websites_saved_since(options.since); result.is_error())
              dbgln("Unable to remove the websites of crash reports: {}", result.error());
          CrashReportOutbox::the().reports_changed();
-@@ -4349,29 +4357,10 @@
+@@ -4349,29 +4365,10 @@
      }
 
      if (options.delete_download_history == ClearBrowsingDataOptions::Delete::Yes)

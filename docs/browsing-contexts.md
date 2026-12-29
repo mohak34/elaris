@@ -38,16 +38,16 @@ reloads reach the network.
 
 The site container test opens two named containers of one profile and the ordinary
 session on one loopback origin. Each signs in as someone else, then must keep its own
-cookie on the network, local storage, IndexedDB, service worker and Cache Storage. Both
-containers must still have all of it after a restart, and one of them after closing and
-reopening while the browser runs. It fails if the engine has no service workers.
+cookie on the network, local storage, IndexedDB, service worker and Cache Storage across
+a restart. One container also closes and reopens while the browser runs. The test fails
+if the engine has no service workers.
 
-The ordinary session of the default profile keeps only its cookies and local storage
-across a restart. Its IndexedDB, service workers and Cache Storage last until the browser
-quits: Elaris starts Ladybird with `--headless=manual`, and Ladybird holds those stores in
-memory for any headless run, since another process may share the profile. The test pins
-this limit. Containers and other profiles have locked storage directories of their own and
-are not affected.
+While the parent holds Default's file system lock, a fresh process can still see the
+ordinary session's cookie and local storage. Its IndexedDB, service workers and Cache
+Storage start empty and stay in memory. A site data clear must report failure in that
+process. After the lock is released, the next process must see all three logins and
+clear only Default's ordinary session. A final restart verifies both containers kept
+their data and the ordinary session is empty.
 
 Each Cargo command must report `1 passed`: without `ELARIS_SESSION_PROBES=1` these tests
 are not compiled, and Cargo succeeds having run none.
