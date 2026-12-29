@@ -471,13 +471,7 @@ pub(super) fn heading(
         .item(
             MenuItem::new("Open in New Window").on_select_tx(move |state: &mut AppState, tx| {
                 state.spaces_ui.menu_open = false;
-                if let Some(window) = state.window_for_space(id) {
-                    crate::queue_browser_window(window, None);
-                } else {
-                    state
-                        .toasts
-                        .show(tx, "Could not open this Space in a new window");
-                }
+                state.open_space_window(id, tx);
             }),
         )
         .separator()

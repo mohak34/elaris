@@ -1570,8 +1570,7 @@ fn a_profile_is_not_deleted_while_a_tab_moves() {
 
     for state in [&mut source, &mut destination] {
         for profile in [unused, work] {
-            state.delete_profile(profile);
-            assert_eq!(state.profile_error.take().as_deref(), Some(WAIT));
+            assert_eq!(state.remove_profile(profile).unwrap_err().to_string(), WAIT);
             assert!(host.registry().get(profile).is_ok());
         }
     }
@@ -1580,8 +1579,7 @@ fn a_profile_is_not_deleted_while_a_tab_moves() {
     assert!(saved.uses_profile(work.raw()), "the moving tab stays saved");
 
     assert!(source.cancel_tab_transfer());
-    source.delete_profile(unused);
-    assert_eq!(source.profile_error, None);
+    source.remove_profile(unused).unwrap();
     assert!(host.registry().get(unused).is_err());
 }
 

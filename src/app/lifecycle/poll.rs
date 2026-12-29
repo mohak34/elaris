@@ -19,8 +19,7 @@ pub(crate) fn poll(state: &mut AppState, clock: f64, tx: &mut Tx) -> bool {
     state.follow_space_profile();
     state.report_incomplete_quit_cleanup(tx);
     state.offer_session_recovery(tx);
-    let mut changed = state.poll_profile_deletion(tx);
-    changed |= state.poll_site_erase(tx);
+    let mut changed = state.poll_site_erase(tx);
     let startup_data_changed = state.poll_startup_data();
     changed |= startup_data_changed;
     changed |= state.poll_filter_file_import(tx);

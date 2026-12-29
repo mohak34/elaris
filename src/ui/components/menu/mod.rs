@@ -591,10 +591,10 @@ pub(crate) fn escape(state: &mut AppState) -> bool {
         }
     } else if state.bookmarks.editor.is_some() {
         state.close_bookmark_editor();
-    } else if state.profile_editor {
-        state.close_profile_editor();
-    } else if state.profile_actions_menu.is_some() {
-        state.profile_actions_menu = None;
+    } else if state.sign_in_editor.is_some() {
+        state.close_sign_in_editor();
+    } else if state.space_actions_menu.is_some() {
+        state.space_actions_menu = None;
     } else if state.sidebar.overflow_menu_open {
         state.sidebar.overflow_menu_open = false;
     } else if state.downloads_open {

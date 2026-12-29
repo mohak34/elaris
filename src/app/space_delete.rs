@@ -2,10 +2,11 @@
 
 //! Delete only what the user confirmed. Session writes must reach disk before site data goes.
 
-use super::{AppState, tabs::CloseAction};
+use super::{AppState, space_actions::SpaceConfirm, tabs::CloseAction};
 use crate::tab::{Tab, TabId, TabSection};
 use crate::ui::theme;
 use elaris_core::context::{ContainerId, ProfileId};
+use elaris_core::profiles::ProfileState;
 use elaris_session::spaces::{Space, SpaceId};
 use elaris_ui::{AppHandle, Tx};
 use std::time::{Duration, Instant};
@@ -43,11 +44,11 @@ impl std::fmt::Display for EraseRefusal {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str(match self {
             Self::Protected => "The original sign-ins cannot be erased.",
-            Self::Space => "Another Space uses these sign-ins.",
+            Self::Space => "Another Space still uses this data.",
             Self::Window => "A window still uses these sign-ins.",
             Self::SavedWindow => "A saved window still uses these sign-ins.",
             Self::Download => "Finish the downloads that use these sign-ins first.",
-            Self::OtherSignIns => "Other sign-ins share this data.",
+            Self::OtherSignIns => "Delete the other sign-ins that share this data first.",
             Self::Transfer => super::transfer::WAIT,
             Self::Busy => "These sign-ins are still in use. Try again in a moment.",
             Self::Unavailable => "These sign-ins are unavailable.",
@@ -58,9 +59,9 @@ impl std::fmt::Display for EraseRefusal {
 
 /// A confirmation must not itself hold a lease that prevents the erase.
 #[derive(Clone, Copy, PartialEq, Eq)]
-struct SiteId {
-    profile: ProfileId,
-    container: ContainerId,
+pub(super) struct SiteId {
+    pub(super) profile: ProfileId,
+    pub(super) container: ContainerId,
 }
 
 impl SiteId {
@@ -177,7 +178,7 @@ impl DeleteSpace {
 }
 
 impl AppState {
-    fn sign_in_name(&self, site: SiteId, fallback: &str) -> String {
+    pub(super) fn sign_in_name(&self, site: SiteId, fallback: &str) -> String {
         self.containers_of(site.profile)
             .ok()
             .and_then(|items| items.iter().find(|item| item.id == site.container))
@@ -231,7 +232,14 @@ impl AppState {
         if windows.open().any(|window| site.used_in(window, key)) {
             return Err(EraseRefusal::Window);
         }
-        if windows.skipped().any(|window| site.used_in(window, None)) {
+        // Windows on offer after a lost session file are in no saved list until reopened.
+        let offered = windows.offered.upgrade();
+        if windows
+            .skipped()
+            .chain(&self.recoverable_windows)
+            .chain(offered.iter().flat_map(|windows| windows.iter()))
+            .any(|window| site.used_in(window, None))
+        {
             return Err(EraseRefusal::SavedWindow);
         }
         // The default site's directory also contains any other sign-ins created alongside it.
@@ -279,7 +287,7 @@ impl AppState {
         let stranded = self.browser.favourites_stranded_by(id);
         if !stranded.is_empty() {
             return Err(format!(
-                "No other space shows these favourites: {}. Move or remove them first.",
+                "No other Space shows these favourites: {}. Move or remove them first.",
                 stranded.join(", ")
             ));
         }
@@ -342,12 +350,12 @@ impl AppState {
             return;
         };
         self.after_window_updates(site, tx, move |state, tx, others| {
-            if state
+            // Other windows can answer late, once the editor has moved on to something else.
+            if !state
                 .spaces_ui
                 .editor
                 .as_ref()
-                .and_then(|editor| editor.target)
-                != Some(target)
+                .is_some_and(|editor| editor.target == Some(target) && editor.confirm.is_none())
             {
                 return;
             }
@@ -362,7 +370,7 @@ impl AppState {
             if let Some(editor) = state.spaces_ui.editor.as_mut() {
                 match request {
                     Ok(delete) => {
-                        editor.confirm_delete = Some(Box::new(delete));
+                        editor.confirm = Some(SpaceConfirm::Delete(Box::new(delete)));
                         editor.error = None;
                         tx.focus_when_shown("space-cancel", true);
                     }
@@ -374,18 +382,20 @@ impl AppState {
 
     pub(crate) fn cancel_delete_space(&mut self) {
         if let Some(editor) = self.spaces_ui.editor.as_mut() {
-            editor.confirm_delete = None;
+            editor.confirm = None;
         }
     }
 
     pub(crate) fn delete_space_confirmed(&mut self, tx: &mut Tx) {
-        let Some(delete) = self
-            .spaces_ui
-            .editor
-            .as_mut()
-            .and_then(|editor| editor.confirm_delete.take())
-        else {
+        let Some(editor) = self.spaces_ui.editor.as_mut() else {
             return;
+        };
+        let delete = match editor.confirm.take() {
+            Some(SpaceConfirm::Delete(delete)) => delete,
+            other => {
+                editor.confirm = other;
+                return;
+            }
         };
         self.close_space_editor();
         self.continue_space_deletion(delete, false, tx);
@@ -450,16 +460,32 @@ impl AppState {
                     delete.site.profile,
                     delete.site.container,
                     tx,
-                    move |state, tx, result| match result {
-                        Ok(()) => state.toasts.show(tx, "Space deleted"),
-                        Err(_) => state.toasts.show(
-                            tx,
-                            format!("Could not erase “{label}”. It stays in Other sign-ins."),
-                        ),
+                    move |state, tx, result| {
+                        let message = if result.is_ok() {
+                            "Space deleted".to_owned()
+                        } else if state.finishes_erasing_later(delete.site) {
+                            finishes_later(&label)
+                        } else {
+                            format!("Could not erase “{label}”. It stays in Other sign-ins.")
+                        };
+                        state.toasts.show(tx, message);
                     },
                 );
             }
         }
+    }
+
+    /// The registry hides a fenced sign-in before removing its files.
+    pub(super) fn finishes_erasing_later(&mut self, site: SiteId) -> bool {
+        self.sync_profile_directory();
+        if site.whole_profile() {
+            return self
+                .profile_list()
+                .iter()
+                .any(|info| info.id == site.profile && info.state == ProfileState::Deleting);
+        }
+        self.containers_of(site.profile)
+            .is_ok_and(|entries| !entries.iter().any(|c| c.id == site.container))
     }
 
     /// Call after confirming exactly which data to erase. The default site owns its whole profile.
@@ -544,13 +570,16 @@ impl AppState {
         self.publish_spaces();
         self.check_site(site, None)?;
         self.home().ok_or(EraseRefusal::Unavailable)?;
-        if site.whole_profile() {
+        let result = if site.whole_profile() {
             if crate::profiles::opened().is_some_and(|host| host.saving(profile)) {
                 return Err(EraseRefusal::Busy);
             }
-            self.remove_profile(profile)?;
+            self.remove_profile(profile)
         } else {
-            self.remove_container(profile, container)?;
+            self.remove_container(profile, container)
+        };
+        if result.is_err() && !self.finishes_erasing_later(site) {
+            return result;
         }
         self.forget_erased_tabs(site);
         for (id, handle) in super::registry::app_handles() {
@@ -564,7 +593,7 @@ impl AppState {
                 });
             }
         }
-        Ok(())
+        result
     }
 
     fn forget_erased_tabs(&mut self, site: SiteId) {
@@ -624,6 +653,10 @@ impl AppState {
             then(self, tx, Err(EraseRefusal::Unavailable));
         }
     }
+}
+
+pub(super) fn finishes_later(label: &str) -> String {
+    format!("Elaris will finish erasing “{label}” next time it starts.")
 }
 
 fn publish_windows(

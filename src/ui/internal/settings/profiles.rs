@@ -1,31 +1,47 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
-//! Profiles: each has its own history, bookmarks, downloads, settings and website data.
+//! The Spaces section of General: every Space, where Elaris starts, and the sign-ins no Space uses.
 
-use elaris_core::context::ProfileId;
-use elaris_core::profiles::{ProfileInfo, ProfileState};
+use elaris_core::context::{ContainerId, ProfileId};
+use elaris_session::spaces::Space;
 use elaris_ui::tok::{space, type_};
 use elaris_ui::{El, col, row, text};
 use elaris_ui_kit::{Button, ButtonVariant};
 
-use crate::app::AppState;
+use crate::app::space_actions::SpaceData;
+use crate::app::{AppState, SignIn};
 use crate::ui::components::widgets::actions;
 use crate::ui::components::{
     controls,
     menu::{Dropdown, Menu, MenuItem},
 };
 use crate::ui::internal::PageContext;
-use crate::ui::{icons, profiles, theme};
+use crate::ui::{icons, profiles, spaces, theme};
 
 use super::captioned_section;
 use super::entry::Entry;
 
-pub(super) static PROFILES: Entry = Entry::new(
-    "profiles",
-    "Profiles",
-    "Profiles keep history, bookmarks and site data separate. They share passkeys and system credentials.",
+pub(super) static SPACES: Entry = Entry::new(
+    "spaces",
+    "Spaces",
+    "Keep tabs for different parts of your life apart. Each Space can share sign-ins with another Space or have its own.",
 )
-.keywords(&["accounts", "people", "users", "switch", "work", "personal", "sign-ins", "new profile", "edit", "delete"]);
+.keywords(&[
+    "accounts",
+    "people",
+    "users",
+    "switch",
+    "work",
+    "personal",
+    "profiles",
+    "containers",
+    "logins",
+    "site data",
+    "new space",
+    "edit",
+    "delete",
+])
+.when(AppState::has_spaces);
 
 pub(super) static START_IN: Entry = Entry::new(
     "start-in",
@@ -49,42 +65,52 @@ pub(super) static SHARE_SETTINGS: Entry = Entry::new(
     "search",
     "shortcuts",
 ])
-.when(|state| state.can_share_settings() && state.openable_profiles().count() > 1);
-
-pub(super) static SITE_CONTAINERS: Entry = Entry::new(
-    "site-containers",
-    "Site containers",
-    "Containers keep sign-ins separate while sharing bookmarks and history. Choose a default in Edit Space, or right-click a tab or link and choose Open in Container.",
-)
-.keywords(&["accounts", "site data", "logins", "new container"])
 .when(|state| {
-    !state.browser.private
+    state.can_share_settings()
         && state
             .browser
-            .profile_lease(state.window_profile())
-            .is_some()
+            .spaces()
+            .all()
+            .iter()
+            .any(|space| space.profile != ProfileId::DEFAULT.raw())
 });
 
-pub(super) fn profiles(cx: &mut PageContext) -> El {
-    let create = Button::new("New Profile")
+pub(super) static OTHER_SIGN_INS: Entry = Entry::new(
+    "other-sign-ins",
+    "Other sign-ins",
+    "Sign-ins that no Space uses for new tabs.",
+)
+.keywords(&[
+    "accounts",
+    "site data",
+    "logins",
+    "profiles",
+    "containers",
+    "make a space",
+    "delete",
+])
+.when(|state| state.has_spaces() && state.sign_ins().iter().any(|s| s.space.is_none()));
+
+pub(super) fn section(cx: &mut PageContext) -> El {
+    let create = Button::new("New Space")
         .icon(&icons::PLUS)
-        .on_press(|state: &mut AppState| state.edit_profile(None))
+        .disabled(!cx.state.can_add_space())
+        .on_press_tx(|state: &mut AppState, tx| state.open_space_editor(None, tx))
         .build(&cx.kit)
-        .key("profile-create");
+        .key("space-create");
     let mut rows = Vec::new();
-    if !cx.state.profile_editor
+    if cx.state.sign_in_editor.is_none()
         && let Some(error) = &cx.state.profile_error
     {
-        rows.push(
-            text(error.clone())
-                .role("alert")
-                .font(type_::BODY)
-                .color(cx.theme.danger)
-                .wrap(),
-        );
+        rows.push(alert(cx, error.clone()));
     }
-    for profile in cx.state.profile_list() {
-        rows.push(profile_row(cx, profile));
+    for profile in cx.state.openable_profiles() {
+        if let Err(error) = cx.state.containers_of(profile.id) {
+            rows.push(alert(cx, format!("Could not read sign-ins: {error}")));
+        }
+    }
+    for space in cx.state.browser.spaces().all() {
+        rows.push(space_row(cx, space));
     }
     if (START_IN.visible)(cx.state) {
         let mut choices = vec![(None, "Last used".to_owned())];
@@ -104,205 +130,198 @@ pub(super) fn profiles(cx: &mut PageContext) -> El {
     if (SHARE_SETTINGS.visible)(cx.state) {
         rows.push(super::sharing::row(cx));
     }
-    if (SITE_CONTAINERS.visible)(cx.state) {
-        let profile = cx.state.window_profile();
-        let create = Button::new("New Container")
-            .icon(&icons::PLUS)
-            .on_press(move |state: &mut AppState| state.edit_container(profile))
-            .build(&cx.kit)
-            .key("container-create");
-        let heading = row()
+    let extras: Vec<_> = cx
+        .state
+        .sign_ins()
+        .into_iter()
+        .filter(|sign_in| sign_in.space.is_none())
+        .collect();
+    if !extras.is_empty() {
+        let heading = col()
             .w_full()
-            .center_y()
-            .gap(space::S2)
-            .flex_wrap()
             .child(
-                text(SITE_CONTAINERS.title)
+                text(OTHER_SIGN_INS.title)
+                    .role("heading")
                     .font(type_::TITLE)
-                    .color(cx.theme.text)
-                    .grow(1.0),
+                    .color(cx.theme.text),
             )
-            .child(create);
-        rows.push(super::row::marked(cx, SITE_CONTAINERS.key(), heading));
-        rows.push(
-            text(SITE_CONTAINERS.description)
-                .font(type_::BODY)
-                .color(cx.theme.text_muted)
-                .wrap(),
-        );
-        match cx.state.containers_of(profile) {
-            Err(error) => rows.push(
-                text(format!("Could not read containers: {error}"))
-                    .role("alert")
-                    .color(cx.theme.danger)
+            .child(
+                text(OTHER_SIGN_INS.description)
+                    .font(type_::BODY)
+                    .color(cx.theme.text_muted)
                     .wrap(),
-            ),
-            Ok(entries) => {
-                for info in entries {
-                    let id = info.id;
-                    let confirm = cx.state.container_delete == Some((profile, id));
-                    let mut line = row()
-                        .w_full()
-                        .center_y()
-                        .gap(space::S2)
-                        .child(profiles::container_dot(info))
-                        .child(
-                            text(info.name.clone())
-                                .font(type_::BODY)
-                                .color(cx.theme.text)
-                                .grow(1.0)
-                                .min_w(0.0)
-                                .truncate(),
-                        );
-                    if !confirm {
-                        line = line.child(
-                            Button::new("Delete…")
-                                .variant(ButtonVariant::Neutral)
-                                .on_press(move |state: &mut AppState| {
-                                    state.container_delete = Some((profile, id))
-                                })
-                                .build(&cx.kit)
-                                .key(format!("delete-container-{}", id.raw()))
-                                .label(format!("Delete {} container", info.name)),
-                        );
-                    }
-                    rows.push(line);
-                    if confirm {
-                        rows.push(text(format!("Delete “{}” and permanently erase its cookies, cache and site data? Shared history and downloaded files will remain.", info.name))
-                        .font(type_::BODY).color(cx.theme.text).wrap());
-                        rows.push(
-                            actions([
-                                Button::new("Delete Container")
-                                    .variant(ButtonVariant::Danger)
-                                    .on_press_tx(move |state: &mut AppState, tx| {
-                                        state.delete_container(profile, id, tx)
-                                    })
-                                    .build(&cx.kit),
-                                Button::new("Cancel")
-                                    .variant(ButtonVariant::Neutral)
-                                    .on_press(|state: &mut AppState| state.container_delete = None)
-                                    .build(&cx.kit),
-                            ])
-                            .flex_wrap(),
-                        );
-                    }
-                }
-            }
-        }
+            );
+        rows.push(super::row::marked(cx, OTHER_SIGN_INS.key(), heading));
+        rows.extend(extras.into_iter().map(|sign_in| sign_in_row(cx, sign_in)));
     }
-    captioned_section(cx, PROFILES.title, &PROFILES, None, Some(create), rows)
+    captioned_section(cx, SPACES.title, &SPACES, None, Some(create), rows)
 }
 
-fn profile_row(cx: &mut PageContext, profile: &ProfileInfo) -> El {
-    let id = profile.id;
-    let current = id == cx.state.window_profile();
-    let active = profile.state == ProfileState::Active;
-    let opened = cx.state.profile_has_windows(id);
-    let key = format!("profile-actions-{}", id.raw());
-    let trigger = controls::icon_button(
-        &key,
-        &format!("Actions for {}", profile.name),
-        &icons::MORE,
-        theme::ICON_BUTTON,
-        cx.theme,
-    )
-    .on_press_tx(move |state: &mut AppState, tx| {
-        state.profile_actions_menu = Some(id);
-        tx.focus_when_shown(format!("profile-actions-{}-menu-item0", id.raw()), true);
-    });
-    let mut menu = Menu::new(format!("{key}-menu"))
-        .trigger(trigger)
-        .focus_return(key)
-        .placement(elaris_ui::Side::Bottom, elaris_ui::Align::End)
-        .open(cx.state.profile_actions_menu == Some(id))
-        .on_close(|state: &mut AppState| state.profile_actions_menu = None)
-        .item(MenuItem::new("Edit Profile…").disabled(!active).on_select(
-            move |state: &mut AppState| {
-                if let Some(profile) = state.profile_list().iter().find(|p| p.id == id).cloned() {
-                    state.edit_profile(Some(profile));
-                }
-            },
-        ));
-    if active {
-        menu = menu.item(
-            MenuItem::new("Open in New Window")
-                .on_select(move |state: &mut AppState| state.open_profile_window(id)),
-        );
-    }
-    if id != ProfileId::DEFAULT && !current {
-        menu = menu
-            .separator()
-            .item(MenuItem::new("Delete Profile…").on_select_tx(
-                move |state: &mut AppState, tx| {
-                    state.ask_delete_profile(id);
-                    tx.scroll_into_view("profile-delete-confirm");
-                },
-            ));
-    }
-    let menu = menu.build(cx.state, cx.theme, cx.overlays);
-    let status = if !active {
-        Some("Not ready")
-    } else if current {
-        Some("This space")
-    } else {
-        None
-    };
-    let name = text(profile.name.clone())
+fn alert(cx: &PageContext, error: String) -> El {
+    text(error)
+        .role("alert")
+        .font(type_::BODY)
+        .color(cx.theme.danger)
+        .wrap()
+}
+
+fn name(cx: &PageContext, name: &str) -> El {
+    text(name.to_owned())
         .font(type_::BODY)
         .color(cx.theme.text)
         .single_line()
         .truncate()
-        .min_w(0.0);
+        .min_w(0.0)
+}
+
+fn space_row(cx: &mut PageContext, space: &Space) -> El {
+    let id = space.id;
+    let spaces = cx.state.browser.spaces();
+    let only = spaces.len() == 1;
+    let sharing = (!only).then(|| match cx.state.space_data(id) {
+        (SpaceData::Share, with) => format!(
+            "Shares sign-ins with {}",
+            spaces.get(with).map_or("another Space", |s| &s.name)
+        ),
+        (SpaceData::SignIns, _) => "Separate sign-ins".into(),
+        (SpaceData::Everything, _) => "Separate everything".into(),
+    });
+    let key = format!("space-row-{}-actions", id.raw());
+    let trigger = controls::icon_button(
+        &key,
+        &format!("Actions for {}", space.name),
+        &icons::MORE,
+        theme::ICON_BUTTON,
+        cx.theme,
+    )
+    .on_press_tx({
+        let first = format!("{key}-menu-item0");
+        move |state: &mut AppState, tx| {
+            state.space_actions_menu = Some(id);
+            tx.focus_when_shown(first.clone(), true);
+        }
+    });
+    let menu = Menu::new(format!("{key}-menu"))
+        .trigger(trigger)
+        .focus_return(key)
+        .placement(elaris_ui::Side::Bottom, elaris_ui::Align::End)
+        .open(cx.state.space_actions_menu == Some(id))
+        .on_close(|state: &mut AppState| state.space_actions_menu = None)
+        .item(
+            MenuItem::new("Edit Space…").on_select_tx(move |state: &mut AppState, tx| {
+                state.space_actions_menu = None;
+                state.open_space_editor(Some(id), tx);
+            }),
+        )
+        .item(
+            MenuItem::new("Open in New Window").on_select_tx(move |state: &mut AppState, tx| {
+                state.space_actions_menu = None;
+                state.open_space_window(id, tx);
+            }),
+        )
+        .separator()
+        .item(MenuItem::new("Delete Space…").disabled(only).on_select_tx(
+            move |state: &mut AppState, tx| {
+                state.space_actions_menu = None;
+                state.open_space_editor(Some(id), tx);
+                state.ask_delete_space(tx);
+            },
+        ))
+        .build(cx.state, cx.theme, cx.overlays);
+    let muted = |label: String| {
+        text(label)
+            .font(type_::LABEL)
+            .color(cx.theme.text_muted)
+            .single_line()
+            .truncate()
+            .min_w(0.0)
+    };
+    let current = id == cx.state.browser.active_space();
+    row()
+        .key(format!("space-row-{}", id.raw()))
+        .w_full()
+        .center_y()
+        .gap(space::S2)
+        .child(
+            row()
+                .size(theme::MENU_ICON, theme::MENU_ICON)
+                .center()
+                .a11y_hidden()
+                .child(spaces::mark(space.icon.as_deref(), cx.theme.icon)),
+        )
+        .child(
+            col()
+                .grow(1.0)
+                .min_w(0.0)
+                .child(name(cx, &space.name))
+                .children(sharing.map(muted)),
+        )
+        .children(current.then(|| muted("This Space".into())))
+        .child(menu)
+}
+
+fn sign_in_row(cx: &PageContext, sign_in: SignIn) -> El {
+    let SignIn {
+        profile, container, ..
+    } = sign_in;
+    let id = format!("sign-in-{}-{}", profile.raw(), container.raw());
     let line = row()
         .w_full()
         .center_y()
         .gap(space::S2)
-        .child(profiles::badge(
-            profile,
-            opened && !current,
-            cx.theme,
-            cx.reduced_motion,
-        ));
-    let status = status.map(|label| text(label).font(type_::LABEL).color(cx.theme.text_muted));
-    let mut column = col()
-        .key(format!("profile-{}", id.raw()))
-        .w_full()
-        .gap(space::S2)
-        .transition(theme::overlay_row_transition(
-            cx.reduced_motion,
-            elaris_ui::Side::Bottom,
-        ))
-        .animated_changes();
-    column = if cx.narrow() {
-        let copy = col().grow(1.0).min_w(0.0).child(name).children(status);
-        column.child(line.child(copy).child(menu))
-    } else {
-        column.child(line.child(name.grow(1.0)).children(status).child(menu))
-    };
-    if cx.state.profile_delete_confirm == Some(id) {
-        column = column.child(delete_confirmation(cx, profile));
+        .flex_wrap()
+        .child(profiles::sign_in_dot(sign_in.color))
+        .child(name(cx, sign_in.label).grow(1.0));
+    if cx.state.sign_in_delete == Some((profile, container)) {
+        return col()
+            .key(id)
+            .w_full()
+            .gap(space::S2)
+            .child(line)
+            .child(delete_confirmation(cx, sign_in));
     }
-    column
+    let original = (profile, container) == (ProfileId::DEFAULT, ContainerId::DEFAULT);
+    let delete = (!original).then(|| {
+        Button::new("Delete…")
+            .variant(ButtonVariant::Neutral)
+            .on_press_tx(move |state: &mut AppState, tx| {
+                state.profile_error = None;
+                state.sign_in_delete = Some((profile, container));
+                tx.focus_when_shown("sign-in-delete-cancel", true);
+            })
+            .build(&cx.kit)
+            .key(format!("{id}-delete"))
+            .label(format!("Delete {} sign-in", sign_in.label))
+    });
+    line.key(id.clone())
+        .child(
+            Button::new("Make a Space")
+                .variant(ButtonVariant::Neutral)
+                .disabled(!cx.state.can_add_space())
+                .on_press_tx(move |state: &mut AppState, tx| {
+                    state.make_space(profile, container, tx)
+                })
+                .build(&cx.kit)
+                .key(format!("{id}-make-space"))
+                .label(format!("Make a Space from {}", sign_in.label)),
+        )
+        .children(delete)
 }
 
 /// Says what deleting removes, and what it does not, before it can happen.
-fn delete_confirmation(cx: &PageContext, profile: &ProfileInfo) -> El {
-    let id = profile.id;
+fn delete_confirmation(cx: &PageContext, sign_in: SignIn) -> El {
+    let data = if sign_in.container == ContainerId::DEFAULT {
+        "sign-ins, history, bookmarks and settings"
+    } else {
+        "sign-ins"
+    };
     col()
-        .key("profile-delete-confirm")
-        .transition(theme::overlay_row_transition(
-            cx.reduced_motion,
-            elaris_ui::Side::Bottom,
-        ))
-        .animated_changes()
         .w_full()
         .gap(space::S2)
         .child(
             text(format!(
-                "Delete “{}”? Its history, bookmarks, cookies, site data and \
-                 settings will be permanently deleted. Downloaded files, passkeys and \
-                 system credentials will remain.",
-                profile.name
+                "Delete “{}”? Its {data} are erased. Downloaded files and passkeys stay.",
+                sign_in.label
             ))
             .font(type_::BODY)
             .color(cx.theme.text)
@@ -310,17 +329,16 @@ fn delete_confirmation(cx: &PageContext, profile: &ProfileInfo) -> El {
         )
         .child(
             actions([
-                Button::new("Delete Profile")
+                Button::new("Erase sign-ins")
                     .variant(ButtonVariant::Danger)
-                    .on_press_tx(move |state: &mut AppState, tx| {
-                        state.confirm_delete_profile(id, tx)
-                    })
+                    .on_press_tx(AppState::delete_sign_in)
                     .build(&cx.kit)
-                    .key("profile-delete"),
+                    .key("sign-in-delete-confirm"),
                 Button::new("Cancel")
                     .variant(ButtonVariant::Neutral)
-                    .on_press(AppState::cancel_delete_profile)
-                    .build(&cx.kit),
+                    .on_press(|state: &mut AppState| state.sign_in_delete = None)
+                    .build(&cx.kit)
+                    .key("sign-in-delete-cancel"),
             ])
             .flex_wrap(),
         )

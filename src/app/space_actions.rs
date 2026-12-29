@@ -8,7 +8,7 @@ use std::borrow::Cow;
 use elaris_core::address::SearchEngine;
 use elaris_core::context::{ContainerId, ProfileId};
 use elaris_core::settings::Settings;
-use elaris_session::spaces::{MAX_SPACES, Space, SpaceId};
+use elaris_session::spaces::{MAX_NAME_CHARS, MAX_SPACES, Space, SpaceId};
 use elaris_ui::{GesturePhase, TextEdit, Tx, WheelEvent};
 
 use super::AppState;
@@ -28,6 +28,13 @@ pub(crate) enum SpaceData {
     Everything,
 }
 
+/// What the Space editor asks before it acts.
+pub(crate) enum SpaceConfirm {
+    /// Whether the open tabs take the new sign-ins too.
+    Reload,
+    Delete(Box<super::space_delete::DeleteSpace>),
+}
+
 /// The popover that creates a space or edits one.
 pub(crate) struct SpaceEditor {
     /// The space being edited, or `None` while creating one.
@@ -40,11 +47,10 @@ pub(crate) struct SpaceEditor {
     pub(crate) profile: ProfileId,
     pub(crate) source: SpaceId,
     pub(crate) data: SpaceData,
-    pub(crate) confirm_reload: bool,
+    /// The question in place of the fields, if any.
+    pub(crate) confirm: Option<SpaceConfirm>,
     /// `profile`'s settings when it is not the window's own, for its search providers.
     pub(crate) settings: Option<Box<Settings>>,
-    /// Delete was pressed and awaits its confirmation.
-    pub(crate) confirm_delete: Option<Box<super::space_delete::DeleteSpace>>,
     pub(crate) error: Option<String>,
 }
 
@@ -323,14 +329,13 @@ impl AppState {
             profile,
             data,
             source,
-            confirm_reload: false,
+            confirm: None,
             target: existing.as_ref().map(|space| space.id),
             name: TextEdit::new(existing.as_ref().map_or("", |space| space.name.as_str())),
             icon: existing.as_ref().and_then(|space| space.icon.clone()),
             engine: existing
                 .as_ref()
                 .and_then(|space| space.search_engine.clone()),
-            confirm_delete: None,
             error: None,
         });
         tx.focus_when_shown("space-name", true);
@@ -343,7 +348,8 @@ impl AppState {
         }
     }
 
-    fn space_data(&self, id: SpaceId) -> (SpaceData, SpaceId) {
+    /// How `id` keeps its data, and the Space it shares it with or would share it with.
+    pub(crate) fn space_data(&self, id: SpaceId) -> (SpaceData, SpaceId) {
         let active = self.browser.active_space();
         let others = self.browser.spaces().all().iter().filter(|s| s.id != id);
         let same = self.browser.space_sign_in(id);
@@ -463,7 +469,7 @@ impl AppState {
             .spaces_ui
             .editor
             .as_ref()
-            .is_some_and(|e| e.confirm_reload)
+            .is_some_and(|e| matches!(e.confirm, Some(SpaceConfirm::Reload)))
         {
             self.save_space_choice(Some(reload), tx);
         }
@@ -473,7 +479,7 @@ impl AppState {
         if let Err(error) = self.save_space(reload, tx)
             && let Some(editor) = self.spaces_ui.editor.as_mut()
         {
-            editor.confirm_reload = false;
+            editor.confirm = None;
             editor.error = Some(error);
         }
     }
@@ -487,7 +493,7 @@ impl AppState {
             .text
             .trim()
             .chars()
-            .take(elaris_session::spaces::MAX_NAME_CHARS)
+            .take(MAX_NAME_CHARS)
             .collect::<String>();
         if name.is_empty() {
             return Err("Enter a Space name.".into());
@@ -534,7 +540,7 @@ impl AppState {
                     .collect();
                 if !tabs.is_empty() && reload.is_none() {
                     self.dismiss_space_picker();
-                    self.spaces_ui.editor.as_mut().unwrap().confirm_reload = true;
+                    self.spaces_ui.editor.as_mut().unwrap().confirm = Some(SpaceConfirm::Reload);
                     return Ok(());
                 }
                 if reload == Some(true) && !tabs.is_empty() {
@@ -545,28 +551,64 @@ impl AppState {
             }
             self.close_space_editor();
         } else {
-            if !self.has_spaces() || !self.can_add_space() {
-                return Err(format!("A window holds up to {MAX_SPACES} Spaces."));
-            }
-            let site = self.prepare_space_site(&target, &name)?;
-            let (profile, container) = site.key();
-            let Some(id) = self.browser.create_space(&name, None, engine, profile) else {
-                drop(site);
-                self.rollback_space_site(target, profile, container)?;
-                return Err("Could not create this Space.".into());
-            };
-            self.browser.set_space_icon(id, icon);
-            self.browser.set_space_container(
-                id,
-                (container != ContainerId::DEFAULT).then(|| container.raw()),
-            );
-            self.switch_space(id, tx);
-            self.publish_spaces();
+            self.create_space(&name, icon, engine, target, tx)?;
         }
         if let Some(issue) = crate::profiles::opened().and_then(|host| host.take_sharing_issue()) {
             self.report_profile_sharing_issue(issue, tx);
         }
         Ok(())
+    }
+
+    fn create_space(
+        &mut self,
+        name: &str,
+        icon: Option<String>,
+        engine: Option<String>,
+        target: SpaceTarget,
+        tx: &mut Tx,
+    ) -> Result<(), String> {
+        if !self.has_spaces() || !self.can_add_space() {
+            return Err(format!("A window holds up to {MAX_SPACES} Spaces."));
+        }
+        let site = self.prepare_space_site(&target, name)?;
+        let (profile, container) = site.key();
+        let Some(id) = self.browser.create_space(name, None, engine, profile) else {
+            drop(site);
+            self.rollback_space_site(target, profile, container)?;
+            return Err("Could not create this Space.".into());
+        };
+        self.browser.set_space_icon(id, icon);
+        self.browser.set_space_container(
+            id,
+            (container != ContainerId::DEFAULT).then(|| container.raw()),
+        );
+        self.switch_space(id, tx);
+        self.publish_spaces();
+        Ok(())
+    }
+
+    /// Gives a sign-in that no Space uses a Space of its own, under the same name.
+    pub(crate) fn make_space(&mut self, profile: ProfileId, container: ContainerId, tx: &mut Tx) {
+        self.sign_in_delete = None;
+        self.profile_error = None;
+        self.sync_profile_directory();
+        let name = self.sign_in(profile, container).map(|sign_in| {
+            sign_in
+                .label
+                .chars()
+                .take(MAX_NAME_CHARS)
+                .collect::<String>()
+        });
+        let site = self
+            .represent_profile(profile.raw())
+            .and_then(|profile| self.browser.site(profile, container));
+        let result = match (name, site) {
+            (Some(name), Some(site)) => {
+                self.create_space(&name, None, None, SpaceTarget::Existing(site), tx)
+            }
+            _ => Err("These sign-ins are unavailable.".into()),
+        };
+        self.profile_error = result.err();
     }
 
     /// Allocate storage only after the edit is valid and every page has agreed to unload.
@@ -701,6 +743,11 @@ impl AppState {
     fn space_edit_refusal(&self, space: SpaceId) -> Option<String> {
         if self.tab_transfer_blocks_session() {
             return Some(super::transfer::WAIT.into());
+        }
+        if let Some(local) = self.browser.spaces().get(space)
+            && self.session_shared().sessions().catalog.was_deleted(local)
+        {
+            return Some("This Space was deleted in another window.".into());
         }
         self.closing_tabs
             .iter()

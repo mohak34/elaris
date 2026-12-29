@@ -196,7 +196,6 @@ impl AppState {
         let mut state = Self {
             window_id,
             extension_window: Default::default(),
-            profile_deletion: None,
             omnibox: omnibox::State::new(owner),
             gallery: Default::default(),
             bookmark_hint_cache: std::cell::RefCell::new(None),
@@ -301,17 +300,10 @@ impl AppState {
             route_editor: Default::default(),
             site_filter: TextEdit::default(),
             spaces_ui: Default::default(),
-            profile_editor: false,
-            container_editor: None,
-            container_delete: None,
+            sign_in_editor: None,
+            sign_in_delete: None,
+            space_actions_menu: None,
             containers: Default::default(),
-            profile_picker_open: false,
-            profile_target: None,
-            profile_color: None,
-            profile_icon: None,
-            profile_actions_menu: None,
-            profile_name: TextEdit::default(),
-            profile_delete_confirm: None,
             profile_directory: Vec::new(),
             profile_directory_revision: 0,
             profile_error: None,
@@ -483,6 +475,7 @@ impl AppState {
 
     /// Restore the profile on first use. A missing, deleted or fenced profile never falls
     /// back to another profile's storage.
+    #[cfg(test)]
     pub(crate) fn new_window_for_profile(profile: ProfileId) -> Result<Self, String> {
         let mut state = crate::startup_perf::measure_once("application_state_construction", || {
             Self::build_inner(None, false, profile)

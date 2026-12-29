@@ -74,10 +74,10 @@ pub(super) const ENTRIES: &[&Entry] = &[
     &DOWNLOADS,
     &ASK_DOWNLOAD_LOCATION,
     &HIDE_IDLE_DOWNLOADS,
-    &super::profiles::PROFILES,
+    &super::profiles::SPACES,
     &super::profiles::START_IN,
     &super::profiles::SHARE_SETTINGS,
-    &super::profiles::SITE_CONTAINERS,
+    &super::profiles::OTHER_SIGN_INS,
     &FEEDBACK_BAR,
 ];
 
@@ -105,26 +105,25 @@ pub(super) fn sections(cx: &mut PageContext) -> Vec<El> {
             ),
         ],
     );
-    vec![
-        browser,
-        launch,
-        downloads(cx),
-        super::profiles::profiles(cx),
-        section(
-            "Help & feedback",
-            "Updates and support",
-            cx.theme,
-            [
-                page_link(cx, super::ABOUT_CATEGORY, Some("About Elaris")),
-                preference(
-                    cx,
-                    &FEEDBACK_BAR,
-                    |s| s.settings.show_feedback_bar,
-                    AppState::set_show_feedback_bar,
-                ),
-            ],
-        ),
-    ]
+    let mut sections = vec![browser, launch, downloads(cx)];
+    if (super::profiles::SPACES.visible)(cx.state) {
+        sections.push(super::profiles::section(cx));
+    }
+    sections.push(section(
+        "Help & feedback",
+        "Updates and support",
+        cx.theme,
+        [
+            page_link(cx, super::ABOUT_CATEGORY, Some("About Elaris")),
+            preference(
+                cx,
+                &FEEDBACK_BAR,
+                |s| s.settings.show_feedback_bar,
+                AppState::set_show_feedback_bar,
+            ),
+        ],
+    ));
+    sections
 }
 
 fn startup(cx: &mut PageContext) -> El {

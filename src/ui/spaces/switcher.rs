@@ -14,7 +14,7 @@ const KEY: &str = "toolbar-spaces";
 const DOT: f32 = space::S2;
 const PADDING: f32 = 2.0 * theme::ROW_PADDING + theme::MENU_ICON + theme::MENU_ICON_GAP;
 
-fn mark(token: Option<&str>, color: Color) -> El {
+pub(in crate::ui) fn mark(token: Option<&str>, color: Color) -> El {
     match spaces::symbol(token) {
         Some(glyph) => icon(glyph, theme::MENU_ICON).color(color),
         None => el().size(DOT, DOT).radius(DOT / 2.0).fill(color),

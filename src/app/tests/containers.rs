@@ -136,6 +136,42 @@ fn new_spaces_share_separate_or_isolate_data_and_editing_preserves_the_choice() 
 }
 
 #[test]
+fn make_a_space_reuses_named_and_whole_sign_ins_without_creating_storage() {
+    let root = tempfile::tempdir().unwrap();
+    let host = crate::profiles::host(Paths::for_profile_root(root.path())).unwrap();
+    let home = ProfileId::DEFAULT;
+    let lease = host.services(home).unwrap().lease();
+    let mail = lease.create_container("Old Gmail", "blue").unwrap();
+    let client = host.create("Client").unwrap();
+    let mut state = AppState::new(None);
+    for (profile, container, name) in [
+        (home, mail, "Old Gmail"),
+        (client, ContainerId::DEFAULT, "Client"),
+    ] {
+        state.make_space(profile, container, &mut Tx::default());
+        let space = state.browser.active_space();
+        assert_eq!(state.browser.spaces().get(space).unwrap().name, name);
+        assert_eq!(
+            state.browser.space_sign_in(space),
+            Some((profile, container))
+        );
+        assert_eq!(
+            state.sign_in(profile, container).unwrap().space,
+            Some(space)
+        );
+        let window = state.window_for_space(space).unwrap();
+        assert_eq!(
+            window.browser.active_tab().unwrap().site().key(),
+            (profile, container)
+        );
+        crate::app::unregister_window(window.window_id);
+    }
+    assert_eq!(host.list().unwrap().len(), 2);
+    assert_eq!(lease.containers().unwrap().len(), 1);
+    crate::app::unregister_window(state.window_id);
+}
+
+#[test]
 fn failed_sign_in_creation_leaves_no_partial_space_or_storage() {
     let root = tempfile::tempdir().unwrap();
     let host = crate::profiles::host(Paths::for_profile_root(root.path())).unwrap();
@@ -173,8 +209,8 @@ fn a_space_default_applies_to_new_tabs_only_and_survives_a_restart() {
     let projects = state.browser.active_space();
     assert_ne!(first, projects);
     assert_eq!(state.browser.space_container(), Some(work));
-    state.container_delete = Some((profile, work));
-    state.delete_container(profile, work, &mut tx);
+    state.sign_in_delete = Some((profile, work));
+    state.delete_sign_in(&mut tx);
     assert!(state.profile_error.is_some());
     assert!(lease.in_container(work).is_ok());
     state.open_in_container(profile, personal, MAIL, &mut tx);
@@ -556,8 +592,8 @@ fn a_new_sign_in_opens_the_address_and_remains_available_as_an_extra() {
     let mut state = AppState::new(Some(MAIL));
     let original = state.browser.active_tab().unwrap().id();
     state.new_sign_in(MAIL);
-    state.profile_name = elaris_ui::TextEdit::new("Old Gmail");
-    state.save_profile(&mut Tx::default());
+    state.sign_in_editor.as_mut().unwrap().name = elaris_ui::TextEdit::new("Old Gmail");
+    state.save_sign_in(&mut Tx::default());
     let tab = state.browser.active_tab().unwrap();
     assert_ne!(tab.id(), original);
     assert_eq!(tab.url, MAIL);
@@ -577,11 +613,11 @@ fn container_tabs_keep_their_owner_through_navigation_popups_and_transfer() {
     let ordinary = state.browser.active_tab().unwrap().id();
     let (engine, fake) = Engine::fake();
     state.browser.connect(engine.clone());
-    state.edit_container(profile);
-    state.profile_name = elaris_ui::TextEdit::new("Office");
+    state.edit_sign_in(profile, None);
+    state.sign_in_editor.as_mut().unwrap().name = elaris_ui::TextEdit::new("Office");
     let mut tx = Tx::default();
-    state.save_profile(&mut tx);
-    assert!(!state.profile_editor, "{:?}", state.profile_error);
+    state.save_sign_in(&mut tx);
+    assert!(state.sign_in_editor.is_none(), "{:?}", state.profile_error);
     let id = state.containers_of(profile).unwrap()[0].id;
     let key = ContextKey::Persistent(profile, id);
     state.open_in_container(profile, id, MAIL, &mut tx);
@@ -932,8 +968,8 @@ fn container_session_restores_favourites_and_refuses_deleted_owners() {
             .iter()
             .any(|tab| tab.section() == TabSection::Favourite && tab.container_id() == id)
     );
-    state.container_delete = Some((profile, id));
-    state.delete_container(profile, id, &mut Tx::default());
+    state.sign_in_delete = Some((profile, id));
+    state.delete_sign_in(&mut Tx::default());
     assert!(state.profile_error.is_some());
     for window in [state, restored] {
         crate::app::unregister_window(window.window_id);
@@ -972,8 +1008,8 @@ fn deleting_a_container_waits_for_the_last_tab_close_to_reach_disk() {
     let saved = disk();
     assert!((0..saved.tabs.len()).any(|i| saved.tab_container(i) == Some(id.raw())));
     state.browser.close_tab(tab);
-    state.container_delete = Some((profile, id));
-    state.delete_container(profile, id, &mut Tx::default());
+    state.sign_in_delete = Some((profile, id));
+    state.delete_sign_in(&mut Tx::default());
     assert_eq!(state.profile_error, None);
     assert!(lease.in_container(id).is_err());
     let saved = disk();
@@ -1148,8 +1184,8 @@ fn a_closed_window_that_blocks_a_container_deletion_can_be_reopened() {
     let [id, other] = ["Clients", "Mail"].map(|name| lease.create_container(name, "blue").unwrap());
     let mut state = AppState::new(Some(MAIL));
     let delete = |state: &mut AppState| {
-        state.container_delete = Some((profile, id));
-        state.delete_container(profile, id, &mut Tx::default());
+        state.sign_in_delete = Some((profile, id));
+        state.delete_sign_in(&mut Tx::default());
     };
     state.open_in_container(profile, id, MAIL, &mut Tx::default());
     let tab = state.browser.active_tab().unwrap().id();
@@ -1614,14 +1650,14 @@ fn pending_space_container_changes_guard_deletion_before_the_next_save() {
     one.save_space_editor(&mut tx);
     one.answer_space_reload(false, &mut tx);
     let work = lease.containers().unwrap()[0].id;
-    two.container_delete = Some((profile, work));
-    two.delete_container(profile, work, &mut tx);
+    two.sign_in_delete = Some((profile, work));
+    two.delete_sign_in(&mut tx);
     assert!(two.profile_error.is_some());
     assert!(lease.in_container(work).is_ok());
 
     one.browser.set_space_container(space, None);
-    one.container_delete = Some((profile, work));
-    one.delete_container(profile, work, &mut tx);
+    one.sign_in_delete = Some((profile, work));
+    one.delete_sign_in(&mut tx);
     assert_eq!(one.profile_error, None);
     assert!(lease.in_container(work).is_err());
     for window in [one, two] {

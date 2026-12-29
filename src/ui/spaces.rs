@@ -5,7 +5,7 @@ mod fields;
 pub(crate) mod icon_picker;
 mod switcher;
 
-use super::{components::identity, icons, theme};
+use super::{icons, theme};
 use elaris_ui::{Color, El, Icon, el};
 
 const SYMBOLS: [(&str, &str, &Icon); 20] = [
@@ -37,7 +37,6 @@ pub(super) fn symbol(token: Option<&str>) -> Option<&'static Icon> {
         .iter()
         .find(|entry| entry.0 == token)
         .map(|entry| entry.2)
-        .or_else(|| identity::resolve(Some(token)).icon)
 }
 
 pub(super) fn dot(cell: f32, color: Color) -> El {
@@ -50,4 +49,4 @@ pub(super) fn dot(cell: f32, color: Color) -> El {
 pub(super) use editor::view as editor;
 #[cfg(test)]
 pub(crate) use fields::engine_options;
-pub(super) use switcher::{management_menu, space_items, switcher, titlebar_width};
+pub(super) use switcher::{management_menu, mark, space_items, switcher, titlebar_width};

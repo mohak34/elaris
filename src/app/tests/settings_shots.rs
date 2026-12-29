@@ -401,7 +401,7 @@ fn settings_screenshots() {
                     });
                 }
                 let preview = match key {
-                    "containers-settings" => Some("container-create"),
+                    "containers-settings" => Some("setting-other-sign-ins"),
                     "settings-preview-pinned" => Some("setting-empty-window-address-bar"),
                     "settings-preview-sidebar" => Some("setting-hidden-sidebar"),
                     "settings-preview-split" => Some("setting-split-all-titles"),
@@ -427,7 +427,8 @@ fn settings_screenshots() {
                     let target = match key {
                         "profiles-start-in" if size_name != "min" => "setting-share-settings",
                         "profiles" | "profiles-start-in" => "setting-start-in",
-                        _ => "profile-2",
+                        "profiles-delete" => "sign-in-delete-confirm",
+                        _ => "setting-spaces",
                     };
                     runtime.update(|_, tx| tx.scroll_into_view(target));
                 }
@@ -738,7 +739,7 @@ pub(super) fn fixture(key: &'static str) -> AppState {
         state.ask_delete_space(tx);
         return state;
     }
-    if key.starts_with("containers-") || key == "profiles-start-in" {
+    if key.starts_with("containers-") || key.starts_with("profiles") {
         let root = tempfile::tempdir().unwrap();
         let host = crate::profiles::host(elaris_core::paths::Paths::for_profile_root(root.path()))
             .unwrap();
@@ -784,7 +785,7 @@ pub(super) fn fixture(key: &'static str) -> AppState {
                     state.browser.activate_tab(home);
                 }
             }
-            "containers-editor" => state.edit_container(profile),
+            "containers-editor" => state.edit_sign_in(profile, None),
             "containers-space"
             | "containers-new-space"
             | "containers-new-separate"
@@ -818,7 +819,14 @@ pub(super) fn fixture(key: &'static str) -> AppState {
             "containers-horizontal" => {
                 state.set_tab_layout(elaris_core::settings::TabLayout::Horizontal)
             }
-            "containers-settings" | "profiles-start-in" => {
+            "containers-settings"
+            | "profiles-start-in"
+            | "profiles"
+            | "profiles-actions"
+            | "profiles-error"
+            | "profiles-edit"
+            | "profiles-new"
+            | "profiles-delete" => {
                 if key == "profiles-start-in" {
                     let office = host.create("Office").unwrap();
                     state.represent_profile(office.raw()).unwrap();
@@ -834,6 +842,21 @@ pub(super) fn fixture(key: &'static str) -> AppState {
                     .open_tab_in_front_as("elaris://settings", profile)
                     .unwrap();
                 state.show_settings_category("settings-general");
+                let home = state.browser.active_space();
+                state.browser.rename_space(home, "Home");
+                match key {
+                    "profiles-actions" => state.space_actions_menu = Some(home),
+                    "profiles-error" => {
+                        state.edit_sign_in(profile, None);
+                        state.save_sign_in(&mut tx);
+                    }
+                    "profiles-new" => state.open_space_editor(None, &mut tx),
+                    "profiles-edit" => state.open_space_editor(Some(home), &mut tx),
+                    "profiles-delete" => {
+                        state.sign_in_delete = Some((profile, lease.containers().unwrap()[0].id))
+                    }
+                    _ => {}
+                }
             }
             _ => {}
         }
@@ -933,37 +956,6 @@ pub(super) fn fixture(key: &'static str) -> AppState {
                 .tab_mut(tab)
                 .unwrap()
                 .update(crate::engine::TabUpdate::NavigationCommitted(route.into()));
-        }
-        "profiles" | "profiles-actions" | "profiles-error" | "profiles-edit" | "profiles-new"
-        | "profiles-delete" => {
-            state.show_settings_category("settings-general");
-            let dir = tempfile::tempdir().unwrap();
-            let registry = elaris_core::profiles::ProfileRegistry::open(
-                elaris_core::paths::Paths::for_profile_root(dir.path()),
-            )
-            .unwrap();
-            let work = registry.create("Work").unwrap();
-            registry.create("Personal").unwrap();
-            registry
-                .set_appearance(work, Some("green"), Some("star"))
-                .unwrap();
-            state.profile_directory = registry.list().unwrap();
-            if key == "profiles-actions" {
-                state.profile_actions_menu = Some(work);
-            }
-            if key == "profiles-error" {
-                state.edit_profile(None);
-                state.save_profile(&mut Tx::default());
-            }
-            if key == "profiles-new" {
-                state.edit_profile(None);
-            }
-            if key == "profiles-edit" {
-                state.edit_profile(Some(state.profile_directory[1].clone()));
-            }
-            if key == "profiles-delete" {
-                state.ask_delete_profile(work);
-            }
         }
         "gallery" => state.settings_search.insert("tabs"),
         "cheatsheet" => state.shortcut_cheatsheet_open = true,

@@ -608,17 +608,26 @@ fn a_new_profile_is_made_even_when_the_settings_it_shares_cannot_be_saved() {
     let mut state = AppState::new(None);
     std::fs::create_dir_all(&file).unwrap();
 
-    state.edit_profile(None);
-    state.profile_name.text = "Work".into();
-    state.save_profile(&mut Tx::default());
-    assert!(!state.profile_editor, "nothing is left to submit again");
-    assert_eq!(state.profile_error, None);
+    let create = |state: &mut AppState, name: &str| {
+        let tx = &mut Tx::default();
+        state.open_space_editor(None, tx);
+        state.choose_space_data(crate::app::space_actions::SpaceData::Everything);
+        state.spaces_ui.editor.as_mut().unwrap().name.text = name.into();
+        state.save_space_editor(tx);
+        assert!(
+            state.spaces_ui.editor.is_none(),
+            "nothing is left to submit again"
+        );
+    };
+    let home = state.browser.active_space();
+    create(&mut state, "Work");
     assert!(state.configuration_issue.is_some());
     let toast = &state.toasts.shown.last().unwrap().toast;
     assert_eq!(toast.detail, state.configuration_issue);
     let profiles = host.list().unwrap();
     assert_eq!(profiles.len(), 2);
     let work = profiles[1].clone();
+    state.switch_space(home, &mut Tx::default());
 
     // The controls still change the profile they belong to.
     let dark = |id| {
@@ -631,17 +640,15 @@ fn a_new_profile_is_made_even_when_the_settings_it_shares_cannot_be_saved() {
     assert!(dark(ProfileId::DEFAULT));
     assert!(!dark(work.id));
 
-    // Saving a profile tries again.
+    // Creating another separate Space retries sharing.
     std::fs::remove_dir(&file).unwrap();
     state.configuration_issue = None;
-    state.edit_profile(Some(work.clone()));
-    state.save_profile(&mut Tx::default());
-    assert!(!state.profile_editor, "{:?}", state.profile_error);
+    create(&mut state, "Studio");
     assert_eq!(state.configuration_issue, None);
     assert_eq!(state.shared_groups(), SettingsGroup::BY_DEFAULT.into());
     assert!(dark(work.id));
     assert!(file.is_file());
-    assert_eq!(host.list().unwrap().len(), 2);
+    assert_eq!(host.list().unwrap().len(), 3);
     crate::app::unregister_window(state.window_id);
 }
 

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
-//! The switch that has every profile share settings, and the dialog that picks which.
+//! The switch that shares settings with Spaces that use Separate everything, and the dialog that
+//! picks which.
 
 use elaris_core::shared_settings::SettingsGroup;
 use elaris_ui::tok::{space, type_};

@@ -6,7 +6,10 @@ use elaris_ui::{Align, El, ScrollSpec, TextStyle, col, el, row, text};
 use elaris_ui_kit::{Button, ButtonVariant, Kit};
 
 use super::{fields, icon_picker};
-use crate::app::{AppState, space_actions::SpaceData};
+use crate::app::{
+    AppState,
+    space_actions::{SpaceConfirm, SpaceData},
+};
 use crate::ui::components::widgets;
 use crate::ui::theme::{self, Theme};
 
@@ -26,19 +29,16 @@ pub(in crate::ui) fn view(state: &AppState, theme: &Theme) -> Option<El> {
     let spaces = state.browser.spaces();
     let creating = state.making_space();
     let mut menus = Vec::new();
-    let title = if editor.confirm_delete.is_some() {
-        "Delete Space?"
-    } else if editor.confirm_reload {
-        "Reload open tabs?"
-    } else if creating {
-        "New Space"
-    } else {
-        "Edit Space"
+    let title = match &editor.confirm {
+        Some(SpaceConfirm::Delete(_)) => "Delete Space?",
+        Some(SpaceConfirm::Reload) => "Reload open tabs?",
+        None if creating => "New Space",
+        None => "Edit Space",
     };
     let kit = theme.dialog_kit();
     let well = theme.dialog_well();
     let height = field_height(state);
-    let compact = height == theme::ACTION_HEIGHT && editor.confirm_delete.is_none();
+    let compact = height == theme::ACTION_HEIGHT && editor.confirm.is_none();
     let action_height = height.min(theme::FIELD_HEIGHT);
     let empty = editor.name.text.is_empty();
     let name = fields::name(theme, editor)
@@ -84,7 +84,7 @@ pub(in crate::ui) fn view(state: &AppState, theme: &Theme) -> Option<El> {
             menus,
         ))
     };
-    if compact && !editor.confirm_reload {
+    if compact {
         name_row = row()
             .w_full()
             .gap(space::S2)
@@ -107,13 +107,13 @@ pub(in crate::ui) fn view(state: &AppState, theme: &Theme) -> Option<El> {
                 .color(theme.text)
                 .w_full(),
         );
-        if editor.confirm_delete.is_none() && !editor.confirm_reload {
+        if editor.confirm.is_none() {
             body = body.child(name_row);
             if !compact {
                 body = body.child(icon(theme::ICON_BUTTON, &mut menus));
             }
         }
-        if editor.confirm_reload {
+        if matches!(editor.confirm, Some(SpaceConfirm::Reload)) {
             body = body.child(text("Reload the tabs in this Space with its new sign-ins, or leave them signed in as they are.")
                 .key("space-reload-question").font(type_::BODY).color(theme.text).wrap().w_full().px(space::S3));
         } else {
@@ -149,31 +149,29 @@ pub(in crate::ui) fn view(state: &AppState, theme: &Theme) -> Option<El> {
             .h(action_height)
             .radius(action_height / 2.0)
     };
-    let (cancel, submit, key) = if let Some(delete) = &editor.confirm_delete {
-        (
+    let (cancel, submit, key) = match &editor.confirm {
+        Some(SpaceConfirm::Delete(delete)) => (
             Button::new("Keep").on_press(AppState::cancel_delete_space),
             Button::new(delete.button())
                 .variant(ButtonVariant::Danger)
                 .on_press_tx(AppState::delete_space_confirmed),
             "space-delete-confirm",
-        )
-    } else if editor.confirm_reload {
-        (
+        ),
+        Some(SpaceConfirm::Reload) => (
             Button::new("Leave them")
                 .on_press_tx(|state: &mut AppState, tx| state.answer_space_reload(false, tx)),
             Button::new("Reload open tabs")
                 .variant(ButtonVariant::Submit)
                 .on_press_tx(|state: &mut AppState, tx| state.answer_space_reload(true, tx)),
             "space-reload",
-        )
-    } else {
-        (
+        ),
+        None => (
             Button::new("Discard").on_press(AppState::close_space_editor),
             Button::new(if creating { "Create" } else { "Save" })
                 .variant(ButtonVariant::Submit)
                 .on_press_tx(AppState::save_space_editor),
             "space-save",
-        )
+        ),
     };
     let actions =
         widgets::dialog_actions(&kit, [action(cancel, "space-cancel"), action(submit, key)]);
@@ -373,11 +371,11 @@ fn edit_options(
     menus: &mut Vec<El>,
 ) -> El {
     let spaces = state.browser.spaces();
-    if let Some(delete) = state
+    if let Some(SpaceConfirm::Delete(delete)) = state
         .spaces_ui
         .editor
         .as_ref()
-        .and_then(|editor| editor.confirm_delete.as_ref())
+        .and_then(|editor| editor.confirm.as_ref())
     {
         return col().w_full().px(14.0).child(
             text(delete.message())

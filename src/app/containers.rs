@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 use super::AppState;
-use super::space_delete::EraseRefusal;
+use super::space_delete::{EraseRefusal, SiteId, finishes_later};
 pub(crate) use crate::browser::opens_in_containers;
 use elaris_core::appearance::AccentColor;
 use elaris_core::context::{ContainerId, ProfileId};
@@ -18,6 +18,15 @@ pub(crate) struct SignIn<'a> {
     pub(crate) container: ContainerId,
     pub(crate) space: Option<SpaceId>,
     pub(crate) label: &'a str,
+    pub(crate) color: AccentColor,
+}
+
+/// The New Sign-in dialog.
+pub(crate) struct SignInEditor {
+    pub(crate) profile: ProfileId,
+    /// The page to load once the sign-in is made.
+    pub(crate) url: Option<String>,
+    pub(crate) name: elaris_ui::TextEdit,
     pub(crate) color: AccentColor,
 }
 
@@ -137,12 +146,23 @@ impl AppState {
             .map_or(Ok(&[]), |entry| entry.1.as_deref().map_err(String::as_str))
     }
 
-    pub(crate) fn edit_container(&mut self, profile: ProfileId) {
+    /// Opens the New Sign-in dialog for `profile`, which then loads `url` with what it made.
+    pub(crate) fn edit_sign_in(&mut self, profile: ProfileId, url: Option<String>) {
         if !self.browser.private && self.browser.profile_lease(profile).is_some() {
-            self.edit_profile(None);
-            self.container_editor = Some((profile, None));
-            self.profile_color = Some("blue".into());
+            self.profile_error = None;
+            self.sign_in_delete = None;
+            self.sign_in_editor = Some(SignInEditor {
+                profile,
+                url,
+                name: elaris_ui::TextEdit::default(),
+                color: AccentColor::Blue,
+            });
         }
+    }
+
+    pub(crate) fn close_sign_in_editor(&mut self) {
+        self.sign_in_editor = None;
+        self.profile_error = None;
     }
 
     pub(super) fn containers_changed(&mut self) {
@@ -150,7 +170,11 @@ impl AppState {
         self.sync_profile_directory();
     }
 
-    pub(super) fn save_container(&mut self, profile: ProfileId, tx: &mut Tx) {
+    pub(crate) fn save_sign_in(&mut self, tx: &mut Tx) {
+        let Some(editor) = &self.sign_in_editor else {
+            return;
+        };
+        let profile = editor.profile;
         let Some(lease) = self
             .browser
             .profile_lease(profile)
@@ -159,13 +183,10 @@ impl AppState {
             self.profile_error = Some("These sign-ins are unavailable.".into());
             return;
         };
-        match lease.create_container(
-            &self.profile_name.text,
-            self.profile_color.as_deref().unwrap_or_default(),
-        ) {
+        match lease.create_container(&editor.name.text, editor.color.config_key()) {
             Ok(id) => {
-                let url = self.container_editor.take().and_then(|(_, url)| url);
-                self.close_profile_editor();
+                let url = self.sign_in_editor.take().and_then(|editor| editor.url);
+                self.close_sign_in_editor();
                 self.containers_changed();
                 if let Some(url) = url {
                     self.open_in_container(profile, id, &url, tx);
@@ -175,31 +196,41 @@ impl AppState {
         }
     }
 
-    pub(crate) fn delete_container(&mut self, profile: ProfileId, id: ContainerId, tx: &mut Tx) {
-        if self.container_delete.take() != Some((profile, id))
-            || self.browser.private
-            || self.window_profile() != profile
-        {
+    /// Erases the extra sign-in Settings asked about, or says why it stays.
+    pub(crate) fn delete_sign_in(&mut self, tx: &mut Tx) {
+        let Some((profile, container)) = self.sign_in_delete.take() else {
             return;
-        }
-        self.profile_error = self
-            .remove_container(profile, id)
-            .err()
-            .map(|error| error.to_string());
-        let holds = move |session: &elaris_session::Session| {
-            session.uses_container(profile.raw(), id.raw())
         };
-        // Nothing else can take the container out of a saved window that is not open.
-        let saved =
-            self.profile_error.is_some() && self.session_shared().sessions().skipped().any(holds);
-        if saved {
-            self.offer_skipped_windows(
-                "Saved windows still use this sign-in",
-                "Reopen them to change their defaults or close tabs",
-                holds,
-                tx,
-            );
-        }
+        self.profile_error = None;
+        let site = SiteId { profile, container };
+        let label = self.sign_in_name(site, "These sign-ins");
+        self.erase_unused_site(profile, container, tx, move |state, tx, result| {
+            let Err(refusal) = result else {
+                state.profile_error = None;
+                state.toasts.show(tx, "Sign-in deleted");
+                return;
+            };
+            if state.finishes_erasing_later(site) {
+                state.toasts.show(tx, finishes_later(&label));
+                return;
+            }
+            state.profile_error = Some(refusal.to_string());
+            // Nothing else can take the sign-in out of a saved window that is not open.
+            if refusal == EraseRefusal::SavedWindow {
+                state.offer_skipped_windows(
+                    "Saved windows still use this sign-in",
+                    "Reopen them to change their Spaces or close tabs",
+                    move |session| {
+                        if container == ContainerId::DEFAULT {
+                            session.uses_profile(profile.raw())
+                        } else {
+                            session.uses_container(profile.raw(), container.raw())
+                        }
+                    },
+                    tx,
+                );
+            }
+        });
     }
 
     pub(super) fn remove_container(
@@ -243,10 +274,19 @@ impl AppState {
                     .map(std::sync::Arc::new)
             })
             .ok_or(EraseRefusal::Unavailable)?;
-        lease.delete_container(id)?;
+        let result = lease.delete_container(id);
         drop(windows);
         self.containers_changed();
-        Ok(())
+        result.map_err(Into::into)
+    }
+
+    pub(crate) fn open_space_window(&mut self, space: SpaceId, tx: &mut Tx) {
+        if let Some(window) = self.window_for_space(space) {
+            crate::queue_browser_window(window, None);
+        } else {
+            self.toasts
+                .show(tx, "Could not open this Space in a new window");
+        }
     }
 
     pub(crate) fn window_for_space(&mut self, space: SpaceId) -> Option<Self> {
@@ -293,10 +333,7 @@ impl AppState {
             return;
         }
         let profile = self.browser.active_profile();
-        if self.browser.profile_lease(profile).is_some() {
-            self.edit_container(profile);
-            self.container_editor = Some((profile, Some(url.to_owned())));
-        }
+        self.edit_sign_in(profile, Some(url.to_owned()));
     }
 
     pub(crate) fn open_in_space(&mut self, space: SpaceId, url: &str, tx: &mut Tx) {

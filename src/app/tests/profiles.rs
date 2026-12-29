@@ -1188,8 +1188,7 @@ fn ordinary_saves_keep_closed_windows_apart_across_launches() {
             .unwrap();
         assert_eq!(skipped_urls(&paths), ["https://play.example/"]);
 
-        state.delete_profile(play);
-        let error = state.profile_error.take().unwrap();
+        let error = state.remove_profile(play).unwrap_err().to_string();
         assert!(error.contains("Saved windows not open now:"), "{error}");
         assert!(error.contains("https://play.example/"), "{error}");
         assert!(host.registry().get(play).is_ok());
@@ -1214,12 +1213,14 @@ fn a_closed_window_that_blocks_a_profile_deletion_can_be_reopened() {
     let mut state = AppState::new(None);
 
     let mut tx = Tx::default();
-    state.confirm_delete_profile(work, &mut tx);
+    state.sign_in_delete = Some((work, elaris_core::context::ContainerId::DEFAULT));
+    state.delete_sign_in(&mut tx);
     assert!(
         state.toasts.shown.is_empty(),
         "an open window needs no offer"
     );
-    state.confirm_delete_profile(play, &mut tx);
+    state.sign_in_delete = Some((play, elaris_core::context::ContainerId::DEFAULT));
+    state.delete_sign_in(&mut tx);
     let offer = &state.toasts.shown.last().unwrap().toast;
     assert_eq!(offer.action.as_ref().unwrap().label, "Restore");
     assert_eq!(skipped_urls(&paths), ["https://play.example/"]);
@@ -1234,8 +1235,7 @@ fn a_closed_window_that_blocks_a_profile_deletion_can_be_reopened() {
     saved.sort();
     assert_eq!(saved, ["https://a.example/", "https://play.example/"]);
 
-    state.delete_profile(play);
-    let error = state.profile_error.take().unwrap();
+    let error = state.remove_profile(play).unwrap_err().to_string();
     assert!(!error.contains("Saved windows"), "{error}");
 }
 
@@ -1252,24 +1252,28 @@ fn a_confirmed_deletion_waits_for_the_profiles_last_writes() {
     );
 
     let mut tx = Tx::default();
-    state.confirm_delete_profile(work, &mut tx);
-    assert!(!state.poll_profile_deletion(&mut tx));
+    state.sign_in_delete = Some((work, elaris_core::context::ContainerId::DEFAULT));
+    state.delete_sign_in(&mut tx);
+    assert!(!state.poll_site_erase(&mut tx));
     assert!(state.profile_error.is_none());
     assert!(host.registry().get(work).is_ok());
 
     // Confirming another meanwhile neither deletes it nor drops the first.
     let play = host.create("Play").unwrap();
-    state.confirm_delete_profile(play, &mut tx);
+    state.sign_in_delete = Some((play, elaris_core::context::ContainerId::DEFAULT));
+    state.delete_sign_in(&mut tx);
     assert!(state.profile_error.take().unwrap().contains("Try again"));
 
     resume.send(()).unwrap();
     worker.join().unwrap();
-    assert!(state.poll_profile_deletion(&mut tx));
+    std::thread::sleep(crate::app::space_delete::ERASE_RETRY);
+    assert!(state.poll_site_erase(&mut tx));
     assert!(state.profile_error.is_none());
     assert!(host.registry().get(work).is_err());
     assert!(host.registry().get(play).is_ok());
-    assert!(!state.poll_profile_deletion(&mut tx), "tried once");
-    state.confirm_delete_profile(play, &mut tx);
+    assert!(!state.poll_site_erase(&mut tx), "tried once");
+    state.sign_in_delete = Some((play, elaris_core::context::ContainerId::DEFAULT));
+    state.delete_sign_in(&mut tx);
     assert!(host.registry().get(play).is_err());
 }
 
@@ -1296,7 +1300,8 @@ fn restoring_closed_windows_leaves_out_history_cleared_since_the_offer() {
     shared.sessions().guard_skipped([pinned]);
 
     let mut tx = Tx::default();
-    state.confirm_delete_profile(play, &mut tx);
+    state.sign_in_delete = Some((play, elaris_core::context::ContainerId::DEFAULT));
+    state.delete_sign_in(&mut tx);
     let offer = &state.toasts.shown.last().unwrap().toast;
     assert_eq!(offer.action.as_ref().unwrap().label, "Restore");
     state.clear_saved_history(play).unwrap();
@@ -1373,8 +1378,7 @@ fn skipped_windows_still_name_the_tab_blocking_profile_deletion() {
         let mut state = AppState::new(None);
         assert!(state.take_restored_windows().is_empty());
         state.persist_session();
-        state.delete_profile(work);
-        let error = state.profile_error.unwrap();
+        let error = state.remove_profile(work).unwrap_err().to_string();
         assert!(
             error.contains("Saved windows not open now: https://a.example/"),
             "{error}"
@@ -2062,18 +2066,17 @@ fn a_prompt_answer_does_not_replace_a_decision_made_since_the_page_asked() {
 }
 
 #[test]
-fn a_profile_operation_reports_why_it_failed_and_the_next_one_clears_it() {
+
+fn a_failed_space_creation_keeps_the_name_for_retry() {
     let mut state = AppState::new_in(&ProfileShared::detached(), None);
-    state.profile_name.text = "Work".into();
-    state.save_profile(&mut Tx::default());
-    assert!(
-        state.profile_error.is_some(),
-        "no profiles are open in a test"
-    );
-    assert_eq!(
-        state.profile_name.text, "Work",
-        "a failed create keeps what was typed"
-    );
+    let tx = &mut Tx::default();
+    state.open_space_editor(None, tx);
+    state.choose_space_data(crate::app::space_actions::SpaceData::Everything);
+    state.spaces_ui.editor.as_mut().unwrap().name.text = "Work".into();
+    state.save_space_editor(tx);
+    let editor = state.spaces_ui.editor.as_ref().unwrap();
+    assert!(editor.error.is_some());
+    assert_eq!(editor.name.text, "Work");
 }
 
 #[test]
@@ -2085,8 +2088,7 @@ fn a_profile_that_a_space_uses_is_not_deleted_and_the_space_is_named() {
         .browser
         .create_space("Errands", None, None, other)
         .unwrap();
-    state.delete_profile(other);
-    let error = state.profile_error.as_deref().unwrap();
+    let error = state.remove_profile(other).unwrap_err().to_string();
     assert!(error.contains("Errands"), "{error}");
 }
 
@@ -2135,8 +2137,7 @@ fn a_profile_that_only_a_tab_uses_is_not_deleted_and_the_tab_is_named() {
             other,
         )
         .unwrap();
-    state.delete_profile(other);
-    let error = state.profile_error.as_deref().unwrap();
+    let error = state.remove_profile(other).unwrap_err().to_string();
     assert!(error.contains("Tabs: Inbox."), "{error}");
     assert!(!error.contains("Spaces"), "{error}");
 }
@@ -2164,8 +2165,7 @@ fn a_tab_in_another_window_keeps_its_profile_from_deletion() {
         .seed(elsewhere.window_id, elsewhere.session_snapshot());
 
     let mut window = AppState::new_in(&shared, None);
-    window.delete_profile(other);
-    let error = window.profile_error.as_deref().unwrap();
+    let error = window.remove_profile(other).unwrap_err().to_string();
     assert!(error.contains("Tabs: Inbox."), "{error}");
 }
 
@@ -3430,8 +3430,7 @@ fn a_tab_left_out_of_the_save_after_a_clear_still_names_itself_on_deletion() {
         .unwrap();
     state.clear_saved_history(work).unwrap();
     assert!(state.session_snapshot().tabs.is_empty());
-    state.delete_profile(work);
-    let error = state.profile_error.as_deref().unwrap();
+    let error = state.remove_profile(work).unwrap_err().to_string();
     assert!(error.contains("Tabs: Inbox."), "{error}");
 }
 
@@ -3644,14 +3643,12 @@ fn a_profile_is_deleted_only_once_no_saved_window_names_it() {
     // An existing directory prevents the worker from atomically replacing the session file.
     std::fs::remove_file(&paths.session_file).unwrap();
     std::fs::create_dir(&paths.session_file).unwrap();
-    state.delete_profile(work);
-    assert!(state.profile_error.is_some());
+    assert!(state.remove_profile(work).is_err());
     assert!(host.registry().get(work).is_ok());
 
     std::fs::remove_dir(&paths.session_file).unwrap();
     std::fs::write(&paths.session_file, on_disk).unwrap();
-    state.delete_profile(work);
-    assert_eq!(state.profile_error, None);
+    state.remove_profile(work).unwrap();
     assert!(host.registry().get(work).is_err());
     // Read with nothing flushed: the save came before the deletion.
     let saved = elaris_session::read(&std::fs::read(&paths.session_file).unwrap()).unwrap();
@@ -3680,8 +3677,7 @@ fn deleting_a_profile_takes_it_out_of_an_empty_saved_window() {
     });
     assert!(empty.uses_profile(work.raw()));
     state.session_shared().sessions().guard_skipped([empty]);
-    state.delete_profile(work);
-    assert_eq!(state.profile_error, None);
+    state.remove_profile(work).unwrap();
     state.session_storage().unwrap().flush_on_close().unwrap();
     let saved = elaris_session::read(&std::fs::read(&paths.session_file).unwrap()).unwrap();
     assert!(

@@ -311,7 +311,6 @@ impl Profiles {
     }
 
     /// Makes a profile.
-    #[allow(dead_code)]
     pub(crate) fn create(&self, name: &str) -> io::Result<ProfileId> {
         let created = self.registry.create(name);
         if created.is_ok() {
@@ -334,26 +333,6 @@ impl Profiles {
         let renamed = self.registry.rename(id, name);
         directory_changed();
         renamed
-    }
-
-    /// Makes a profile, or changes `id`. When that works but the settings it shares can't be saved,
-    /// [`Self::take_sharing_issue`] says why.
-    pub(crate) fn save_details(
-        &self,
-        id: Option<ProfileId>,
-        name: &str,
-        color: Option<&str>,
-        icon: Option<&str>,
-    ) -> io::Result<()> {
-        let changed = match id {
-            Some(id) => self.registry.update_details(id, Some(name), color, icon),
-            None => self.registry.create_styled(name, color, icon).map(|_| ()),
-        };
-        if changed.is_ok() {
-            self.share_by_default();
-        }
-        directory_changed();
-        changed
     }
 
     /// See [`Sharing::take_issue`].

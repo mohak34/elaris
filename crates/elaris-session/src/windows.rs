@@ -4,7 +4,7 @@
 
 use crate::session::{Session, encode_with_skipped};
 use std::collections::BTreeMap;
-use std::sync::Arc;
+use std::sync::{Arc, Weak};
 
 #[derive(Clone, Default)]
 pub struct WindowSessions {
@@ -14,6 +14,9 @@ pub struct WindowSessions {
     /// Saved apart from `windows`, so later launches keep these closed too.
     skipped: Vec<Arc<Session>>,
     last_closed: Option<u64>,
+    /// Windows a launch found in place of a lost session file, while it still offers to reopen
+    /// them. They are not saved.
+    pub offered: Weak<Vec<Session>>,
 }
 
 /// Windows to save as one session file, in order, under ids of their own.

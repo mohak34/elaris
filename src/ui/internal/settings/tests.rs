@@ -87,6 +87,9 @@ fn settings_switch_fallback_tracks_live_state_and_keeps_the_native_frame() {
 
 #[test]
 fn spacing_aligns_switches_and_dialog_actions() {
+    let dir = tempfile::tempdir().unwrap();
+    let _host =
+        crate::profiles::host(elaris_core::paths::Paths::for_profile_root(dir.path())).unwrap();
     use crate::ui::theme::ACTION_HEIGHT;
     use elaris_ui::tok::space;
 
@@ -114,13 +117,13 @@ fn spacing_aligns_switches_and_dialog_actions() {
             assert!((sy + sh / 2.0 - y - h / 2.0).abs() <= 1.0, "{key}");
             assert!((sx - *trailing.get_or_insert(sx)).abs() <= 1.0, "{key}");
         }
-        ui.update(|state, _| state.edit_profile(None));
+        ui.update(|state, _| state.edit_sign_in(state.window_profile(), None));
         for _ in 0..30 {
             ui.frame(0.016);
         }
-        let [x, y, w, h] = rect(&ui, "profile-cancel").unwrap();
-        let [sx, sy, sw, sh] = rect(&ui, "profile-save").unwrap();
-        let [left, _, width, _] = rect(&ui, "profile-editor").unwrap();
+        let [x, y, w, h] = rect(&ui, "sign-in-cancel").unwrap();
+        let [sx, sy, sw, sh] = rect(&ui, "sign-in-save").unwrap();
+        let [left, _, width, _] = rect(&ui, "sign-in-editor").unwrap();
         assert!(x >= left && sx + sw <= left + width + 1.0);
         assert_eq!((y, h, sh), (sy, ACTION_HEIGHT, ACTION_HEIGHT));
         assert!((sx - x - w - space::S2).abs() <= 1.0);
@@ -1054,8 +1057,8 @@ fn current_sidebar_section_follows_clicks_and_scrolling() {
         }
         assert_eq!(selected(&ui), [title]);
     }
-    click(&mut ui, "jump-settings-section-Profiles");
-    assert_eq!(selected(&ui), ["Profiles"]);
+    click(&mut ui, "jump-settings-section-Spaces");
+    assert_eq!(selected(&ui), ["Spaces"]);
     click(&mut ui, "settings-bookmarks-nav");
     assert_eq!(selected(&ui), ["Import options"]);
 }
@@ -1245,15 +1248,20 @@ fn every_category_has_a_route_section_and_back() {
 }
 
 #[test]
-fn profile_controls_and_their_search_hit_are_always_present() {
-    let runtime = runtime(settings_state("settings-general"));
-    assert!(keys(&runtime).contains(&"setting-profiles".to_owned()));
+fn spaces_are_found_by_the_previous_terms() {
     let state = settings_state("settings-general");
-    assert!(
-        search("profiles", &state, CATEGORIES)
-            .iter()
-            .any(|hit| hit.title == "Profiles")
-    );
+    for query in ["profile", "container"] {
+        assert!(
+            search(query, &state, CATEGORIES)
+                .iter()
+                .any(|hit| hit.title == "Spaces"),
+            "{query}"
+        );
+    }
+    let visible = keys(&runtime(state));
+    for key in ["setting-spaces", "setting-start-in", "space-create"] {
+        assert!(visible.iter().any(|entry| entry == key), "{key}");
+    }
 }
 
 /// The profiles a registry holds, as a window reads them: the default and one more.
@@ -1269,90 +1277,52 @@ fn two_profiles() -> (tempfile::TempDir, Vec<elaris_core::profiles::ProfileInfo>
 }
 
 #[test]
-fn opening_the_editor_reveals_only_the_selected_profiles_choices() {
+fn other_sign_ins_offer_a_space_and_require_confirmation_to_erase() {
     let (_dir, listed) = two_profiles();
     let other = listed[1].id.raw();
     let mut state = settings_state("settings-general");
     state.profile_directory = listed;
-    state.edit_profile(Some(state.profile_directory[1].clone()));
-    let open = keys(&runtime(state));
-    assert!(open.contains(&format!("profile-{other}")));
-    assert!(!open.contains(&format!("profile-{other}-colour-green")));
-    assert!(open.contains(&format!("profile-{other}-icon-star")));
-    assert!(!open.contains(&"profile-1-icon-star".to_owned()));
-    assert!(
-        !open.contains(&"profile-delete-confirm".to_owned()),
-        "nothing is asked until Delete is pressed"
-    );
+    let mut ui = runtime(state);
+    let row = format!("sign-in-{other}-1");
+    let open = keys(&ui);
+    assert!(open.contains(&format!("{row}-make-space")));
+    assert!(!open.contains(&"sign-in-delete-confirm".to_owned()));
+    assert!(!open.contains(&"setting-share-settings".to_owned()));
+    let delete = format!("{row}-delete");
+    ui.update(|_, tx| tx.scroll_into_view(delete.clone()));
+    for _ in 0..30 {
+        ui.frame(0.016);
+    }
+    click(&mut ui, &delete);
+    assert!(rect(&ui, "sign-in-delete-confirm").is_some());
+    assert_eq!(ui.state.sign_in_delete.unwrap().0.raw(), other);
 }
 
 #[test]
 #[ignore = "binds the process-wide profile host, run alone"]
-fn profile_editor_round_trip() {
-    let dir = tempfile::tempdir().unwrap();
-    let host =
-        crate::profiles::host(elaris_core::paths::Paths::for_profile_root(dir.path())).unwrap();
+fn space_editor_round_trip_from_settings() {
     for dark in [false, true] {
-        let mut state = settings_state("settings-general");
-        state.sync_profile_directory();
+        let dir = tempfile::tempdir().unwrap();
+        let host =
+            crate::profiles::host(elaris_core::paths::Paths::for_profile_root(dir.path())).unwrap();
+        let state = settings_state("settings-general");
         let mut ui = Runtime::new(state, crate::ui::view, (1280.0, 860.0), Env::new(dark, 1.0));
+        ui.frame(0.016);
+        ui.update(|_, tx| tx.scroll_into_view("space-create"));
         for _ in 0..30 {
             ui.frame(0.016);
         }
-        click(&mut ui, "profile-create");
-        assert!(
-            ui.elements()
-                .iter()
-                .any(|e| !e.exiting && e.label.as_deref() == Some("Create a new profile")),
-            "dark={dark}"
-        );
-        assert!(ui.state.container_editor.is_none(), "dark={dark}");
-        click(&mut ui, "profile-save");
-        assert!(
-            ui.state.profile_error.is_some(),
-            "dark={dark}, anchor={:?}",
-            ui.state.profile_editor
-        );
-        click(&mut ui, "profile-name");
+        click(&mut ui, "space-create");
+        click(&mut ui, "space-name");
         ui.paste("Work");
-        click(&mut ui, "profile-badge-picker");
-        click(&mut ui, "profile-1-icon-star");
-        click(&mut ui, "profile-save");
+        click(&mut ui, "space-everything");
+        assert_eq!(host.list().unwrap().len(), 1);
+        click(&mut ui, "space-save");
         let work = host.list().unwrap().pop().unwrap();
         assert_eq!(work.name, "Work");
-        assert_eq!(work.icon.as_deref(), Some("star"));
-        assert!(work.color.is_none());
-        let id = work.id.raw();
-        let actions = format!("profile-actions-{id}");
-        ui.update(|_, tx| tx.scroll_into_view(actions.clone()));
-        for _ in 0..30 {
-            ui.frame(0.016);
-        }
-        click(&mut ui, &actions);
-        click(&mut ui, &format!("{actions}-menu-item0"));
-        assert_eq!(ui.state.profile_name.text, "Work");
-        ui.key(elaris_ui::KeyEvent {
-            key: elaris_ui::Key::Command('a'),
-            mods: elaris_ui::Mods {
-                cmd: true,
-                ctrl: !cfg!(target_os = "macos"),
-                ..Default::default()
-            },
-        });
-        ui.frame(0.016);
-        ui.paste("Studio");
-        ui.frame(0.016);
-        assert_eq!(ui.state.profile_name.text, "Studio");
-        click(&mut ui, &format!("profile-{id}-icon-camera"));
-        click(&mut ui, "profile-save");
-        let edited = host.list().unwrap().pop().unwrap();
-        assert_eq!(edited.name, "Studio");
-        assert_eq!(edited.icon.as_deref(), Some("camera"));
-        click(&mut ui, &actions);
-        click(&mut ui, &format!("{actions}-menu-item3"));
-        assert_eq!(host.list().unwrap().len(), 2);
-        click(&mut ui, "profile-delete");
-        assert_eq!(host.list().unwrap().len(), 1);
+        assert_eq!(ui.state.browser.active_profile(), work.id);
+        assert!(ui.state.spaces_ui.editor.is_none());
+        crate::app::unregister_window(ui.state.window_id);
     }
 }
 
@@ -1383,6 +1353,12 @@ fn sharing_page(size: (f32, f32)) -> Runtime<AppState> {
     crate::profiles::ProfileShared::reset_test_windows();
     let mut state = settings_state("settings-general");
     state.profile_directory = two_profiles().1;
+    let other = state.profile_directory[1].id;
+    state.browser.add_profile(other, None);
+    state
+        .browser
+        .create_space("Office", None, None, other)
+        .unwrap();
     let mut ui = runtime_sized(state, size);
     ui.update(|_, tx| tx.scroll_into_view("setting-share-settings"));
     for _ in 0..30 {

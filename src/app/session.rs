@@ -229,8 +229,11 @@ impl super::AppState {
             .detail(detail)
             .persistent();
         if !sessions.is_empty() {
+            // The offer owns them, so they stop counting once it is dismissed.
+            let sessions = Arc::new(sessions);
+            self.session_shared().sessions().offered = Arc::downgrade(&sessions);
             toast = toast.action("Restore", move |state, tx| {
-                let windows = state.recover_windows(sessions);
+                let windows = state.recover_windows(Arc::unwrap_or_clone(sessions));
                 if windows.is_empty() {
                     state.toasts.show(tx, "Could not reopen the older windows");
                 }

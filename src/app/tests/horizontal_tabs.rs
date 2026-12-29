@@ -431,10 +431,10 @@ fn a_crowded_container_field_keeps_the_url_and_activity_inside() {
     let profile = elaris_core::context::ProfileId::DEFAULT;
     let (engine, _fake) = crate::engine::Engine::fake();
     state.browser.connect(engine);
-    state.edit_container(profile);
-    state.profile_name = elaris_ui::TextEdit::new("Office");
+    state.edit_sign_in(profile, None);
+    state.sign_in_editor.as_mut().unwrap().name = elaris_ui::TextEdit::new("Office");
     let mut tx = Tx::default();
-    state.save_profile(&mut tx);
+    state.save_sign_in(&mut tx);
     let id = state.containers_of(profile).unwrap()[0].id;
     state.open_in_container(profile, id, URL, &mut tx);
     let tab = state.browser.active_tab().unwrap().id();
@@ -1885,7 +1885,7 @@ fn horizontal_spaces_switch_reorder_and_open_the_editor() {
             .editor
             .as_ref()
             .unwrap()
-            .confirm_delete
+            .confirm
             .is_some()
     );
     assert_eq!(window.state.browser.spaces().len(), 2);

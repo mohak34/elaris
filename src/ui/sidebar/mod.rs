@@ -694,7 +694,7 @@ fn peek_held(state: &AppState) -> bool {
         || state.folder_close_prompt().is_some()
         || state.spaces_ui.menu_open
         || state.spaces_ui.editor.is_some()
-        || state.profile_editor
+        || state.sign_in_editor.is_some()
         || state.feedback.open
         || state.customize.is_some()
         || state.sidebar.overflow_menu_open

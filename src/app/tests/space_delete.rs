@@ -88,10 +88,13 @@ fn ask(state: &mut AppState, space: SpaceId) -> String {
         .editor
         .as_ref()
         .unwrap()
-        .confirm_delete
+        .confirm
         .as_ref()
+        .map(|confirm| match confirm {
+            crate::app::space_actions::SpaceConfirm::Delete(delete) => delete.message(),
+            _ => panic!("expected a delete confirmation"),
+        })
         .unwrap()
-        .message()
 }
 
 fn erase(
@@ -506,6 +509,110 @@ fn a_failed_session_commit_keeps_the_sign_in() {
 }
 
 #[test]
+fn a_fenced_sign_in_is_hidden_even_when_removing_its_files_fails() {
+    let mut desk = Desk::new();
+    let tab = desk.tab();
+    desk.state.close(tab);
+    desk.state.browser.set_space_container(desk.space, None);
+    desk.state.persist_session();
+    desk.state.sign_in_delete = Some((HOME, desk.id));
+    let marker = Paths::for_profile_root(desk.root.path())
+        .application_dir
+        .join("profiles/default/containers")
+        .join(desk.id.raw().to_string())
+        .join(".elaris-profile-owner");
+    let owner = std::fs::read(&marker).unwrap();
+    std::fs::write(&marker, b"unverified").unwrap();
+    desk.state.delete_sign_in(&mut Tx::default());
+    assert!(desk.state.recently_closed().is_empty());
+    assert_eq!(
+        toast(&desk.state),
+        "Elaris will finish erasing “Campus” next time it starts."
+    );
+    assert!(!desk.exists());
+    assert!(desk.state.sign_ins().iter().all(|s| s.container != desk.id));
+    std::fs::write(&marker, owner).unwrap();
+    assert!(
+        desk.host
+            .services(HOME)
+            .unwrap()
+            .lease()
+            .containers()
+            .unwrap()
+            .is_empty()
+    );
+    assert!(!marker.exists());
+}
+
+#[test]
+fn a_late_delete_answer_cannot_replace_a_reload_question() {
+    use crate::app::space_actions::{SpaceConfirm, SpaceData};
+    let mut desk = Desk::new();
+    desk.tab();
+    let state = &mut desk.state;
+    let tx = &mut Tx::default();
+    state.open_space_editor(Some(desk.space), tx);
+    state.choose_space_data(SpaceData::Everything);
+    state.save_space_editor(tx);
+    state.ask_delete_space(tx);
+    state.delete_space_confirmed(tx);
+    assert!(matches!(
+        state.spaces_ui.editor.as_ref().unwrap().confirm,
+        Some(SpaceConfirm::Reload)
+    ));
+    assert!(state.browser.spaces().contains(desk.space));
+}
+
+#[test]
+fn a_space_deleted_in_another_window_cannot_be_edited() {
+    let mut desk = Desk::new();
+    let state = &mut desk.state;
+    state.persist_session();
+    let mut other = AppState::new_window();
+    let tx = &mut Tx::default();
+    state.open_space_editor(Some(desk.space), tx);
+    state.spaces_ui.editor.as_mut().unwrap().name.text = "New name".into();
+    other
+        .browser
+        .delete_space(other.browser.active_space())
+        .unwrap();
+    other.persist_session();
+    state.save_space_editor(tx);
+    assert_eq!(
+        state.spaces_ui.editor.as_ref().unwrap().error.as_deref(),
+        Some("This Space was deleted in another window.")
+    );
+    crate::app::unregister_window(other.window_id);
+}
+
+#[test]
+fn recovery_offer_protects_a_sign_in_until_dismissed() {
+    let mut desk = Desk::new();
+    desk.tab();
+    let saved = desk.state.session_snapshot();
+    desk.state.browser.set_space_container(desk.space, None);
+    let tab = desk.state.browser.active_tab().unwrap().id();
+    desk.state.browser.close_tab(tab);
+    desk.state.persist_session();
+    desk.state.recoverable_windows.push(saved);
+    desk.state.offer_session_recovery(&mut Tx::default());
+    let offer = desk.state.toasts.shown.last().unwrap().id;
+    let mut other = AppState::new_window();
+    other.sign_in_delete = Some((HOME, desk.id));
+    other.delete_sign_in(&mut Tx::default());
+    assert_eq!(
+        other.profile_error,
+        Some(EraseRefusal::SavedWindow.to_string())
+    );
+    assert!(other.toasts.shown.is_empty());
+    assert!(desk.exists());
+    desk.state.toasts.dismiss(offer);
+    assert_eq!(erase(&mut other, HOME, desk.id), Ok(()));
+    assert!(!desk.exists());
+    crate::app::unregister_window(other.window_id);
+}
+
+#[test]
 fn a_failed_registry_write_leaves_a_usable_extra_sign_in() {
     let mut desk = Desk::new();
     desk.tab();
@@ -663,7 +770,7 @@ fn deleting_an_empty_shared_space_does_not_move_any_tabs() {
             .editor
             .as_ref()
             .unwrap()
-            .confirm_delete
+            .confirm
             .is_none()
     );
     desk.state.delete_space_confirmed(tx);
