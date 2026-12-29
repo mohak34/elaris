@@ -70,7 +70,7 @@
  #include <LibWebView/FileSystemStore.h>
  #include <LibWebView/HSTSStore.h>
  #include <LibWebView/IndexedDBRegistry.h>
-@@ -45,6 +49,82 @@
+@@ -45,6 +49,81 @@
      IndexedDBRegistry::the().remove_session(m_id);
  }
 
@@ -84,7 +84,6 @@
 +    service_worker_registry = make<ServiceWorkerRegistry>(*this);
 +    service_worker_store = nullptr;
 +    service_worker_cache_store = nullptr;
-+    file_system_store = nullptr;
 +}
 +
 +ErrorOr<NonnullRefPtr<BrowsingSession>> BrowsingSession::create_persistent(ByteString const& data, ByteString const& cache, bool restore_session_cookies)
@@ -1173,3 +1172,55 @@
  };
 
  }
+--- a/Libraries/LibWebView/FileSystemStore.h
++++ b/Libraries/LibWebView/FileSystemStore.h
+@@ -43,6 +43,7 @@
+     // A store whose entries are gone once it is destroyed.
+     static ErrorOr<NonnullOwnPtr<FileSystemStore>> create_temporary();
+     ~FileSystemStore();
++    static void close_after_writes(OwnPtr<FileSystemStore>, MonotonicTime deadline = MonotonicTime::now() + AK::Duration::from_milliseconds(250));
+
+     // Identifies the connection that a request came over, so that the locks it took are released once it is gone.
+     using Owner = FlatPtr;
+--- a/Libraries/LibWebView/FileSystemStore.cpp
++++ b/Libraries/LibWebView/FileSystemStore.cpp
+@@ -20,6 +20,7 @@
+ #if defined(AK_OS_WINDOWS)
+ #    include <AK/Windows.h>
+ #else
++#    include <poll.h>
+ #    include <unistd.h>
+ #endif
+
+@@ -242,6 +243,31 @@
+     , m_statements(statements)
+     , m_is_temporary(is_temporary)
+ {
++}
++
++void FileSystemStore::close_after_writes(OwnPtr<FileSystemStore> store, MonotonicTime deadline)
++{
++    if (!store || !store->m_lock_file)
++        return;
++
++    // Sync access handles write the entry itself, even after IPC disconnects. Wait for the
++    // renderer's last copy of each lock pipe, sharing one deadline across all writers.
++    for (auto& [id, handle] : store->m_handles) {
++        if (handle.swap_path.has_value() || store->m_locks.get(handle.entry)->mode == LockMode::ReadOnly)
++            continue;
++        pollfd pipe { .fd = handle.lock_pipe.fd(), .events = 0, .revents = 0 };
++        auto remaining = max<i64>(0, (deadline - MonotonicTime::now()).to_milliseconds());
++        auto ready = Core::System::poll({ &pipe, 1 }, remaining);
++        if (!ready.is_error() && (pipe.revents & POLLHUP))
++            continue;
++
++        // A slow writer must keep the profile locked without blocking the host indefinitely.
++        handle.lock_notifier->on_activation = [pending = move(store), deadline]() mutable {
++            if (pending)
++                Core::deferred_invoke([store = move(pending), deadline]() mutable { close_after_writes(move(store), deadline); });
++        };
++        return;
++    }
+ }
+
+ FileSystemStore::~FileSystemStore()

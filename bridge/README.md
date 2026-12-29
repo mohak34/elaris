@@ -98,8 +98,11 @@ Elaris tells the engine whether it is restoring tabs when opening each persisten
 On shutdown the bridge releases the disk-backed cookie jars before deferred session cleanup,
 so even a restart within the 30-second write interval sees the latest cookies.
 If a client still holds Default after the application shuts down, the bridge closes
-its database and worker backends before releasing the file system lock. A new
-application in the same process must acquire that lock like any other owner.
+its database and worker backends before releasing the file system lock. A worker
+with a writable sync access handle can still write after IPC disconnects. Shutdown
+waits up to 250 ms for all such writers together, then leaves the lock with the
+file system store until its pipe notifications report that the writers have closed.
+A new application in the same process must acquire that lock like any other owner.
 On a fresh start the cookie jar discards session cookies, not persistent cookies. The native
 `cargo test --locked --features ladybird-bridge --test ladybird_forms` fixture uses a loopback
 server to exercise HTTP authentication, datalist selection, links to selected text and both restart paths.

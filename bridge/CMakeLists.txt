@@ -110,6 +110,8 @@ function(elaris_add_ladybird_bridge)
         Libraries/LibWebView/CanonicalTraversable.cpp
         Libraries/LibWebView/BrowsingSession.cpp
         Libraries/LibWebView/BrowsingSession.h
+        Libraries/LibWebView/FileSystemStore.cpp
+        Libraries/LibWebView/FileSystemStore.h
         Libraries/LibWebView/ServiceWorkerCacheStorage.cpp
         Libraries/LibWebView/ServiceWorkerCacheStorage.h
         Libraries/LibWebView/ServiceWorkerRegistry.cpp
