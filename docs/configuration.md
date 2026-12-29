@@ -167,11 +167,25 @@ site data. Shared history and files you downloaded remain. **Clear browsing data
 includes every container of the selected profile. A page’s cache command targets
 only its own session.
 
-Extensions belong to the default profile’s default container. In a regular window,
-open `elaris://extensions` and select an extension's details to **Allow in private
-windows**. Access is off by default;
-granting it lets that extension see or change private browsing activity in this profile.
-Other profiles do not inherit the grant.
+Extensions always work in the default profile’s default container and are installed, updated and
+removed there. In a regular window, open `elaris://extensions` and select an extension's details to
+turn it on anywhere else:
+
+- **Allow in private windows** lets it see or change private browsing activity in the default
+  profile. Other profiles do not inherit the grant.
+- **Works in** has a switch for each other sign-in: a container of any profile, or another
+  profile's default container. Every switch is off at first.
+
+A sign-in gets a copy of the extension that sees only that sign-in's tabs, requests and cookies.
+The copy keeps its own data and optional permissions, so a password manager installed once is
+unlocked separately in each sign-in. Reload open pages after turning a switch on. Turning it off
+stops the copy at once, but a page it already changed stays that way until you reload it. The copy's
+data stays for the next time you turn the switch on, and is erased when you remove the extension or
+delete the sign-in.
+
+A copy runs while a page of its sign-in is open. It cannot open private windows, use bookmarks,
+history, recently closed tabs or DNS lookups, or change browser-wide settings. Extensions loaded
+from a folder have no copies.
 
 Session cookies are requested on startup for the sessions whose web tabs Elaris restores.
 Clearing cookies on quit takes precedence over restoration.
@@ -427,7 +441,7 @@ beside the copy link button; with horizontal tabs, **Pin to toolbar** adds it to
 Choose **Unpin** there to remove it from either. You can also right-click an extension in Site
 Control Center to pin or unpin it, or to move a toolbar button with **Pin to Address Bar** when
 tabs are vertical. Address bar pins have `location = "address-bar"` in the same list.
-A pinned extension's button runs the extension on the active website tab, and
+A pinned extension's button runs the extension on the active website tab, in that tab's sign-in, and
 opens the Extensions page where that website has no button for it. On Elaris pages the icon is
 dimmed and inactive. Buttons are matched to pins by extension ID, so one drawn before another window
 removed its pin does nothing. Pins are kept in `[extensions]` of
@@ -437,6 +451,14 @@ removed:
 ```toml
 [extensions]
 pinned = [{ id = "uBlock0@raymondhill.net", name = "uBlock Origin" }]
+```
+
+The same section keeps where each extension [works](#site-containers) beside the ordinary sign-in,
+by profile and container number. The first container of every profile is its default one, number 1:
+
+```toml
+[extensions]
+works_in = [{ id = "uBlock0@raymondhill.net", profile = 1, container = 2 }]
 ```
 
 A hidden sidebar always keeps its toggle atop the window. The toolbar it leaves there has the
