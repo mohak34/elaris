@@ -1412,6 +1412,49 @@ fn delayed_bookmark_editor_yields_to_page_composition() {
 }
 
 #[test]
+fn delayed_bookmark_editor_opens_after_the_menu_returns_focus() {
+    use elaris_core::settings::ToolbarItem;
+    use elaris_ui::{Env, Key, KeyEvent, Runtime};
+
+    for (label, origin) in [
+        ("Add Bookmark", BookmarkEditorOrigin::Address),
+        ("Bookmark All Tabs…", BookmarkEditorOrigin::Page),
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        let mut state = AppState::new(Some("https://example.test/"));
+        let storage = stored_bookmarks(&mut state, &dir);
+        state.settings.toolbar.end.insert(1, ToolbarItem::Bookmarks);
+        state.bookmarks.sidebar_menu = true;
+        let mut window = Runtime::new(state, crate::ui::view, (1000.0, 640.0), Env::default());
+        window.poll = Some(|state, _, tx| state.poll_bookmark_edit(tx));
+        settle(&mut window);
+        let key = window
+            .elements()
+            .into_iter()
+            .find(|item| item.role == "menuitem" && item.label.as_deref() == Some(label))
+            .and_then(|item| item.key)
+            .unwrap();
+        window.update(|_, tx| tx.focus(key, true));
+        settle(&mut window);
+        let resume = storage.stall();
+        window.key(KeyEvent {
+            key: Key::Enter,
+            mods: Default::default(),
+        });
+        settle(&mut window);
+        assert!(!window.state.bookmarks.sidebar_menu);
+        assert!(window.state.bookmarks.editor.is_none());
+        drop(resume);
+        storage.flush_on_close().unwrap();
+        settle(&mut window);
+        assert_eq!(
+            window.state.bookmarks.editor.as_ref().unwrap().origin,
+            origin
+        );
+    }
+}
+
+#[test]
 fn showing_bookmark_rows_wakes_an_idle_window_for_details() {
     use elaris_ui::{Env, Runtime};
     use std::sync::atomic::{AtomicBool, Ordering};
