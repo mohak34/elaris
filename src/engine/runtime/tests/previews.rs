@@ -5,11 +5,14 @@ use elaris::engine_api::KeyEvent;
 use std::sync::atomic::Ordering;
 
 fn static_page(profile: &Path, html: &str) -> (Runtime, TabId, Surface) {
+    static_page_on(profile, html, Surface::default())
+}
+
+fn static_page_on(profile: &Path, html: &str, surface: Surface) -> (Runtime, TabId, Surface) {
     let (mut runtime, _) = Runtime::start(profile.to_owned(), None).unwrap();
     let file = profile.join("preview.html");
     std::fs::write(&file, html).unwrap();
     let tab = TabId::from_raw(1);
-    let surface = Surface::default();
     surface.request_preview_invalidation();
     for command in [
         Command::Open(tab, surface.clone(), ViewContext::DEFAULT, 60.0.into(), 0),
@@ -102,17 +105,55 @@ fn canvas_can_cancel_ctrl_wheel_without_scrolling_the_document() {
     runtime.close();
 }
 
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 #[test]
-#[ignore = "requires a built Ladybird bridge and Metal"]
-fn continuous_remote_scroll_limits_snapshots_and_refreshes_after_stopping() {
+#[ignore = "requires a built Ladybird bridge and GPU frames"]
+fn continuous_scroll_limits_snapshots_and_refreshes_after_stopping() {
+    for compact in [false, true] {
+        check_continuous_scroll(compact);
+    }
+}
+
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+fn check_continuous_scroll(compact: bool) {
+    #[cfg(target_os = "linux")]
+    if let Some(path) = std::env::var_os("LADYBIRD_RENDER_DEVICE") {
+        use std::os::unix::fs::MetadataExt;
+        let device = std::fs::metadata(path).unwrap();
+        elaris::ladybird::set_presentation_device(device.rdev(), &[]);
+        assert!(elaris::ladybird::gpu_frames_supported());
+    }
     let profile = tempfile::tempdir().unwrap();
-    let (mut runtime, tab, surface) = static_page(profile.path(), TWO_COLOURS);
-    assert!(surface.gpu.is_some());
+    let surface = Surface {
+        gpu: Some(crate::engine::gpu::GpuSurface::new()),
+        ..Surface::default()
+    };
+    let (mut runtime, tab, surface) = static_page_on(profile.path(), TWO_COLOURS, surface);
+    #[cfg(target_os = "macos")]
     assert!(
         runtime
             .apply(Command::View(tab, ViewCommand::HostLayer(true)))
             .is_none()
+    );
+    let mut state = crate::app::AppState::new(Some("https://scroll.example"));
+    if compact {
+        state.set_address_bar(elaris_core::settings::AddressBarPosition::CompactToolbar);
+    }
+    let id = state.browser.active_tab().unwrap().id();
+    *state.browser.tab_mut(id).unwrap().surface = surface.clone();
+    let mut ui = elaris_ui::Runtime::new(
+        state,
+        crate::ui::view,
+        (960.0, 640.0),
+        elaris_ui::Env::new(false, 1.0),
+    );
+    ui.frame(0.0);
+    ui.frame(1.0);
+    assert_eq!(
+        ui.elements()
+            .iter()
+            .any(|el| el.key.as_deref() == Some("compact-toolbar-background")),
+        compact
     );
     let top = || surface.top_edge.load(Ordering::Relaxed).to_be_bytes()[1..].to_vec();
     let until = Instant::now() + Duration::from_secs(8);
@@ -124,6 +165,9 @@ fn continuous_remote_scroll_limits_snapshots_and_refreshes_after_stopping() {
             .unwrap();
         runtime.handle_events();
     }
+    let generation = runtime.views[&tab].thumbnail_capture.generation;
+    #[cfg(target_os = "linux")]
+    let frames = surface.frames();
     let start = Instant::now();
     let mut sent = 0;
     let mut snapshots = 0;
@@ -154,9 +198,22 @@ fn continuous_remote_scroll_limits_snapshots_and_refreshes_after_stopping() {
         }
         runtime.handle_events();
     }
-    eprintln!("{sent} deltas, {paints} paints, {snapshots} snapshots");
+    let requests = runtime.views[&tab].thumbnail_capture.generation - generation;
+    assert!(runtime.views[&tab].uses_snapshots());
+    eprintln!(
+        "compact={compact} {sent} deltas, {paints} paints, {requests} requests, {snapshots} snapshots"
+    );
     assert!(paints > 60);
-    assert!(snapshots <= 4);
+    #[cfg(target_os = "linux")]
+    {
+        assert!(surface.frames() - frames > 60);
+        assert!(surface.gpu.as_ref().unwrap().native().latest().is_some());
+    }
+    assert!(if compact {
+        (2..=4).contains(&requests)
+    } else {
+        requests <= 1
+    });
     let until = Instant::now() + Duration::from_secs(1);
     loop {
         assert!(Instant::now() < until);
