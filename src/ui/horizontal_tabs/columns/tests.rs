@@ -100,7 +100,11 @@ fn resizing_keeps_a_visible_selection_on_screen_at_each_step() {
         let mut window = strip();
         window.set_viewport((1160.0, 640.0), 1.25);
         let selected = window.state.browser.tabs()[index].id();
-        window.update(|state, _| state.activate(selected));
+        window.update(|state, _| {
+            let [a, b] = [6, 7].map(|i| state.browser.tabs()[i].id());
+            state.browser.create_folder(&[a, b], "Work").unwrap();
+            state.activate(selected);
+        });
         settle(&mut window);
         assert!(check_visible(&window).contains(&selected));
         for step in 1..=30 {
@@ -186,7 +190,11 @@ fn four_digit_overflow_counts_fit_as_the_strip_scrolls() {
 fn dragging_a_remounted_tab_preserves_the_press_and_reorders_the_correct_icons() {
     let mut window = strip();
     let active = window.state.browser.tabs()[205].id();
-    window.update(|state, _| state.activate(active));
+    window.update(|state, _| {
+        let [a, b] = [3, 4].map(|i| state.browser.tabs()[i].id());
+        state.browser.create_folder(&[a, b], "Group").unwrap();
+        state.activate(active);
+    });
     settle(&mut window);
     let visible = check_visible(&window);
     assert!(visible.contains(&active));
@@ -221,7 +229,14 @@ fn keyboard_focus_continues_past_the_first_mounted_icons() {
     let first = window.state.browser.tabs()[2].id();
     let end = window.state.browser.tabs()[54].id();
     assert!(window.presented(&key(end)).is_none());
-    window.update(|_, tx| tx.focus(key(first), true));
+    window.update(|state, tx| {
+        let [a, b, c, d] = [16, 17, 32, 33].map(|i| state.browser.tabs()[i].id());
+        state.browser.create_folder(&[a, b], "Group").unwrap();
+        state.browser.begin_split(c, 0);
+        state.browser.place_split(d, 1);
+        state.activate(first);
+        tx.focus(key(first), true);
+    });
     settle(&mut window);
     let mut next = 3;
     for _ in 0..110 {
@@ -266,6 +281,7 @@ fn switching_between_icons_folders_and_splits_keeps_reveal_targets() {
     });
     settle(&mut window);
     assert!(window.presented(&key(a)).is_none());
+    assert!(check_visible(&window).contains(&other));
     let [x, _, w, _] = window.presented(SCROLL).unwrap().0;
     let [left, _, width, _] = window.presented(&key(other)).unwrap().0;
     assert!(left >= x - 0.5 && left + width <= x + w + 0.5);
@@ -282,7 +298,38 @@ fn switching_between_icons_folders_and_splits_keeps_reveal_targets() {
         let [left, _, width, _] = window.presented(&key(id)).unwrap().0;
         assert!(left >= x - 0.5 && left + width <= x + w + 0.5);
     }
+    window.update(|state, _| state.activate(other));
+    settle(&mut window);
+    assert!(window.presented(&key(c)).is_none());
+    window.update(|state, _| state.activate(c));
+    settle(&mut window);
+    let visible = check_visible(&window);
+    assert!(visible.contains(&b) && visible.contains(&c));
     assert!(window.live_only_warnings().is_empty());
+}
+
+#[test]
+fn renaming_an_unmounted_folder_reveals_its_chip_and_focuses_the_field() {
+    let mut window = strip();
+    let id = window.state.browser.tabs()[230].id();
+    window.update(|state, _| {
+        state.browser.create_folder(&[id], "Work").unwrap();
+    });
+    settle(&mut window);
+    let folder = window.state.browser.tab(id).unwrap().folder().unwrap();
+    let chip = crate::ui::sidebar::tabs::folder_key(folder);
+    assert!(window.presented(&chip).is_none());
+    window.update(|state, tx| state.start_folder_rename(folder, tx));
+    settle(&mut window);
+    let [x, _, w, _] = window.presented(&chip).unwrap().0;
+    let [left, _, width, _] = window.presented(SCROLL).unwrap().0;
+    assert!(x >= left - 0.5 && x + w <= left + width + 0.5);
+    let focused = window
+        .elements()
+        .into_iter()
+        .find(|el| el.focused)
+        .and_then(|el| el.key);
+    assert_eq!(focused, Some(format!("folder-name-{}", folder.raw())));
 }
 
 #[test]
