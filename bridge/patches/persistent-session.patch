@@ -463,7 +463,65 @@
  }
 
  CacheStorageResult ServiceWorkerCacheStorage::perform(ServiceWorkerPartition const& partition, Web::HTML::EnvironmentId const& client, CacheStorageRequest const& request)
-@@ -811,15 +812,23 @@
+@@ -363,14 +364,15 @@
+         warnln("Unable to delete the stored request response list of a cache of the Cache API: {}", result.error());
+ }
+
+-void ServiceWorkerCacheStorage::remove_cache(CacheId cache_id)
++bool ServiceWorkerCacheStorage::remove_caches(ReadonlySpan<CacheId> cache_ids)
+ {
+-    if (m_store) {
+-        if (auto result = m_store->delete_cache(cache_id); result.is_error())
+-            warnln("Unable to delete a stored cache of the Cache API: {}", result.error());
+-        remove_stored_request_response_list(cache_id);
+-    }
+-    forget_cache(cache_id);
++    if (cache_ids.is_empty())
++        return true;
++    if (m_store && m_store->delete_items_of_caches(cache_ids, ServiceWorkerCacheStore::DeleteNames::Yes).is_error())
++        return false;
++    for (auto cache_id : cache_ids)
++        forget_cache(cache_id);
++    return true;
+ }
+
+ CacheStorageResult ServiceWorkerCacheStorage::perform_name_operation(ServiceWorkerPartition const& partition, Web::HTML::EnvironmentId const& client, CacheStorageNameRequest const& request)
+@@ -447,18 +449,18 @@
+         // NOTE: After this step, the existing DOM objects (i.e. the currently referenced Cache, Request, and Response
+         //       objects) should remain functional.
+         // NB: The request response list outlives its name while a client has a Cache object that represents it.
+-        if (auto cache_id = name_to_cache_map.take(request.cache_name); cache_id.has_value()) {
++        if (auto cache_id = name_to_cache_map.get(request.cache_name); cache_id.has_value()) {
+             auto& cache = *m_caches.get(*cache_id).value();
+-            cache.is_in_name_to_cache_map = false;
+-            caches_of(partition).charged_size -= charged_size_of_name(request.cache_name);
+-            if (m_store) {
+-                if (auto result = m_store->delete_cache(*cache_id); result.is_error())
+-                    warnln("Unable to delete a stored cache of the Cache API, which a browser that starts takes up again: {}", result.error());
+-            }
+             if (cache.clients_with_cache_objects.is_empty()) {
+-                remove_stored_request_response_list(*cache_id);
+-                forget_cache(*cache_id);
++                if (!remove_caches({ &*cache_id, 1 }))
++                    return CacheStorageError::InvalidStateError;
++            } else {
++                if (m_store && m_store->delete_cache(*cache_id).is_error())
++                    return CacheStorageError::InvalidStateError;
++                cache.is_in_name_to_cache_map = false;
+             }
++            name_to_cache_map.remove(request.cache_name);
++            caches_of(partition).charged_size -= charged_size_of_name(request.cache_name);
+             return true;
+         }
+         return false;
+@@ -806,28 +808,29 @@
+         if (matches(cache->partition))
+             removed_caches.append(cache_id);
+     }
+-    for (auto cache_id : removed_caches)
+-        remove_cache(cache_id);
++    if (!remove_caches(removed_caches))
++        return;
      m_name_to_cache_maps.remove_all_matching([&](auto const& caches) { return matches(caches->partition); });
  }
 
@@ -477,24 +535,18 @@
      }
 -    for (auto cache_id : removed_caches)
 -        remove_cache(cache_id);
-+    // Keep a failed deletion reachable so a retry can finish it.
-+    bool cleared = true;
-+    removed_caches.remove_all_matching([&](auto cache_id) {
-+        if (m_store && (m_store->delete_cache(cache_id).is_error() || m_store->delete_items_of_cache(cache_id).is_error())) {
-+            cleared = false;
-+            return true;
-+        }
-+        forget_cache(cache_id);
++    if (!remove_caches(removed_caches))
 +        return false;
-+    });
      for (auto& caches : m_name_to_cache_maps) {
          caches->name_to_cache_map.remove_all_matching([&](auto const& cache_name, auto const& cache_id) {
-             if (!removed_caches.contains_slow(cache_id))
-@@ -828,6 +837,7 @@
+-            if (!removed_caches.contains_slow(cache_id))
++            if (m_caches.contains(cache_id))
+                 return false;
+             caches->charged_size -= charged_size_of_name(cache_name);
              return true;
          });
      }
-+    return cleared;
++    return true;
  }
 
  }
@@ -518,15 +570,17 @@
 
  private:
      // An item of a request response list.
-@@ -128,7 +128,7 @@
+@@ -128,8 +128,8 @@
      RequestResponseList& request_response_list_of(Web::ServiceWorker::CacheId, Cache&);
      Vector<Web::ServiceWorker::CachedRequestResponse> copies_of(RequestResponseList const&, ReadonlySpan<size_t> indices, WithBodies);
      Vector<Web::ServiceWorker::CachedRequestResponse> copies_for_first_match(RequestResponseList const&, ReadonlySpan<size_t> indices);
 -    void take_up_stored_caches(Function<bool(ServiceWorkerPartition const&)> const& is_wanted);
+-    void remove_cache(Web::ServiceWorker::CacheId);
 +    bool take_up_stored_caches(Function<bool(ServiceWorkerPartition const&)> const& is_wanted);
-     void remove_cache(Web::ServiceWorker::CacheId);
++    bool remove_caches(ReadonlySpan<Web::ServiceWorker::CacheId>);
      void remove_stored_request_response_list(Web::ServiceWorker::CacheId);
 
+     Vector<NonnullOwnPtr<PartitionCaches>> m_name_to_cache_maps;
 --- a/Libraries/LibWebView/ServiceWorkerRegistry.cpp
 +++ b/Libraries/LibWebView/ServiceWorkerRegistry.cpp
 @@ -3704,8 +3704,9 @@
@@ -781,3 +835,38 @@
      Vector<String> storage_keys_in_range(String const& first, String const& end) const;
 
      bool delete_storage_key(StringView storage_key);
+--- a/Libraries/LibWebView/ServiceWorkerCacheStore.cpp
++++ b/Libraries/LibWebView/ServiceWorkerCacheStore.cpp
+@@ -494,10 +494,19 @@
+
+ ErrorOr<void> ServiceWorkerCacheStore::delete_items_of_cache(CacheId cache_id)
+ {
++    return delete_items_of_caches({ &cache_id, 1 }, DeleteNames::No);
++}
++
++ErrorOr<void> ServiceWorkerCacheStore::delete_items_of_caches(ReadonlySpan<CacheId> cache_ids, DeleteNames delete_names)
++{
+     Vector<ItemId> files_to_remove;
+     TRY(m_database->transaction([&]() -> ErrorOr<void> {
+-        TRY(m_database->try_execute_statement(m_statements.select_items_with_bodies_of_cache, collect_items_into(files_to_remove), row_id(cache_id)));
+-        TRY(m_database->try_execute_statement(m_statements.delete_items_of_cache, {}, row_id(cache_id)));
++        for (auto cache_id : cache_ids) {
++            if (delete_names == DeleteNames::Yes)
++                TRY(delete_cache(cache_id));
++            TRY(m_database->try_execute_statement(m_statements.select_items_with_bodies_of_cache, collect_items_into(files_to_remove), row_id(cache_id)));
++            TRY(m_database->try_execute_statement(m_statements.delete_items_of_cache, {}, row_id(cache_id)));
++        }
+         return {};
+     }));
+     for (auto file : files_to_remove)
+--- a/Libraries/LibWebView/ServiceWorkerCacheStore.h
++++ b/Libraries/LibWebView/ServiceWorkerCacheStore.h
+@@ -80,6 +80,8 @@
+     // Removes the cache's entry from its name to cache map. The request response list stays.
+     ErrorOr<void> delete_cache(Web::ServiceWorker::CacheId);
+
++    enum class DeleteNames { No, Yes };
++    ErrorOr<void> delete_items_of_caches(ReadonlySpan<Web::ServiceWorker::CacheId>, DeleteNames);
+     ErrorOr<void> delete_items_of_cache(Web::ServiceWorker::CacheId);
+
+     ErrorOr<void> delete_items_of_no_cache();

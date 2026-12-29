@@ -118,6 +118,8 @@ function(elaris_add_ladybird_bridge)
         Libraries/LibWebView/IndexedDBRegistry.h
         Libraries/LibWebView/IndexedDBStore.cpp
         Libraries/LibWebView/IndexedDBStore.h
+        Libraries/LibWebView/ServiceWorkerCacheStore.cpp
+        Libraries/LibWebView/ServiceWorkerCacheStore.h
         Libraries/LibWebView/FileDownloader.cpp
         Libraries/LibWebView/FileDownloader.h
         THEN renderer-session persistent-session session-permissions session-downloader session-policies session-download-path extension-registry application-restart)

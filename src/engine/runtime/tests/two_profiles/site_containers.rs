@@ -60,6 +60,10 @@ async function run() {
         const active = (await service.ready).active.scriptURL.split('/').pop();
         return `signed in with ${active}`;
     }
+    if (path === '/site/delete') {
+        if (await caches.delete('site').catch(() => false))
+            return 'cache deletion unexpectedly succeeded';
+    }
     const cached = await caches.match('/site/token');
     return [
         `sent=${sent}`,
@@ -355,12 +359,37 @@ fn run_phase(phase: &str, base: &Path, origin: String) {
         // A competing SQLite writer must not turn an incomplete clear into a successful quit.
         let writer = rusqlite::Connection::open(database).unwrap();
         writer.execute_batch("BEGIN IMMEDIATE").unwrap();
+        assert_eq!(
+            browser.visit(&ordinary, ordinary_tab, "delete"),
+            signed_in("ordinary")
+        );
         let error = browser
             .runtime
             .clear_on_quit(vec![(None, site_data)])
             .unwrap_err();
         assert!(error.contains("could not clear"), "{error}");
         writer.execute_batch("ROLLBACK").unwrap();
+
+        // Fail between the name and item deletes. A retry needs the cache to stay named.
+        writer
+            .execute_batch(
+                "CREATE TRIGGER fail_items BEFORE DELETE ON ServiceWorkerCacheItems
+             BEGIN SELECT RAISE(ABORT, 'induced cache item failure'); END;",
+            )
+            .unwrap();
+        assert!(
+            browser
+                .runtime
+                .clear_on_quit(vec![(None, site_data)])
+                .is_err()
+        );
+        let names: i64 = writer
+            .query_row("SELECT COUNT(*) FROM ServiceWorkerCaches", [], |row| {
+                row.get(0)
+            })
+            .unwrap();
+        assert_eq!(names, 1);
+        writer.execute_batch("DROP TRIGGER fail_items").unwrap();
         browser
             .runtime
             .clear_on_quit(vec![(None, site_data)])
