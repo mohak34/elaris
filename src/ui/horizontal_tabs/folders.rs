@@ -70,10 +70,18 @@ pub(super) fn tab_line_key(id: TabId) -> String {
 
 impl Strip {
     pub(super) fn key(&self, state: &AppState, index: usize) -> String {
+        let kind = self.lines[index].kind;
+        // The strip already grouped each split under its leader. Only a drag can
+        // replace individual panes with slots that need their group looked up.
+        if let RowKind::Item(PreviewItem::Tab(id)) = kind
+            && !state.tab_drag.has_preview()
+        {
+            return tab_line_key(id);
+        }
         line_key(
             state,
             self.section,
-            self.lines[index].kind,
+            kind,
             state.tab_drag.dragged_folder(),
             "strip-",
         )
