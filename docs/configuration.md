@@ -321,6 +321,7 @@ Switching layouts keeps your tabs, favourites, pins and folders.
 
 As the strip fills, tabs shorten their titles and then show just their icons.
 The overflow menu appears only once the square icon buttons no longer fit.
+In Compact, a full toolbar narrows the address field to keep the active tab in view.
 
 A horizontal window starts on **New Tab** when it has no page to show. New tabs open
 at the right end of the strip regardless of the vertical sidebar's New Tab button

@@ -232,6 +232,52 @@ fn pinned_extensions_give_the_compact_strip_room_on_the_first_resize_frame() {
     assert_eq!(rect(&window, "horizontal-extension-pins")[2], wide);
 }
 
+/// The address field gives up its room before the active tab or the only pin leaves the strip.
+#[test]
+fn a_full_compact_toolbar_keeps_the_active_tab_and_a_pin_visible() {
+    use elaris_core::settings::ToolbarItem::*;
+    for tabs in [1, 12] {
+        let mut state = AppState::new(Some("first.example"));
+        state.set_tab_layout(TabLayout::Horizontal);
+        state.set_compact_tabs(true);
+        state.settings.hide_idle_downloads_button = false;
+        state.edit_toolbar(|toolbar| {
+            toolbar.start = vec![Back, Forward, Reload];
+            toolbar.end = vec![
+                Downloads, Bookmarks, Settings, History, Spaces, Profile, Menu,
+            ];
+        });
+        for i in 1..tabs {
+            state.browser.open_tab(&format!("tab-{i}.example")).unwrap();
+        }
+        let last = state.browser.tabs().last().unwrap().id();
+        state.activate(last);
+        let mut window = runtime(state, theme::WINDOW_MIN_SIZE.0);
+        settle(&mut window);
+        for pinned in [false, true] {
+            if pinned {
+                window.update(|state, _| state.set_toolbar_pin("a", "Extension a", true));
+                settle(&mut window);
+            }
+            let inside = |key: &str, strip: &str| {
+                let [left, _, width, _] = rect(&window, strip);
+                let [x, _, w, _] = rect(&window, key);
+                assert!(
+                    w >= theme::ICON_BUTTON - 0.5 && x >= left - 0.5 && x + w <= left + width + 0.5,
+                    "tabs={tabs} pinned={pinned} {key}: {x}+{w} in {left}+{width}"
+                );
+            };
+            inside(&horizontal_tabs::key(last), horizontal_tabs::SCROLL);
+            if pinned {
+                inside("toolbar-pinned-extension-a", "horizontal-extension-pins");
+            }
+            let [x, _, w, _] = rect(&window, "toolbar-menu");
+            assert!(x + w <= theme::WINDOW_MIN_SIZE.0 + 0.5, "menu {x}+{w}");
+            assert!(rect(&window, "toolbar-address-bar")[2] > theme::ICON_BUTTON);
+        }
+    }
+}
+
 #[test]
 fn resizing_past_extension_pin_breakpoints_keeps_the_last_tab_visible() {
     let mut state = AppState::new(Some("first.example"));

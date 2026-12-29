@@ -297,25 +297,6 @@ pub(super) fn view(
     let switcher = add_switcher(&mut trailing, available - reserve, overlays);
     let right = right + switcher;
     let mut viewport_width = available - switcher;
-    let mut editing_address = None;
-    if compact {
-        let width = (viewport_width
-            - button
-            - theme::ROW_HEIGHT
-            - theme::HORIZONTAL_TAB_MIN
-            - theme::NAV_GAP)
-            .clamp(theme::TOOLBAR_ADDRESS_MIN, theme::COMPACT_ADDRESS_WIDTH);
-        let address = super::omnibox::address_bar(state, cx, theme, reduced, overlays);
-        if super::omnibox::editing(state) {
-            // The tabs keep their place while the field spans the strip above them.
-            editing_address = Some(address);
-            toolbar.push(el().w(width).min_w(width).grow(0.0));
-        } else {
-            toolbar.push(address.w(width).min_w(width).grow(0.0));
-        }
-        viewport_width -= width + theme::NAV_GAP;
-    }
-
     // Pinned tabs show only once there are some; tabs join them from the context menu. Private
     // windows keep no favourites, so they show no empty spot for them either.
     let regular = state.folder_outline(TabSection::Regular);
@@ -400,6 +381,32 @@ pub(super) fn view(
     };
     let mut widths = Widths::minimum(state);
     let minimum = measure(&widths.tabs);
+    let mut editing_address = None;
+    if compact {
+        let tabs = minimum.min(
+            areas::compact_tab_room(strip_width)
+                + overflow::button_width(state.browser.shown_tabs().len())
+                + theme::NAV_GAP,
+        );
+        let width = (viewport_width
+            - button
+            - theme::ROW_HEIGHT
+            - theme::HORIZONTAL_TAB_MIN
+            - theme::NAV_GAP)
+            .clamp(theme::TOOLBAR_ADDRESS_MIN, theme::COMPACT_ADDRESS_WIDTH)
+            // A full toolbar narrows the field further instead of pushing the active tab out.
+            .min(viewport_width - theme::NAV_GAP - tabs)
+            .max(theme::ICON_BUTTON);
+        let address = super::omnibox::address_bar(state, cx, theme, reduced, overlays);
+        if super::omnibox::editing(state) {
+            // The tabs keep their place while the field spans the strip above them.
+            editing_address = Some(address);
+            toolbar.push(el().w(width).min_w(width).grow(0.0));
+        } else {
+            toolbar.push(address.w(width).min_w(width).grow(0.0));
+        }
+        viewport_width -= width + theme::NAV_GAP;
+    }
     let overflow = minimum > viewport_width + 0.5;
     let columns = if overflow && !cx.system_screen_reader() {
         columns::Columns::new(state, &regular)
