@@ -23,7 +23,7 @@ Expect bugs and performance issues. [Report a problem](https://github.com/obliqu
 
 ## What Elaris does
 
-Elaris pairs the Ladybird web engine with a Rust interface built on Elaris UI, a browser-focused framework derived from [Rune](https://github.com/anomalyco/rune). The browser is inspired by Arc, with vertical tabs, live link previews (Peek), and Split View. It also has private windows, downloads, history, and session restore. macOS and Linux are the current development targets.
+Elaris pairs the Ladybird web engine with a Rust interface built on Elaris UI, a browser-focused framework derived from [Rune](https://github.com/anomalyco/rune). The browser is inspired by Arc, with vertical tabs, live link previews (Peek), and Split View. [Spaces](docs/browsing-contexts.md) group tabs and let you choose which sign-ins and browsing data to share. It also has private windows, downloads, history, and session restore. macOS and Linux are the current development targets.
 
 **Reader View** is the book button in Site Controls, or **Show Reader View** in the page menu. It reads the loaded article locally and shows text, links and image descriptions at the original URL. A small bar at the top of the article holds back, minus and plus for text size, and the light or dark switch. The zoom shortcuts change text size while the browser menu’s page zoom controls stay disabled. Tab moves between controls and links. Space, Page Up and Page Down scroll the focused article. The back button, Escape and Back return to the same live page at its previous position. If Elaris can't find an article, the page stays in place and the command is dimmed until the page changes.
 
