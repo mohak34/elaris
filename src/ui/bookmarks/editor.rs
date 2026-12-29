@@ -13,7 +13,7 @@ use crate::ui::icons;
 use crate::ui::theme::{self, Theme};
 use elaris_core::bookmarks::BookmarkId;
 
-pub(super) const EDITOR_TITLE: &str = "bookmark-editor-title";
+pub(super) use crate::ui::BOOKMARK_EDITOR_TITLE as EDITOR_TITLE;
 
 /// The star in the address field, drawn like the field's other buttons and filled when the active
 /// page is bookmarked. It opens the editor.

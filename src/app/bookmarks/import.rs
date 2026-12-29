@@ -47,30 +47,6 @@ impl BookmarkList {
             return saved.map(|()| summary);
         }
     }
-
-    fn finish_commit(
-        &self,
-        writer: std::sync::MutexGuard<'_, ()>,
-        storage: Option<&Storage>,
-        mut changed: bool,
-    ) {
-        loop {
-            let mut departing = self.departing();
-            if departing.is_empty() {
-                drop(writer);
-                break;
-            }
-            let pending = std::mem::take(&mut *departing);
-            drop(departing);
-            changed |= self.fill_details(&pending, storage, true) == Some(true);
-        }
-        if changed {
-            self.changed();
-        } else {
-            // A failed save also unblocks pending details and user edits.
-            crate::engine::wake_all_windows();
-        }
-    }
 }
 
 #[cfg(test)]
@@ -580,6 +556,8 @@ mod tests {
         assert!(state.bookmarks.error.is_none());
         assert!(!state.poll_bookmarks());
         state.save_bookmark_editor();
+        state.storage.as_ref().unwrap().flush_on_close().unwrap();
+        assert!(state.poll_bookmark_edit(&mut tx));
         assert!(state.bookmarks.error.is_none());
         assert!(state.bookmarks.editor.is_none());
         state.reload_bookmark_file(&mut tx);
@@ -591,12 +569,12 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let paths = crate::storage::Paths::for_profile_root(dir.path());
         let storage = Storage::open(paths.clone()).unwrap();
-        let list = BookmarkList::default();
+        let list = Arc::new(BookmarkList::default());
         list.apply_startup(storage.take_bookmarks().unwrap());
         let added = list
             .import(Some(&storage), |bookmarks| {
                 if bookmarks.bar().is_empty() {
-                    list.change(Some(&storage), |current| {
+                    list.change(Some(&storage), |current, _| {
                         current.add_link(BookmarkId::BAR, "Manual", "https://manual.test/", 1)
                     })
                     .unwrap();

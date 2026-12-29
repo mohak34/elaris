@@ -537,6 +537,8 @@ fn reload_bookmarks_replaces_the_shared_list_and_invalidates_open_editors() {
     other.bookmarks =
         crate::app::bookmarks::BookmarksState::with_list(state.bookmarks.shared_list());
     state.bookmark_active_tab();
+    state.storage.as_ref().unwrap().flush_on_close().unwrap();
+    assert!(state.poll_bookmark_edit(&mut Tx::default()));
     let id = bookmark_on(&state).unwrap();
     other.edit_bookmark(id, BookmarkEditorOrigin::Page);
 
@@ -547,6 +549,8 @@ fn reload_bookmarks_replaces_the_shared_list_and_invalidates_open_editors() {
 
     let tab = state.browser.open_tab("https://unsaved.example/").unwrap();
     state.bookmark_tab(tab, false);
+    state.storage.as_ref().unwrap().flush_on_close().unwrap();
+    assert!(state.poll_bookmark_edit(&mut Tx::default()));
     assert_eq!(state.bookmarks().bar().len(), 1);
 
     std::fs::write(
@@ -714,6 +718,8 @@ fn bookmarking_a_page_of_another_profile_saves_it_there_without_the_editor() {
     let list = work.shared().bookmarks(true);
     let mut tx = Tx::default();
     state.bookmark_active_tab_with_toast(&mut tx);
+    work.storage().flush_on_close().unwrap();
+    assert!(state.poll_bookmark_edit(&mut tx));
     assert_eq!(urls(&list.lock()), ["https://work.example/"]);
     assert!(urls(&state.bookmarks()).is_empty());
     assert!(state.bookmarks.editor.is_none());
@@ -731,6 +737,8 @@ fn bookmarking_a_page_of_another_profile_saves_it_there_without_the_editor() {
         })
         .unwrap();
     state.remove_tab_bookmark(tab, "https://work.example/", &mut tx);
+    work.storage().flush_on_close().unwrap();
+    assert!(state.poll_bookmark_edit(&mut tx));
     assert!(urls(&list.lock()).is_empty());
     assert_eq!(urls(&state.bookmarks()), ["https://work.example/"]);
     assert!(!state.is_bookmarked(state.browser.tab(tab).unwrap()));
@@ -788,6 +796,8 @@ fn bookmarking_all_tabs_right_after_a_space_switch_saves_that_spaces_profile() {
         .unwrap();
     state.browser.focus_space(space);
     state.bookmark_all_tabs(&mut Tx::default());
+    work.storage().flush_on_close().unwrap();
+    assert!(state.poll_bookmark_edit(&mut Tx::default()));
     assert_eq!(
         urls(&work.shared().bookmarks(true).lock()),
         ["https://work.example/"]
@@ -1122,4 +1132,27 @@ fn a_page_reopened_in_another_profile_brings_no_title_or_icon_to_its_bookmarks()
     check(&mut restored, "after a reset");
     crate::app::unregister_window(restored.window_id);
     crate::app::unregister_window(state.window_id);
+}
+
+#[test]
+fn switching_profiles_while_a_bookmark_is_saving_keeps_the_edit_with_its_owner() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut state, tab, work) = with_a_work_tab(&dir);
+    let personal = state.bookmarks.shared_list();
+    let resume = work.storage().stall();
+    let mut tx = Tx::default();
+    state.bookmark_tab_with_toast(tab, true, &mut tx);
+    assert!(urls(&work.shared().bookmarks(true).lock()).is_empty());
+    let space = state
+        .browser
+        .create_space("Work", None, None, work.id())
+        .unwrap();
+    state.browser.focus_space(space);
+    state.follow_space_profile();
+    drop(resume);
+    work.storage().flush_on_close().unwrap();
+    assert!(!state.poll_bookmark_edit(&mut tx));
+    assert!(state.bookmarks.editor.is_none());
+    assert_eq!(urls(&state.bookmarks()), ["https://work.example/"]);
+    assert!(urls(&personal.lock()).is_empty());
 }
