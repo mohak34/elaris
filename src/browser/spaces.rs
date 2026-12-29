@@ -24,44 +24,28 @@ pub(crate) fn opens_in_containers(url: &str) -> bool {
 }
 
 pub(crate) enum SpaceTarget {
-    Profile(ProfileId),
-    Container(Site),
-}
-
-impl From<ProfileId> for SpaceTarget {
-    fn from(profile: ProfileId) -> Self {
-        Self::Profile(profile)
-    }
+    Existing(Site),
+    SignIns(ProfileId),
+    Everything,
 }
 
 impl SpaceTarget {
-    pub(crate) fn profile(&self) -> ProfileId {
-        match self {
-            Self::Profile(profile) => *profile,
-            Self::Container(site) => site.profile,
+    fn replaces(&self, tab: &Tab) -> bool {
+        if let Self::Existing(site) = self
+            && site.key() == (tab.profile(), tab.container_id())
+        {
+            return false;
         }
-    }
-
-    fn replacement(&self, tab: &Tab) -> Option<Site> {
-        match self {
-            Self::Profile(profile) => {
-                (tab.container().is_none() && tab.profile() != *profile).then(|| (*profile).into())
-            }
-            Self::Container(site) => {
-                let id = site
-                    .container
-                    .as_ref()
-                    .map_or(ContainerId::DEFAULT, |lease| lease.container_id());
-                if tab.profile() == site.profile && tab.container_id() == id {
-                    return None;
-                }
-                (opens_in_containers(&tab.url)
-                    && tab
-                        .pinned_page()
-                        .is_none_or(|pin| opens_in_containers(&pin.url)))
-                .then(|| site.clone())
-            }
-        }
+        let plain = match self {
+            Self::Everything => true,
+            Self::Existing(site) => site.container.is_none() && site.profile != tab.profile(),
+            Self::SignIns(_) => false,
+        };
+        (plain && tab.container().is_none())
+            || (opens_in_containers(&tab.url)
+                && tab
+                    .pinned_page()
+                    .is_none_or(|page| opens_in_containers(&page.url)))
     }
 }
 
@@ -683,28 +667,31 @@ impl Browser {
         &self,
         space: SpaceId,
         target: &SpaceTarget,
-    ) -> impl Iterator<Item = (usize, TabId, Site)> {
+    ) -> impl Iterator<Item = (usize, TabId)> {
         self.tabs
             .iter()
             .enumerate()
             .filter(move |(_, tab)| tab.space() == space && tab.section() != TabSection::Favourite)
-            .filter_map(move |(index, tab)| Some((index, tab.id(), target.replacement(tab)?)))
+            .filter(move |(_, tab)| target.replaces(tab))
+            .map(|(index, tab)| (index, tab.id()))
     }
 
     /// Applies an approved profile edit, keeping the layout, including off-screen splits.
     pub(crate) fn reopen_space_tabs(
         &mut self,
         space: SpaceId,
-        target: impl Into<SpaceTarget>,
+        site: impl Into<Site>,
         approved: &[TabId],
     ) -> Option<HashMap<TabId, TabId>> {
-        let target = target.into();
-        let profile = target.profile();
-        let targets: Vec<_> = self.space_tab_targets(space, &target).collect();
+        let site = site.into();
+        let profile = site.profile;
+        let targets: Vec<_> = self
+            .space_tab_targets(space, &SpaceTarget::Existing(site.clone()))
+            .collect();
         if self.private
             || !self.spaces.contains(space)
             || self.profile_by_raw(profile.raw()).is_none()
-            || !targets.iter().map(|(_, id, _)| id).eq(approved)
+            || !targets.iter().map(|(_, id)| id).eq(approved)
         {
             return None;
         }
@@ -713,8 +700,8 @@ impl Browser {
             self.reset_input();
         }
         let mut copies = HashMap::with_capacity(approved.len());
-        for (index, old, site) in targets {
-            copies.insert(old, self.reopen_in_site(index, site));
+        for (index, old) in targets {
+            copies.insert(old, self.reopen_in_site(index, site.clone()));
         }
         let rebind = |id: &mut TabId| {
             if let Some(&copy) = copies.get(id) {

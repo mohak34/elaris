@@ -519,12 +519,12 @@ fn editing_the_profile_waits_for_pages_and_reports_why_it_cannot_start() {
     state.browser.connect(engine);
     let mut tx = Tx::default();
     for stays in [true, false] {
-        // A cancelled edit lets go of the profile no space uses.
         state.browser.add_profile(work, None);
         state.browser.tab_mut(first).unwrap().engine.pending_load = None;
         state.open_space_editor(Some(state.browser.active_space()), &mut tx);
-        state.pick_space_profile(work);
+        state.share_with_test_space(work, None);
         state.save_space_editor(&mut tx);
+        state.answer_space_reload(true, &mut tx);
         assert!(state.profile_error.is_none());
         assert_eq!(state.browser.active_profile(), ProfileId::DEFAULT);
         assert!(
@@ -534,11 +534,12 @@ fn editing_the_profile_waits_for_pages_and_reports_why_it_cannot_start() {
         );
 
         state.open_space_editor(Some(state.browser.active_space()), &mut tx);
-        state.pick_space_profile(work);
+        state.share_with_test_space(work, None);
         state.save_space_editor(&mut tx);
+        state.answer_space_reload(true, &mut tx);
         assert_eq!(
             state.spaces_ui.editor.as_ref().unwrap().error.as_deref(),
-            Some("Wait for the profile change to finish.")
+            Some("Wait for the sign-in change to finish.")
         );
         state.close_space_editor();
 

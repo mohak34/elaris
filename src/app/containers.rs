@@ -137,6 +137,11 @@ impl AppState {
         }
     }
 
+    pub(super) fn containers_changed(&mut self) {
+        REVISION.fetch_add(1, Ordering::Release);
+        self.sync_profile_directory();
+    }
+
     pub(super) fn save_container(&mut self, profile: ProfileId) {
         let Some(lease) = self
             .browser
@@ -152,8 +157,7 @@ impl AppState {
         ) {
             Ok(_) => {
                 self.close_profile_editor();
-                REVISION.fetch_add(1, Ordering::Release);
-                self.sync_profile_directory();
+                self.containers_changed();
             }
             Err(error) => self.profile_error = Some(error.to_string()),
         }
@@ -181,8 +185,7 @@ impl AppState {
                 tx,
             );
         }
-        REVISION.fetch_add(1, Ordering::Release);
-        self.sync_profile_directory();
+        self.containers_changed();
     }
 
     fn remove_container(&mut self, profile: ProfileId, id: ContainerId) -> Result<(), String> {

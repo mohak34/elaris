@@ -147,6 +147,17 @@ pub(crate) struct Site {
     pub(crate) container: Option<std::sync::Arc<ProfileLease>>,
 }
 
+impl Site {
+    pub(crate) fn key(&self) -> (ProfileId, ContainerId) {
+        (
+            self.profile,
+            self.container
+                .as_ref()
+                .map_or(ContainerId::DEFAULT, |lease| lease.container_id()),
+        )
+    }
+}
+
 impl From<ProfileId> for Site {
     fn from(profile: ProfileId) -> Self {
         Self {

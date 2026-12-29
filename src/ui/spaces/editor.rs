@@ -6,16 +6,15 @@ use elaris_ui::{Align, El, ScrollSpec, TextStyle, col, el, row, text};
 use elaris_ui_kit::{Button, ButtonVariant, Kit};
 
 use super::{fields, icon_picker};
-use crate::app::AppState;
+use crate::app::{AppState, space_actions::SpaceData};
 use crate::ui::components::widgets;
 use crate::ui::theme::{self, Theme};
 
-const CREATOR_WIDTH: f32 = 304.0;
-const EDITOR_WIDTH: f32 = 344.0;
+const EDITOR_WIDTH: f32 = 376.0;
 const PICKER_WIDTH: f32 = EDITOR_WIDTH - 2.0 * theme::DIALOG_ACTION_INSET - 124.0;
 
 pub(super) fn field_height(state: &AppState) -> f32 {
-    if !state.making_space() && crate::ui::window::size(state)[1] < 408.0 {
+    if crate::ui::window::size(state)[1] < 440.0 {
         theme::ACTION_HEIGHT
     } else {
         theme::FIELD_HEIGHT + space::S1
@@ -29,6 +28,8 @@ pub(in crate::ui) fn view(state: &AppState, theme: &Theme) -> Option<El> {
     let mut menus = Vec::new();
     let title = if editor.confirm_delete {
         "Delete Space?"
+    } else if editor.confirm_reload {
+        "Reload open tabs?"
     } else if creating {
         "New Space"
     } else {
@@ -37,11 +38,7 @@ pub(in crate::ui) fn view(state: &AppState, theme: &Theme) -> Option<El> {
     let kit = theme.dialog_kit();
     let well = theme.dialog_well();
     let height = field_height(state);
-    let compact = if creating {
-        crate::ui::window::size(state)[1] < 440.0
-    } else {
-        height == theme::ACTION_HEIGHT && !editor.confirm_delete
-    };
+    let compact = height == theme::ACTION_HEIGHT && !editor.confirm_delete;
     let action_height = height.min(theme::FIELD_HEIGHT);
     let empty = editor.name.text.is_empty();
     let name = fields::name(theme, editor)
@@ -87,6 +84,20 @@ pub(in crate::ui) fn view(state: &AppState, theme: &Theme) -> Option<El> {
             menus,
         ))
     };
+    if compact && !editor.confirm_reload {
+        name_row = row()
+            .w_full()
+            .gap(space::S2)
+            .center_y()
+            .child(icon_picker::button(
+                state,
+                theme,
+                editor.icon.as_deref(),
+                height,
+                &mut menus,
+            ))
+            .child(name_row.w(0.0).grow(1.0));
+    }
     if let Some(id) = editor.target {
         body = body.child(
             text(title)
@@ -96,36 +107,31 @@ pub(in crate::ui) fn view(state: &AppState, theme: &Theme) -> Option<El> {
                 .color(theme.text)
                 .w_full(),
         );
-        if !editor.confirm_delete {
-            body = body
-                .child(name_row)
-                .child(icon(theme::ICON_BUTTON, &mut menus));
+        if !editor.confirm_delete && !editor.confirm_reload {
+            body = body.child(name_row);
+            if !compact {
+                body = body.child(icon(theme::ICON_BUTTON, &mut menus));
+            }
         }
-        body = body.child(edit_options(
-            state,
-            theme,
-            spaces.get(id)?,
-            &kit,
-            &mut menus,
-        ));
-    } else {
-        body = body
-            .grow(1.0)
-            .child(
-                icon(if compact { 48.0 } else { 80.0 }, &mut menus).pb(if compact {
-                    0.0
-                } else {
-                    space::S3
-                }),
-            )
-            .child(name_row)
-            .child(profile_options(
+        if editor.confirm_reload {
+            body = body.child(text("Reload the tabs in this Space with its new sign-ins, or leave them signed in as they are.")
+                .key("space-reload-question").font(type_::BODY).color(theme.text).wrap().w_full().px(space::S3));
+        } else {
+            body = body.child(edit_options(
                 state,
                 theme,
+                spaces.get(id)?,
                 &kit,
-                editor.separate_profile,
                 &mut menus,
             ));
+        }
+    } else {
+        if !compact {
+            body = body.child(icon(56.0, &mut menus));
+        }
+        body = body
+            .child(name_row)
+            .child(data_options(state, theme, &mut menus));
     }
     body = body.children(editor.error.as_ref().map(|error| {
         text(error.clone())
@@ -151,6 +157,15 @@ pub(in crate::ui) fn view(state: &AppState, theme: &Theme) -> Option<El> {
                 .on_press_tx(AppState::delete_space_confirmed),
             "space-delete-confirm",
         )
+    } else if editor.confirm_reload {
+        (
+            Button::new("Leave them")
+                .on_press_tx(|state: &mut AppState, tx| state.answer_space_reload(false, tx)),
+            Button::new("Reload open tabs")
+                .variant(ButtonVariant::Submit)
+                .on_press_tx(|state: &mut AppState, tx| state.answer_space_reload(true, tx)),
+            "space-reload",
+        )
     } else {
         (
             Button::new("Discard").on_press(AppState::close_space_editor),
@@ -162,18 +177,14 @@ pub(in crate::ui) fn view(state: &AppState, theme: &Theme) -> Option<El> {
     };
     let actions =
         widgets::dialog_actions(&kit, [action(cancel, "space-cancel"), action(submit, key)]);
-    let panel = widgets::block_pointer(if creating { col().h(448.0) } else { col() })
+    let panel = widgets::block_pointer(col())
         .key(if creating {
             "space-creator"
         } else {
             "space-editor"
         })
         .w_full()
-        .max_w(if creating {
-            CREATOR_WIDTH
-        } else {
-            EDITOR_WIDTH
-        })
+        .max_w(EDITOR_WIDTH)
         .shrink()
         .min_h(0.0)
         .pt(theme::DIALOG_ACTION_INSET)
@@ -209,71 +220,121 @@ pub(in crate::ui) fn view(state: &AppState, theme: &Theme) -> Option<El> {
     )
 }
 
-fn profile_options(
-    state: &AppState,
-    theme: &Theme,
-    kit: &Kit,
-    separate: bool,
-    menus: &mut Vec<El>,
-) -> El {
-    let height = field_height(state);
-    let setting = |label| {
-        row()
-            .h(height)
-            .w_full()
-            .pl(14.0)
-            .pr(space::S2)
+fn data_options(state: &AppState, theme: &Theme, menus: &mut Vec<El>) -> El {
+    let editor = state.spaces_ui.editor.as_ref().unwrap();
+    let source = state
+        .browser
+        .spaces()
+        .get(editor.source)
+        .map_or("this Space", |s| &s.name);
+    let mut choices = col()
+        .w_full()
+        .gap(space::S1)
+        .role("radiogroup")
+        .focus_group()
+        .label("Sign-ins and data")
+        .child(
+            text("Sign-ins and data")
+                .font(type_::LABEL)
+                .color(theme.text_muted)
+                .pl(space::S3),
+        );
+    for (index, (data, key, label, description)) in [
+        (
+            SpaceData::Share,
+            "space-share",
+            "Share with a Space",
+            "Same sign-ins, history and bookmarks.".to_owned(),
+        ),
+        (
+            SpaceData::SignIns,
+            "space-sign-ins",
+            "Separate sign-ins",
+            format!("Starts signed out. History and bookmarks stay shared with {source}."),
+        ),
+        (
+            SpaceData::Everything,
+            "space-everything",
+            "Separate everything",
+            "Own sign-ins, history, bookmarks and downloads list. Passkeys stay shared.".to_owned(),
+        ),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let selected = editor.data == data;
+        let tick = el()
+            .size(16.0, 16.0)
+            .radius(8.0)
+            .border(
+                if selected { 5.0 } else { 1.0 },
+                if selected {
+                    theme.accent
+                } else {
+                    theme.text_muted
+                },
+            )
+            .a11y_hidden();
+        let field = row()
             .center_y()
-            .justify_between()
+            .gap(space::S2)
+            .grow(1.0)
+            .min_w(0.0)
+            .h(field_height(state))
+            .key(key)
+            .role("radio")
+            .label(label)
+            .description(description.clone())
+            .checked(selected)
+            .position_in_set(index + 1, 3)
+            .focusable(true)
+            .focus_selected(selected)
+            .focus_ring(theme::FOCUS_WIDTH, 1.0, theme.focus)
+            .on_press(move |state: &mut AppState| state.choose_space_data(data))
+            .child(tick)
             .child(
                 text(label)
                     .font(TextStyle::new(13.0, 500.0))
                     .color(theme.text)
-                    .a11y_hidden(),
-            )
-    };
-    let switch = elaris_ui_kit::Switch::new(separate)
-        .label("Separate Profile")
-        .hide_label()
-        .on_toggle(AppState::toggle_separate_profile)
-        .build(kit)
-        .key("space-separate-profile");
-    let mut well = col()
-        .w_full()
-        .radius(height / 2.0)
-        .continuous_corners()
-        .fill(theme.dialog_well())
-        .child(setting("Separate Profile").child(switch));
-    if !separate {
-        well = well
-            .child(el().w_full().h(0.5).fill(theme.separator))
-            .child(
-                setting("Share Profile with...").child(fields::profile_picker(
-                    state,
-                    theme,
-                    112.0,
-                    crate::ui::components::menu::native_menus(),
-                    menus,
-                )),
+                    .single_line()
+                    .truncate()
+                    .min_w(0.0),
             );
+        let mut line = row().w_full().center_y().child(field);
+        if selected && data == SpaceData::Share {
+            line = line.child(fields::shared_space_picker(state, theme, editor, menus));
+        }
+        let mut choice = col()
+            .w_full()
+            .radius(theme::FIELD_RADIUS)
+            .fill(theme.dialog_well())
+            .px(space::S3)
+            .py(if field_height(state) == theme::ACTION_HEIGHT {
+                0.0
+            } else {
+                space::S1
+            })
+            .child(line);
+        if selected {
+            let description = if state.space_lacks_extensions(editor) {
+                format!("{description} Extensions don't run in this Space yet.")
+            } else {
+                description
+            };
+            choice = choice.child(
+                text(description)
+                    .key("space-data-description")
+                    .w_full()
+                    .pl(space::S6)
+                    .pb(space::S2)
+                    .font(TextStyle::new(12.0, 400.0).lh(16.0))
+                    .color(theme.text_muted)
+                    .wrap(),
+            );
+        }
+        choices = choices.child(choice);
     }
-    let mut options = col().w_full().gap(space::S2).child(well);
-    if !separate {
-        options = options.children(container_options(state, theme, kit, menus));
-    }
-    options.child(
-        text(if separate {
-            "This space has its own bookmarks, history and sign-ins. Turn this off to share a profile and choose a container."
-        } else {
-            "Spaces that share a profile share bookmarks and history. Containers keep sign-ins separate."
-        })
-        .key("space-profile-description")
-        .w_full()
-        .px(14.0)
-        .font(TextStyle::new(11.5, 400.0).lh(16.0))
-        .color(theme.text_muted)
-        .wrap(),
-    )
+    choices
 }
 
 fn field_row(label: &'static str, field: El, theme: &Theme) -> El {
@@ -291,81 +352,17 @@ fn field_row(label: &'static str, field: El, theme: &Theme) -> El {
         .child(field)
 }
 
-fn container_options(
-    state: &AppState,
-    theme: &Theme,
-    kit: &Kit,
-    menus: &mut Vec<El>,
-) -> Option<El> {
-    let editor = state.spaces_ui.editor.as_ref()?;
-    state.browser.profile_lease(editor.profile)?;
-    let width = if state.making_space() {
-        PICKER_WIDTH - (EDITOR_WIDTH - CREATOR_WIDTH)
-    } else {
-        PICKER_WIDTH
-    };
-    let mut options = col().w_full().gap(space::S2).child(field_row(
-        "Default container",
-        fields::container_picker(state, theme, editor, width, menus),
-        theme,
-    ));
-    let hint = match state.containers_of(editor.profile) {
-        Err(_) => "Couldn’t load containers for this profile.",
-        Ok(_)
-            if editor
-                .target
-                .is_some_and(|space| state.browser.space_profile(space) != editor.profile) =>
-        {
-            "Changing profile reopens tabs outside named containers. Other containers keep their sign-ins."
-        }
-        Ok([]) => "Create a container in Settings → General → Profiles.",
-        Ok(_) if editor.target.is_none() => return Some(options),
-        Ok(_) if editor.container.is_none() => {
-            "New tabs use the active tab’s container, if it has one."
-        }
-        Ok(_) => "New tabs use this choice. Existing tabs keep their sign-ins.",
-    };
-    let can_reopen = editor.container.is_some()
-        && editor
-            .target
-            .is_some_and(|id| state.browser.space_tab_count(id) > 0);
-    if can_reopen {
-        let switch = elaris_ui_kit::Switch::new(editor.reopen_tabs)
-            .label("Reopen existing tabs")
-            .hide_label()
-            .on_toggle(AppState::toggle_reopen_space_tabs)
-            .build(kit)
-            .key("space-reopen-tabs");
-        options = options.child(field_row("Reopen existing tabs", switch, theme).pr(space::S2));
-    }
-    Some(options.child(
-        text(if editor.reopen_tabs {
-            "Web tabs reload on Save. Pins and folders stay in place. Save any unfinished work first."
-        } else { hint })
-        .font(TextStyle::new(11.5, 400.0).lh(16.0))
-        .color(theme.text_muted)
-        .w_full()
-        .px(space::S2)
-        .wrap(),
-    ))
-}
-
-fn pickers(state: &AppState, theme: &Theme, kit: &Kit, menus: &mut Vec<El>) -> El {
+fn pickers(state: &AppState, theme: &Theme, menus: &mut Vec<El>) -> El {
     let native = crate::ui::components::menu::native_menus();
-    col()
-        .w_full()
-        .gap(space::S2)
-        .child(field_row(
-            "Profile",
-            fields::profile_picker(state, theme, PICKER_WIDTH, native, menus),
-            theme,
-        ))
-        .children(container_options(state, theme, kit, menus))
-        .child(field_row(
-            "Search",
-            fields::engine_picker(state, theme, PICKER_WIDTH, native, menus),
-            theme,
-        ))
+    let mut options = col().w_full().gap(space::S2);
+    if state.browser.spaces().len() > 1 {
+        options = options.child(data_options(state, theme, menus));
+    }
+    options.child(field_row(
+        "Search",
+        fields::engine_picker(state, theme, PICKER_WIDTH, native, menus),
+        theme,
+    ))
 }
 
 fn edit_options(
@@ -406,7 +403,7 @@ fn edit_options(
             .w_full(),
         );
     }
-    let mut options = pickers(state, theme, kit, menus);
+    let mut options = pickers(state, theme, menus);
     let mut manage = row().w_full().gap(space::S2);
     if state.can_add_space() {
         manage = manage.child(

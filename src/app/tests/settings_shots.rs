@@ -48,14 +48,14 @@ fn modal_actions_follow_the_panel_corners_and_stay_clear_of_content() {
             "space-creator",
             "space-cancel",
             "space-save",
-            "space-profile-description",
+            "space-data-description",
         ),
         (
             "spaces-new-shared",
             "space-creator",
             "space-cancel",
             "space-save",
-            "space-profile-description",
+            "space-data-description",
         ),
         (
             "spaces-edit",
@@ -73,6 +73,12 @@ fn modal_actions_follow_the_panel_corners_and_stay_clear_of_content() {
                 elaris_ui::Env::new(true, 2.0),
             );
             ui.frame(1.0);
+            if fixture_key == "spaces-edit" {
+                ui.update(|_, tx| tx.scroll_into_view(last));
+                for _ in 0..60 {
+                    ui.frame(0.016);
+                }
+            }
             let elements = ui.elements();
             let find = |key: &str| {
                 elements
@@ -280,6 +286,9 @@ fn settings_screenshots() {
                 "containers-editor",
                 "containers-space",
                 "containers-new-space",
+                "containers-new-separate",
+                "containers-new-everything",
+                "containers-reload",
                 "containers-default-profile",
                 "containers-settings",
                 "spaces",
@@ -662,19 +671,34 @@ pub(super) fn fixture(key: &'static str) -> AppState {
         state.sync_profile_directory();
         match key {
             "containers-editor" => state.edit_container(profile),
-            "containers-space" | "containers-new-space" => {
+            "containers-space"
+            | "containers-new-space"
+            | "containers-new-separate"
+            | "containers-new-everything"
+            | "containers-reload" => {
+                use crate::app::space_actions::SpaceData;
                 let space = state.browser.active_space();
-                let work = state.browser.active_tab().unwrap().container_id();
-                let creating = key == "containers-new-space";
-                state.open_space_editor((!creating).then_some(space), &mut tx);
-                if creating {
-                    state.toggle_separate_profile();
-                }
-                state.spaces_ui.editor.as_mut().unwrap().name =
-                    elaris_ui::TextEdit::new("Projects");
-                state.pick_space_container((profile, Some(work)));
+                state.browser.rename_space(space, "Personal");
+                let creating = key.starts_with("containers-new-");
                 if !creating {
-                    state.toggle_reopen_space_tabs();
+                    state
+                        .browser
+                        .create_space("Reading", None, None, profile)
+                        .unwrap();
+                }
+                state.open_space_editor((!creating).then_some(space), &mut tx);
+                let (data, name) = match key {
+                    "containers-new-separate" | "containers-reload" => {
+                        (SpaceData::SignIns, "University")
+                    }
+                    "containers-new-everything" => (SpaceData::Everything, "Client"),
+                    "containers-new-space" => (SpaceData::Share, "Reading"),
+                    _ => (SpaceData::Share, "Personal"),
+                };
+                state.choose_space_data(data);
+                state.spaces_ui.editor.as_mut().unwrap().name = elaris_ui::TextEdit::new(name);
+                if key == "containers-reload" {
+                    state.save_space_editor(&mut tx);
                 }
             }
             "containers-horizontal" => {
@@ -1363,8 +1387,9 @@ pub(super) fn fixture(key: &'static str) -> AppState {
             match key {
                 "spaces-new" | "spaces-new-shared" | "spaces-new-icons" => {
                     state.open_space_editor(None, tx);
-                    state.spaces_ui.editor.as_mut().unwrap().separate_profile =
-                        key != "spaces-new-shared";
+                    if key != "spaces-new-shared" {
+                        state.choose_space_data(crate::app::space_actions::SpaceData::Everything);
+                    }
                     if key == "spaces-new-icons" {
                         state.open_keyed_dropdown(AppState::SPACE_ICON_PICKER);
                     }

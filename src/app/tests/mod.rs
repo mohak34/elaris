@@ -2,6 +2,39 @@
 
 use super::*;
 
+impl AppState {
+    /// Give the editor a real Space to share with, including in tests without a profile registry.
+    pub(super) fn share_with_test_space(
+        &mut self,
+        profile: elaris_core::context::ProfileId,
+        container: Option<elaris_core::context::ContainerId>,
+    ) {
+        let target = self.spaces_ui.editor.as_ref().unwrap().target;
+        self.represent_profile(profile.raw()).unwrap();
+        let key = (
+            profile,
+            container.unwrap_or(elaris_core::context::ContainerId::DEFAULT),
+        );
+        let id = self
+            .browser
+            .spaces()
+            .all()
+            .iter()
+            .find(|s| Some(s.id) != target && self.browser.space_sign_in(s.id) == Some(key))
+            .map(|s| s.id);
+        let source = id.unwrap_or_else(|| {
+            let id = self
+                .browser
+                .create_space("Shared", None, None, profile)
+                .unwrap();
+            self.browser
+                .set_space_container(id, container.map(|id| id.raw()));
+            id
+        });
+        self.pick_shared_space(source);
+    }
+}
+
 /// Takes a container's ownership marker, so its storage can no longer be verified or opened.
 pub(super) fn damage_container(
     lease: &elaris_core::profiles::ProfileLease,

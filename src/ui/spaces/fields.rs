@@ -4,8 +4,6 @@ use crate::app::{AppState, space_actions::SpaceEditor};
 use crate::ui::components::{menu::Dropdown, widgets};
 use crate::ui::theme::Theme;
 use elaris_core::address::SearchEngine;
-use elaris_core::context::{ContainerId, ProfileId};
-use elaris_core::profiles::ProfileState;
 use elaris_ui::El;
 
 pub(super) fn name(theme: &Theme, editor: &SpaceEditor) -> El {
@@ -72,90 +70,26 @@ pub(super) fn engine_picker(
     }
 }
 
-/// The dropdown of profiles the space being made or edited can browse with.
-pub(super) fn profile_picker(
-    state: &AppState,
-    theme: &Theme,
-    width: f32,
-    platform_popup: bool,
-    overlays: &mut Vec<El>,
-) -> El {
-    let current = state
-        .spaces_ui
-        .editor
-        .as_ref()
-        .map_or(state.browser.active_profile(), |editor| editor.profile);
-    let mut options: Vec<_> = state
-        .profile_list()
-        .iter()
-        .filter(|profile| profile.state == ProfileState::Active)
-        .map(|profile| (profile.id, profile.name.clone()))
-        .collect();
-    if !options.iter().any(|(id, _)| *id == current) {
-        let name = if current == ProfileId::DEFAULT {
-            "Default"
-        } else {
-            "Unavailable profile"
-        };
-        options.insert(0, (current, name.to_owned()));
-    }
-    let picker = Dropdown::new(AppState::SPACE_PROFILE_PICKER, "Profile")
-        .width(width)
-        .options(options)
-        .current(current)
-        .on_choose(AppState::pick_space_profile);
-    let picker = if state.making_space() {
-        let token = state
-            .profile_list()
-            .iter()
-            .find(|profile| profile.id == current)
-            .and_then(|profile| profile.icon.as_deref());
-        let glyph = crate::ui::components::identity::resolve(token)
-            .icon
-            .unwrap_or(&crate::ui::icons::PERSON);
-        picker.badge(glyph)
-    } else {
-        picker.pill(super::editor::field_height(state))
-    };
-    if platform_popup {
-        picker.build_platform_popup(state, theme)
-    } else {
-        picker.build(state, theme, overlays)
-    }
-}
-
-pub(super) fn container_picker(
+pub(super) fn shared_space_picker(
     state: &AppState,
     theme: &Theme,
     editor: &SpaceEditor,
-    width: f32,
     overlays: &mut Vec<El>,
 ) -> El {
-    let profile = editor.profile;
-    let mut choices = vec![
-        ((profile, None), "Follow active tab".to_owned()),
-        (
-            (profile, Some(ContainerId::DEFAULT)),
-            "No container".to_owned(),
-        ),
-    ];
-    if let Ok(containers) = state.containers_of(profile) {
-        choices.extend(
-            containers
-                .iter()
-                .map(|info| ((profile, Some(info.id)), info.name.clone())),
-        );
-    }
-    let current = (profile, editor.container);
-    if !choices.iter().any(|(key, _)| *key == current) {
-        choices.push((current, "Unavailable".to_owned()));
-    }
-    let picker = Dropdown::new(AppState::SPACE_CONTAINER_PICKER, "Default container")
-        .width(width)
+    let options = state
+        .browser
+        .spaces()
+        .all()
+        .iter()
+        .filter(|s| Some(s.id) != editor.target)
+        .map(|s| (s.id, s.name.clone()))
+        .collect::<Vec<_>>();
+    let picker = Dropdown::new(AppState::SHARED_SPACE_PICKER, "Share with a Space")
+        .width(130.0)
         .pill(super::editor::field_height(state))
-        .options(choices)
-        .current(current)
-        .on_choose(AppState::pick_space_container);
+        .options(options)
+        .current(editor.source)
+        .on_choose(AppState::pick_shared_space);
     if crate::ui::components::menu::native_menus() {
         picker.build_platform_popup(state, theme)
     } else {

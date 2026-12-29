@@ -1310,8 +1310,9 @@ fn answered_leave_prompt(
     state.browser.tab_mut(asking).unwrap().engine.pending_load = None;
     if profile {
         state.open_space_editor(Some(state.browser.active_space()), &mut Tx::default());
-        state.pick_space_profile(work);
+        state.share_with_test_space(work, None);
         state.save_space_editor(&mut Tx::default());
+        state.answer_space_reload(true, &mut Tx::default());
     } else {
         state.close_now(asking);
     }

@@ -1605,7 +1605,7 @@ fn a_space_keeps_its_profile_while_its_favourite_moves() {
     assert!(source.advance_tab_transfer(tx));
 
     source.open_space_editor(Some(space), tx);
-    source.pick_space_profile(ProfileId::DEFAULT);
+    source.pick_shared_space(home);
     source.save_space_editor(tx);
     let editor = source.spaces_ui.editor.as_ref().unwrap();
     assert_eq!(editor.error.as_deref(), Some(WAIT));

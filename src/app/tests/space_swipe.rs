@@ -7,6 +7,7 @@ use elaris_ui::{Env, GesturePhase, Runtime, WheelEvent};
 use elaris_session::spaces::SpaceId;
 
 use super::*;
+use crate::app::space_actions::SpaceData;
 
 /// A window with two spaces, the first on screen, laid out.
 fn window() -> Runtime<AppState> {
@@ -604,7 +605,7 @@ fn editing_a_space_keeps_the_actions_inside_the_panel() {
     assert!((top + height / 2.0 - 360.0).abs() < 0.5);
     for key in [
         "space-icon-button",
-        "space-profile-field",
+        "shared-space-field",
         "space-search-engine-field",
         "space-new",
         "space-move--1",
@@ -729,7 +730,7 @@ fn a_new_space_preselects_the_profile_on_screen_and_takes_the_one_picked() {
         window.frame(0.016);
     }
     assert!(
-        window.presented("space-profile-field").is_some(),
+        window.presented("shared-space-field").is_some(),
         "the picker shows"
     );
     assert_eq!(
@@ -737,7 +738,7 @@ fn a_new_space_preselects_the_profile_on_screen_and_takes_the_one_picked() {
         other
     );
 
-    window.update(|state, _| state.pick_space_profile(ProfileId::DEFAULT));
+    window.update(|state, _| state.share_with_test_space(ProfileId::DEFAULT, None));
     window.state.spaces_ui.editor.as_mut().unwrap().name = elaris_ui::TextEdit::new("Reading");
     window.update(|state, tx| state.save_space_editor(tx));
     let made = window.state.browser.active_space();
@@ -775,8 +776,9 @@ fn picking_another_profile_for_a_space_reopens_its_tabs_in_place() {
         .collect();
     let count = browser.tabs().len();
     window.update(|state, tx| state.open_space_editor(Some(space), tx));
-    window.update(|state, _| state.pick_space_profile(other));
+    window.update(|state, _| state.share_with_test_space(other, None));
     window.update(|state, tx| state.save_space_editor(tx));
+    window.update(|state, tx| state.answer_space_reload(true, tx));
     assert!(window.state.spaces_ui.editor.is_none());
     let browser = &window.state.browser;
     assert_eq!(browser.space_profile(space), other);
@@ -801,7 +803,7 @@ fn picking_another_profile_for_a_space_reopens_its_tabs_in_place() {
 }
 
 #[test]
-fn only_picking_the_current_profile_reopens_mixed_tabs_in_an_inactive_space() {
+fn keeping_the_same_sign_in_leaves_mixed_tabs_in_an_inactive_space_alone() {
     use elaris_core::context::ProfileId;
     let mut state = AppState::new(Some("https://home.example/"));
     let browser = &mut state.browser;
@@ -827,22 +829,17 @@ fn only_picking_the_current_profile_reopens_mixed_tabs_in_an_inactive_space() {
     assert_eq!(state.browser.tab(sleeping).unwrap().profile(), other);
 
     state.open_space_editor(Some(work), tx);
-    state.pick_space_profile(ProfileId::DEFAULT);
+    state.share_with_test_space(ProfileId::DEFAULT, None);
     state.save_space_editor(tx);
     let browser = &mut state.browser;
     assert_eq!(browser.active_space(), home);
     assert_eq!(browser.active_tab().unwrap().url, "https://home.example/");
     browser.focus_space(work);
     assert_eq!(browser.active_tab().unwrap().url, "https://three.example/");
-    assert!(browser.tab(last).is_none() && browser.tab(sleeping).is_none());
+    assert!(browser.tab(last).is_some() && browser.tab(sleeping).is_some());
     assert_eq!(browser.shown_tabs()[0].id(), first);
     assert!(browser.shown_tabs()[1].asleep);
-    assert!(
-        browser
-            .shown_tabs()
-            .iter()
-            .all(|tab| tab.profile() == ProfileId::DEFAULT)
-    );
+    assert_eq!(browser.tab(last).unwrap().profile(), other);
 }
 
 #[test]
@@ -863,8 +860,9 @@ fn changing_a_space_profile_waits_for_live_pages_and_isolates_the_replacement() 
         }
         let tx = &mut Tx::default();
         state.open_space_editor(Some(space), tx);
-        state.pick_space_profile(other);
+        state.share_with_test_space(other, None);
         state.save_space_editor(tx);
+        state.answer_space_reload(true, tx);
         assert!(state.spaces_ui.editor.is_none());
         for (id, answer) in [(first, true), (second, approve)] {
             assert_eq!(state.browser.active_profile(), ProfileId::DEFAULT);
@@ -957,12 +955,12 @@ fn the_space_editor_lists_the_search_providers_of_the_profile_picked() {
     };
     assert!(listed(&window.state));
 
-    window.update(|state, _| state.pick_space_profile(other));
+    window.update(|state, _| state.share_with_test_space(other, None));
     let editor = window.state.spaces_ui.editor.as_ref().unwrap();
     assert!(!listed(&window.state), "the other profile has no Kagi");
     assert_eq!(editor.engine, None, "a provider it lacks is dropped");
 
-    window.update(|state, _| state.pick_space_profile(ProfileId::DEFAULT));
+    window.update(|state, _| state.share_with_test_space(ProfileId::DEFAULT, None));
     assert!(listed(&window.state));
 }
 
@@ -997,7 +995,7 @@ fn the_last_space_of_a_profile_can_change_it_but_not_be_deleted_with_its_favouri
     assert!(state.browser.spaces().get(space).is_some());
     assert_eq!(state.browser.space_profile(space), work);
 
-    state.pick_space_profile(play);
+    state.share_with_test_space(play, None);
     state.save_space_editor(tx);
     assert!(state.spaces_ui.editor.is_none());
     assert_eq!(state.browser.space_profile(space), play);
@@ -1044,7 +1042,7 @@ fn the_creator_leaves_the_window_untinted_as_the_card_lands_in_the_dock() {
 }
 
 #[test]
-fn new_space_modal_offers_a_name_profile_and_engine_and_discards_without_creating() {
+fn new_space_modal_offers_data_choices_and_discards_without_creating() {
     let mut window = window();
     window.update(|state, tx| state.open_space_editor(None, tx));
     window.frame(1.0);
@@ -1058,30 +1056,24 @@ fn new_space_modal_offers_a_name_profile_and_engine_and_discards_without_creatin
         window.frame(1.0);
     };
     let ([.., foot, _, _], _) = window.presented("space-cancel").unwrap();
-    assert_eq!([width, height], [304.0, 448.0]);
     assert!(window.presented("space-search-engine-field").is_none());
     for key in [
         "space-icon-button",
         "space-name",
-        "space-separate-profile",
-        "space-profile-field",
-        "space-profile-description",
+        "space-everything",
+        "shared-space-field",
+        "space-data-description",
     ] {
         let ([left, top, w, h], _) = window.presented(key).unwrap();
         assert!(left >= x && left + w <= x + width, "{key} outside panel");
         assert!(top >= y && top + h <= foot, "{key} under the actions");
     }
-    click(&mut window, "space-separate-profile");
-    assert!(
-        window
-            .state
-            .spaces_ui
-            .editor
-            .as_ref()
-            .unwrap()
-            .separate_profile
+    click(&mut window, "space-everything");
+    assert_eq!(
+        window.state.spaces_ui.editor.as_ref().unwrap().data,
+        SpaceData::Everything
     );
-    assert!(window.presented("space-profile-field").is_none());
+    assert!(window.presented("shared-space-field").is_none());
     click(&mut window, "space-cancel");
     assert!(!window.state.making_space());
     assert_eq!(window.state.browser.spaces().len(), 2);
@@ -1097,15 +1089,11 @@ fn separate_space_profiles_are_created_only_on_save_and_can_be_shared() {
     let count = || host.list().unwrap().len();
     let initial = count();
     window.update(|state, tx| state.open_space_editor(None, tx));
-    assert!(
-        window
-            .state
-            .spaces_ui
-            .editor
-            .as_ref()
-            .unwrap()
-            .separate_profile
+    assert_eq!(
+        window.state.spaces_ui.editor.as_ref().unwrap().data,
+        SpaceData::Share
     );
+    window.state.choose_space_data(SpaceData::Everything);
     window.update(|state, tx| state.save_space_editor(tx));
     assert!(
         window
@@ -1121,6 +1109,7 @@ fn separate_space_profiles_are_created_only_on_save_and_can_be_shared() {
     assert_eq!(count(), initial);
 
     window.update(|state, tx| state.open_space_editor(None, tx));
+    window.state.choose_space_data(SpaceData::Everything);
     window.state.spaces_ui.editor.as_mut().unwrap().name = elaris_ui::TextEdit::new("Research");
     assert_eq!(count(), initial);
     window.update(|state, tx| state.save_space_editor(tx));
@@ -1137,8 +1126,7 @@ fn separate_space_profiles_are_created_only_on_save_and_can_be_shared() {
     assert!(window.state.browser.profile_lease(created).is_some());
 
     window.update(|state, tx| state.open_space_editor(None, tx));
-    window.state.toggle_separate_profile();
-    window.state.pick_space_profile(original);
+    window.state.share_with_test_space(original, None);
     window.state.spaces_ui.editor.as_mut().unwrap().name = elaris_ui::TextEdit::new("Shared");
     window.update(|state, tx| state.save_space_editor(tx));
     assert_eq!(window.state.browser.active_profile(), original);
@@ -1223,7 +1211,7 @@ fn a_new_space_keeps_the_engine_picked_after_its_profile() {
     let other = crate::profiles::other_profile_id();
     window.state.browser.add_profile(other, None);
     window.update(|state, tx| state.open_space_editor(None, tx));
-    window.update(|state, _| state.pick_space_profile(other));
+    window.update(|state, _| state.share_with_test_space(other, None));
     window.state.pick_space_engine(Some("brave".into()));
     window.state.spaces_ui.editor.as_mut().unwrap().name = elaris_ui::TextEdit::new("Reading");
     window.update(|state, tx| state.save_space_editor(tx));

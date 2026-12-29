@@ -19,7 +19,14 @@ use crate::platform::haptics::{self, Haptic};
 use crate::tab::{Tab, TabSection};
 use crate::ui::theme;
 
-const CANNOT_OPEN: &str = "This profile cannot be opened.";
+const CANNOT_OPEN: &str = "These sign-ins are unavailable. Choose another Space.";
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum SpaceData {
+    Share,
+    SignIns,
+    Everything,
+}
 
 /// The popover that creates a space or edits one.
 pub(crate) struct SpaceEditor {
@@ -31,27 +38,14 @@ pub(crate) struct SpaceEditor {
     pub(crate) engine: Option<String>,
     /// The profile to use for the space's tabs.
     pub(crate) profile: ProfileId,
-    pub(crate) container: Option<ContainerId>,
-    pub(crate) reopen_tabs: bool,
-    pub(crate) separate_profile: bool,
-    /// Re-selecting the current profile also brings mixed-profile tabs into it.
-    profile_picked: bool,
+    pub(crate) source: SpaceId,
+    pub(crate) data: SpaceData,
+    pub(crate) confirm_reload: bool,
     /// `profile`'s settings when it is not the window's own, for its search providers.
     pub(crate) settings: Option<Box<Settings>>,
     /// Delete was pressed and awaits its confirmation.
     pub(crate) confirm_delete: bool,
     pub(crate) error: Option<String>,
-}
-
-impl SpaceEditor {
-    fn use_profile(&mut self, profile: ProfileId, settings: &Settings) {
-        self.engine = offered_engine(self.engine.take(), settings);
-        if self.profile != profile {
-            self.container = None;
-            self.reopen_tabs = false;
-            self.profile = profile;
-        }
-    }
 }
 
 /// `engine`, a provider's key, unless `settings` have no such provider.
@@ -286,8 +280,7 @@ impl AppState {
     }
 
     pub(crate) const SPACE_SEARCH_ENGINE_PICKER: &str = "space-search-engine";
-    pub(crate) const SPACE_PROFILE_PICKER: &str = "space-profile";
-    pub(crate) const SPACE_CONTAINER_PICKER: &str = "space-container";
+    pub(crate) const SHARED_SPACE_PICKER: &str = "shared-space";
     pub(crate) const SPACE_ICON_PICKER: &str = "space-icon-picker";
 
     fn dismiss_space_picker(&mut self) -> bool {
@@ -295,8 +288,7 @@ impl AppState {
             .take_if(|key| {
                 [
                     Self::SPACE_SEARCH_ENGINE_PICKER,
-                    Self::SPACE_PROFILE_PICKER,
-                    Self::SPACE_CONTAINER_PICKER,
+                    Self::SHARED_SPACE_PICKER,
                     Self::SPACE_ICON_PICKER,
                 ]
                 .contains(key)
@@ -316,24 +308,20 @@ impl AppState {
                 .show(tx, format!("A window holds up to {MAX_SPACES} spaces"));
             return;
         }
-        // Replaces any editor open, without retiring the profiles it held.
         self.dismiss_space_picker();
-        let profile = existing
-            .as_ref()
-            .map_or(self.browser.active_profile(), |space| {
-                self.browser.space_profile(space.id)
-            });
         self.sync_profile_directory();
+        let (data, source) = existing
+            .as_ref()
+            .map_or((SpaceData::Share, self.browser.active_space()), |space| {
+                self.space_data(space.id)
+            });
+        let profile = self.browser.space_profile(target.unwrap_or(source));
         self.spaces_ui.editor = Some(SpaceEditor {
             settings: self.draft_settings(profile),
             profile,
-            container: existing
-                .as_ref()
-                .and_then(|space| space.default_container)
-                .and_then(ContainerId::from_raw),
-            reopen_tabs: false,
-            separate_profile: creating && crate::profiles::opened().is_some(),
-            profile_picked: false,
+            data,
+            source,
+            confirm_reload: false,
             target: existing.as_ref().map(|space| space.id),
             name: TextEdit::new(existing.as_ref().map_or("", |space| space.name.as_str())),
             icon: existing.as_ref().and_then(|space| space.icon.clone()),
@@ -353,63 +341,76 @@ impl AppState {
         }
     }
 
-    /// Picks the profile for the space being made or edited.
-    pub(crate) fn pick_space_profile(&mut self, profile: ProfileId) {
-        if self.spaces_ui.editor.is_none() {
-            return;
-        }
-        self.represent_profile(profile.raw());
-        self.sync_profile_directory();
-        let settings = self.space_search_settings(profile).into_owned();
-        let window = self.window_profile();
-        if let Some(editor) = self.spaces_ui.editor.as_mut() {
-            editor.use_profile(profile, &settings);
-            editor.separate_profile = false;
-            editor.profile_picked = true;
-            editor.error = None;
-            editor.settings = (profile != window).then(|| Box::new(settings));
-        }
-    }
-
-    pub(crate) fn pick_space_container(
-        &mut self,
-        (profile, container): (ProfileId, Option<ContainerId>),
-    ) {
-        if let Some(editor) = self.spaces_ui.editor.as_mut()
-            && !editor.separate_profile
-            && editor.profile == profile
+    fn space_data(&self, id: SpaceId) -> (SpaceData, SpaceId) {
+        let active = self.browser.active_space();
+        let others = self.browser.spaces().all().iter().filter(|s| s.id != id);
+        let same = self.browser.space_sign_in(id);
+        let sign_ins = self.sign_ins();
+        let owner = sign_ins
+            .iter()
+            .find(|s| Some((s.profile, s.container)) == same)
+            .and_then(|s| s.space);
+        if let Some(space) = others
+            .clone()
+            .filter(|s| self.browser.space_sign_in(s.id) == same)
+            .min_by_key(|s| Some(s.id) != owner)
         {
-            editor.container = container;
-            editor.reopen_tabs = false;
-            editor.error = None;
+            return (SpaceData::Share, space.id);
         }
-    }
-
-    pub(crate) fn toggle_reopen_space_tabs(&mut self) {
-        if let Some(editor) = self.spaces_ui.editor.as_mut()
-            && editor.target.is_some()
-            && editor.container.is_some()
+        if let Some(space) = others
+            .clone()
+            .find(|s| self.browser.space_profile(s.id) == self.browser.space_profile(id))
         {
-            editor.reopen_tabs = !editor.reopen_tabs;
+            return (SpaceData::SignIns, space.id);
         }
+        (
+            SpaceData::Everything,
+            others.min_by_key(|s| s.id != active).map_or(id, |s| s.id),
+        )
     }
 
-    /// Keeps an editor left open right after `space` took `profile`: its draft follows unless
-    /// another profile was picked, and whatever else was typed stays.
-    fn follow_space_edit(&mut self, space: SpaceId, profile: ProfileId) {
+    pub(crate) fn choose_space_data(&mut self, data: SpaceData) {
         let Some(editor) = self.spaces_ui.editor.as_ref() else {
             return;
         };
-        let profile = if editor.target == Some(space) && !editor.profile_picked {
-            profile
+        let profile = if data == SpaceData::Everything {
+            self.browser
+                .space_profile(editor.target.unwrap_or(self.browser.active_space()))
         } else {
-            editor.profile
+            self.browser.space_profile(editor.source)
         };
-        // Named outright, since the window's own settings change with the space on screen.
-        let settings = self.space_search_settings(profile).into_owned();
-        if let Some(editor) = self.spaces_ui.editor.as_mut() {
-            editor.use_profile(profile, &settings);
-            editor.settings = Some(Box::new(settings));
+        let settings = self.draft_settings(profile);
+        let editor = self.spaces_ui.editor.as_mut().unwrap();
+        editor.engine = offered_engine(
+            editor.engine.take(),
+            settings.as_deref().unwrap_or(&self.settings),
+        );
+        editor.settings = settings;
+        editor.profile = profile;
+        editor.data = data;
+        editor.error = None;
+        self.dismiss_space_picker();
+    }
+
+    pub(crate) fn pick_shared_space(&mut self, source: SpaceId) {
+        if let Some(editor) = self.spaces_ui.editor.as_mut()
+            && editor.target != Some(source)
+            && self.browser.spaces().contains(source)
+        {
+            editor.source = source;
+            self.choose_space_data(SpaceData::Share);
+        }
+    }
+
+    pub(crate) fn space_lacks_extensions(&self, editor: &SpaceEditor) -> bool {
+        match editor.data {
+            SpaceData::Share => false,
+            SpaceData::SignIns | SpaceData::Everything => !editor.target.is_some_and(|id| {
+                self.space_data(id).0 == editor.data
+                    && self.browser.space_sign_in(id)
+                        == Some((ProfileId::DEFAULT, ContainerId::DEFAULT))
+                    && self.browser.space_profile(id) == editor.profile
+            }),
         }
     }
 
@@ -445,165 +446,190 @@ impl AppState {
         }
     }
 
-    pub(crate) fn toggle_separate_profile(&mut self) {
-        if let Some(editor) = self
-            .spaces_ui
-            .editor
-            .as_mut()
-            .filter(|e| e.target.is_none())
-        {
-            editor.separate_profile = !editor.separate_profile;
-            editor.error = None;
-            self.dismiss_space_picker();
-        }
-    }
-
     pub(crate) fn pick_space_icon(&mut self, icon: Option<&str>) {
         if let Some(editor) = self.spaces_ui.editor.as_mut() {
             editor.icon = icon.map(str::to_owned);
         }
     }
 
-    /// Creates the space, or saves the edit, and closes the editor. A new space comes on
-    /// screen.
     pub(crate) fn save_space_editor(&mut self, tx: &mut Tx) {
-        let Some(editor) = self.spaces_ui.editor.as_mut() else {
-            return;
-        };
-        let name = editor.name.text.trim().to_owned();
-        if name.is_empty() {
-            editor.error = Some("Enter a space name.".into());
-            return;
+        self.save_space_choice(None, tx);
+    }
+
+    pub(crate) fn answer_space_reload(&mut self, reload: bool, tx: &mut Tx) {
+        if self
+            .spaces_ui
+            .editor
+            .as_ref()
+            .is_some_and(|e| e.confirm_reload)
+        {
+            self.save_space_choice(Some(reload), tx);
         }
-        let (target, icon, engine, profile, picked) = (
-            editor.target,
-            editor.icon.clone(),
-            editor.engine.clone(),
-            editor.profile,
-            editor.profile_picked,
-        );
-        let separate = editor.separate_profile;
-        let container = if separate { None } else { editor.container };
-        let reopen = editor.reopen_tabs;
-        let site = container.and_then(|id| self.browser.site(profile, id));
-        if container.is_some() && site.is_none() {
-            editor.error = Some("This container is unavailable. Choose another container.".into());
-            return;
-        }
-        let saved = match target {
-            Some(id) => {
-                let Some(space) = self.browser.spaces().get(id).cloned() else {
-                    self.close_space_editor();
-                    return;
-                };
-                let edit = Space {
-                    name,
-                    icon,
-                    search_engine: engine,
-                    profile: profile.raw(),
-                    default_container: container.map(ContainerId::raw),
-                    ..space
-                };
-                let started = if picked || reopen || profile != self.browser.space_profile(id) {
-                    self.reprofile_space(edit, site.filter(|_| reopen))
-                } else if let Some(error) = self.space_edit_refusal(id) {
-                    Err(error)
-                } else {
-                    self.apply_space_edit(edit);
-                    Ok(())
-                };
-                if started.is_ok() {
-                    self.close_space_editor();
-                }
-                started
-            }
-            None => self.create_draft_space(
-                &name,
-                icon,
-                engine,
-                (!separate).then_some(profile),
-                container,
-                tx,
-            ),
-        };
-        if let Err(error) = saved
+    }
+
+    fn save_space_choice(&mut self, reload: Option<bool>, tx: &mut Tx) {
+        if let Err(error) = self.save_space(reload, tx)
             && let Some(editor) = self.spaces_ui.editor.as_mut()
         {
+            editor.confirm_reload = false;
             editor.error = Some(error);
         }
     }
 
-    fn create_draft_space(
-        &mut self,
-        name: &str,
-        icon: Option<String>,
-        engine: Option<String>,
-        shared: Option<ProfileId>,
-        container: Option<ContainerId>,
-        tx: &mut Tx,
-    ) -> Result<(), String> {
-        let limit = || format!("A window holds up to {MAX_SPACES} spaces.");
-        if !self.has_spaces() || !self.can_add_space() {
-            return Err(limit());
-        }
-        let profile = match shared {
-            Some(profile) => profile,
-            None => {
-                let host = crate::profiles::opened().ok_or("Profiles are unavailable.")?;
-                let created = host.create(name).map_err(|error| error.to_string())?;
-                if let Some(issue) = host.take_sharing_issue() {
-                    self.report_profile_sharing_issue(issue, tx);
-                }
-                self.sync_profile_directory();
-                created
-            }
+    fn save_space(&mut self, reload: Option<bool>, tx: &mut Tx) -> Result<(), String> {
+        let Some(editor) = self.spaces_ui.editor.as_ref() else {
+            return Ok(());
         };
-        if self.represent_profile(profile.raw()).is_none() {
-            if shared.is_none()
-                && let Some(host) = crate::profiles::opened()
-            {
-                let removed = host.delete(profile);
-                self.sync_profile_directory();
-                removed.map_err(|error| {
-                    format!("{CANNOT_OPEN} Could not remove the new profile: {error}")
-                })?;
-            }
-            return Err(CANNOT_OPEN.into());
+        let name = editor
+            .name
+            .text
+            .trim()
+            .chars()
+            .take(elaris_session::spaces::MAX_NAME_CHARS)
+            .collect::<String>();
+        if name.is_empty() {
+            return Err("Enter a Space name.".into());
         }
-        let id = self
-            .browser
-            .create_space(name, None, engine, profile)
-            .ok_or_else(limit)?;
-        self.browser.set_space_icon(id, icon);
-        self.browser
-            .set_space_container(id, container.map(ContainerId::raw));
-        self.switch_space(id, tx);
-        self.publish_spaces();
+        let icon = editor.icon.clone();
+        let engine = editor.engine.clone();
+        let existing = editor.target.and_then(|id| self.browser.spaces().get(id));
+        let target = match editor.data {
+            SpaceData::Share => {
+                SpaceTarget::Existing(self.browser.space_site(editor.source).ok_or(CANNOT_OPEN)?)
+            }
+            SpaceData::SignIns => SpaceTarget::SignIns(editor.profile),
+            SpaceData::Everything => SpaceTarget::Everything,
+        };
+        if let Some(id) = editor.target {
+            if let Some(error) = self.space_edit_refusal(id) {
+                return Err(error);
+            }
+            let space = existing.ok_or("This Space is unavailable.")?;
+            let unchanged = match &target {
+                SpaceTarget::Existing(site) => self.browser.space_sign_in(id) == Some(site.key()),
+                _ => {
+                    editor.data == self.space_data(id).0
+                        && editor.profile == self.browser.space_profile(id)
+                }
+            };
+            let mut edit = Space {
+                name,
+                icon,
+                search_engine: engine,
+                ..space.clone()
+            };
+            if unchanged {
+                self.apply_space_edit(edit);
+            } else {
+                if !self.closing_tabs.is_empty() {
+                    return Err("Wait for the pending tab close to finish.".into());
+                }
+                edit.profile = editor.profile.raw();
+                let tabs: Vec<_> = self
+                    .browser
+                    .space_tab_targets(id, &target)
+                    .map(|(_, tab)| tab)
+                    .collect();
+                if !tabs.is_empty() && reload.is_none() {
+                    self.dismiss_space_picker();
+                    self.spaces_ui.editor.as_mut().unwrap().confirm_reload = true;
+                    return Ok(());
+                }
+                if reload == Some(true) && !tabs.is_empty() {
+                    self.begin_close(tabs, CloseAction::SpaceProfile(Box::new(edit), target));
+                } else {
+                    self.commit_space_edit(edit, target, None)?;
+                }
+            }
+            self.close_space_editor();
+        } else {
+            if !self.has_spaces() || !self.can_add_space() {
+                return Err(format!("A window holds up to {MAX_SPACES} Spaces."));
+            }
+            let site = self.prepare_space_site(&target, &name)?;
+            let (profile, container) = site.key();
+            let Some(id) = self.browser.create_space(&name, None, engine, profile) else {
+                drop(site);
+                self.rollback_space_site(target, profile, container)?;
+                return Err("Could not create this Space.".into());
+            };
+            self.browser.set_space_icon(id, icon);
+            self.browser.set_space_container(
+                id,
+                (container != ContainerId::DEFAULT).then(|| container.raw()),
+            );
+            self.switch_space(id, tx);
+            self.publish_spaces();
+        }
+        if let Some(issue) = crate::profiles::opened().and_then(|host| host.take_sharing_issue()) {
+            self.report_profile_sharing_issue(issue, tx);
+        }
         Ok(())
     }
 
-    /// Saves `edit` with its profile, reopening the space's pinned and regular tabs of other
-    /// profiles once their pages agree to close. Why it cannot start now otherwise, having
-    /// opened no profile.
-    fn reprofile_space(
+    /// Allocate storage only after the edit is valid and every page has agreed to unload.
+    fn prepare_space_site(
         &mut self,
-        edit: Space,
-        site: Option<crate::tab::Site>,
+        target: &SpaceTarget,
+        name: &str,
+    ) -> Result<crate::tab::Site, String> {
+        match target {
+            SpaceTarget::Existing(site) => Ok(site.clone()),
+            SpaceTarget::SignIns(profile) => {
+                let lease = self.browser.profile_lease(*profile).ok_or(CANNOT_OPEN)?;
+                let colors = elaris_core::appearance::AccentColor::ALL;
+                let color =
+                    colors[lease.containers().map_err(|e| e.to_string())?.len() % colors.len()];
+                let id = lease
+                    .create_container(name, color.config_key())
+                    .map_err(|e| e.to_string())?;
+                let Some(site) = self.browser.site(*profile, id) else {
+                    lease.delete_container(id).map_err(|e| e.to_string())?;
+                    return Err(CANNOT_OPEN.into());
+                };
+                self.containers_changed();
+                Ok(site)
+            }
+            SpaceTarget::Everything => {
+                let host = crate::profiles::opened().ok_or(CANNOT_OPEN)?;
+                let profile = host.create(name).map_err(|error| error.to_string())?;
+                if self.represent_profile(profile.raw()).is_none() {
+                    host.delete(profile).map_err(|error| {
+                        format!("{CANNOT_OPEN} Could not remove the new data: {error}")
+                    })?;
+                    return Err(CANNOT_OPEN.into());
+                }
+                self.sync_profile_directory();
+                Ok(profile.into())
+            }
+        }
+    }
+
+    fn rollback_space_site(
+        &mut self,
+        target: SpaceTarget,
+        profile: ProfileId,
+        container: ContainerId,
     ) -> Result<(), String> {
-        if let Some(error) = self.space_edit_refusal(edit.id) {
-            return Err(error);
+        match target {
+            SpaceTarget::Existing(_) => (),
+            SpaceTarget::SignIns(_) => {
+                self.browser
+                    .profile_lease(profile)
+                    .ok_or(CANNOT_OPEN)?
+                    .delete_container(container)
+                    .map_err(|e| e.to_string())?;
+                self.containers_changed();
+            }
+            SpaceTarget::Everything => {
+                self.retire_unused_profiles();
+                crate::profiles::opened()
+                    .ok_or(CANNOT_OPEN)?
+                    .delete(profile)
+                    .map_err(|e| e.to_string())?;
+                self.sync_profile_directory();
+            }
         }
-        if !self.closing_tabs.is_empty() {
-            return Err("Wait for the pending tab close to finish.".into());
-        }
-        let profile = self.represent_profile(edit.profile).ok_or(CANNOT_OPEN)?;
-        let target = site.map_or(SpaceTarget::Profile(profile), SpaceTarget::Container);
-        let targets = self
-            .browser
-            .space_tab_targets(edit.id, &target)
-            .map(|(_, tab, _)| tab)
-            .collect();
-        self.begin_close(targets, CloseAction::SpaceProfile(Box::new(edit), target));
         Ok(())
     }
 
@@ -617,33 +643,60 @@ impl AppState {
         self.publish_spaces();
     }
 
-    /// A page can refuse to unload or open another tab while the edit is pending.
-    /// Apply the whole edit only after every affected page has agreed.
     pub(super) fn finish_space_profile(
         &mut self,
         edit: Space,
         target: SpaceTarget,
         approved: &[crate::tab::TabId],
     ) {
-        let profile = target.profile();
-        if self.space_edit_refusal(edit.id).is_some() {
-            return;
+        if let Err(error) = self.commit_space_edit(edit, target, Some(approved)) {
+            self.address_error = Some(error);
         }
-        let Some(copies) = self.browser.reopen_space_tabs(edit.id, target, approved) else {
-            return;
-        };
-        self.rebind_closed_tabs(&copies, &[]);
-        for tab in &mut self.tab_selection {
-            if let Some(&copy) = copies.get(tab) {
-                *tab = copy;
+    }
+
+    fn commit_space_edit(
+        &mut self,
+        mut edit: Space,
+        target: SpaceTarget,
+        approved: Option<&[crate::tab::TabId]>,
+    ) -> Result<(), String> {
+        if let Some(error) = self.space_edit_refusal(edit.id) {
+            return Err(error);
+        }
+        if !self.browser.spaces().contains(edit.id)
+            || approved.is_some_and(|ids| {
+                !self
+                    .browser
+                    .space_tab_targets(edit.id, &target)
+                    .map(|(_, tab)| tab)
+                    .eq(ids.iter().copied())
+            })
+        {
+            return Err("The tabs in this Space changed. Try again.".into());
+        }
+        let site = self.prepare_space_site(&target, &edit.name)?;
+        let (profile, container) = site.key();
+        if let Some(approved) = approved {
+            let Some(copies) = self.browser.reopen_space_tabs(edit.id, site, approved) else {
+                self.rollback_space_site(target, profile, container)?;
+                return Err("Could not reload the tabs in this Space.".into());
+            };
+            self.rebind_closed_tabs(&copies, &[]);
+            for tab in &mut self.tab_selection {
+                if let Some(&copy) = copies.get(tab) {
+                    *tab = copy;
+                }
             }
+        } else {
+            self.browser.set_space_profile(edit.id, profile);
         }
         if self.browser.active_space() == edit.id {
             crate::ui::dismiss_tab_preview(self);
             self.refresh_active_page();
         }
-        self.follow_space_edit(edit.id, profile);
+        edit.default_container = (container != ContainerId::DEFAULT).then(|| container.raw());
         self.apply_space_edit(edit);
+        Ok(())
     }
 
     /// Asks to delete the space being edited. Its tabs move to the space beside it.
@@ -696,7 +749,7 @@ impl AppState {
         self.closing_tabs
             .iter()
             .any(|close| close.space_edit().is_some_and(|edit| edit.id == space))
-            .then(|| "Wait for the profile change to finish.".into())
+            .then(|| "Wait for the sign-in change to finish.".into())
     }
 
     /// Moves a space `step` places in the dock, which does nothing at either end.
