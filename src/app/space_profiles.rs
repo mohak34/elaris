@@ -922,13 +922,7 @@ impl ProfileUsers {
         .into_iter()
         .flatten()
         .collect();
-        (!parts.is_empty()).then(|| {
-            format!(
-                "These sign-ins are still in use. {} Change the sign-ins for those Spaces and close \
-                 those tabs first.",
-                parts.join(" ")
-            )
-        })
+        (!parts.is_empty()).then(|| format!("These sign-ins are still in use. {}", parts.join(" ")))
     }
 }
 

@@ -423,8 +423,13 @@ fn the_shared_settings_dialog_names_its_checkboxes_and_actions() {
         elaris_core::paths::Paths::for_profile_root(dir.path()),
     )
     .unwrap();
-    registry.create("Work").unwrap();
+    let work = registry.create("Work").unwrap();
     state.profile_directory = registry.list().unwrap();
+    state.browser.add_profile(work, None);
+    state
+        .browser
+        .create_space("Office", None, None, work)
+        .unwrap();
     let groups = SettingsGroup::ALL.into_iter();
     state.sharing_editor = Some(groups.filter(|g| *g != SettingsGroup::Search).collect());
     let runtime = scene(state, (1280.0, 800.0));

@@ -1621,7 +1621,7 @@ fn a_space_keeps_its_profile_while_its_favourite_moves() {
     source.ask_delete_space(tx);
     source.delete_space_confirmed(tx);
     let editor = source.spaces_ui.editor.as_ref().unwrap();
-    assert!(editor.error.as_ref().unwrap().contains("No other space"));
+    assert!(editor.error.as_ref().unwrap().contains("No other Space"));
     assert!(source.browser.spaces().contains(home) && source.browser.spaces().contains(space));
 }
 
