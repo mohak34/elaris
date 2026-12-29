@@ -535,7 +535,7 @@
      for (auto cache_id : caches) {
          auto cache = m_caches.get(cache_id);
          if (!cache.has_value())
-@@ -778,11 +773,10 @@
+@@ -778,25 +773,22 @@
          if (--clients[*index].count > 0)
              continue;
          clients.remove(*index);
@@ -550,8 +550,14 @@
  }
 
  void ServiceWorkerCacheStorage::client_was_discarded(Web::HTML::EnvironmentId const& client)
-@@ -793,10 +787,7 @@
-         if (!cache->is_in_name_to_cache_map && cache->clients_with_cache_objects.is_empty())
+ {
+     Vector<CacheId> unrepresented_caches;
+     for (auto& [cache_id, cache] : m_caches) {
+-        cache->clients_with_cache_objects.remove_all_matching([&](auto const& candidate) { return candidate.client == client; });
+-        if (!cache->is_in_name_to_cache_map && cache->clients_with_cache_objects.is_empty())
++        auto& clients = cache->clients_with_cache_objects;
++        bool removed = clients.remove_all_matching([&](auto const& candidate) { return candidate.client == client; });
++        if (removed && clients.is_empty() && !cache->is_in_name_to_cache_map)
              unrepresented_caches.append(cache_id);
      }
 -    for (auto cache_id : unrepresented_caches) {
@@ -562,7 +568,7 @@
  }
 
  void ServiceWorkerCacheStorage::remove_caches_of_partitions_matching(Function<bool(ServiceWorkerPartition const&)> const& matches)
-@@ -806,28 +797,29 @@
+@@ -806,28 +798,29 @@
          if (matches(cache->partition))
              removed_caches.append(cache_id);
      }
