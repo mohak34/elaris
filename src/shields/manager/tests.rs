@@ -227,6 +227,76 @@ fn subscriptions_refresh_when_stale_and_keep_the_last_good_copy_on_failure() {
 }
 
 #[test]
+fn private_edits_during_a_download_keep_the_refresh_and_the_overlay() {
+    use crate::shields::Service;
+    use elaris_core::{
+        context::ProfileId, paths::Paths, profiles::ProfileRegistry, settings::ContentBlocking,
+    };
+    use std::time::{Duration, Instant};
+
+    let home = tempfile::tempdir().unwrap();
+    let registry = ProfileRegistry::open(Paths::for_profile_root(home.path())).unwrap();
+    let lease = registry.acquire(ProfileId::DEFAULT).unwrap();
+    let root = lease.paths().application_dir.join("Shields");
+    fs::create_dir_all(&root).unwrap();
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    listener.set_nonblocking(true).unwrap();
+    let list = remote(
+        "list-test",
+        &format!("http://{}/filters", listener.local_addr().unwrap()),
+    );
+    store::save(
+        &root,
+        &list,
+        "||old.example^",
+        0,
+        Some(SystemTime::UNIX_EPOCH),
+    )
+    .unwrap();
+    let config = ContentBlocking {
+        lists: BTreeSet::new(),
+        ..Default::default()
+    };
+    let service = Service::default();
+    service.configure(lease.into(), &config, false);
+    let deadline = Instant::now() + Duration::from_secs(10);
+    let mut socket = loop {
+        if let Ok((socket, _)) = listener.accept() {
+            break socket;
+        }
+        assert!(Instant::now() < deadline, "refresh did not start");
+        thread::sleep(Duration::from_millis(5));
+    };
+    socket.set_nonblocking(false).unwrap();
+    socket
+        .set_read_timeout(Some(Duration::from_secs(5)))
+        .unwrap();
+    let mut lines = BufReader::new(&socket).lines();
+    while !lines.next().unwrap().unwrap().is_empty() {}
+    service
+        .replace_private_filters("", "news.example###ad")
+        .unwrap();
+    socket
+        .write_all(response("||new.example^").as_bytes())
+        .unwrap();
+    drop(socket);
+    loop {
+        let private = service.policy(&config, true);
+        let rules = private.filters().unwrap().to_str().unwrap();
+        if rules.contains("||new.example^") && rules.contains("news.example###ad") {
+            break;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "refresh lost after a picker edit"
+        );
+        thread::sleep(Duration::from_millis(5));
+    }
+    let ordinary = service.policy(&config, false);
+    assert_eq!(ordinary.filters().unwrap().to_bytes(), b"||new.example^\n");
+}
+
+#[test]
 fn invalid_subscriptions_never_become_saved_sources() {
     let root = tempfile::tempdir().unwrap();
     let mut manager = Manager::open(root.path(), None).unwrap();

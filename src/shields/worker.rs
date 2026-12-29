@@ -228,6 +228,8 @@ pub(super) fn run(lease: Arc<ProfileLease>, receiver: mpsc::Receiver<Job>, state
         let mut closed = false;
         let result = manager.refresh(&config.lists, config.aggressive, force, || {
             match receiver.try_recv() {
+                // A picker edit leaves the active subscription and its download intact.
+                Ok(Job::Private) => update_private(&state),
                 Ok(job) => pending = Some(job),
                 Err(mpsc::TryRecvError::Disconnected) => closed = true,
                 Err(mpsc::TryRecvError::Empty) => {}
