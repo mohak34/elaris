@@ -238,9 +238,9 @@ pub(crate) fn view(
                 native_address_glass,
             ));
         if state.sidebar.promoting_peek {
+            // A live fill skips interpolation from the translucent native glass tint.
             surface = surface
-                // Keep the page covered until it finishes moving out from under the panel.
-                .fill(theme.window.alpha(1.0))
+                .live_fill(&elaris_ui::Live::new(theme.window.alpha(1.0)))
                 .matched("sidebar-surface")
                 .matched_motion(theme::SIDEBAR_TOGGLE);
         }

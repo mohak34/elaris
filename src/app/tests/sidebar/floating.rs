@@ -921,6 +921,9 @@ fn clicking_a_floating_sidebar_docks_it_without_sliding_it_in_again() {
             assert!(!runtime.state.sidebar.collapsed);
             assert!(element_rect(&runtime, "sidebar-peek").is_none());
             assert_eq!(surface(&runtime).visible[2], source[2]);
+            if !reduced {
+                assert_eq!(surface(&runtime).fill.a, 1.0);
+            }
             let body = runtime.presented("sidebar-body").unwrap().0;
             let start = page_width(&runtime);
             runtime.frame(0.1);
