@@ -278,12 +278,15 @@ impl AppState {
     /// Gives the engine session of every profile this window browses with its settings, through
     /// `engine`, the window's own handle. The session of a profile whose saved pages this window
     /// restored also gets back its session cookies, which those need before any view opens.
-    /// Return whether those preferences include the latest filters. Reading settings
-    /// can finish a pending write and enqueue a new compilation.
+    /// Return the profiles that still need filters. Reading settings can finish a
+    /// pending write and enqueue a new compilation just before a restart.
     #[cfg(feature = "ladybird-bridge")]
-    pub(super) fn send_all_preferences(&self, engine: &Engine) -> bool {
+    pub(super) fn send_all_preferences(&self, engine: &Engine) -> Vec<ProfileId> {
         let engine = engine.in_mode(self.browser.private);
-        let mut ready = !self.shared.shields.started() || self.shared.shields.ready();
+        let mut pending = Vec::new();
+        if self.shared.shields.started() && !self.shared.shields.ready() {
+            pending.push(self.window_profile());
+        }
         if self.browser.private {
             send_preferences(
                 &engine,
@@ -302,7 +305,7 @@ impl AppState {
                 ordinary.send(Command::SetPermissionDefault(kind, blocked));
             }
             ordinary.send(Command::SetPermissions(self.permission_store.clone()));
-            return ready;
+            return pending;
         }
         let set_up = |engine: &Engine,
                       settings: &Settings,
@@ -346,11 +349,13 @@ impl AppState {
                 let (settings, permissions) = preferences(services);
                 let handle = engine.for_profile(profile, Some(services.lease()));
                 let shields = &services.shared().shields;
-                ready &= !shields.started() || shields.ready();
+                if shields.started() && !shields.ready() {
+                    pending.push(profile);
+                }
                 set_up(&handle, &settings, &permissions, shields);
             }
         }
-        ready
+        pending
     }
 
     /// Runs `send` with the settings and permissions the window's profile has now. What another
@@ -375,7 +380,9 @@ impl AppState {
         self.follow_space_profile();
         self.with_shared_preferences(|state| {
             if let Some(engine) = state.browser.engine() {
-                state.send_all_preferences(engine);
+                for profile in state.send_all_preferences(engine) {
+                    state.browser.defer_profile_views(profile, true);
+                }
             }
             state.sync_engine_spare_renderer();
         });

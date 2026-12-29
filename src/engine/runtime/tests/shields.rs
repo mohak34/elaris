@@ -126,7 +126,7 @@ fn shields_first_load() {
     eprintln!("{launch} first blocked request {:?}", start.elapsed());
     // The worker publishes before saving. Wait for that write before comparing inodes.
     let saved = || {
-        let (tx, rx) = std::sync::mpsc::channel();
+        let (tx, rx) = std::sync::mpsc::sync_channel(0);
         assert!(service.submit(crate::shields::Job::Barrier(tx)));
         rx.recv_timeout(Duration::from_secs(10)).unwrap();
         fs::metadata(&cache).unwrap().ino()

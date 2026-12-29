@@ -143,7 +143,7 @@ pub(crate) enum Job {
     Refresh,
     Private,
     #[cfg(all(test, feature = "ladybird-bridge"))]
-    Barrier(mpsc::Sender<()>),
+    Barrier(mpsc::SyncSender<()>),
 }
 
 #[derive(Default)]

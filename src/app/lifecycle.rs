@@ -146,7 +146,7 @@ pub(super) fn connect_engine(state: &mut AppState, engine: Engine) {
     let lease = state._profile.as_ref().map(|profile| profile.lease());
     let engine = engine.owned_by(owner).leased_by(lease);
     state.with_shared_preferences(|state| {
-        if !state.send_all_preferences(&engine) {
+        if !state.send_all_preferences(&engine).is_empty() {
             state.shields.starting = Some(engine);
             return;
         }

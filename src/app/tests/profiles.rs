@@ -2705,6 +2705,67 @@ fn an_unfinished_quit_cleanup_is_noticed_from_a_space_of_another_profile() {
 
 #[cfg(feature = "ladybird-bridge")]
 #[test]
+fn a_restarted_engine_waits_for_shields_writes_discovered_during_replay() {
+    use crate::engine::{Command, Engine};
+    use crate::shields::Job;
+    use std::sync::mpsc;
+    use std::time::{Duration, Instant};
+
+    let root = tempfile::tempdir().unwrap();
+    let host = crate::profiles::host(Paths::for_profile_root(root.path())).unwrap();
+    let services = host.services(ProfileId::DEFAULT).unwrap();
+    let shared = services.shared();
+    let mut state =
+        AppState::launch(services.clone(), Some("https://home.example/")).swap_remove(0);
+    state.settings.content_blocking.lists.clear();
+    shared.publish_settings(&state.settings);
+    shared
+        .shields
+        .configure(services.lease(), &state.settings.content_blocking, false);
+    let (done, ready) = mpsc::sync_channel(0);
+    assert!(shared.shields.submit(Job::Barrier(done)));
+    ready.recv_timeout(Duration::from_secs(10)).unwrap();
+    let (engine, fake) = Engine::fake();
+    state.browser.note_scale(1.0);
+    state.browser.note_dark(false);
+    state.browser.set_viewport([100.0, 50.0]);
+    state.browser.connect(engine.clone());
+    fake.commands.try_iter().for_each(drop);
+
+    // Hold compilation until the restarted engine has tried to reopen its views.
+    let (wait, release) = mpsc::sync_channel(0);
+    assert!(shared.shields.submit(Job::Barrier(wait)));
+    let (saved, reply) = mpsc::channel();
+    let applied = shared.await_filter_write(String::new(), "||saved.example^".into(), reply);
+    saved.send(Ok(())).unwrap();
+    engine.fake_restart();
+    assert!(state.browser.notice_restart());
+    state.set_up_restarted_engine();
+    state.browser.poll_noticed();
+    assert_eq!(applied.try_recv().unwrap(), Ok(true));
+    assert!(
+        !fake
+            .commands
+            .try_iter()
+            .any(|cmd| matches!(cmd, Command::Open(..)))
+    );
+
+    release.recv_timeout(Duration::from_secs(10)).unwrap();
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while !shared.shields.ready() {
+        assert!(Instant::now() < deadline);
+        std::thread::yield_now();
+    }
+    state.poll_shields(&mut Tx::default());
+    let mut commands = fake.commands.try_iter();
+    assert!(commands.any(|cmd| matches!(cmd, Command::Shields(_, policy)
+        if policy.filters().unwrap().to_str().unwrap().contains("||saved.example^"))));
+    assert!(commands.any(|cmd| matches!(cmd, Command::Open(..))));
+    crate::app::unregister_window(state.window_id);
+}
+
+#[cfg(feature = "ladybird-bridge")]
+#[test]
 fn a_restarted_engine_takes_every_profiles_settings_before_its_pages_open() {
     use crate::engine::{Command, SessionCommand};
     use elaris_core::settings::{DownloadDirectory, Settings};
