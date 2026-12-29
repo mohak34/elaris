@@ -21,8 +21,9 @@ The example starts with a Space called Personal.
 
 Elaris creates new sign-ins only when you save. [Passkeys](passkeys.md#spaces-and-shared-credential-services)
 and system credentials stay shared in all three cases. Separate sign-ins do not hide
-your network activity. In regular tabs, extensions run only with the original
-sign-ins. [Private access](configuration.md#extensions-and-sign-ins) requires a separate grant.
+your network activity. In regular tabs, installed extensions start with the original
+sign-ins. [Choose where each extension works](configuration.md#extensions-and-sign-ins)
+to let it run with other sign-ins. Private access has a separate switch.
 
 **Edit Space** shows how the Space shares data now. With only one Space, the sharing
 choices are hidden. If a change affects open tabs, choose **Leave them** to keep those
@@ -355,7 +356,7 @@ Blockers before Profiles can be admitted:
 | Area | State |
 |---|---|
 | Autoplay, force-dark, content blocking | Per session. Each profile owns its [Shields](content-blocking.md) lists, subscriptions and rules. A private session inherits its profile's filters but has separate temporary pauses. The two-profile fixture checks opposing policies and per-view blocked request counts. |
-| Downloads | Every update carries the context that started it and reaches only windows of that context. An action names the context of the window that sent it, which must be the one the transfer belongs to, and one the engine refuses is shown as failed. Host-started downloads (retry, Save Link As) start in the session of the window that asked and are refused in a private window. Destinations come from the session the transfer belongs to, except for downloads an extension starts, which use the default profile's folder because extensions run only there. Verified by `download_updates_reach_only_their_own_contexts_windows`, and the native `session_downloads` and `session_host_downloads` tests. |
+| Downloads | Every update carries the context that started it and reaches only windows of that context. An action names the context of the window that sent it, which must be the one the transfer belongs to, and one the engine refuses is shown as failed. Host-started downloads (retry, Save Link As) start in the session of the window that asked and are refused in a private window. Destinations come from the session the transfer belongs to, including downloads an extension starts. Verified by `download_updates_reach_only_their_own_contexts_windows`, and the native `session_downloads` and `session_host_downloads` tests. |
 | Private session | One native session, single owner. A second profile's private window is refused while another profile's private generation lives. |
 | Lifecycle | Sessions open lazily through `bind`, and `retire_idle` closes the ones nothing uses. A close that outlasts its wait is remembered, and the next use of the context finishes it before opening afresh. A closed profile's storage worker keeps its services until the last queued write is done, so reopening the profile meanwhile gets the same storage back and the UI thread never waits for the disk. Profile deletion is refused while a lease is held, and one confirmed while those last writes run is carried out when they finish. |
 | Restoration | A window's session records its profile and container (the default pair is left implicit). A session naming any other identity is refused whole, never restored into the default, and its file is kept. Spaces own no tab or engine state yet, so none is recorded. |

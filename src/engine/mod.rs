@@ -726,23 +726,34 @@ impl Engine {
         self.updates.first_new_tab.get() == Some(&true)
     }
 
+    /// The New Tab page of the extensions running in this handle's sign-in.
     pub(crate) fn extension_new_tab(&self) -> Option<String> {
-        if !self.owner.default_session() {
+        if self.owner.private {
             return None;
         }
-        self.updates
+        let bindings = self
+            .updates
             .extension_bindings
             .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .as_ref()?
-            .new_tab
-            .clone()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let bindings = bindings.as_ref()?;
+        if self.owner.is_engine_default() {
+            return bindings.new_tab.clone();
+        }
+        self.session_bindings(bindings)?.new_tab.clone()
+    }
+
+    /// What extensions turned on for this handle's sign-in bind, when it is not the default one.
+    fn session_bindings<'a>(
+        &self,
+        bindings: &'a elaris::ladybird::ExtensionBindings,
+    ) -> Option<&'a elaris::ladybird::SessionBindings> {
+        bindings.sessions.iter().find(|bound| {
+            self.owner.runs_granted_extensions() && bound.sign_in == Some(self.owner.key())
+        })
     }
 
     pub(crate) fn has_extension_shortcut(&self, key: &str) -> bool {
-        if !self.owner.is_engine_default() {
-            return false;
-        }
         let bindings = self
             .updates
             .extension_bindings
@@ -751,10 +762,13 @@ impl Engine {
         let Some(bindings) = bindings.as_ref() else {
             return false;
         };
-        let keys = if self.owner.private {
-            &bindings.private
-        } else {
-            &bindings.normal
+        let keys = match self.owner.is_engine_default() {
+            true if self.owner.private => &bindings.private,
+            true => &bindings.normal,
+            false => match self.session_bindings(bindings) {
+                Some(bound) => &bound.keys,
+                None => return false,
+            },
         };
         keys.iter().any(|shortcut| shortcut == key)
     }
@@ -1055,7 +1069,14 @@ impl Engine {
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         pending.extend(receiver.try_iter());
-        pending.retain(|update| update_tab(update) != Some(tab));
+        pending.retain_mut(|update| {
+            if let Update::Extensions(id, _, ExtensionTarget::Removal { visit, .. }, _) = update
+                && *id == tab
+            {
+                *visit = None;
+            }
+            update_tab(update) != Some(tab)
+        });
     }
 
     /// Drops what is queued of this private window's profile's private session, and whatever the

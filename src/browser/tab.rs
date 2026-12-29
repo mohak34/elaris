@@ -149,12 +149,13 @@ pub(crate) struct Site {
 
 impl Site {
     pub(crate) fn key(&self) -> (ProfileId, ContainerId) {
-        (
-            self.profile,
-            self.container
-                .as_ref()
-                .map_or(ContainerId::DEFAULT, |lease| lease.container_id()),
-        )
+        (self.profile, self.container_id())
+    }
+
+    pub(crate) fn container_id(&self) -> ContainerId {
+        self.container
+            .as_ref()
+            .map_or(ContainerId::DEFAULT, |lease| lease.container_id())
     }
 }
 
@@ -653,8 +654,7 @@ impl Tab {
     }
 
     pub(crate) fn container_id(&self) -> ContainerId {
-        self.container()
-            .map_or(ContainerId::DEFAULT, |info| info.id)
+        self.site.container_id()
     }
 
     pub(crate) fn default_context(&self) -> bool {

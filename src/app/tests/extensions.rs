@@ -2,6 +2,7 @@
 
 mod management;
 mod private;
+mod works_in;
 
 use super::*;
 use crate::engine::{Command, ExtensionTarget, Update};

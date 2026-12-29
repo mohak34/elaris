@@ -1299,9 +1299,10 @@ fn ghost(theme: &Theme, item: ToolbarItem, x: f32, y: f32) -> El {
 /// Whether a pin is drawn in the address bar or in the toolbar.
 fn pin_visible(state: &AppState, address_bar: bool) -> impl Fn(&&PinnedExtension) -> bool {
     let horizontal = state.horizontal_tabs();
+    let manage = state.extension_controls_allowed();
     move |pin| {
         (pin.address_bar && !horizontal) == address_bar
-            && (!state.browser.private || state.pinned_extension_target(&pin.id).is_some())
+            && (manage || state.pinned_extension_target(&pin.id).is_some())
     }
 }
 

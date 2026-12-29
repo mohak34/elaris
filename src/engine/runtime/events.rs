@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 use super::{Event, FindResult, Runtime, TabId, TabUpdate, Update, perf, show_frame, thumbnails};
+use elaris_core::context::{ContextKey, NativeSessionId};
 
 fn queue_frame(painted: &mut Vec<(TabId, bool)>, tab: TabId, sample: bool) {
     if let Some((_, queued)) = painted.iter_mut().find(|(id, _)| *id == tab) {
@@ -76,6 +77,12 @@ impl Runtime {
         updates
     }
 
+    /// The sign-in behind the bridge's number for an open session.
+    fn sign_in_of(&self, session: u64) -> Option<ContextKey> {
+        self.ladybird
+            .context_of(NativeSessionId(session.try_into().ok()?))
+    }
+
     /// Turns the events Ladybird raised into updates, showing each tab's new frame if it has
     /// one. Events from views that have closed since are dropped.
     pub(super) fn collect_updates(&mut self) -> Vec<Update> {
@@ -88,15 +95,26 @@ impl Runtime {
         let mut surface_size_changed = false;
         for (id, event) in events {
             if let Event::WindowRequest(id, request) = event {
-                if let Some(request) = request {
-                    updates.push(Update::WindowRequest(id, request));
-                } else {
-                    self.ladybird
-                        .window_request_done(id, Err("Invalid window request"));
+                let request = request
+                    .ok_or("Invalid window request")
+                    .and_then(|mut request| {
+                        if request.session != 0 {
+                            let sign_in = self.sign_in_of(request.session);
+                            request.sign_in = Some(sign_in.ok_or("Window not found")?);
+                        }
+                        Ok(request)
+                    });
+                match request {
+                    Ok(request) => updates.push(Update::WindowRequest(id, request)),
+                    Err(error) => self.ladybird.window_request_done(id, Err(error)),
                 }
                 continue;
             }
-            if let Event::ExtensionBindings(bindings) = event {
+            if let Event::ExtensionBindings(mut bindings) = event {
+                bindings.sessions.retain_mut(|bound| {
+                    bound.sign_in = self.sign_in_of(bound.session);
+                    bound.sign_in.is_some()
+                });
                 updates.push(Update::ExtensionBindings(bindings));
                 continue;
             }

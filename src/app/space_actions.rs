@@ -415,8 +415,12 @@ impl AppState {
             SpaceData::Share => false,
             SpaceData::SignIns | SpaceData::Everything => !editor.target.is_some_and(|id| {
                 self.space_data(id).0 == editor.data
-                    && self.browser.space_sign_in(id)
-                        == Some((ProfileId::DEFAULT, ContainerId::DEFAULT))
+                    && self
+                        .browser
+                        .space_sign_in(id)
+                        .is_some_and(|(profile, container)| {
+                            self.browser.extension_access.any(profile, container)
+                        })
                     && self.browser.space_profile(id) == editor.profile
             }),
         }

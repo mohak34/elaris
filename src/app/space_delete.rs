@@ -581,6 +581,13 @@ impl AppState {
         if result.is_err() && !self.finishes_erasing_later(site) {
             return result;
         }
+        self.change_extension_access(|access| {
+            if site.whole_profile() {
+                access.forget_profile(profile)
+            } else {
+                access.forget_container(profile, container)
+            }
+        });
         self.forget_erased_tabs(site);
         for (id, handle) in super::registry::app_handles() {
             if id != self.window_id {

@@ -93,13 +93,12 @@ pub(crate) fn extension_shortcut(browser: &Browser, event: &KeyEvent, tx: &Tx) -
     let Some((id, page)) = browser
         .input_page()
         .and_then(|id| Some((id, browser.page(id)?)))
-        .filter(|(_, page)| page.engine.opened && page.default_context())
+        .filter(|(_, page)| page.engine.opened && browser.extensions_run_in(page))
     else {
         return false;
     };
-    let Some(engine) = browser
-        .engines
-        .get(&page.profile())
+    let Some(engine) = page
+        .handle(&browser.engines)
         .filter(|_| browser.engine_error().is_none())
     else {
         return false;

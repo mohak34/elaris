@@ -469,6 +469,7 @@ impl Browser {
         Some((profile, container))
     }
 
+    #[cfg(test)]
     pub(crate) fn space_container(&self) -> Option<ContainerId> {
         self.spaces
             .get(self.active_space)?

@@ -120,9 +120,28 @@ requests session cookies for restored web tabs unless you cleared cookies on qui
 ## Extensions and sign-ins
 
 To manage extensions, open `elaris://extensions` in a regular tab using the original
-sign-ins. In an extension's details, **Allow in private windows** lets the extension
-see or change activity in private windows opened from Spaces that share the original
-history. Access starts off. Other private sessions do not inherit the grant.
+sign-ins. Open an extension's details to choose where it can run.
+
+- **Works in** lists the same sign-ins as **Open Here as**. Enabled extensions always
+  have access to the original sign-in. Every other sign-in starts with access off.
+  Spaces that share sign-ins use the same switch.
+- **Allow in private windows** lets the extension see or change activity in private
+  windows opened from Spaces that share the original history. Other private sessions
+  do not inherit this grant.
+
+Each additional sign-in runs its own copy while you have a page open there. It sees
+only that sign-in’s tabs, requests and cookies. Sign in to a password manager separately
+in each copy. Optional permissions are separate too. The first new tab may show Elaris’s
+own page until the copy starts.
+
+Reload open pages after turning access on. Turning access off stops the copy immediately.
+Reload to clear any changes it already made to open pages. Its data stays until you
+remove the extension or erase the sign-in. A closed sign-in cleans up removed extensions
+the next time it opens. Clearing site data clears IndexedDB but keeps extension local storage.
+
+Copies cannot open private windows, close windows that contain other sign-ins, use
+bookmarks, history, recently closed tabs or DNS lookups, or change browser-wide
+settings. Extensions loaded from a folder run only with the original sign-ins.
 
 ## Elaris Shields
 
@@ -375,7 +394,7 @@ beside the copy link button; with horizontal tabs, **Pin to toolbar** adds it to
 Choose **Unpin** there to remove it from either. You can also right-click an extension in Site
 Control Center to pin or unpin it, or to move a toolbar button with **Pin to Address Bar** when
 tabs are vertical. Address bar pins have `location = "address-bar"` in the same list.
-A pinned extension's button runs the extension on the active website tab, and
+A pinned extension's button runs the extension on the active website tab, in that tab's sign-in, and
 opens the Extensions page where that website has no button for it. On Elaris pages the icon is
 dimmed and inactive. Buttons are matched to pins by extension ID, so one drawn before another window
 removed its pin does nothing. Elaris saves pins under `[extensions]` in the original `config.toml`, regardless of the Space
@@ -384,6 +403,14 @@ you pin from. Removing an extension also removes its pin.
 ```toml
 [extensions]
 pinned = [{ id = "uBlock0@raymondhill.net", name = "uBlock Origin" }]
+```
+
+The same section keeps where each extension [works](#extensions-and-sign-ins) beside the ordinary sign-in,
+by profile and container number. The first container of every profile is its default one, number 1:
+
+```toml
+[extensions]
+works_in = [{ id = "uBlock0@raymondhill.net", profile = 1, container = 2 }]
 ```
 
 A hidden sidebar always keeps its toggle atop the window. The toolbar it leaves there has the

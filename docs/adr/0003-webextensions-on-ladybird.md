@@ -11,10 +11,10 @@ The historical compatibility research and architecture notes are retained in [`d
 
 ## Decision
 
-Elaris uses Ladybird’s native WebExtensions implementation. The [bridge](../../bridge/README.md) checks the tab’s sign-ins. Regular tabs with the original sign-ins can use extensions in any Space. [Private access](../configuration.md#extensions-and-sign-ins) requires a separate grant. Elaris-specific integration must remain outside Ladybird’s source tree and use upstream APIs.
+Elaris uses Ladybird’s native WebExtensions implementation. The [bridge](../../bridge/README.md) keeps extension management in the original sign-in. People can [allow each extension](../configuration.md#extensions-and-sign-ins) in other sign-ins and separately in private windows. Each additional regular sign-in runs an isolated copy. Engine changes are staged in the build directory.
 
 ## Consequences
 
-- Custom WebExtensions runtime, manifest parsing, Chrome API bindings, messaging, storage, networking hooks, worker support, UI, and Ladybird patches are removed.
+- Custom WebExtensions runtime, manifest parsing, Chrome API bindings, messaging, storage, networking hooks, worker support, and UI are removed. The [bridge patches](../../bridge/README.md) isolate copies within Ladybird’s implementation.
 - Existing extension user data on disk is preserved; this change does not delete profile data.
 - Archived research may inform future upstream integration, but does not justify compatibility layers or dormant custom code.

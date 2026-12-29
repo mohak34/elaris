@@ -627,6 +627,15 @@ fn container_tabs_keep_their_owner_through_navigation_popups_and_transfer() {
     assert!(!state.extensions_manageable());
     assert!(!state.extension_actions_allowed());
     assert!(state.extension_source_tab().is_none());
+    // Once an extension is turned on for this sign-in, its button shows, but nothing there
+    // manages the installed extensions.
+    let access = &mut state.browser.extension_access;
+    assert!(access.set("notes@example.org", profile, id, true));
+    assert!(state.extension_actions_allowed());
+    assert_eq!(state.extension_source_tab().unwrap().id(), tab);
+    assert!(!state.extensions_manageable());
+    assert!(!state.extension_controls_allowed());
+    state.browser.extension_access = Default::default();
     let blank = state.browser.open_tab("elaris://newtab").unwrap();
     state.browser.navigate(blank, MAIL).unwrap();
     assert_eq!(

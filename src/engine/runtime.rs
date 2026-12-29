@@ -108,6 +108,8 @@ pub(super) struct Runtime {
     restoring: Vec<ContextKey>,
     /// What each profile chose for its own session, applied whenever that session opens.
     session_settings: HashMap<ContextKey, session_settings::SessionSettings>,
+    /// Which extensions run in each session, applied whenever that session opens.
+    extension_access: elaris_core::extension_access::ExtensionAccess,
     downloads: HashMap<DownloadId, Download>,
     /// The profile the private session last opened for, which its transfers belong to for as long
     /// as Ladybird reports them. `None` once that profile's private windows are gone.
@@ -226,6 +228,7 @@ impl Backend for Runtime {
                 interrupted: interrupted.clone(),
                 restoring: vec![ContextKey::DEFAULT],
                 session_settings: HashMap::new(),
+                extension_access: Default::default(),
                 downloads: HashMap::new(),
                 private_owner: None,
                 private_transfers: HashMap::new(),

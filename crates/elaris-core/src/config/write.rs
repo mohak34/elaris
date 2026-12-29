@@ -396,6 +396,19 @@ fn set_setting(document: &mut DocumentMut, change: &SettingsChange) -> Result<()
             .collect();
         return set(document, "extensions", "pinned", Value::Array(pins));
     }
+    if let SettingsChange::ExtensionAccess(access) = change {
+        let mut grants = toml_edit::Array::new();
+        for grant in access.grants() {
+            let mut entry = toml_edit::InlineTable::new();
+            entry.insert("id", Value::from(grant.extension.as_str()));
+            for (key, id) in [("profile", grant.profile), ("container", grant.container)] {
+                let id = i64::try_from(id).map_err(|_| format!("{key} is too large to save"))?;
+                entry.insert(key, Value::from(id));
+            }
+            grants.push(Value::InlineTable(entry));
+        }
+        return set(document, "extensions", "works_in", Value::Array(grants));
+    }
     if let SettingsChange::LinkRoutes(routes) = change {
         let mut entries = toml_edit::Array::new();
         for (host, space) in routes {
@@ -481,6 +494,7 @@ fn set_setting(document: &mut DocumentMut, change: &SettingsChange) -> Result<()
         | SettingsChange::KeepAwakeSites(_)
         | SettingsChange::LinkRoutes(_)
         | SettingsChange::PinnedExtensions(_)
+        | SettingsChange::ExtensionAccess(_)
         | SettingsChange::Toolbar(_)
         | SettingsChange::HorizontalToolbar(_)
         | SettingsChange::ContentBlockingCustomFilters(_)

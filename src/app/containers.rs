@@ -21,6 +21,12 @@ pub(crate) struct SignIn<'a> {
     pub(crate) color: AccentColor,
 }
 
+impl SignIn<'_> {
+    pub(crate) fn key(&self) -> (ProfileId, ContainerId) {
+        (self.profile, self.container)
+    }
+}
+
 /// The New Sign-in dialog.
 pub(crate) struct SignInEditor {
     pub(crate) profile: ProfileId,

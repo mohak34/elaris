@@ -810,6 +810,39 @@ fn a_picked_default_profile_opens_the_extension_new_tab_in_any_space() {
     }
 }
 
+/// Turned on for another sign-in, an extension's page opens there and in no other.
+#[test]
+fn a_new_tab_opens_the_page_of_an_extension_turned_on_for_its_sign_in() {
+    use elaris_core::context::{ContainerId, ContextKey};
+    const WORK_PAGE: &str = "moz-extension://00000000-0000-4000-8000-000000000002/tab.html";
+    let (mut runtime, work) = window();
+    let (engine, fake) = crate::engine::Engine::fake();
+    let state = &mut runtime.state;
+    state.browser.connect(engine);
+    let bindings = crate::engine::Update::ExtensionBindings(elaris::ladybird::ExtensionBindings {
+        sessions: vec![elaris::ladybird::SessionBindings {
+            sign_in: Some(ContextKey::Persistent(work, ContainerId::DEFAULT)),
+            new_tab: Some(WORK_PAGE.into()),
+            ..Default::default()
+        }],
+        ..Default::default()
+    });
+    fake.updates.send(bindings).unwrap();
+    state.browser.poll();
+    let space = state.browser.active_space();
+    let mut tx = Tx::default();
+    state.open_in_container(work, ContainerId::DEFAULT, "elaris://newtab", &mut tx);
+    assert_eq!(state.browser.active_tab().unwrap().url, WORK_PAGE);
+    assert_eq!(active_owner(state), (space, work));
+    state.open_in_container(
+        ProfileId::DEFAULT,
+        ContainerId::DEFAULT,
+        "elaris://newtab",
+        &mut tx,
+    );
+    assert!(state.browser.active_tab().unwrap().is_internal());
+}
+
 #[test]
 fn a_picked_default_profile_waits_for_the_extension_new_tab_in_any_space() {
     for foreign in [false, true] {

@@ -315,7 +315,7 @@ fn data_options(state: &AppState, theme: &Theme, menus: &mut Vec<El>) -> El {
             .child(line);
         if selected {
             let description = if state.space_lacks_extensions(editor) {
-                format!("{description} Extensions don't run in this Space yet.")
+                format!("{description} Choose which extensions run here in Extensions.")
             } else {
                 description
             };

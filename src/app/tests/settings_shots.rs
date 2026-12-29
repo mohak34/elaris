@@ -272,6 +272,7 @@ fn settings_screenshots() {
                 "page-processes",
                 "page-extensions",
                 "page-extensions-list",
+                "page-extensions-works-in",
                 "page-extensions-filter",
                 "page-extensions-removal",
                 "page-extensions-empty",
@@ -402,6 +403,7 @@ fn settings_screenshots() {
                 }
                 let preview = match key {
                     "containers-settings" => Some("setting-other-sign-ins"),
+                    "page-extensions-works-in" => Some("extension-works-in-bitwarden@example.com"),
                     "settings-preview-pinned" => Some("setting-empty-window-address-bar"),
                     "settings-preview-sidebar" => Some("setting-hidden-sidebar"),
                     "settings-preview-split" => Some("setting-split-all-titles"),
@@ -739,7 +741,10 @@ pub(super) fn fixture(key: &'static str) -> AppState {
         state.ask_delete_space(tx);
         return state;
     }
-    if key.starts_with("containers-") || key.starts_with("profiles") {
+    if key.starts_with("containers-")
+        || key.starts_with("profiles")
+        || key == "page-extensions-works-in"
+    {
         let root = tempfile::tempdir().unwrap();
         let host = crate::profiles::host(elaris_core::paths::Paths::for_profile_root(root.path()))
             .unwrap();
@@ -748,6 +753,33 @@ pub(super) fn fixture(key: &'static str) -> AppState {
         let mut state = AppState::new(Some("https://news.example/"));
         state.settings.glass_enabled = false;
         let mut tx = elaris_ui::Tx::default();
+        if key == "page-extensions-works-in" {
+            let university = lease.create_container("University", "blue").unwrap();
+            let work = host.create("Work").unwrap();
+            state.represent_profile(work.raw()).unwrap();
+            state
+                .browser
+                .rename_space(state.browser.active_space(), "Personal");
+            let space = state
+                .browser
+                .create_space("University", None, None, profile)
+                .unwrap();
+            state
+                .browser
+                .set_space_container(space, Some(university.raw()));
+            state
+                .browser
+                .create_space("Work", None, None, work)
+                .unwrap();
+            state.sync_profile_directory();
+            state.containers_changed();
+            state
+                .open_tab_in_front_as("elaris://extensions", profile)
+                .unwrap();
+            seed_extensions(&mut state, key);
+            state.set_extension_works_in("bitwarden@example.com", (profile, university), true);
+            return state;
+        }
         let extra = if key.ends_with("-menu") || key == "containers-marked" {
             "Old Gmail"
         } else {

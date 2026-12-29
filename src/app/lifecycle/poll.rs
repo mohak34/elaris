@@ -77,6 +77,7 @@ pub(crate) fn poll(state: &mut AppState, clock: f64, tx: &mut Tx) -> bool {
     let showing_privacy_settings = shows_privacy_settings(state);
     changed |= update_browsing_data_size(state, clock, tx, showing_privacy_settings);
     changed |= state.sync_shared_settings();
+    changed |= state.sync_extension_access();
     // Another window may have changed them, and a click can come before the next poll.
     apply_link_settings(state);
     changed |= state.sync_separate_favourites();

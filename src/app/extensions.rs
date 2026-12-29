@@ -4,6 +4,7 @@
 //! through the engine. The engine answers every action with the list as it then is, so the page
 //! never shows a guess.
 
+mod access;
 mod catalog;
 mod mozilla;
 mod pins;
@@ -15,7 +16,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use elaris::ladybird::{
     ExtensionManagement, ExtensionPrompt, ExtensionPromptKind, InstalledExtension,
 };
-use elaris_core::context::ProfileId;
+use elaris_core::context::{ContainerId, ProfileId};
 use elaris_session::internal::{InternalPage, InternalRoute};
 use elaris_ui::{TextEdit, Tx};
 
@@ -100,18 +101,18 @@ impl AppState {
         (tab.internal == Some(InternalRoute::Page(InternalPage::Extensions))).then(|| tab.id())
     }
 
-    /// Whether the page on screen may use extension controls: only the default profile's pages
-    /// in an ordinary window.
+    /// Whether the page on screen may pin, remove and open the settings of extensions: only the
+    /// default profile's pages in an ordinary window.
     pub(crate) fn extension_controls_allowed(&self) -> bool {
-        !self.browser.private && self.extension_actions_allowed()
+        !self.browser.private
+            && self.browser.sign_in_on_screen() == Some((ProfileId::DEFAULT, ContainerId::DEFAULT))
     }
 
-    /// Extensions are confined to Default, with a separate grant for private windows.
+    /// Whether any extension may run in the page on screen, whose buttons can then be shown.
     pub(crate) fn extension_actions_allowed(&self) -> bool {
-        self.browser.active_tab().map_or_else(
-            || self.engine_owner().is_engine_default(),
-            crate::tab::Tab::default_context,
-        )
+        self.browser
+            .sign_in_on_screen()
+            .is_some_and(|site| self.browser.extensions_allowed_for(site))
     }
 
     pub(crate) fn extension_actions_loading(&self) -> bool {
@@ -195,11 +196,14 @@ impl AppState {
             changed = true;
             let visit = match target {
                 ExtensionTarget::Visit(visit) => visit,
-                ExtensionTarget::Removal(id) => {
-                    if let Ok(list) = result {
+                ExtensionTarget::Removal { id, visit } => {
+                    if let Ok(list) = &result {
                         self.confirm_extension_removal(&id, &list.extensions);
                     }
-                    continue;
+                    let Some(visit) = visit else {
+                        continue;
+                    };
+                    visit
                 }
             };
             let Some(review) = self
@@ -258,6 +262,7 @@ impl AppState {
             return;
         }
         self.set_toolbar_pin(id, "", false);
+        self.change_extension_access(|access| access.forget_extension(id));
         self.extensions_page.expanded.remove(id);
         if let Some(cached) = &mut self.extensions_page.list {
             cached.retain(|e| e.id != id);
@@ -295,11 +300,15 @@ impl AppState {
         };
         let review = page.extension_review.get_or_insert_default();
         let visit = review.visit;
+        let target = match &action {
+            ExtensionManagement::Remove(id) => ExtensionTarget::Removal {
+                id: id.clone(),
+                visit: Some(visit),
+            },
+            _ => ExtensionTarget::Visit(visit),
+        };
         review.pending += 1;
-        if !self
-            .browser
-            .manage_extensions(tab, ExtensionTarget::Visit(visit), action)
-        {
+        if !self.browser.manage_extensions(tab, target, action) {
             self.extensions_page.load_error = Some("This build has no web engine.".into());
             if let Some(page) = self.browser.tab_mut(tab) {
                 page.extension_review = None;
