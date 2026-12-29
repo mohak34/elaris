@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 use super::AppState;
+#[cfg(any(test, feature = "ladybird-bridge"))]
 use super::space_profiles::preferences;
 use crate::engine::{Command, Engine};
 use crate::shields::{Action, Job, Service, Site};
@@ -46,20 +47,17 @@ impl AppState {
         let Ok(services) = self.other_services(profile) else {
             return;
         };
-        let Some(services) = services else {
-            if let Some(engine) = self.browser.profile_engine(self.window_profile()) {
-                let config = self
-                    .shared
-                    .read_settings(|settings| settings.content_blocking.clone())
-                    .unwrap_or_else(|| self.settings.content_blocking.clone());
-                send_policy(engine, &self.shared.shields, &config);
-            }
+        let Some(engine) = self.browser.profile_engine(profile) else {
             return;
         };
-        if let Some(engine) = self.browser.profile_engine(profile) {
-            let config = preferences(&services).0.content_blocking;
-            send_policy(engine, &services.shared().shields, &config);
-        }
+        let shared = services.as_ref().map_or(&self.shared, |s| s.shared());
+        let config = shared.read_settings(|settings| settings.content_blocking.clone());
+        let config = match config.as_ref() {
+            Some(config) => config,
+            None if services.is_none() => &self.settings.content_blocking,
+            None => return,
+        };
+        send_policy(engine, &shared.shields, config);
     }
 
     pub(super) fn poll_shields(&mut self, tx: &mut Tx) -> bool {
@@ -109,14 +107,15 @@ impl AppState {
                 .browser
                 .profile_engine(profile)
                 .is_some_and(|engine| engine.waiting_for_shields)
-                && !self
+            {
+                let shared = self
                     .represented
                     .get(&profile)
-                    .map_or(&self.shared, |s| s.shared())
-                    .shields
-                    .ready()
-            {
-                continue;
+                    .map_or(&self.shared, |s| s.shared());
+                shared.apply_filter_writes();
+                if !shared.shields.ready() {
+                    continue;
+                }
             }
             self.send_shields_policy_of(profile);
             #[cfg(feature = "ladybird-bridge")]
@@ -129,11 +128,11 @@ impl AppState {
     /// need before the first of them opens.
     #[cfg(feature = "ladybird-bridge")]
     fn shields_ready(&self) -> bool {
-        self.shared.shields.ready()
-            && self
-                .represented
-                .values()
-                .all(|services| services.shared().shields.ready())
+        let ready = |shared: &crate::profiles::ProfileShared| {
+            shared.apply_filter_writes();
+            shared.shields.ready()
+        };
+        ready(&self.shared) && self.represented.values().all(|s| ready(s.shared()))
     }
 
     fn shields_host(&self) -> Option<String> {

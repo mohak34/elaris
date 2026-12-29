@@ -146,7 +146,10 @@ pub(super) fn connect_engine(state: &mut AppState, engine: Engine) {
     let lease = state._profile.as_ref().map(|profile| profile.lease());
     let engine = engine.owned_by(owner).leased_by(lease);
     state.with_shared_preferences(|state| {
-        state.send_all_preferences(&engine);
+        if !state.send_all_preferences(&engine) {
+            state.shields.starting = Some(engine);
+            return;
+        }
         state.browser.connect(engine);
         crate::startup_perf::mark_once("browser_connected_to_engine");
         state.sync_engine_spare_renderer();

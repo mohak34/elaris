@@ -278,9 +278,12 @@ impl AppState {
     /// Gives the engine session of every profile this window browses with its settings, through
     /// `engine`, the window's own handle. The session of a profile whose saved pages this window
     /// restored also gets back its session cookies, which those need before any view opens.
+    /// Return whether those preferences include the latest filters. Reading settings
+    /// can finish a pending write and enqueue a new compilation.
     #[cfg(feature = "ladybird-bridge")]
-    pub(super) fn send_all_preferences(&self, engine: &Engine) {
+    pub(super) fn send_all_preferences(&self, engine: &Engine) -> bool {
         let engine = engine.in_mode(self.browser.private);
+        let mut ready = !self.shared.shields.started() || self.shared.shields.ready();
         if self.browser.private {
             send_preferences(
                 &engine,
@@ -299,7 +302,7 @@ impl AppState {
                 ordinary.send(Command::SetPermissionDefault(kind, blocked));
             }
             ordinary.send(Command::SetPermissions(self.permission_store.clone()));
-            return;
+            return ready;
         }
         let set_up = |engine: &Engine,
                       settings: &Settings,
@@ -343,9 +346,11 @@ impl AppState {
                 let (settings, permissions) = preferences(services);
                 let handle = engine.for_profile(profile, Some(services.lease()));
                 let shields = &services.shared().shields;
+                ready &= !shields.started() || shields.ready();
                 set_up(&handle, &settings, &permissions, shields);
             }
         }
+        ready
     }
 
     /// Runs `send` with the settings and permissions the window's profile has now. What another
