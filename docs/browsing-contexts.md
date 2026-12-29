@@ -45,10 +45,11 @@ if the engine has no service workers.
 While the parent holds Default's file system lock, a fresh process can still see the
 ordinary session's cookie and local storage. Its IndexedDB, service workers and Cache
 Storage start empty and stay in memory. A site data clear must report failure in that
-process. After the lock is released, the next process must see all three logins and
-report a failed clear while another SQLite connection holds a write transaction. After
-the transaction ends, retrying must clear only Default's ordinary session. A final
-restart verifies both containers kept their data and the ordinary session is empty.
+process, and its startup must leave the owner's session cookie intact. After the lock is
+released, the next process must see all three logins and report a failed clear while
+another SQLite connection holds a write transaction. After the transaction ends,
+retrying must clear only Default's ordinary session. A final restart verifies both
+containers kept their data and the ordinary session is empty.
 
 Each Cargo command must report `1 passed`: without `ELARIS_SESSION_PROBES=1` these tests
 are not compiled, and Cargo succeeds having run none.

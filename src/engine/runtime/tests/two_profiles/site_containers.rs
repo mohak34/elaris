@@ -105,6 +105,9 @@ fn answer(request: &str) -> String {
     } else {
         if let Some(who) = path.strip_prefix("/site/sign-in/") {
             sign_in = format!("Set-Cookie: who={who}; Path=/; Max-Age=86400; HttpOnly\r\n");
+            if who == "ordinary" {
+                sign_in.push_str("Set-Cookie: session=ordinary; Path=/restore; HttpOnly\r\n");
+            }
         }
         ("text/html", PAGE.replace("SENT", &format!("{sent:?}")))
     };
@@ -383,9 +386,9 @@ fn site_containers_keep_one_origins_sign_ins_storage_and_workers_apart() {
     let base = home.path().canonicalize().unwrap();
     let server = CacheServer::serve(std::net::SocketAddr::from(([127, 0, 0, 1], 0)), answer);
     let origin = format!("http://{}", server.address);
+    let profile = Paths::for_profile_root(&base.join("app")).profile_dir;
     for phase in ["seed", "contended", "reopen", "cleared"] {
         let _owner = (phase == "contended").then(|| {
-            let profile = Paths::for_profile_root(&base.join("app")).profile_dir;
             let file = std::fs::File::open(profile.join("data/FileSystem/Lock")).unwrap();
             file.try_lock().unwrap();
             file
@@ -412,5 +415,17 @@ fn site_containers_keep_one_origins_sign_ins_storage_and_workers_apart() {
         assert!(status.success(), "{phase} failed");
         // A filter that matches no test also exits successfully.
         assert!(base.join(phase).exists(), "{phase} never ran");
+        if phase == "seed" || phase == "contended" {
+            // A fresh start without ownership must not discard the owner's session cookies.
+            let db = rusqlite::Connection::open(profile.join("data/Ladybird.db")).unwrap();
+            let count: i64 = db
+                .query_row(
+                    "SELECT COUNT(*) FROM Cookies WHERE NOT persistent",
+                    [],
+                    |row| row.get(0),
+                )
+                .unwrap();
+            assert_eq!(count, 1, "{phase}");
+        }
     }
 }

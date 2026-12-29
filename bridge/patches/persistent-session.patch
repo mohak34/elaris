@@ -303,18 +303,20 @@
      if (m_browser_options.disable_sql_database == DisableSQLDatabase::No) {
          auto database_path = profile().paths().data;
          auto database = TRY(Database::Database::create(database_path, "Ladybird"sv));
-@@ -3065,7 +3070,9 @@
+@@ -3065,7 +3070,11 @@
              // FIXME: The UI decides which windows to restore after the Hub opens the jar. Account for an explicit
              //        restart and for recovery stopping after repeated crashes.
              auto previous_session_cookies = CookieJar::PreviousSessionCookies::Discard;
 -            if (might_share_profile)
-+            if (auto restore = restore_session_cookies(); restore.has_value())
++            if (file_system_store.is_error())
++                previous_session_cookies = CookieJar::PreviousSessionCookies::Ignore;
++            else if (auto restore = restore_session_cookies(); restore.has_value())
 +                previous_session_cookies = *restore ? CookieJar::PreviousSessionCookies::Restore : CookieJar::PreviousSessionCookies::Discard;
 +            else if (might_share_profile)
                  previous_session_cookies = CookieJar::PreviousSessionCookies::Ignore;
              else if (m_settings->restore_previous_session())
                  previous_session_cookies = CookieJar::PreviousSessionCookies::Restore;
-@@ -3084,16 +3091,20 @@
+@@ -3084,16 +3093,20 @@
          else
              m_default_session->storage_jar = StorageJar::create();
 
@@ -340,7 +342,7 @@
          }
 
          if (downloads_outcome == Database::MigrationOutcome::Success)
-@@ -3116,10 +3127,6 @@
+@@ -3116,10 +3129,6 @@
 
      m_default_session->blob_url_store = make<BlobURLStore>();
 
@@ -351,7 +353,7 @@
      // NB: A browser that is already running on the profile has its store, as a headless run finds, for one.
      if (file_system_store.is_error() && m_browser_options.disable_sql_database == DisableSQLDatabase::No)
          file_system_store = FileSystemStore::create_temporary();
-@@ -4328,20 +4335,30 @@
+@@ -4328,20 +4337,30 @@
  {
      RefPtr<Core::Promise<Empty>> promise;
      bool did_change_history = false;
@@ -385,7 +387,7 @@
          if (auto result = CrashReportStore::the().remove_websites_saved_since(options.since); result.is_error())
              dbgln("Unable to remove the websites of crash reports: {}", result.error());
          CrashReportOutbox::the().reports_changed();
-@@ -4349,29 +4366,10 @@
+@@ -4349,29 +4368,10 @@
      }
 
      if (options.delete_download_history == ClearBrowsingDataOptions::Delete::Yes)
