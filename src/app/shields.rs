@@ -104,7 +104,23 @@ impl AppState {
             return true;
         }
         for &profile in &changed {
+            #[cfg(feature = "ladybird-bridge")]
+            if self
+                .browser
+                .profile_engine(profile)
+                .is_some_and(|engine| engine.waiting_for_shields)
+                && !self
+                    .represented
+                    .get(&profile)
+                    .map_or(&self.shared, |s| s.shared())
+                    .shields
+                    .ready()
+            {
+                continue;
+            }
             self.send_shields_policy_of(profile);
+            #[cfg(feature = "ladybird-bridge")]
+            self.browser.defer_profile_views(profile, false);
         }
         !changed.is_empty()
     }

@@ -94,8 +94,7 @@ impl Runtime {
                 key == ContextKey::Private(p)
             }
         }) {
-            let changed =
-                previous.is_none_or(|old| !std::sync::Arc::ptr_eq(&old.rules, &policy.rules));
+            let changed = previous.is_none_or(|old| old.rules != policy.rules);
             view.view.set_prepared_shields(
                 policy.enabled,
                 &policy.exceptions,

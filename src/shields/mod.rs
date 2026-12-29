@@ -63,9 +63,7 @@ use elaris::ladybird::ShieldsRules as Rules;
 #[cfg(not(feature = "ladybird-bridge"))]
 type Rules = CString;
 
-// A profile can join an already connected window while its worker is still reading
-// the saved lists. Its first policy follows that publication, never an empty placeholder.
-type Snapshot = Arc<OnceLock<Result<Rules, &'static str>>>;
+type Snapshot = Result<Arc<Rules>, &'static str>;
 
 #[derive(Clone, PartialEq, Eq)]
 pub(crate) struct Policy {
@@ -79,7 +77,7 @@ impl Default for Policy {
         Self {
             enabled: false,
             exceptions: Vec::new(),
-            rules: Arc::new(OnceLock::from(Ok(Rules::default()))),
+            rules: Ok(Arc::default()),
         }
     }
 }
@@ -87,7 +85,7 @@ impl Default for Policy {
 impl Policy {
     #[cfg(any(test, feature = "ladybird-bridge"))]
     pub fn filters(&self) -> Result<&Rules, &'static str> {
-        self.rules.wait().as_ref().map_err(|error| *error)
+        self.rules.as_deref().map_err(|error| *error)
     }
 }
 
@@ -96,7 +94,7 @@ impl std::fmt::Debug for Policy {
         f.debug_struct("Policy")
             .field("enabled", &self.enabled)
             .field("exceptions", &self.exceptions.len())
-            .field("ready", &self.rules.get().is_some())
+            .field("ready", &self.rules.is_ok())
             .finish()
     }
 }
@@ -116,7 +114,7 @@ pub(crate) enum Job {
 struct Published {
     configuring: usize,
     revision: u64,
-    rules: Snapshot,
+    rules: Option<Snapshot>,
     lists: Vec<CustomContentBlockerList>,
     status: String,
     pauses: [BTreeSet<String>; 2],
@@ -171,7 +169,7 @@ impl Service {
             {
                 let mut state = self.state.lock().unwrap();
                 state.status = "Cannot start the filter updater".into();
-                let _ = state.rules.set(Err("Cannot start the filter updater"));
+                state.rules = Some(Err("Cannot start the filter updater"));
                 state.revision += 1;
             }
             sender
@@ -187,7 +185,7 @@ impl Service {
     #[cfg(feature = "ladybird-bridge")]
     pub fn ready(&self) -> bool {
         let state = self.state.lock().unwrap();
-        state.configuring == 0 && state.rules.get().is_some()
+        state.configuring == 0 && state.rules.is_some()
     }
 
     pub fn submit(&self, job: Job) -> bool {
@@ -255,20 +253,23 @@ impl Service {
 
     pub fn policy(&self, config: &ContentBlocking, private: bool) -> Policy {
         let state = self.state.lock().unwrap();
-        let mut rules = if self.sender.get().is_none() && state.rules.get().is_none() {
+        let mut rules = if self.sender.get().is_none() && state.rules.is_none() {
             Policy::default().rules
         } else {
-            state.rules.clone()
+            state
+                .rules
+                .clone()
+                .unwrap_or(Err("Filter lists are not ready"))
         };
         if private
             && !state.private.rules.is_empty()
-            && let Some(Ok(base)) = rules.get()
+            && let Ok(base) = &rules
         {
             let combined = [base.to_bytes(), state.private.rules.as_bytes()].join(&b'\n');
             let combined = CString::new(combined).map_err(|_| "Invalid private filters");
             #[cfg(feature = "ladybird-bridge")]
             let combined = combined.map(Rules::from);
-            rules = Arc::new(OnceLock::from(combined));
+            rules = combined.map(Arc::new);
         }
         Policy {
             enabled: config.enabled,
@@ -286,7 +287,7 @@ impl Service {
         // A new window can poll the shared policy before its on-ready callback asks to
         // start the engine. An already published policy must satisfy that request too.
         #[cfg(feature = "ladybird-bridge")]
-        let starting_with_policy = window.starting.is_some() && state.rules.get().is_some();
+        let starting_with_policy = window.starting.is_some() && state.rules.is_some();
         #[cfg(not(feature = "ladybird-bridge"))]
         let starting_with_policy = false;
         if state.revision == window.revision && !starting_with_policy {
@@ -356,13 +357,13 @@ mod tests {
     }
 
     #[test]
-    fn a_profile_added_before_publication_follows_its_first_snapshot() {
+    fn policies_never_wait_on_the_worker() {
         let service = Service::default();
         let _ = service.sender.set(mpsc::channel().0);
         service.pause(false, "paused.example".into());
         let early = service.policy(&ContentBlocking::default(), false);
         assert!(!service.ready());
-        assert!(early.rules.get().is_none());
+        assert!(early.filters().is_err());
 
         let publish = |text: &str| {
             worker::publish(
@@ -375,8 +376,9 @@ mod tests {
         };
         publish("||ads.example^");
         assert!(service.ready());
+        let first = service.policy(&ContentBlocking::default(), false);
         publish("||other.example^");
-        assert_eq!(early.filters().unwrap().to_bytes(), b"||ads.example^");
+        assert_eq!(first.filters().unwrap().to_bytes(), b"||ads.example^");
         let updated = service.policy(&ContentBlocking::default(), false);
         assert_eq!(updated.filters().unwrap().to_bytes(), b"||other.example^");
     }
@@ -401,9 +403,7 @@ mod tests {
     fn policy_combines_saved_exceptions_with_temporary_pauses() {
         let service = Service::default();
         service.state.lock().unwrap().rules =
-            Arc::new(OnceLock::from(Ok(CString::new("||ads.example^")
-                .unwrap()
-                .into())));
+            Some(Ok(Arc::new(CString::new("||ads.example^").unwrap().into())));
         service.pause(false, "paused.example".into());
 
         let config = ContentBlocking {

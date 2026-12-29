@@ -5,7 +5,6 @@ use super::{
     mpsc,
 };
 use elaris_core::context::ProfileId;
-use std::sync::OnceLock;
 use std::time::Duration;
 
 type State = Arc<Mutex<Published>>;
@@ -26,11 +25,9 @@ pub(super) fn publish(
         current.lists = manager.lists();
     }
     if let Some(rules) = rules {
-        if let Err(new) = current.rules.set(Ok(rules)) {
-            current.rules = Arc::new(OnceLock::from(new));
-        }
-    } else if manager.is_none() && current.rules.get().is_none() {
-        let _ = current.rules.set(Err("Cannot open filter lists"));
+        current.rules = Some(Ok(Arc::new(rules)));
+    } else if manager.is_none() && current.rules.is_none() {
+        current.rules = Some(Err("Cannot open filter lists"));
     }
     current.revision += 1;
     drop(current);
@@ -71,7 +68,7 @@ fn install(
     }
     let previous = state.lock().unwrap().rules.clone();
     let changed = previous
-        .get()
+        .as_ref()
         .and_then(|r| r.as_ref().ok())
         .is_none_or(|old| old.to_bytes() != rules.as_bytes());
     if changed {

@@ -226,7 +226,10 @@ impl AppState {
         if let Some(engine) = self.browser.add_profile(id, Some(services.lease())) {
             #[cfg(feature = "ladybird-bridge")]
             {
-                send_preferences(&engine, &settings, &permissions, &services.shared().shields);
+                let shields = &services.shared().shields;
+                self.browser
+                    .defer_profile_views(id, shields.started() && !shields.ready());
+                send_preferences(&engine, &settings, &permissions, shields);
                 engine.send(Command::SetDownloadDirectory(
                     self.download_directory_with(&settings),
                 ));

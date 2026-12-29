@@ -68,7 +68,9 @@ impl Tab {
         &self,
         engines: &'a std::collections::HashMap<ProfileId, Engine>,
     ) -> Option<Cow<'a, Engine>> {
-        let engine = engines.get(&self.profile())?;
+        let engine = engines
+            .get(&self.profile())
+            .filter(|engine| !engine.waiting_for_shields)?;
         match self.site().container {
             Some(lease) => engine.in_container(&lease).map(Cow::Owned),
             None => Some(Cow::Borrowed(engine)),
@@ -332,6 +334,19 @@ impl Browser {
             self.profile_downloads.remove(profile);
         }
         retired
+    }
+
+    #[cfg(any(test, feature = "ladybird-bridge"))]
+    pub(crate) fn defer_profile_views(&mut self, profile: ProfileId, defer: bool) {
+        if let Some(engine) = self.engines.get_mut(&profile)
+            && engine.waiting_for_shields != defer
+        {
+            engine.waiting_for_shields = defer;
+            if !defer {
+                self.invalidate_tab_views();
+                self.sync_engine();
+            }
+        }
     }
 
     /// The handle that reaches `id`'s view: its own profile's.

@@ -2206,6 +2206,55 @@ fn with_a_loaded_work_page(
 }
 
 #[test]
+fn shields_waits_only_for_the_new_profiles_views() {
+    use crate::engine::{Command, ViewCommand};
+    let root = tempfile::tempdir().unwrap();
+    let host =
+        crate::profiles::host(elaris_core::paths::Paths::for_profile_root(root.path())).unwrap();
+    let work = host.create("Work").unwrap();
+    let mut state = AppState::new(None);
+    let (engine, fake) = crate::engine::Engine::fake();
+    state.browser.connect(engine);
+    state.represent_profile(work.raw()).unwrap();
+    state.browser.defer_profile_views(work, true);
+    state.browser.note_scale(1.0);
+    state.browser.note_dark(false);
+    state.browser.set_viewport([100.0, 50.0]);
+    let tab = state
+        .browser
+        .restore_tab_into(
+            "https://work.example/",
+            "",
+            false,
+            crate::tab::TabSection::Regular,
+            state.browser.active_space(),
+            work,
+        )
+        .unwrap();
+    state.activate(tab);
+    assert!(state.browser.tab_engine(tab).is_none());
+    assert!(
+        state
+            .browser
+            .profile_engine(state.window_profile())
+            .is_some()
+    );
+    assert!(
+        !fake
+            .commands
+            .try_iter()
+            .any(|cmd| matches!(cmd, Command::Open(id, ..) if id == tab))
+    );
+    state.browser.defer_profile_views(work, false);
+    let mut commands = fake.commands.try_iter();
+    assert!(commands.any(|cmd| matches!(cmd, Command::Open(id, ..) if id == tab)));
+    assert!(
+        commands.any(|cmd| matches!(cmd, Command::View(id, ViewCommand::Load(_) | ViewCommand::Restore(_)) if id == tab))
+    );
+    crate::app::unregister_window(state.window_id);
+}
+
+#[test]
 fn shields_choices_go_to_the_pages_profile() {
     use crate::engine::{Command, SessionCommand};
     use crate::shields::Action;
@@ -2313,10 +2362,7 @@ fn assert_profile_gets_the_filter(
         .shields
         .policy(&config, false)
         .filters()
-        .unwrap()
-        .to_str()
-        .unwrap()
-        .contains("work.example###ad")
+        .is_ok_and(|rules| rules.to_str().unwrap().contains("work.example###ad"))
     {
         assert!(
             std::time::Instant::now() < deadline,
