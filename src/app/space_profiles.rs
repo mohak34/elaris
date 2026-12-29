@@ -216,6 +216,10 @@ impl AppState {
                 elaris_core::log::warn!("storage", "cannot open profile {raw}: {error}");
             })
             .ok()?;
+        #[cfg(feature = "ladybird-bridge")]
+        if self.workers_started {
+            super::shields::configure(&services);
+        }
         #[cfg_attr(not(feature = "ladybird-bridge"), allow(unused_variables))]
         let (settings, permissions) = preferences(&services);
         #[cfg_attr(not(feature = "ladybird-bridge"), allow(unused_variables))]
@@ -234,10 +238,6 @@ impl AppState {
             .set_other_split_limit(id, settings.split_view_limit);
         self.browser
             .share_profile_downloads(id, services.shared().downloads());
-        #[cfg(feature = "ladybird-bridge")]
-        if self.workers_started {
-            super::shields::configure(&services);
-        }
         self.represented.insert(id, services);
         if self.workers_started {
             self.wake_on_storage_results();

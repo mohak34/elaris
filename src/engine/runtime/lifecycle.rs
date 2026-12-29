@@ -72,7 +72,7 @@ impl Runtime {
                 .get(&key)
                 .and_then(|settings| settings.shields.as_ref())
         {
-            view.set_shields(policy.enabled, &policy.exceptions, Some(&policy.rules))?;
+            view.set_prepared_shields(policy.enabled, &policy.exceptions, Some(policy.filters()?))?;
         }
         self.insert_view(tab, view, surface, preview_revision)
     }

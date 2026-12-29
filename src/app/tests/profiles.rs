@@ -2312,7 +2312,8 @@ fn assert_profile_gets_the_filter(
     while !shared
         .shields
         .policy(&config, false)
-        .rules
+        .filters()
+        .unwrap()
         .to_str()
         .unwrap()
         .contains("work.example###ad")

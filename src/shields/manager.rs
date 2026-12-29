@@ -224,6 +224,13 @@ impl Manager {
         rules
     }
 
+    pub(super) fn prepare(&self, source: std::ffi::CString, publish: impl FnOnce(super::Rules)) {
+        #[cfg(feature = "ladybird-bridge")]
+        super::Rules::prepare(source, &self.root, self.read_only, publish);
+        #[cfg(not(feature = "ladybird-bridge"))]
+        publish(source);
+    }
+
     pub(super) fn skipped(&self) -> usize {
         self.skipped
     }

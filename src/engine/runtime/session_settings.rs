@@ -96,10 +96,10 @@ impl Runtime {
         }) {
             let changed =
                 previous.is_none_or(|old| !std::sync::Arc::ptr_eq(&old.rules, &policy.rules));
-            view.view.set_shields(
+            view.view.set_prepared_shields(
                 policy.enabled,
                 &policy.exceptions,
-                changed.then_some(&policy.rules),
+                changed.then(|| policy.filters()).transpose()?,
             )?;
         }
         settings.shields = Some(policy);

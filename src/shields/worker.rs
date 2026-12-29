@@ -1,25 +1,32 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 use super::{
-    Arc, CString, ContentBlocking, Job, Mutex, ProfileLease, Published, manager::Manager, mpsc,
+    Arc, CString, ContentBlocking, Job, Mutex, ProfileLease, Published, Rules, manager::Manager,
+    mpsc,
 };
 use elaris_core::context::ProfileId;
+use std::sync::OnceLock;
 use std::time::Duration;
 
 type State = Arc<Mutex<Published>>;
 
-fn publish(state: &State, status: String, manager: Option<&Manager>, rules: Option<CString>) {
-    let rules = rules.and_then(|rules| {
-        let previous = state.lock().unwrap().rules.clone();
-        (*previous != rules).then(|| Arc::new(rules))
-    });
+pub(super) fn publish(
+    state: &State,
+    status: String,
+    manager: Option<&Manager>,
+    rules: Option<Rules>,
+) {
     let mut current = state.lock().unwrap();
     current.status = status;
     if let Some(manager) = manager {
         current.lists = manager.lists();
     }
     if let Some(rules) = rules {
-        current.rules = rules;
+        if let Err(new) = current.rules.set(Ok(rules)) {
+            current.rules = Arc::new(OnceLock::from(new));
+        }
+    } else if manager.is_none() && current.rules.get().is_none() {
+        let _ = current.rules.set(Err("Cannot open filter lists"));
     }
     current.revision += 1;
     drop(current);
@@ -52,7 +59,18 @@ fn install(manager: &mut Manager, config: &ContentBlocking, state: &State, faile
     if skipped != 0 {
         status.push_str(&format!(" · {skipped} unsupported lines skipped"));
     }
-    publish(state, status, Some(manager), CString::new(rules).ok());
+    let previous = state.lock().unwrap().rules.clone();
+    let changed = previous
+        .get()
+        .and_then(|r| r.as_ref().ok())
+        .is_none_or(|old| old.to_bytes() != rules.as_bytes());
+    if changed {
+        manager.prepare(CString::new(rules).expect("validated rules"), |rules| {
+            publish(state, status, Some(manager), Some(rules));
+        });
+    } else {
+        publish(state, status, Some(manager), None);
+    }
 }
 
 fn open(lease: &ProfileLease, private: bool) -> Result<Manager, String> {

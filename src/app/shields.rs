@@ -95,12 +95,12 @@ impl AppState {
             }
         }
         #[cfg(feature = "ladybird-bridge")]
-        if self.shields.starting {
+        if self.shields.starting.is_some() {
             if !self.shields_ready() {
                 return !changed.is_empty();
             }
-            self.shields.starting = false;
-            super::lifecycle::start_engine(self);
+            let engine = self.shields.starting.take().unwrap();
+            super::lifecycle::connect_engine(self, engine);
             return true;
         }
         for &profile in &changed {
