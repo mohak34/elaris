@@ -211,6 +211,11 @@ fn bookmark_details_timings() {
         })
         .unwrap();
     state.bookmarks.page.search.text = "reading example".into();
+    state
+        .bookmarks
+        .page
+        .rows(&state.bookmarks(), state.bookmarks_revision());
+    state.bookmarks.page.visible = 0..10;
     let mut tx = Tx::default();
     let polled = crate::browser::Polled::default();
     state.poll_bookmark_details(&polled, &mut tx);
@@ -1135,6 +1140,81 @@ fn a_page_reopened_in_another_profile_brings_no_title_or_icon_to_its_bookmarks()
 }
 
 #[test]
+#[ignore = "Synthetic bookmark edit and changed-poll timings, run with --nocapture"]
+fn bookmark_collection_cost() {
+    use crate::storage::{Paths, Storage};
+    use elaris_core::bookmarks::Favicon;
+    use std::time::Instant;
+
+    for count in [20, 10_000] {
+        let dir = tempfile::tempdir().unwrap();
+        let storage = Arc::new(Storage::open(Paths::for_profile_root(dir.path())).unwrap());
+        let mut state = AppState::new(Some("https://unrelated.test/"));
+        state.set_tab_layout(TabLayout::Horizontal);
+        state.set_bookmarks_bar(BookmarksBar::Always);
+        let mut tree = storage.take_bookmarks().unwrap();
+        for i in 0..count {
+            tree.add_link(
+                BookmarkId::BAR,
+                "Saved page",
+                &format!("https://example.test/{i}"),
+                0,
+            )
+            .unwrap();
+        }
+        let icon = Favicon::new(16, 16, &[7; 1024]).unwrap();
+        tree.fill_details_from(|_| Some((None, Some(&icon))));
+        let id = tree.bar()[0].id;
+        for i in 0..2 {
+            tree.add_link(
+                BookmarkId::BAR,
+                "",
+                &format!("https://offscreen.test/{i}"),
+                0,
+            )
+            .unwrap();
+        }
+        storage.save_bookmarks(tree.encode_toml()).unwrap();
+        state.bookmarks.shared_list().apply_startup(tree);
+        state.storage = Some(storage.clone());
+        let mut edits = Vec::new();
+        for i in 0..5 {
+            let start = Instant::now();
+            state
+                .change_bookmarks(|tree| tree.edit(id, &format!("Edited {i}"), None))
+                .unwrap();
+            edits.push(start.elapsed());
+            storage.flush_on_close().unwrap();
+            crate::app::poll(&mut state, i as f64, &mut Tx::default());
+        }
+        edits.sort_unstable();
+        assert_eq!(
+            std::fs::read_to_string(storage.bookmarks_path()).unwrap(),
+            state.bookmarks().encode_toml()
+        );
+        let changed = crate::browser::Polled {
+            changed: true,
+            ..Default::default()
+        };
+        let mut tx = Tx::default();
+        state.poll_bookmark_details(&changed, &mut tx);
+        let start = Instant::now();
+        for _ in 0..100 {
+            std::hint::black_box(state.poll_bookmark_details(&changed, &mut tx));
+        }
+        let polls = start.elapsed();
+        let (engine, _fake) = crate::engine::Engine::fake();
+        state.browser.connect(engine);
+        state.poll_bookmark_details(&changed, &mut tx);
+        eprintln!(
+            "{count} links: median edit return {:?}, 100 changed polls {polls:?}, hidden tail loads {}",
+            edits[2],
+            state.browser.fetch_urls().count()
+        );
+    }
+}
+
+#[test]
 fn switching_profiles_while_a_bookmark_is_saving_keeps_the_edit_with_its_owner() {
     let dir = tempfile::tempdir().unwrap();
     let (mut state, tab, work) = with_a_work_tab(&dir);
@@ -1155,4 +1235,75 @@ fn switching_profiles_while_a_bookmark_is_saving_keeps_the_edit_with_its_owner()
     assert!(state.bookmarks.editor.is_none());
     assert_eq!(urls(&state.bookmarks()), ["https://work.example/"]);
     assert!(urls(&personal.lock()).is_empty());
+}
+
+#[test]
+fn changing_a_link_in_another_window_refreshes_which_tab_details_can_help() {
+    let shared = ProfileShared::detached();
+    let mut reading = AppState::new_in(&shared, Some("https://reading.test/"));
+    let mut editing = AppState::new_in(&shared, None);
+    let tab = reading.browser.active_tab().unwrap().id();
+    let page = reading.browser.tab_mut(tab).unwrap();
+    page.loading = false;
+    page.title = "From tab".into();
+    let changed = crate::browser::Polled {
+        changed: true,
+        ..Default::default()
+    };
+    let mut tx = Tx::default();
+    let id = editing
+        .change_bookmarks(|tree| tree.add_link(BookmarkId::BAR, "", "https://elsewhere.test/", 1))
+        .unwrap();
+    reading.poll_bookmarks();
+    assert!(!reading.poll_bookmark_details(&changed, &mut tx));
+    editing
+        .change_bookmarks(|tree| tree.edit(id, "", Some("https://reading.test/")))
+        .unwrap();
+    reading.poll_bookmarks();
+    assert!(reading.poll_bookmark_details(&changed, &mut tx));
+    assert_eq!(reading.bookmarks().get(id).unwrap().title, "From tab");
+    assert!(!reading.poll_bookmark_details(&changed, &mut tx));
+    reading.browser.restore_favicon(tab, 1, 1, vec![3; 4]);
+    assert!(reading.poll_bookmark_details(&changed, &mut tx));
+    assert!(!reading.bookmarks().get(id).unwrap().missing_details());
+}
+
+#[test]
+fn bookmark_fetches_follow_the_visible_search_results_only_after_layout() {
+    let mut state = AppState::new(Some("elaris://bookmarks"));
+    let (engine, _fake) = crate::engine::Engine::fake();
+    state.browser.connect(engine);
+    for title in ["First", "Second", "Third"] {
+        let url = format!("https://example.test/{title}");
+        state
+            .bookmarks()
+            .add_link(BookmarkId::BAR, title, &url, 1)
+            .unwrap();
+    }
+    let mut tx = Tx::default();
+    let polled = crate::browser::Polled::default();
+    state
+        .bookmarks
+        .page
+        .rows(&state.bookmarks(), state.bookmarks_revision());
+    state.bookmarks.page.visible = 1..2;
+    state.poll_bookmark_details(&polled, &mut tx);
+    assert_eq!(
+        state.browser.fetch_urls().collect::<Vec<_>>(),
+        ["https://example.test/Second"]
+    );
+    state.browser.cancel_fetches();
+    state.bookmarks.page.search.text = "third".into();
+    state.bookmarks.page.visible = 0..1;
+    state.poll_bookmark_details(&polled, &mut tx);
+    assert!(!state.browser.fetching());
+    state
+        .bookmarks
+        .page
+        .rows(&state.bookmarks(), state.bookmarks_revision());
+    state.poll_bookmark_details(&polled, &mut tx);
+    assert_eq!(
+        state.browser.fetch_urls().collect::<Vec<_>>(),
+        ["https://example.test/Third"]
+    );
 }

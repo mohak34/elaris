@@ -1755,3 +1755,42 @@ fn the_close_badge_of_every_icon_in_the_strip_grows_under_the_pointer() {
         assert!(badge(&window, id) < 0.7, "{name} once the pointer left");
     }
 }
+
+#[test]
+fn bookmarks_bar_fetches_missing_icons_only_when_scrolled_into_view() {
+    use elaris_core::bookmarks::{BookmarkId, Favicon};
+
+    let mut state = AppState::new(Some("https://unrelated.test/"));
+    state.set_tab_layout(TabLayout::Horizontal);
+    state.set_bookmarks_bar(BookmarksBar::Always);
+    let url = "https://last.test/";
+    let last = {
+        let mut tree = state.bookmarks();
+        for i in 0..32 {
+            tree.add_link(
+                BookmarkId::BAR,
+                "Saved page",
+                &format!("https://saved.test/{i}"),
+                0,
+            )
+            .unwrap();
+        }
+        let icon = Favicon::new(1, 1, &[7; 4]).unwrap();
+        tree.fill_details_from(|_| Some((None, Some(&icon))));
+        tree.add_link(BookmarkId::BAR, "Last", url, 0).unwrap()
+    };
+    let (engine, _fake) = crate::engine::Engine::fake();
+    state.browser.connect(engine);
+    let mut window = runtime(state, 720.0);
+    let key = format!("bookmark-{}", last.get());
+    let [x, _, width, _] = rect(&window, "bookmarks-bar-items");
+    assert!(rect(&window, &key)[0] >= x + width);
+    assert_eq!(
+        window.state.browser.fetch_urls().collect::<Vec<_>>(),
+        Vec::<&str>::new()
+    );
+    window.update(|_, tx| tx.scroll_into_view(key.clone()));
+    settle(&mut window);
+    assert!(rect(&window, &key)[0] < x + width);
+    assert_eq!(window.state.browser.fetch_urls().collect::<Vec<_>>(), [url]);
+}

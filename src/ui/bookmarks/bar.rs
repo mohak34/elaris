@@ -44,8 +44,18 @@ pub(in crate::ui) fn bar(state: &AppState, theme: &Theme, overlays: &mut Vec<El>
         .gap(space::S1 / 2.0)
         .scroll_x()
         .scroll_edge_fade(space::S3);
-    for item in bookmarks.bar() {
-        let button = chip(state, item, theme);
+    for (index, item) in bookmarks.bar().iter().enumerate() {
+        let mut button = chip(state, item, theme);
+        if item.missing_details() {
+            let id = item.id;
+            button = button.on_visible(move |state: &mut AppState, visible, tx| {
+                state.bookmarks.bar_visibility(id, index, visible);
+                tx.live_only();
+                if visible {
+                    tx.wake_after(std::time::Duration::ZERO);
+                }
+            });
+        }
         items = items.child(if state.bookmarks.bar_context == Some(item.id) {
             context_menu(state, item, button, theme, overlays)
         } else if item.is_folder() {

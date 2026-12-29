@@ -213,6 +213,10 @@ pub(super) fn view(cx: &mut PageContext) -> PageLayout {
                 },
             )
             .virtual_rows_version((rows.key_version, stacked))
+            .on_visible_rows(|state: &mut AppState, range| {
+                state.bookmarks.page.visible = range;
+                false
+            })
             // A bookmark that becomes the first shows while the list is at its top.
             .scroll_anchor()
             .virtual_overscan(theme::LIST_OVERSCAN, theme::LIST_REMOUNT_EDGE)

@@ -198,10 +198,19 @@ struct Details {
 }
 
 #[derive(Default)]
+struct MissingDetails {
+    title: bool,
+    favicon: bool,
+}
+
+#[derive(Default)]
 pub(crate) struct BookmarksState {
     list: SharedBookmarks,
     pending_edit: Option<edit::PendingEdit>,
     pending_details: HashMap<String, Details>,
+    missing: Option<HashMap<String, MissingDetails>>,
+    /// Only incomplete bar buttons reported on screen by the scroll viewport.
+    visible_bar: HashMap<BookmarkId, usize>,
     /// The last change this window drew.
     seen: u64,
     seen_reload: u64,
@@ -244,6 +253,7 @@ pub(crate) struct Page {
     pub(crate) folder: BookmarkId,
     pub(crate) search: TextEdit,
     pub(crate) editing_multiple: bool,
+    pub(crate) visible: std::ops::Range<usize>,
     pub(crate) drop_mark: Option<(BookmarkId, bool, DropPosition)>,
     list: std::cell::RefCell<RowList>,
 }
@@ -264,6 +274,7 @@ impl Default for Page {
             folder: BookmarkId::BAR,
             search: TextEdit::default(),
             editing_multiple: false,
+            visible: 0..0,
             drop_mark: None,
             list: Default::default(),
         }
@@ -295,6 +306,14 @@ pub(super) fn now() -> u64 {
 }
 
 impl BookmarksState {
+    pub(crate) fn bar_visibility(&mut self, id: BookmarkId, index: usize, visible: bool) {
+        if visible {
+            self.visible_bar.insert(id, index);
+        } else {
+            self.visible_bar.remove(&id);
+        }
+    }
+
     pub(super) fn close_bar_menus(&mut self) {
         self.bar_context = None;
         if !self.sidebar_menu {
@@ -365,9 +384,8 @@ impl AppState {
 
     /// Whether another window changed the bookmarks since this one last drew them.
     pub(super) fn poll_bookmarks(&mut self) -> bool {
-        if (self.bookmarks.bar_context.is_some() || !self.bookmarks.open_folders.is_empty())
-            && !self.bookmarks_bar_visible()
-        {
+        if !self.bookmarks_bar_visible() {
+            self.bookmarks.visible_bar.clear();
             self.bookmarks.close_bar_menus();
         }
         let reload = self.bookmarks.list.reload_revision.load(Ordering::Relaxed);
@@ -396,12 +414,26 @@ impl AppState {
             self.bookmarks.error = None;
         }
         if changed {
-            self.prune_bookmark_icons();
+            self.prune_bookmark_caches();
         }
         changed || clear_error
     }
 
-    fn prune_bookmark_icons(&self) {
+    fn prune_bookmark_caches(&mut self) {
+        self.bookmarks.missing = None;
+        if !self.bookmarks.visible_bar.is_empty() {
+            let tree = self.bookmarks.list.lock();
+            let bar = tree.bar();
+            self.bookmarks.visible_bar.retain(|id, slot| {
+                if bar.get(*slot).is_none_or(|item| item.id != *id) {
+                    let Some(index) = bar.iter().position(|item| item.id == *id) else {
+                        return false;
+                    };
+                    *slot = index;
+                }
+                bar[*slot].missing_details()
+            });
+        }
         if self.bookmarks.icons.borrow().is_empty() {
             return;
         }
@@ -475,7 +507,7 @@ impl AppState {
 
     fn bookmarks_changed(&mut self) {
         self.bookmarks.seen = self.bookmarks.list.changed();
-        self.prune_bookmark_icons();
+        self.prune_bookmark_caches();
     }
 
     #[cfg(test)]
@@ -622,23 +654,33 @@ impl AppState {
         }
         // Tabs only gain titles and icons in polls that changed something.
         if polled.changed {
-            let bookmarks = self.bookmarks();
-            let needed: std::collections::HashSet<_> = bookmarks
-                .links()
-                .filter(|link| link.missing_details())
-                .filter_map(Bookmark::url)
-                .collect();
             let profile = self.window_profile();
+            let needed = self.bookmarks.missing.get_or_insert_with(|| {
+                let mut missing = HashMap::<String, MissingDetails>::new();
+                for link in self.bookmarks.list.lock().links() {
+                    let title = !link.has_title();
+                    let favicon = link.favicon.is_none();
+                    if (title || favicon)
+                        && let Some(url) = link.url()
+                    {
+                        let fields = missing.entry(url.to_owned()).or_default();
+                        fields.title |= title;
+                        fields.favicon |= favicon;
+                    }
+                }
+                missing
+            });
             for tab in self.browser.tabs() {
                 if tab.loading || tab.is_internal() || tab.profile() != profile {
                     continue;
                 }
-                if needed.contains(tab.url.as_str()) {
+                if let Some(fields) = needed.get(&tab.url) {
                     let favicon = tab
                         .favicon_data
                         .as_ref()
+                        .filter(|_| fields.favicon)
                         .and_then(|icon| Favicon::new(icon.width, icon.height, icon.rgba()));
-                    collect(&tab.url, Some(&tab.title), favicon);
+                    collect(&tab.url, fields.title.then_some(&tab.title), favicon);
                 }
             }
         }
@@ -706,8 +748,8 @@ impl AppState {
         }
     }
 
-    /// The addresses of links on show in the sidebar's menu or the bookmarks page that
-    /// still lack a title or icon.
+    /// Links in the visible part of the bar or page, or the current menu level,
+    /// that still lack a title or icon.
     fn bookmarks_on_show(&self) -> Vec<String> {
         let bar_visible = self.bookmarks_bar_visible();
         let menu_open = self.bookmarks.sidebar_menu || !self.bookmarks.open_folders.is_empty();
@@ -722,26 +764,28 @@ impl AppState {
         }
         let bookmarks = self.bookmarks();
         let mut shown: Vec<&Bookmark> = Vec::new();
-        if menu_open || bar_visible {
+        if bar_visible {
+            shown.extend(self.bookmarks.visible_bar.iter().filter_map(|(id, index)| {
+                bookmarks.bar().get(*index).filter(|item| item.id == *id)
+            }));
+        }
+        if let Some(id) = self.bookmarks.open_folders.last() {
+            if *id == BookmarkId::OTHER && !self.bookmarks.sidebar_menu {
+                shown.extend(bookmarks.bar());
+            }
+            if let Some(folder) = bookmarks.get(*id) {
+                shown.extend(folder.children());
+            }
+        } else if self.bookmarks.sidebar_menu {
             shown.extend(bookmarks.bar());
         }
-        if let Some(folder) = self
-            .bookmarks
-            .open_folders
-            .last()
-            .and_then(|id| bookmarks.get(*id))
-        {
-            shown.extend(folder.children());
-        }
-        if on_page {
-            let query = self.bookmarks.page.search.text.trim();
-            if query.is_empty() {
-                if let Some(folder) = bookmarks.get(self.bookmarks.page.folder) {
-                    shown.extend(folder.children());
-                }
-            } else {
-                shown.extend(bookmarks.search(query));
-            }
+        let page = &self.bookmarks.page;
+        if on_page && let Some(rows) = page.cached_rows(self.bookmarks_revision()) {
+            shown.extend(
+                page.visible
+                    .clone()
+                    .filter_map(|index| rows.item(&bookmarks, index).map(|(item, _)| item)),
+            );
         }
         shown
             .into_iter()

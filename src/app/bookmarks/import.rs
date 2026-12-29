@@ -384,7 +384,10 @@ mod tests {
                 },
                 &mut tx,
             );
-            assert!(state.bookmarks.pending_details[url].favicon.is_none());
+            assert_eq!(
+                state.bookmarks.pending_details.contains_key(url),
+                fills_title
+            );
             drop(writer);
             other.poll_bookmark_details(&Polled::default(), &mut tx);
             assert!(!other.browser.fetching());
@@ -422,6 +425,8 @@ mod tests {
         let mut tx = Tx::default();
         list.fetched_pages().insert(url.into(), state.window_id);
         assert!(state.poll_bookmark_details(&fetched_title(&state, url), &mut tx));
+        // A duplicate still needs the title, but the hidden fetch already completed.
+        list.lock().add_link(BookmarkId::OTHER, "", url, 2).unwrap();
         let writer = list.writer();
         let tab = state.browser.active_tab().unwrap().id();
         let page = state.browser.tab_mut(tab).unwrap();
