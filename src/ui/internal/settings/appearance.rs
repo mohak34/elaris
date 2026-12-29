@@ -48,7 +48,7 @@ const ACCENT: Entry = Entry::new(
 const SPACE_THEME: Entry = Entry::new(
     "space-theme",
     "Remove space theme",
-    "Use the profile’s window effects in this space.",
+    "Restore the default window effects for this Space.",
 )
 .keywords(&["reset", "customize", "tint", "blur", "grain"])
 .when(|state| state.space_theme().is_some());
@@ -289,9 +289,9 @@ fn material(cx: &mut PageContext) -> El {
             "Window effects",
             &SPACE_THEME,
             Some(if mix.noise_only {
-                "This space uses its own grain intensity instead of the profile default."
+                "This Space uses its own grain intensity."
             } else {
-                "This space uses its own tint, blur and grain instead of the profile defaults below."
+                "This Space uses its own tint, blur and grain."
             }),
             Some(reset),
             rows,

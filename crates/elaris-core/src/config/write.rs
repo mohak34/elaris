@@ -160,7 +160,7 @@ pub fn replace_custom_filters(
 /// as `config.toml`.
 pub fn save_shared(path: &Path, shared: &SharedSettings) -> Result<(), WriteError> {
     read_document(path)?;
-    let mut document = editable_document("# Settings every Elaris profile shares\n")?;
+    let mut document = editable_document("# Settings shared by all Spaces\n")?;
     let groups: toml_edit::Array = shared.groups().iter().map(|group| group.key()).collect();
     let mut sharing = Table::new();
     sharing.insert(SHARING_GROUPS, Item::Value(groups.into()));

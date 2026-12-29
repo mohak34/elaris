@@ -115,7 +115,7 @@ fn start_engine(state: &mut AppState) {
             state
                 .storage_error
                 .clone()
-                .unwrap_or_else(|| "Cannot locate the browser profile directory".to_owned()),
+                .unwrap_or_else(|| "Cannot locate the browser data folder".to_owned()),
         );
         return;
     };

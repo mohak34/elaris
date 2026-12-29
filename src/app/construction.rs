@@ -486,7 +486,7 @@ impl AppState {
             if let Some(error) = state.storage_error.take() {
                 return Err(error);
             }
-            return Err("the profile could not be opened".into());
+            return Err("the Space’s data could not be opened".into());
         }
         {
             // A closed window's pins stay saved for the next launch. Without this, the first
@@ -579,8 +579,7 @@ impl AppState {
         if let Some(window) = window {
             crate::queue_browser_window(window, None);
         } else {
-            self.toasts
-                .show(tx, "Could not open a window in this profile");
+            self.toasts.show(tx, "Could not open a new window");
         }
     }
 

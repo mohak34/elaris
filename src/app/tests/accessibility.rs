@@ -145,8 +145,8 @@ fn site_containers_name_their_tabs_editor_settings_and_menus() {
         (
             "containers-settings",
             &[
-                ("button", "New Container"),
-                ("button", "Delete Work container"),
+                ("button", "Make a Space from Work"),
+                ("button", "Delete Work sign-in"),
             ],
         ),
     ] {

@@ -82,7 +82,7 @@ fn panel(state: &AppState, theme: &Theme) -> El {
         });
     if entries.is_empty() {
         let message = if !state.extension_actions_allowed() {
-            "Extensions are available in the default profile."
+            "Extensions don't run with these sign-ins yet."
         } else if state.browser.engine_error().is_some() {
             "Couldn’t load extensions."
         } else if waiting {

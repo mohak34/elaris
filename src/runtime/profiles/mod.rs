@@ -135,7 +135,7 @@ impl Slot {
 fn still_saving() -> io::Error {
     io::Error::new(
         io::ErrorKind::WouldBlock,
-        "This profile is still saving. Try again in a moment.",
+        "Elaris is still saving your data. Try again in a moment.",
     )
 }
 
@@ -389,7 +389,7 @@ pub(crate) fn host(default_paths: Paths) -> io::Result<&'static Profiles> {
     match HOST.get_or_init(|| Profiles::open(default_paths.clone()).map_err(|e| e.to_string())) {
         Ok(profiles) if profiles.default_paths == default_paths => Ok(profiles),
         Ok(_) => Err(io::Error::other(
-            "profiles already bound to different storage paths",
+            "Elaris is already using a different data folder",
         )),
         Err(error) => Err(io::Error::other(error.clone())),
     }

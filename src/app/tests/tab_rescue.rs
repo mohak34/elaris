@@ -1119,10 +1119,7 @@ fn undo_stays_put_and_says_why_when_a_closed_address_cannot_reopen() {
     assert_eq!(state.browser.tabs().len(), 1);
     assert_eq!(state.recently_closed().len(), 4);
     let shown = &state.toasts.shown.last().unwrap().toast.message;
-    assert_ne!(
-        shown,
-        "The profile or container of the closed page is unavailable"
-    );
+    assert_ne!(shown, "The closed page’s sign-ins are unavailable");
 }
 
 #[test]

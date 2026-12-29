@@ -98,7 +98,7 @@ impl Runtime {
             Some(held) => Arc::clone(held),
             None => lease
                 .filter(|lease| lease.id() == profile && lease.container_id() == container)
-                .ok_or("a context outside the default needs its profile's lease")?,
+                .ok_or("Cannot open this page without access to its sign-ins.")?,
         };
         // Also refuses a profile whose deletion has begun, whether or not its session is open.
         let roots = lease

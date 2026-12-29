@@ -188,7 +188,7 @@ impl Backend for Runtime {
         let resources = std::env::var_os("ELARIS_LADYBIRD_RESOURCE_DIR").map(PathBuf::from);
         std::fs::create_dir_all(profile).map_err(|e| {
             format!(
-                "cannot create profile {}: {e}",
+                "cannot create browser data folder {}: {e}",
                 crate::storage::display_path(profile)
             )
         })?;

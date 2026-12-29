@@ -283,7 +283,7 @@ impl AppState {
         }
         if !self.browser.extensions_allowed(tab) {
             self.extensions_page.load_error =
-                Some("Manage extensions in a non-private window of the default profile.".into());
+                Some("Manage extensions in a regular tab using the original sign-ins.".into());
             return;
         }
         self.request_extensions(tab, action);

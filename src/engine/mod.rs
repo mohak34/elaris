@@ -542,7 +542,7 @@ impl Engine {
                 generation: Arc::new(AtomicU64::new(engine.restarts())),
                 ..engine.clone()
             }),
-            Ok(_) => Err("engine already bound to another profile directory".into()),
+            Ok(_) => Err("engine already using another data folder".into()),
             Err(error) => Err(error.clone()),
         }
     }

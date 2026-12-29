@@ -918,7 +918,7 @@ impl ProfileUsers {
         .collect();
         (!parts.is_empty()).then(|| {
             format!(
-                "This profile is still in use. {} Give those spaces another profile and close \
+                "These sign-ins are still in use. {} Change the sign-ins for those Spaces and close \
                  those tabs first.",
                 parts.join(" ")
             )
