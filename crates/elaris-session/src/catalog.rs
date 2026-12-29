@@ -46,6 +46,16 @@ impl SpaceCatalog {
         &self.entries
     }
 
+    pub fn was_deleted(&self, space: &Space) -> bool {
+        space.catalog_id.is_some_and(|key| {
+            key <= self.next
+                && !self
+                    .entries
+                    .iter()
+                    .any(|entry| entry.catalog_id == Some(key))
+        })
+    }
+
     /// Refresh metadata in place. An open window keeps its own tabs and their original owner.
     pub fn refresh(&self, spaces: &mut Spaces) -> bool {
         let before = spaces.clone();

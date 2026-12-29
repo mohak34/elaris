@@ -25,7 +25,7 @@ impl super::AppState {
     pub(super) fn restore_session(&mut self, session: &Session) {
         crate::startup_perf::measure_once("session_restoration", || {
             self.restore_session_inner(session);
-            self.refresh_restored_spaces();
+            self.load_catalog_spaces(self.browser.active_profile(), false);
         });
     }
 
@@ -245,7 +245,7 @@ impl super::AppState {
     pub(super) fn restore_persistent_tabs(&mut self, session: &Session) {
         crate::startup_perf::measure_once("session_restoration", || {
             self.restore_persistent_tabs_inner(session);
-            self.refresh_restored_spaces();
+            self.load_catalog_spaces(self.browser.active_profile(), false);
         });
     }
 

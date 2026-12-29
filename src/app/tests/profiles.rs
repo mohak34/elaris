@@ -3621,11 +3621,11 @@ fn shared_spaces_and_each_profiles_last_space_survive_new_windows_and_a_restart(
     assert_eq!(private.browser.spaces().len(), 1);
     state.switch_space(personal, &mut tx);
     state.persist_session();
-    host.services(home)
-        .unwrap()
-        .storage()
-        .flush_on_close()
-        .unwrap();
+    let storage = state.session_storage().unwrap();
+    super::super::remove_window_session(&state.session_shared(), state.window_id, &storage);
+    storage.flush_on_close().unwrap();
+    drop(storage);
+    assert!(saved_urls(&paths).is_empty());
     for window in [private, fresh, state] {
         crate::app::unregister_window(window.window_id);
     }
@@ -3728,4 +3728,78 @@ fn windows_share_space_edits_but_keep_their_own_tabs() {
         crate::app::unregister_window(window.window_id);
     }
     drop(host);
+}
+
+#[test]
+fn pending_space_edits_merge_with_another_windows_changes() {
+    for save_first in [false, true] {
+        let root = tempfile::tempdir().unwrap();
+        let _host = crate::profiles::host(Paths::for_profile_root(root.path())).unwrap();
+        let mut one = AppState::new(Some(ORIGIN));
+        let first = one.browser.active_space();
+        one.browser.rename_space(first, "Home");
+        one.persist_session();
+        let mut two = AppState::new_window();
+        let local = two.browser.active_space();
+        two.browser.set_space_icon(local, Some("folder".into()));
+        one.browser.rename_space(first, "Personal");
+        one.browser
+            .create_space("Books", None, None, ProfileId::DEFAULT)
+            .unwrap();
+        one.persist_session_if_changed();
+
+        if !save_first {
+            two.sync_space_catalog();
+        }
+        two.persist_session_if_changed();
+        two.sync_space_catalog();
+        let space = two.browser.spaces().get(local).unwrap();
+        assert_eq!(space.name, "Personal");
+        assert_eq!(space.icon.as_deref(), Some("folder"));
+        assert_eq!(two.browser.spaces().all()[1].name, "Books");
+        one.sync_space_catalog();
+        assert_eq!(one.browser.spaces().get(first).unwrap(), space);
+        for window in [one, two] {
+            crate::app::unregister_window(window.window_id);
+        }
+    }
+}
+
+#[test]
+fn pending_space_deletion_moves_another_windows_tabs_without_recreating_the_space() {
+    let root = tempfile::tempdir().unwrap();
+    let _host = crate::profiles::host(Paths::for_profile_root(root.path())).unwrap();
+    let mut one = AppState::new(Some(ORIGIN));
+    let first = one.browser.active_space();
+    one.browser.rename_space(first, "Home");
+    one.persist_session();
+    let mut two = AppState::new(Some("https://reading.example/"));
+    let tab = two.browser.active_tab().unwrap().id();
+    let stale = two.session_snapshot();
+    one.browser
+        .create_space("Books", None, None, ProfileId::DEFAULT)
+        .unwrap();
+    one.browser.delete_space(first).unwrap();
+    one.persist_session_if_changed();
+
+    two.browser.rename_space(first, "Late edit");
+    two.sync_space_catalog();
+    two.persist_session();
+    two.sync_space_catalog();
+    assert_eq!(two.browser.spaces().len(), 1);
+    assert_eq!(two.browser.spaces().all()[0].name, "Books");
+    assert_eq!(
+        two.browser.tab(tab).unwrap().space(),
+        two.browser.active_space()
+    );
+    let restored = one.new_window_from_session(stale).unwrap();
+    assert_eq!(restored.browser.spaces().len(), 1);
+    assert_eq!(restored.browser.spaces().all()[0].name, "Books");
+    assert_eq!(restored.browser.tabs()[0].url, "https://reading.example/");
+    let fresh = AppState::new_window();
+    assert_eq!(fresh.browser.spaces().len(), 1);
+    assert_eq!(fresh.browser.spaces().all()[0].name, "Books");
+    for window in [one, two, restored, fresh] {
+        crate::app::unregister_window(window.window_id);
+    }
 }

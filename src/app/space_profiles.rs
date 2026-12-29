@@ -148,7 +148,7 @@ impl AppState {
         if !self.app_setting(|settings| settings.profile_tabs_in_own_space) {
             return;
         }
-        self.load_catalog_spaces(profile, false);
+        self.sync_space_catalog();
         if let Some(space) = self.preferred_space(profile)
             && space != self.browser.active_space()
         {

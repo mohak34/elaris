@@ -9,54 +9,29 @@ use std::sync::Arc;
 
 impl AppState {
     pub(super) fn sync_space_catalog(&mut self) -> bool {
-        if !self.has_spaces() || self.spaces_ui.editor.is_some() {
+        if self.session_persistence_blocked() || self.spaces_ui.editor.is_some() {
             return false;
         }
         let shared = self.session_shared();
-        let catalog = Arc::clone(&shared.sessions().catalog);
-        if Arc::ptr_eq(&catalog, &self.browser.catalog) {
+        if Arc::ptr_eq(&shared.sessions().catalog, &self.browser.catalog) {
             return false;
         }
+        // Merge unpublished edits against the last local snapshot before refreshing it.
+        self.publish_spaces();
+        let catalog = Arc::clone(&shared.sessions().catalog);
         let changed = catalog.entries() != self.browser.catalog.entries();
         self.browser.catalog = catalog;
         if changed {
-            let profile = self.browser.active_profile();
-            if let Some((previous, _)) = &self.spaces_ui.published {
-                if previous != self.browser.spaces() {
-                    return true;
-                }
-            } else if self.browser.spaces() == &Spaces::starting_in(profile.raw()) {
-                self.browser.refresh_space_definitions();
-            } else {
-                return true;
-            }
-            self.load_catalog_spaces(profile, false);
+            self.load_catalog_spaces(self.browser.active_profile(), false);
         }
         true
     }
 
-    /// Folder and tab omissions in the session refer to the first Space in saved order.
-    /// Only reorder after both have been restored.
-    pub(super) fn refresh_restored_spaces(&mut self) {
-        if self
-            .browser
-            .spaces()
-            .all()
-            .iter()
-            .all(|s| s.catalog_id.is_some())
-        {
-            self.browser.refresh_space_definitions();
-            let last = self
-                .spaces_ui
-                .published
-                .as_ref()
-                .map_or(self.browser.active_space(), |(_, active)| *active);
-            self.spaces_ui.published = Some((self.browser.spaces().clone(), last));
-        }
-    }
-
     /// Called before snapshotting so the window stores the same keys as the catalog.
     pub(super) fn publish_spaces(&mut self) {
+        if self.session_persistence_blocked() {
+            return;
+        }
         let active = self.browser.active_space();
         let spaces = self.browser.spaces();
         if let Some((last, id)) = &self.spaces_ui.published {
@@ -68,11 +43,15 @@ impl AppState {
         }
         let shared = self.session_shared();
         let mut windows = shared.sessions();
+        let current = Arc::ptr_eq(&windows.catalog, &self.browser.catalog);
         self.browser.publish_spaces(
             Arc::make_mut(&mut windows.catalog),
             self.spaces_ui.published.as_ref().map(|(spaces, _)| spaces),
         );
-        self.browser.catalog = Arc::clone(&windows.catalog);
+        // A save can precede the next poll. Leave unseen changes pending for sync.
+        if current {
+            self.browser.catalog = Arc::clone(&windows.catalog);
+        }
         self.spaces_ui.published = Some((self.browser.spaces().clone(), active));
     }
 
@@ -105,14 +84,30 @@ impl AppState {
             return;
         }
         let catalog = Arc::clone(&self.browser.catalog);
-        let replace = fresh
-            && self.browser.tabs().is_empty()
-            && self.browser.spaces() == &Spaces::starting_in(self.browser.active_profile().raw());
-        let clean = self
-            .spaces_ui
-            .published
-            .as_ref()
-            .is_none_or(|(previous, _)| previous == self.browser.spaces());
+        let placeholder =
+            self.browser.spaces() == &Spaces::starting_in(self.browser.active_profile().raw());
+        let replace = fresh && self.browser.tabs().is_empty() && placeholder;
+        if placeholder && !replace {
+            self.browser.refresh_space_definitions();
+        }
+        let deleted: Vec<_> = self
+            .browser
+            .spaces()
+            .all()
+            .iter()
+            .filter(|space| catalog.was_deleted(space))
+            .map(|space| space.id)
+            .collect();
+        // Free slots before adding replacements. The final Space needs a neighbour first.
+        let mut deferred = None;
+        for id in deleted {
+            if self.browser.favourites_stranded_by(id).is_empty() {
+                if self.browser.delete_space(id).is_none() {
+                    deferred = Some(id);
+                }
+                self.spaces_ui.trail = None;
+            }
+        }
         let mut entries: Vec<_> = catalog
             .entries()
             .iter()
@@ -125,8 +120,8 @@ impl AppState {
                     .any(|s| s.catalog_id == entry.catalog_id)
             })
             .collect();
-        let room =
-            elaris_session::spaces::MAX_SPACES - self.browser.spaces().len() + usize::from(replace);
+        let room = elaris_session::spaces::MAX_SPACES - self.browser.spaces().len()
+            + usize::from(replace || deferred.is_some());
         if entries.len() > room {
             let last = catalog.last_used(profile.raw());
             entries.sort_by_key(|entry| (entry.profile != profile.raw(), entry.catalog_id != last));
@@ -149,9 +144,20 @@ impl AppState {
             } else {
                 self.browser.add_saved_space(entry.clone());
             }
+            if let Some(id) = deferred.take() {
+                self.browser.delete_space(id);
+            }
         }
-        if clean {
-            self.refresh_restored_spaces();
+        if self
+            .browser
+            .spaces()
+            .all()
+            .iter()
+            .all(|s| s.catalog_id.is_some())
+        {
+            self.browser.refresh_space_definitions();
+            self.spaces_ui.published =
+                Some((self.browser.spaces().clone(), self.browser.active_space()));
         }
     }
 }

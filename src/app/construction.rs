@@ -848,10 +848,9 @@ impl AppState {
             self.browser
                 .set_space_profile(self.browser.active_space(), profile);
         }
-        if fresh || default.is_some() || self.spaces_ui.published.is_some() {
-            self.load_catalog_spaces(profile, fresh);
-        }
-        if !fresh && default.is_none() {
+        if fresh {
+            self.load_catalog_spaces(profile, true);
+        } else if default.is_none() {
             return Ok(());
         }
         if let Some(space) = self.preferred_space(profile) {
