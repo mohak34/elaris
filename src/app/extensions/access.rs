@@ -2,7 +2,7 @@
 
 //! The sign-ins that each extension works in, which the Extensions page lists and changes.
 
-use super::AppState;
+use super::{AppState, REMOVALS};
 use crate::engine::Command;
 use elaris_core::context::{ContainerId, ProfileId};
 use elaris_core::extension_access::ExtensionAccess;
@@ -27,6 +27,16 @@ impl AppState {
         (profile, container): (ProfileId, ContainerId),
         on: bool,
     ) {
+        let page = &self.extensions_page;
+        if page.list_revision != REMOVALS.get()
+            || !page
+                .list
+                .iter()
+                .flatten()
+                .any(|item| item.id == extension && !item.removal_pending)
+        {
+            return;
+        }
         self.change_extension_access(|access| access.set(extension, profile, container, on));
     }
 

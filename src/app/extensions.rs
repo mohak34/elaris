@@ -11,6 +11,7 @@ mod pins;
 
 pub(crate) use mozilla::Addon as CatalogAddon;
 
+use std::cell::Cell;
 use std::collections::{BTreeMap, BTreeSet};
 
 use elaris::ladybird::{
@@ -24,6 +25,11 @@ use super::AppState;
 use crate::browser::Polled;
 use crate::engine::ExtensionTarget;
 use crate::tab::{ExtensionPageWait, TabId};
+
+thread_local! {
+    // All windows run on the UI thread. An ID can name a different installation after removal.
+    static REMOVALS: Cell<u64> = const { Cell::new(0) };
+}
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) enum ExtensionFilter {
@@ -45,6 +51,7 @@ pub(crate) struct ExtensionsPage {
     pub(crate) removing: Option<String>,
     /// The installed extensions, once the engine has listed them.
     pub(crate) list: Option<Vec<InstalledExtension>>,
+    pub(crate) list_revision: u64,
     /// Why they could not be listed.
     pub(crate) load_error: Option<String>,
     /// Extensions showing what they may do, by ID.
@@ -163,6 +170,11 @@ impl AppState {
             self.extensions_page.list = None;
             self.extensions_page.removing = None;
         }
+        let stale = self.extensions_page.list_revision != REMOVALS.get();
+        if stale {
+            self.extensions_page.list = None;
+            self.extensions_page.list_revision = REMOVALS.get();
+        }
         let active = self.active_extensions_tab();
         // Navigation can leave and return to the same tab between polls.
         let needs_list = self.extensions_manageable()
@@ -170,7 +182,8 @@ impl AppState {
                 .browser
                 .active_tab()
                 .is_some_and(|tab| tab.is_internal() && tab.extension_review.is_none());
-        let mut changed = active != self.extensions_page.active || (active.is_some() && needs_list);
+        let mut changed =
+            stale || active != self.extensions_page.active || (active.is_some() && needs_list);
         if changed {
             self.extensions_page.removing = None;
             self.extensions_page.active = active;
@@ -184,7 +197,7 @@ impl AppState {
             .active_tab()
             .filter(|tab| tab.is_internal() && Some(tab.id()) != active)
             .map(|tab| tab.id());
-        if other != self.extensions_page.listed_for || (other.is_some() && needs_list) {
+        if other != self.extensions_page.listed_for || (other.is_some() && (stale || needs_list)) {
             self.extensions_page.listed_for = other;
             if let Some(tab) = other
                 && self.extensions_manageable()
@@ -194,6 +207,7 @@ impl AppState {
         }
         for (tab, target, result) in std::mem::take(&mut polled.extensions) {
             changed = true;
+            let revision = REMOVALS.get();
             let visit = match target {
                 ExtensionTarget::Visit(visit) => visit,
                 ExtensionTarget::Removal { id, visit } => {
@@ -224,10 +238,19 @@ impl AppState {
                 }
                 continue;
             };
-            review.pending = review.pending.saturating_sub(1);
+            let current = review.pending.pop_front() == Some(revision);
             match result {
                 Ok(list) => {
+                    if let Some(prompt) = list.prompt {
+                        review.prompts.push_back(prompt.into_prompt());
+                    }
+                    // A package review still needs its answer even when its list is obsolete.
+                    if !current {
+                        self.advance_extension_review(tab);
+                        continue;
+                    }
                     let page = &mut self.extensions_page;
+                    page.list_revision = REMOVALS.get();
                     page.load_error = None;
                     page.expanded
                         .retain(|id| list.extensions.iter().any(|extension| extension.id == *id));
@@ -238,9 +261,6 @@ impl AppState {
                             .any(|e| e.id == *id && !e.removal_pending)
                     });
                     page.list = Some(list.extensions);
-                    if let Some(prompt) = list.prompt {
-                        review.prompts.push_back(prompt.into_prompt());
-                    }
                     self.sync_pinned_extensions();
                 }
                 Err(error)
@@ -261,6 +281,8 @@ impl AppState {
         if installed.iter().any(|e| e.id == id && !e.removal_pending) {
             return;
         }
+        REMOVALS.set(REMOVALS.get() + 1);
+        crate::engine::wake_all_windows();
         self.set_toolbar_pin(id, "", false);
         self.change_extension_access(|access| access.forget_extension(id));
         self.extensions_page.expanded.remove(id);
@@ -307,7 +329,7 @@ impl AppState {
             },
             _ => ExtensionTarget::Visit(visit),
         };
-        review.pending += 1;
+        review.pending.push_back(REMOVALS.get());
         if !self.browser.manage_extensions(tab, target, action) {
             self.extensions_page.load_error = Some("This build has no web engine.".into());
             if let Some(page) = self.browser.tab_mut(tab) {
@@ -416,11 +438,11 @@ impl AppState {
         }
         if let Some(prompt) = review.prompts.pop_front() {
             page.extension_prompt = Some(prompt);
-        } else if review.pending == 0
+        } else if review.pending.is_empty()
             && let Some(path) = review.packages.pop_front()
         {
             self.request_extensions(tab, ExtensionManagement::Install(path));
-        } else if review.pending == 0 {
+        } else if review.pending.is_empty() {
             review.download = None;
         }
     }

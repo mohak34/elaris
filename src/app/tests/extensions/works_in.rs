@@ -105,6 +105,73 @@ fn each_sign_in_has_a_switch_that_turns_one_extension_on_there() {
 }
 
 #[test]
+fn saving_an_unrelated_setting_cannot_restore_a_grant_revoked_in_another_window() {
+    let mut signed = sign_ins();
+    let site = (ProfileId::DEFAULT, signed.office);
+    let state = &mut signed.page.runtime.state;
+    state.set_extension_works_in(NOTES, site, true);
+    let mut other = AppState::new_window();
+    assert!(other.extension_works_in(NOTES, site));
+    state.set_extension_works_in(NOTES, site, false);
+
+    other.set_archive_hours(48);
+    state.sync_shared_settings();
+    assert_eq!(state.settings.archive_hours, 48);
+    assert!(!state.extension_works_in(NOTES, site));
+    other.sync_shared_settings();
+    assert!(!other.extension_works_in(NOTES, site));
+    crate::app::unregister_window(other.window_id);
+    signed.close();
+}
+
+#[test]
+fn a_window_with_an_old_extension_list_cannot_grant_access_after_removal() {
+    let mut signed = sign_ins();
+    let site = (ProfileId::DEFAULT, signed.office);
+    let mut other = Page::open();
+    let page = &mut signed.page;
+    page.sent();
+    page.runtime.state.retry_extensions();
+    assert_eq!(page.sent(), [ExtensionManagement::List]);
+    other
+        .fake
+        .updates
+        .send(Update::Extensions(
+            other.tab,
+            other.engine.restarts(),
+            ExtensionTarget::Removal {
+                id: NOTES.into(),
+                visit: None,
+            },
+            list(Vec::new()),
+        ))
+        .unwrap();
+    other.frame();
+
+    // The switch can still be on screen before the next poll.
+    page.runtime.state.set_extension_works_in(NOTES, site, true);
+    assert!(!page.runtime.state.extension_works_in(NOTES, site));
+    // The list requested before removal also still named the old installation.
+    page.answer(list(vec![extension(NOTES, true)]));
+    assert!(page.runtime.state.extensions_page.list.is_none());
+    assert_eq!(page.sent(), [ExtensionManagement::List]);
+    page.answer(list(Vec::new()));
+    assert!(
+        page.runtime
+            .state
+            .extensions_page
+            .list
+            .as_ref()
+            .unwrap()
+            .is_empty()
+    );
+    page.runtime.state.set_extension_works_in(NOTES, site, true);
+    assert!(!page.runtime.state.extension_works_in(NOTES, site));
+    crate::app::unregister_window(other.runtime.state.window_id);
+    signed.close();
+}
+
+#[test]
 fn another_sign_in_shows_only_its_own_buttons_without_management_controls() {
     let mut signed = sign_ins();
     let office = signed.page.runtime.state.sign_ins()[1].key();

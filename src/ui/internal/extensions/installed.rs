@@ -359,6 +359,7 @@ fn works_in(cx: &mut PageContext, item: &InstalledExtension) -> El {
                 .color(theme.text),
         );
     let sign_ins = cx.state.sign_ins();
+    let revision = cx.state.extensions_page.list_revision;
     let others = sign_ins.len() > 1;
     for sign_in in sign_ins {
         let site = sign_in.key();
@@ -384,7 +385,11 @@ fn works_in(cx: &mut PageContext, item: &InstalledExtension) -> El {
             ),
             &format!("Use {} in {label}", item.name),
             move |_| on,
-            move |state, next, _| state.set_extension_works_in(&id, site, next),
+            move |state, next, _| {
+                if state.extensions_page.list_revision == revision {
+                    state.set_extension_works_in(&id, site, next);
+                }
+            },
         );
         section = section.child(widgets::switch_setting(cx, label, "", switch));
     }
