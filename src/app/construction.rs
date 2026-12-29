@@ -272,6 +272,8 @@ impl AppState {
             copying_image: None,
             form_picker: None,
             system_reduced_motion: Default::default(),
+            webpage_theme: Default::default(),
+            webpage_tint: Default::default(),
             hover_none: Default::default(),
             sidebar,
             hover_highlight: None,
@@ -345,7 +347,7 @@ impl AppState {
             launched: Default::default(),
             saved_session_revision: 0,
             mini: false,
-            mini_start: None,
+            window_start: None,
             launch_link,
             #[cfg(feature = "ladybird-bridge")]
             profile_dir,
@@ -395,7 +397,7 @@ impl AppState {
             folder_style_picker: None,
             folder_close_prompt: None,
             folder_close_dont_ask: false,
-            folder_closed_toasts: Vec::new(),
+            closed_toasts: Vec::new(),
             renaming_folder: None,
             folder_name_input: TextEdit::default(),
             renaming_tab: None,
@@ -403,7 +405,7 @@ impl AppState {
             tab_name_start: String::new(),
             closed_layouts: Vec::new(),
             recently_closed: Vec::new(),
-            closed_overflow: std::rc::Weak::new(),
+            closed_overflow: Default::default(),
             next_closed_order: 0,
             closing_tabs: Vec::new(),
             last_tab_closed: false,
@@ -522,7 +524,7 @@ impl AppState {
 
     /// Brings in the pins of the last window if it has closed. That window's session
     /// stays saved under this one until this window's first save replaces it.
-    fn adopt_closed_pins(&mut self) {
+    pub(super) fn adopt_closed_pins(&mut self) {
         if self.browser.private {
             return;
         }
@@ -554,6 +556,18 @@ impl AppState {
     ) {
         let window = self.link_window(source, url, private);
         self.show_related_window(window, tx);
+    }
+
+    /// Opens the saved history of this window's profile in a regular window, for a private window,
+    /// which has none of its own.
+    pub(crate) fn open_saved_history(&mut self, tx: &mut elaris_ui::Tx) {
+        let window = self.saved_history_window();
+        self.show_related_window(window, tx);
+    }
+
+    pub(super) fn saved_history_window(&self) -> Option<Self> {
+        let window = self.empty_regular_window()?;
+        Some(window.start_related(Some(InternalPage::History.address()), false))
     }
 
     fn show_related_window(&mut self, window: Option<Self>, tx: &mut elaris_ui::Tx) {
@@ -686,6 +700,15 @@ impl AppState {
     }
 
     pub(super) fn empty_related_window(&self) -> Option<Self> {
+        let mut state = self.empty_regular_window()?;
+        if self.browser.private {
+            state.make_private();
+        }
+        Some(state)
+    }
+
+    /// An empty window of this window's profile that is not private, even when this one is.
+    fn empty_regular_window(&self) -> Option<Self> {
         let mut state = Self::build_state(
             None,
             false,
@@ -698,9 +721,6 @@ impl AppState {
         }
         state.discard_startup_tab();
         state.omnibox.close();
-        if self.browser.private {
-            state.make_private();
-        }
         Some(state)
     }
 
