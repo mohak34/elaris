@@ -1239,7 +1239,7 @@
 +    for (auto id : m_handles.keys()) {
 +        auto& handle = m_handles.get(id).value();
 +        if (!handle.swap_path.has_value() && m_locks.get(handle.entry)->mode != LockMode::ReadOnly) {
-+            pollfd pipe { .fd = handle.lock_pipe.fd(), .events = 0, .revents = 0 };
++            pollfd pipe { .fd = handle.lock_pipe.fd(), .events = POLLIN, .revents = 0 };
 +            auto remaining = max<i64>(0, (deadline - MonotonicTime::now()).to_milliseconds());
 +            auto ready = Core::System::poll({ &pipe, 1 }, remaining);
 +            if (ready.is_error() || !(pipe.revents & POLLHUP))
