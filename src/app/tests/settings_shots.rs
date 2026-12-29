@@ -402,7 +402,7 @@ fn settings_screenshots() {
                     });
                 }
                 let preview = match key {
-                    "containers-settings" => Some("setting-other-sign-ins"),
+                    "containers-settings" => Some("sign-in-1-3-make-space"),
                     "page-extensions-works-in" => Some("extension-works-in-bitwarden@example.com"),
                     "settings-preview-pinned" => Some("setting-empty-window-address-bar"),
                     "settings-preview-sidebar" => Some("setting-hidden-sidebar"),
@@ -443,7 +443,10 @@ fn settings_screenshots() {
                     runtime.frame(0.0);
                     runtime.update(|state, _| {
                         let tab = state.browser.active_tab().unwrap().id();
-                        let point = elaris_ui::PointerPress { x: 145.0, y: 160.0 };
+                        let point = elaris_ui::PointerPress {
+                            x: if size_name == "wide" { 145.0 } else { 32.0 },
+                            y: if size_name == "min" { 8.0 } else { 160.0 },
+                        };
                         if link {
                             state.page_menu.show_for_capture(
                                 tab,
@@ -457,7 +460,19 @@ fn settings_screenshots() {
                         }
                     });
                     runtime.frame(0.2);
-                    if size_name == "wide" {
+                    let title = if new_tab {
+                        "New Tab as"
+                    } else {
+                        "Open Here as"
+                    };
+                    if let Some(target) = runtime
+                        .elements()
+                        .into_iter()
+                        .find(|e| e.label.as_deref() == Some(title) && !e.exiting)
+                        .and_then(|e| e.key)
+                    {
+                        runtime.update(|_, tx| tx.scroll_into_view(target));
+                        runtime.frame(0.2);
                         crate::ui::components::menu::open_submenu(
                             &mut runtime,
                             if link {
@@ -465,11 +480,7 @@ fn settings_screenshots() {
                             } else {
                                 "sidebar-context-menu"
                             },
-                            if new_tab {
-                                "New Tab as"
-                            } else {
-                                "Open Here as"
-                            },
+                            title,
                         );
                     }
                 }
@@ -704,7 +715,10 @@ pub(super) fn fixture(key: &'static str) -> AppState {
         state.bookmark_import.show_result(key);
         return state;
     }
-    if matches!(key, "spaces-delete-named" | "spaces-delete-used") {
+    if matches!(
+        key,
+        "spaces-delete-named" | "spaces-delete-used" | "spaces-delete-original"
+    ) {
         let root = tempfile::tempdir().unwrap();
         let host = crate::profiles::host(elaris_core::paths::Paths::for_profile_root(root.path()))
             .unwrap();
@@ -728,6 +742,13 @@ pub(super) fn fixture(key: &'static str) -> AppState {
         state
             .browser
             .set_space_container(space, Some(container.raw()));
+        if key == "spaces-delete-original" {
+            let home = state.browser.active_space();
+            state.browser.rename_space(home, "Personal");
+            state.open_space_editor(Some(home), tx);
+            state.ask_delete_space(tx);
+            return state;
+        }
         state.browser.focus_space(space);
         for url in [
             "https://mail.example/",
@@ -780,13 +801,17 @@ pub(super) fn fixture(key: &'static str) -> AppState {
             state.set_extension_works_in("bitwarden@example.com", (profile, university), true);
             return state;
         }
-        let extra = if key.ends_with("-menu") || key == "containers-marked" {
-            "Old Gmail"
-        } else {
-            "Personal"
-        };
+        let extra =
+            if key.ends_with("-menu") || matches!(key, "containers-marked" | "containers-reload") {
+                "Old Gmail"
+            } else {
+                "Personal"
+            };
         for (name, color) in [(extra, "green"), ("Work", "blue")] {
             let id = lease.create_container(name, color).unwrap();
+            if key == "profiles-delete" && name == extra {
+                continue;
+            }
             state.open_in_container(profile, id, "https://mail.example/", &mut tx);
             let tab = state.browser.active_tab().unwrap().id();
             state.browser.tab_mut(tab).unwrap().title = "Inbox (12) – Mail".into();
@@ -963,7 +988,6 @@ pub(super) fn fixture(key: &'static str) -> AppState {
         | "spaces-edit"
         | "spaces-delete"
         | "spaces-delete-shared"
-        | "spaces-delete-original"
         | "spaces-swipe"
         | "spaces-pull"
         | "spaces-pull-part" => "elaris://newtab",
@@ -1496,7 +1520,6 @@ pub(super) fn fixture(key: &'static str) -> AppState {
         | "spaces-edit"
         | "spaces-delete"
         | "spaces-delete-shared"
-        | "spaces-delete-original"
         | "spaces-swipe"
         | "spaces-pull"
         | "spaces-pull-part" => {
@@ -1544,10 +1567,7 @@ pub(super) fn fixture(key: &'static str) -> AppState {
                     }
                 }
                 "spaces-edit" => state.open_space_editor(Some(work), tx),
-                "spaces-delete" | "spaces-delete-shared" | "spaces-delete-original" => {
-                    if key == "spaces-delete-original" {
-                        state.browser.set_space_profile(reading, owner);
-                    }
+                "spaces-delete" | "spaces-delete-shared" => {
                     let target = if key == "spaces-delete" { work } else { home };
                     state.browser.focus_space(target);
                     state.open_space_editor(Some(target), tx);
