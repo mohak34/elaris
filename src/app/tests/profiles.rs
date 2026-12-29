@@ -160,6 +160,65 @@ fn start_in_migrates_before_catalogs_without_dropping_a_second_window() {
             .contains("default")
     );
     crate::app::unregister_window(state.window_id);
+    drop((state, host));
+
+    let _host = crate::profiles::host(paths).unwrap();
+    let next = AppState::new(None);
+    assert_eq!(next.browser.spaces().len(), spaces.len());
+    assert_eq!(next.start_space(), Some(office));
+    assert_eq!(next.browser.active_space(), office);
+    crate::app::unregister_window(next.window_id);
+}
+
+#[test]
+fn start_in_finds_a_later_windows_space_even_when_local_ids_collide() {
+    use elaris_session::spaces::Spaces;
+
+    for start in [None, Some("https://launch.example/")] {
+        let root = tempfile::tempdir().unwrap();
+        let paths = Paths::for_profile_root(root.path());
+        let host = crate::profiles::host(paths.clone()).unwrap();
+        let work = host.create("Work").unwrap();
+        let home = ProfileId::DEFAULT.raw();
+        let mut personal = Spaces::starting_in(home);
+        let reading = personal.create("Reading", None, None, home).unwrap();
+        let mut first = Session::new(vec![saved_tab(ORIGIN)], 0);
+        first.set_spaces(&personal, reading, |_| Some(reading), |_| home);
+        let mut business = Spaces::starting_in(work.raw());
+        business.rename(business.first(), "Meetings");
+        let office = business.create("Office", None, None, work.raw()).unwrap();
+        assert_eq!(reading, office);
+        let mut second = Session::new(vec![saved_tab("https://office.example/")], 0);
+        second.set_spaces(&business, office, |_| Some(office), |_| work.raw());
+        let released = serde_json::json!({"format":1, "windows":[first, second]});
+        std::fs::write(&paths.session_file, serde_json::to_vec(&released).unwrap()).unwrap();
+        std::fs::write(
+            &paths.config_file,
+            format!(
+                "[startup]\nmode = \"restore\"\n[profiles]\ndefault = {}\n",
+                work.raw()
+            ),
+        )
+        .unwrap();
+
+        let state = AppState::new(start);
+        let selected = state.browser.active_space();
+        assert_ne!(selected, reading);
+        assert_eq!(state.browser.spaces().get(selected).unwrap().name, "Office");
+        assert_eq!(state.browser.active_profile(), work);
+        let saved = elaris_session::read(&std::fs::read(&paths.session_file).unwrap()).unwrap();
+        let key = saved.catalog.start_in().unwrap().catalog_id;
+        let [.., first, second] = &saved.windows[..] else {
+            panic!("missing a saved window")
+        };
+        assert_eq!(first.tabs[0].url, ORIGIN);
+        assert_eq!(second.tabs[0].url, "https://office.example/");
+        assert_ne!(first.spaces[1].catalog_id, key);
+        assert!(first.spaces[1].catalog_id.is_some());
+        assert_eq!(second.spaces[1].catalog_id, key);
+        assert_eq!(saved.catalog.entries().len(), 4);
+        crate::app::unregister_window(state.window_id);
+    }
 }
 
 #[test]

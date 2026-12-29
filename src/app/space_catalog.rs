@@ -7,12 +7,38 @@ use super::construction::NEXT_WINDOW_ID;
 use crate::browser::Error;
 use elaris_core::context::ProfileId;
 use elaris_session::spaces::{Space, SpaceId, Spaces};
+use elaris_session::{Session, SessionIdentity, SpaceCatalog};
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
 
 const START_UNAVAILABLE: Error = Error::Address(
     "The starting Space is unavailable. Choose another in Settings → General → Spaces.",
 );
+
+/// The old default profile's last Space may be in any saved window. Assign keys before
+/// splitting off pins or closed windows, since local Space ids repeat across windows.
+pub(super) fn index_saved_spaces<'a>(
+    catalog: &mut Arc<SpaceCatalog>,
+    windows: impl Iterator<Item = &'a mut Session>,
+) {
+    if !catalog.entries().is_empty() {
+        return;
+    }
+    for window in windows {
+        if window.spaces.is_empty()
+            || window.identity().container != SessionIdentity::DEFAULT.container
+        {
+            continue;
+        }
+        window.upgrade("");
+        let mut spaces = window.saved_spaces();
+        let active = window.active_space.unwrap_or_else(|| spaces.first());
+        Arc::make_mut(catalog).publish(&mut spaces, None, active);
+        for saved in &mut window.spaces {
+            saved.catalog_id = spaces.get(saved.id).and_then(|space| space.catalog_id);
+        }
+    }
+}
 
 impl AppState {
     pub(super) fn sync_space_catalog(&mut self) -> bool {

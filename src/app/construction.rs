@@ -112,8 +112,8 @@ impl AppState {
             .as_ref()
             .and_then(|storage| storage.take_config_load());
         let LaunchSessions {
-            windows: sessions,
-            skipped: kept_windows,
+            windows: mut sessions,
+            skipped: mut kept_windows,
             recoverable: recoverable_windows,
             recovery_incomplete: session_recovery_incomplete,
             opened: _opened,
@@ -165,6 +165,16 @@ impl AppState {
             .filter(|_| restore && !settings.link_routes.is_empty())
             .and_then(super::mini::web_address);
         let start = start.filter(|_| launch_link.is_none());
+        if restore
+            && storage
+                .as_ref()
+                .is_some_and(|store| store.legacy_default_profile().is_some())
+        {
+            super::space_catalog::index_saved_spaces(
+                &mut shared.sessions().catalog,
+                sessions.iter_mut().chain(&mut kept_windows),
+            );
+        }
         let initial_session = sessions.first().cloned();
         let other_windows = sessions.into_iter().skip(1);
         let (restored_windows, skipped): (Vec<_>, Vec<_>) =
