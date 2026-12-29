@@ -865,6 +865,8 @@ impl AppState {
                     .transpose()
             });
         if let Err(error) = opened {
+            // A deferred external link must not retry in a mini window with other sign-ins.
+            self.launch_link = None;
             if start.is_some()
                 && let Some(session) = session
             {

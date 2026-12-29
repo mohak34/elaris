@@ -241,7 +241,7 @@ fn start_in_refuses_to_open_with_other_sign_ins_when_the_chosen_site_is_missing(
     saved["catalog"]["last_used"] = serde_json::json!({});
     saved["windows"] = serde_json::json!([]);
     std::fs::write(&paths.session_file, serde_json::to_vec(&saved).unwrap()).unwrap();
-    let _host = crate::profiles::host(paths).unwrap();
+    let host = crate::profiles::host(paths.clone()).unwrap();
     let state = AppState::new(Some(ORIGIN));
     let new = AppState::new_window();
     for window in [&state, &new] {
@@ -256,6 +256,40 @@ fn start_in_refuses_to_open_with_other_sign_ins_when_the_chosen_site_is_missing(
         );
         crate::app::unregister_window(window.window_id);
     }
+    drop((state, new, host));
+
+    std::fs::write(
+        &paths.config_file,
+        r#"[tabs]
+link_routes = [{ host = "elsewhere.test", space = "Office" }]"#,
+    )
+    .unwrap();
+    let _host = crate::profiles::host(paths).unwrap();
+    let mut routed = AppState::new(Some(ORIGIN));
+    assert!(!routed.settings.link_routes.is_empty());
+    assert!(routed.address_error.is_some());
+    assert!(routed.launch_link.is_none());
+    assert!(routed.route_external("https://elsewhere.test/", &mut Tx::default()));
+    assert!(routed.browser.tabs().is_empty());
+    assert!(!routed.toasts.shown.is_empty());
+    crate::app::unregister_window(routed.window_id);
+}
+
+#[test]
+fn an_external_link_to_an_unavailable_sign_in_cannot_retry_in_a_mini_window() {
+    let mut state = AppState::new(Some("https://existing.test/"));
+    let home = state.browser.active_space();
+    let office = state
+        .browser
+        .create_space("Office", None, None, ProfileId::DEFAULT)
+        .unwrap();
+    state.browser.set_space_container(office, Some(4321));
+    state.settings.link_routes = vec![("example.test".into(), "Office".into())];
+    assert!(state.route_external(ORIGIN, &mut Tx::default()));
+    assert_eq!(state.browser.active_space(), home);
+    assert_eq!(state.browser.tabs().len(), 1);
+    assert!(!state.toasts.shown.is_empty());
+    crate::app::unregister_window(state.window_id);
 }
 
 #[test]
