@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 use elaris_ui::tok::{space, type_};
-use elaris_ui::{Align, El, Side, Tx, col, el, icon, row, text, text_input};
+use elaris_ui::{Align, El, Side, col, el, icon, row, text, text_input};
 use elaris_ui_kit::{Button, ButtonVariant};
 
 use crate::app::AppState;
@@ -61,21 +61,13 @@ pub(in crate::ui) fn star(state: &AppState, theme: &Theme, overlays: &mut Vec<El
             if state.address_bookmark_editor_open() {
                 state.close_bookmark_editor();
             } else {
-                bookmark_page(state, tx);
+                state.bookmark_active_tab_with_toast(tx);
             }
         });
     let body = state
         .address_bookmark_editor_open()
         .then(|| editor(state, theme, overlays));
     Some(editor_popover("bookmark-editor", trigger, Align::End, body).build(state, theme, overlays))
-}
-
-/// Bookmarks the active page, and types into the editor's name if that opened it.
-pub(super) fn bookmark_page(state: &mut AppState, tx: &mut Tx) {
-    state.bookmark_active_tab_with_toast(tx);
-    if state.address_bookmark_editor_open() {
-        tx.focus(EDITOR_TITLE, false);
-    }
 }
 
 pub(super) fn editor_popover(key: &str, trigger: El, align: Align, body: Option<El>) -> Popover {

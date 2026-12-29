@@ -1704,3 +1704,49 @@ fn bookmark_dismissal_after_remove_keeps_queued_space_off_the_star() {
     assert!(runtime.state.bookmarks.editor.is_none());
     assert!(runtime.state.bookmarks.error.is_none());
 }
+
+fn bookmark_shortcut(runtime: &mut elaris_ui::Runtime<AppState>) {
+    runtime.key(elaris_ui::KeyEvent {
+        key: elaris_ui::Key::Command('d'),
+        mods: super::page_undo::primary(false),
+    });
+    runtime.frame(0.0);
+}
+
+fn click_bookmark_done(runtime: &mut elaris_ui::Runtime<AppState>) {
+    let [x, y, w, h] = runtime
+        .elements()
+        .into_iter()
+        .find(|element| element.role == "button" && element.label.as_deref() == Some("Done"))
+        .unwrap()
+        .rect;
+    let (x, y) = (x + w / 2.0, y + h / 2.0);
+    runtime.pointer_move(x, y);
+    runtime.pointer_down(x, y);
+    runtime.pointer_up(x, y);
+    runtime.frame(0.0);
+}
+
+#[test]
+fn bookmark_shortcut_reopens_the_saved_draft_before_done_dismisses() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut runtime, _fake) = super::page_undo::window();
+    let storage = open_stored_bookmark(&mut runtime, &dir);
+    let id = bookmark_on(&runtime.state).unwrap();
+    let resume = storage.stall();
+    click_bookmark_done(&mut runtime);
+    drop(resume);
+    storage.flush_on_close().unwrap();
+    bookmark_shortcut(&mut runtime);
+    settle(&mut runtime);
+    let state = &runtime.state;
+    assert_eq!(
+        state.toasts.shown.last().unwrap().toast.message,
+        "Bookmark saved"
+    );
+    assert_eq!(state.bookmarks.editor.as_ref().unwrap().id, id);
+    assert_eq!(
+        runtime.presented_focus_key(),
+        Some(crate::ui::BOOKMARK_EDITOR_TITLE)
+    );
+}

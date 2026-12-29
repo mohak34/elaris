@@ -201,6 +201,7 @@ pub(crate) struct BookmarksState {
     list: SharedBookmarks,
     pending_edits: Vec<edit::PendingEdit>,
     deferred_editor: Option<edit::Confirmation>,
+    editor_revision: u64,
     last_queued: bool,
     input_revision: u64,
     pending_details: HashMap<String, Details>,
@@ -496,6 +497,7 @@ impl AppState {
         &mut self,
         tab: TabId,
         edit: bool,
+        tx: &mut Tx,
     ) -> Result<Option<BookmarkId>, String> {
         let Some((title, url, profile)) = self
             .browser
@@ -530,11 +532,16 @@ impl AppState {
         let existing = self.bookmarks().find_url(&url).map(|bookmark| bookmark.id);
         if let Some(id) = existing {
             if edit {
-                self.edit_bookmark(id, BookmarkEditorOrigin::Address);
+                self.open_address_bookmark(id, tx);
             }
             return Ok(None);
         }
         self.change_bookmarks(add).map(Some)
+    }
+
+    fn open_address_bookmark(&mut self, id: BookmarkId, tx: &mut Tx) {
+        self.edit_bookmark(id, BookmarkEditorOrigin::Address);
+        tx.focus(crate::ui::BOOKMARK_EDITOR_TITLE, false);
     }
 
     /// A delayed save must not redirect subsequent typing to a new editor.
@@ -576,7 +583,7 @@ impl AppState {
 
     /// Bookmarks a tab and confirms a new bookmark.
     pub(crate) fn bookmark_tab_with_toast(&mut self, tab: TabId, edit: bool, tx: &mut Tx) {
-        match self.bookmark_tab_change(tab, edit) {
+        match self.bookmark_tab_change(tab, edit, tx) {
             Ok(Some(id)) => {
                 self.after_editor_save(tx, Some("Bookmark added".into()), move |state, tx| {
                     if edit
@@ -586,8 +593,7 @@ impl AppState {
                         && state.bookmarks().get(id).and_then(Bookmark::url)
                             == Some(active.url.as_str())
                     {
-                        state.edit_bookmark(id, BookmarkEditorOrigin::Address);
-                        tx.focus(crate::ui::BOOKMARK_EDITOR_TITLE, false);
+                        state.open_address_bookmark(id, tx);
                     }
                 })
             }
@@ -939,6 +945,7 @@ impl AppState {
             origin,
         };
         drop(bookmarks);
+        self.bookmarks.editor_revision = self.bookmarks.editor_revision.wrapping_add(1);
         self.bookmarks.editor = Some(editor);
     }
 
@@ -954,6 +961,7 @@ impl AppState {
         if self.removed_editor_waiting_to_close(editor.id) {
             return;
         }
+        let revision = self.bookmarks.editor_revision;
         let (id, title, folder) = (editor.id, editor.title.text.clone(), editor.folder);
         let url = editor.url.text.trim().to_owned();
         let saved = self.edit_list(
@@ -980,7 +988,7 @@ impl AppState {
             self.after_save(tx, move |state, tx| {
                 state.after_bookmark_input(tx, move |state, _| {
                     if state.bookmarks.editor.as_ref().is_some_and(|draft| {
-                        draft.id == id
+                        state.bookmarks.editor_revision == revision
                             && draft.title.text == title
                             && !draft.title.is_composing()
                             && draft.folder == folder
