@@ -131,11 +131,19 @@ pub(super) fn container_picker(
     width: f32,
     overlays: &mut Vec<El>,
 ) -> El {
+    use crate::app::space_actions::SpaceContainer;
     let profile = editor.profile;
     let mut choices = vec![
-        ((profile, None), "Follow active tab".to_owned()),
         (
-            (profile, Some(ContainerId::DEFAULT)),
+            (profile, SpaceContainer::Profile),
+            "Profile default".to_owned(),
+        ),
+        (
+            (profile, SpaceContainer::Follow),
+            "Follow active tab".to_owned(),
+        ),
+        (
+            (profile, SpaceContainer::Fixed(ContainerId::DEFAULT)),
             "No container".to_owned(),
         ),
     ];
@@ -143,7 +151,7 @@ pub(super) fn container_picker(
         choices.extend(
             containers
                 .iter()
-                .map(|info| ((profile, Some(info.id)), info.name.clone())),
+                .map(|info| ((profile, SpaceContainer::Fixed(info.id)), info.name.clone())),
         );
     }
     let current = (profile, editor.container);

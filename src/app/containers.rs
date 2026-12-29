@@ -120,6 +120,9 @@ impl AppState {
         if !self.session_persistence_blocked() {
             windows.store(self.window_id, self.session_snapshot());
         }
+        if windows.catalog.uses_container(profile.raw(), id.raw()) {
+            return Err("Choose another default container in Settings or Edit Space first.".into());
+        }
         if windows
             .open()
             .chain(windows.skipped())

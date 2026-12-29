@@ -19,6 +19,34 @@ use crate::platform::haptics::{self, Haptic};
 use crate::tab::{Tab, TabSection};
 use crate::ui::theme;
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum SpaceContainer {
+    Profile,
+    Follow,
+    Fixed(ContainerId),
+}
+
+impl SpaceContainer {
+    fn fixed(self) -> Option<u64> {
+        match self {
+            Self::Fixed(id) => Some(id.raw()),
+            _ => None,
+        }
+    }
+
+    pub(crate) fn resolve(
+        self,
+        browser: &crate::browser::Browser,
+        profile: ProfileId,
+    ) -> Option<ContainerId> {
+        match self {
+            Self::Profile => browser.profile_container(profile),
+            Self::Follow => None,
+            Self::Fixed(id) => Some(id),
+        }
+    }
+}
+
 const CANNOT_OPEN: &str = "This profile cannot be opened.";
 
 /// The popover that creates a space or edits one.
@@ -31,7 +59,7 @@ pub(crate) struct SpaceEditor {
     pub(crate) engine: Option<String>,
     /// The profile to use for the space's tabs.
     pub(crate) profile: ProfileId,
-    pub(crate) container: Option<ContainerId>,
+    pub(crate) container: SpaceContainer,
     pub(crate) reopen_tabs: bool,
     pub(crate) separate_profile: bool,
     /// Re-selecting the current profile also brings mixed-profile tabs into it.
@@ -47,7 +75,7 @@ impl SpaceEditor {
     fn use_profile(&mut self, profile: ProfileId, settings: &Settings) {
         self.engine = offered_engine(self.engine.take(), settings);
         if self.profile != profile {
-            self.container = None;
+            self.container = SpaceContainer::Profile;
             self.reopen_tabs = false;
             self.profile = profile;
         }
@@ -63,6 +91,7 @@ fn offered_engine(engine: Option<String>, settings: &Settings) -> Option<String>
 /// What the window keeps about spaces besides the spaces themselves.
 #[derive(Default)]
 pub(crate) struct SpaceUi {
+    pub(super) published: Option<(elaris_session::spaces::Spaces, SpaceId)>,
     pub(crate) menu_open: bool,
     pub(crate) editor: Option<SpaceEditor>,
     swipe: SpaceSwipe,
@@ -156,7 +185,8 @@ impl AppState {
         // The list being left keeps its place while it slides away; folders show flat there.
         tx.scroll_to_instant("space-trail", 0.0, scrolled);
         self.spaces_ui.menu_open = false;
-        self.spaces_ui.trail = Some(left).filter(|left| *left != id);
+        self.spaces_ui.trail =
+            Some(left).filter(|left| *left != id && self.browser.space_index(*left).is_some());
         self.spaces_ui.ghost = 0;
         if self.spaces_ui.swiping() {
             self.spaces_ui.cancel_swipe();
@@ -179,8 +209,7 @@ impl AppState {
         (offset != 0)
             .then(|| {
                 self.browser
-                    .spaces()
-                    .neighbour(self.browser.active_space(), offset)
+                    .adjacent_space(self.browser.active_space(), offset)
             })
             .flatten()
     }
@@ -191,9 +220,10 @@ impl AppState {
         if !self.has_spaces() {
             return false;
         }
-        let spaces = self.browser.spaces();
-        let at = spaces.index_of(self.browser.active_space()).unwrap_or(0);
-        let (before, after) = (at > 0, at + 1 < spaces.len());
+        let (before, after) = (
+            self.neighbour_space(-1).is_some(),
+            self.neighbour_space(1).is_some(),
+        );
         let was_swiping = self.spaces_ui.swiping();
         // Input can queue for a frame. Measure the fingers, not the callbacks draining it.
         let at_event = tx.input_time().unwrap_or_else(std::time::Instant::now);
@@ -244,7 +274,7 @@ impl AppState {
                 }
                 self.spaces_ui.position = position;
                 // The ring filling is a threshold of its own, which the fingers feel.
-                let at_last = at + 1 == spaces.len();
+                let at_last = !after;
                 let filled = self.spaces_ui.pulled_past_last(at_last, width)
                     >= crate::app::space_swipe::NEW_FILL;
                 if filled && !self.spaces_ui.filled {
@@ -326,12 +356,18 @@ impl AppState {
         self.spaces_ui.editor = Some(SpaceEditor {
             settings: self.draft_settings(profile),
             profile,
-            container: existing
-                .as_ref()
-                .and_then(|space| space.default_container)
-                .and_then(ContainerId::from_raw),
+            container: match &existing {
+                Some(space) if space.follow_active => SpaceContainer::Follow,
+                Some(space) => space
+                    .default_container
+                    .and_then(ContainerId::from_raw)
+                    .map_or(SpaceContainer::Profile, SpaceContainer::Fixed),
+                None => SpaceContainer::Profile,
+            },
             reopen_tabs: false,
-            separate_profile: creating && crate::profiles::opened().is_some(),
+            separate_profile: creating
+                && !self.browser.catalog.separate
+                && crate::profiles::opened().is_some(),
             profile_picked: false,
             target: existing.as_ref().map(|space| space.id),
             name: TextEdit::new(existing.as_ref().map_or("", |space| space.name.as_str())),
@@ -372,7 +408,7 @@ impl AppState {
 
     pub(crate) fn pick_space_container(
         &mut self,
-        (profile, container): (ProfileId, Option<ContainerId>),
+        (profile, container): (ProfileId, SpaceContainer),
     ) {
         if let Some(editor) = self.spaces_ui.editor.as_mut()
             && !editor.separate_profile
@@ -387,7 +423,10 @@ impl AppState {
     pub(crate) fn toggle_reopen_space_tabs(&mut self) {
         if let Some(editor) = self.spaces_ui.editor.as_mut()
             && editor.target.is_some()
-            && editor.container.is_some()
+            && editor
+                .container
+                .resolve(&self.browser, editor.profile)
+                .is_some()
         {
             editor.reopen_tabs = !editor.reopen_tabs;
         }
@@ -482,7 +521,16 @@ impl AppState {
             editor.profile_picked,
         );
         let separate = editor.separate_profile;
-        let container = if separate { None } else { editor.container };
+        let choice = if separate {
+            SpaceContainer::Profile
+        } else {
+            editor.container
+        };
+        let container = if separate {
+            None
+        } else {
+            choice.resolve(&self.browser, profile)
+        };
         let reopen = editor.reopen_tabs;
         let site = container.and_then(|id| self.browser.site(profile, id));
         if container.is_some() && site.is_none() {
@@ -500,7 +548,8 @@ impl AppState {
                     icon,
                     search_engine: engine,
                     profile: profile.raw(),
-                    default_container: container.map(ContainerId::raw),
+                    default_container: choice.fixed(),
+                    follow_active: choice == SpaceContainer::Follow,
                     ..space
                 };
                 let started = if picked || reopen || profile != self.browser.space_profile(id) {
@@ -521,7 +570,7 @@ impl AppState {
                 icon,
                 engine,
                 (!separate).then_some(profile),
-                container,
+                choice,
                 tx,
             ),
         };
@@ -538,7 +587,7 @@ impl AppState {
         icon: Option<String>,
         engine: Option<String>,
         shared: Option<ProfileId>,
-        container: Option<ContainerId>,
+        container: SpaceContainer,
         tx: &mut Tx,
     ) -> Result<(), String> {
         let limit = || format!("A window holds up to {MAX_SPACES} spaces.");
@@ -574,8 +623,11 @@ impl AppState {
             .create_space(name, None, engine, profile)
             .ok_or_else(limit)?;
         self.browser.set_space_icon(id, icon);
-        self.browser
-            .set_space_container(id, container.map(ContainerId::raw));
+        self.browser.set_space_container(
+            id,
+            container.fixed(),
+            container == SpaceContainer::Follow,
+        );
         self.switch_space(id, tx);
         Ok(())
     }
@@ -609,7 +661,7 @@ impl AppState {
         self.browser.rename_space(edit.id, &edit.name);
         self.browser.set_space_icon(edit.id, edit.icon);
         self.browser
-            .set_space_container(edit.id, edit.default_container);
+            .set_space_container(edit.id, edit.default_container, edit.follow_active);
         self.browser
             .set_space_search_engine(edit.id, edit.search_engine);
     }
@@ -700,10 +752,8 @@ impl AppState {
     pub(crate) fn move_space(&mut self, id: SpaceId, step: isize, tx: &mut Tx) {
         let Some(to) = self
             .browser
-            .spaces()
-            .index_of(id)
-            .and_then(|at| at.checked_add_signed(step))
-            .filter(|to| *to < self.browser.spaces().len())
+            .adjacent_space(id, step)
+            .and_then(|neighbour| self.browser.spaces().index_of(neighbour))
         else {
             return;
         };

@@ -24,7 +24,8 @@ pub(super) struct Launch {
 impl super::AppState {
     pub(super) fn restore_session(&mut self, session: &Session) {
         crate::startup_perf::measure_once("session_restoration", || {
-            self.restore_session_inner(session)
+            self.restore_session_inner(session);
+            self.refresh_restored_spaces();
         });
     }
 
@@ -243,7 +244,8 @@ impl super::AppState {
 
     pub(super) fn restore_persistent_tabs(&mut self, session: &Session) {
         crate::startup_perf::measure_once("session_restoration", || {
-            self.restore_persistent_tabs_inner(session)
+            self.restore_persistent_tabs_inner(session);
+            self.refresh_restored_spaces();
         });
     }
 
@@ -273,6 +275,7 @@ impl super::AppState {
         let spaces = session.saved_spaces();
         let active = session.active_space.unwrap_or_else(|| spaces.first());
         self.browser.restore_spaces(spaces, active);
+        self.spaces_ui.published = None;
     }
 
     /// Puts the `restored` tabs, by session index, back in their saved folders.
@@ -347,6 +350,7 @@ impl super::AppState {
             return;
         }
         self.retire_unused_profiles();
+        self.publish_spaces(false);
         let session = self
             .selection_snapshot()
             .unwrap_or_else(|| self.session_snapshot());
@@ -392,6 +396,7 @@ impl super::AppState {
         {
             elaris_core::log::warn!("storage", "cannot save window size: {error}");
         }
+        self.publish_spaces(false);
         let session = self.session_snapshot();
         self.queue_session(session);
     }

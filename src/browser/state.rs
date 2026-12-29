@@ -132,6 +132,7 @@ pub(crate) struct Browser {
     pub(super) folder_roots: [Vec<folders::Node>; 2],
     /// The window's spaces. Private windows keep only the default one.
     pub(super) spaces: Spaces,
+    pub(crate) catalog: Arc<elaris_session::SpaceCatalog>,
     /// The space on screen. `folder_roots` and the sidebar's tabs are this space's.
     pub(super) active_space: SpaceId,
     /// The roots of every other space, which swap with `folder_roots` when one comes on screen.
@@ -253,6 +254,7 @@ impl Default for Browser {
             folder_slots: OnceCell::new(),
             folder_roots: Default::default(),
             spaces: Spaces::default(),
+            catalog: Arc::default(),
             active_space: SpaceId::FIRST,
             parked_roots: Default::default(),
             space_memory: Default::default(),

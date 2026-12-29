@@ -102,6 +102,9 @@ impl SpaceTheme {
 #[serde(deny_unknown_fields)]
 pub struct Space {
     pub id: SpaceId,
+    /// Shared by copies in different windows. Local ids still address tabs and folders.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub catalog_id: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub import_source: Option<String>,
     pub name: String,
@@ -125,12 +128,14 @@ pub struct Space {
     pub profile: u64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub default_container: Option<u64>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub follow_active: bool,
 }
 
 /// A window's spaces in the order the switcher shows them. Never empty.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Spaces {
-    list: Vec<Space>,
+    pub(crate) list: Vec<Space>,
     next: Option<u64>,
 }
 
@@ -162,6 +167,8 @@ impl Spaces {
                 icon: None,
                 search_engine: None,
                 profile,
+                catalog_id: None,
+                follow_active: false,
                 default_container: None,
             }],
             next: Some(SpaceId::FIRST.0 + 1),
@@ -264,8 +271,19 @@ impl Spaces {
             icon: None,
             search_engine,
             profile,
+            catalog_id: None,
+            follow_active: false,
             default_container: None,
         });
+        Some(id)
+    }
+
+    /// Adds a saved definition without copying any window's local tab or folder ids.
+    pub fn add_saved(&mut self, mut space: Space) -> Option<SpaceId> {
+        let id = self.next_id()?;
+        space.id = id;
+        self.next = id.0.checked_add(1);
+        self.list.push(space);
         Some(id)
     }
 
@@ -286,6 +304,7 @@ impl Spaces {
             Some(space) if profile != 0 && space.profile != profile => {
                 space.profile = profile;
                 space.default_container = None;
+                space.follow_active = false;
                 space.import_source = None;
                 true
             }
@@ -317,9 +336,18 @@ impl Spaces {
         }
     }
 
-    pub fn set_default_container(&mut self, id: SpaceId, container: Option<u64>) -> bool {
+    pub fn set_default_container(
+        &mut self,
+        id: SpaceId,
+        container: Option<u64>,
+        follow: bool,
+    ) -> bool {
         match self.list.iter_mut().find(|space| space.id == id) {
-            Some(space) if container != Some(0) && space.default_container != container => {
+            Some(space)
+                if container != Some(0)
+                    && (space.default_container != container || space.follow_active != follow) =>
+            {
+                space.follow_active = follow && container.is_none();
                 space.default_container = container;
                 true
             }
@@ -533,6 +561,8 @@ mod tests {
             icon: None,
             search_engine: None,
             profile: 1,
+            catalog_id: None,
+            follow_active: false,
             default_container: None,
         };
         let no_profile = Space {

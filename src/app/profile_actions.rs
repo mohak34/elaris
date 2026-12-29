@@ -135,7 +135,8 @@ impl AppState {
         use crate::browser::Error;
         self.represent_profile(profile.raw())
             .ok_or(Error::Address("This profile cannot be opened."))?;
-        if let Some(space) = self.browser.last_space_of(profile) {
+        self.load_catalog_spaces(profile, false);
+        if let Some(space) = self.preferred_space(profile) {
             return Ok(space);
         }
         self.sync_profile_directory();

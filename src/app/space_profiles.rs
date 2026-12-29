@@ -22,7 +22,7 @@ use crate::engine::Command;
 use crate::engine::Engine;
 use crate::profiles::{PermissionAnswer, ProfileServices, ProfileShared};
 use crate::storage::Storage;
-use crate::tab::{Tab, TabId, TabSection};
+use crate::tab::{Tab, TabId};
 
 /// What a menu that copies an address into another session was opened on.
 #[derive(Clone, Copy)]
@@ -142,11 +142,14 @@ impl AppState {
     }
 
     /// Shows the space a new tab of `profile` opens in: the one on screen, or with
-    /// `profile_tabs_in_own_space` the space of `profile` last on screen when there is one. The
+    /// `profile_tabs_in_own_space` the chosen or last used Space of that profile. The
     /// window follows that space's profile at once, whose settings then place the tab.
     fn show_space_for(&mut self, profile: ProfileId, tx: &mut elaris_ui::Tx) {
-        if self.app_setting(|settings| settings.profile_tabs_in_own_space)
-            && let Some(space) = self.browser.last_space_of(profile)
+        if !self.app_setting(|settings| settings.profile_tabs_in_own_space) {
+            return;
+        }
+        self.load_catalog_spaces(profile, false);
+        if let Some(space) = self.preferred_space(profile)
             && space != self.browser.active_space()
         {
             self.switch_space(space, tx);
@@ -443,25 +446,11 @@ impl AppState {
         url: &str,
         owner: ProfileId,
     ) -> Result<TabId, crate::browser::Error> {
-        if self.browser.private {
-            return self.browser.open_tab(url);
+        if self.browser.private || owner == self.browser.active_profile() {
+            self.browser.open_tab(url)
+        } else {
+            self.browser.open_with_defaults(url, owner, true)
         }
-        if let Some(tab) = self
-            .browser
-            .active_tab()
-            .filter(|tab| tab.container().is_some() && self.browser.space_container().is_none())
-        {
-            if owner == tab.profile() {
-                return self.browser.open_tab(url);
-            }
-            return self.browser.open_tab_as(url, owner);
-        }
-        if owner == self.browser.active_profile() {
-            return self.browser.open_tab(url);
-        }
-        let space = self.browser.active_space();
-        self.browser
-            .restore_tab_into(url, "", false, TabSection::Regular, space, owner)
     }
 
     /// The storage whose history a page of `profile` reads and changes in this window. None when

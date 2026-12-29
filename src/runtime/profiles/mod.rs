@@ -242,6 +242,7 @@ impl Profiles {
         )?;
         let shared =
             ProfileShared::starting_with(unsaved.take_last_seen(), Arc::clone(&self.sharing));
+        shared.sessions().catalog = Arc::clone(&storage.space_catalog);
         let services = self.handle(Arc::new(OpenProfile {
             lease,
             storage: Arc::new(storage),

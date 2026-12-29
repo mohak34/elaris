@@ -428,6 +428,7 @@ impl AppState {
                 super::passport::PassportState::with_shared(state.shared.passport(has_storage));
         }
         state.adopt_window_profile();
+        state.browser.catalog = Arc::clone(&state.session_shared().sessions().catalog);
         state.sync_separate_favourites();
         if restore || start.is_some() {
             state.open_start_page(start, initial_session.as_ref());
@@ -498,10 +499,12 @@ impl AppState {
                 windows.seed(NEXT_WINDOW_ID.fetch_add(1, Ordering::Relaxed), closed);
             }
         }
+        state.enter_preferred_space(profile);
         if state.browser.active_tab().is_none() {
-            state
-                .open_tab_in_front(InternalPage::NewTab.address())
-                .expect("valid built-in New Tab route");
+            if let Err(error) = state.open_tab_in_front(InternalPage::NewTab.address()) {
+                super::unregister_window(state.window_id);
+                return Err(error.to_string());
+            }
             state.open_omnibox(omnibox::Mode::New);
         }
         Ok(state)
@@ -595,21 +598,24 @@ impl AppState {
     pub(super) fn link_window(&self, source: TabId, url: &str, private: bool) -> Option<Self> {
         let page = self.browser.page(source)?;
         let mut window = self.empty_window_in(page.profile())?;
-        if !private && page.container().is_some() {
+        if !private && !window.browser.private {
             window.adopt_closed_pins();
+            window.enter_preferred_space(page.profile());
             let space = window.browser.active_space();
-            let tab = window
-                .browser
-                .restore_tab_into(
-                    url,
-                    "",
-                    false,
-                    crate::tab::TabSection::Regular,
-                    space,
-                    page.site(),
-                )
-                .ok()?;
-            window.browser.activate_tab(tab);
+            match window.browser.restore_tab_into(
+                url,
+                "",
+                false,
+                crate::tab::TabSection::Regular,
+                space,
+                page.site(),
+            ) {
+                Ok(tab) => window.browser.activate_tab(tab),
+                Err(error) => {
+                    window.open_omnibox(omnibox::Mode::New);
+                    window.address_error = Some(error.to_string());
+                }
+            }
             return Some(window);
         }
         Some(window.start_related(Some(url), private))
@@ -623,14 +629,18 @@ impl AppState {
         }
         let profile = self.browser.active_profile();
         self.adopt_closed_pins();
+        if !self.browser.private {
+            self.enter_preferred_space(profile);
+        }
         if let Some(url) = url {
             if let Err(error) = self.open_tab_as(url, profile) {
                 self.open_omnibox(omnibox::Mode::New);
                 self.address_error = Some(error.to_string());
             }
         } else {
-            self.open_tab_in_front_as(InternalPage::NewTab.address(), profile)
-                .expect("valid built-in New Tab route");
+            if let Err(error) = self.open_tab_in_front_as(InternalPage::NewTab.address(), profile) {
+                self.address_error = Some(error.to_string());
+            }
             self.open_omnibox(omnibox::Mode::New);
         }
         self
@@ -681,6 +691,7 @@ impl AppState {
     pub(crate) fn make_private(&mut self) {
         debug_assert!(self.browser.tabs().is_empty());
         self.browser.enter_private_mode();
+        self.browser.catalog = Arc::default();
         mark_private_window(self.window_id);
     }
 
@@ -822,40 +833,37 @@ impl AppState {
     }
 
     fn select_default_profile(&mut self, restore_tabs: bool) -> Result<(), crate::browser::Error> {
-        let Some(profile) = self.app_setting(|settings| settings.default_profile) else {
-            return Ok(());
-        };
         if self.browser.private {
             return Ok(());
         }
+        let default = self.app_setting(|settings| settings.default_profile);
+        let profile = default.unwrap_or_else(|| self.browser.active_profile());
         if self.represent_profile(profile.raw()).is_none() {
             return Err(crate::browser::Error::Address(
                 "The default profile is unavailable. Choose another in Settings → General → Profiles.",
             ));
         }
-        if let Some(space) = self.browser.last_space_of(profile) {
+        let fresh = self.browser.tabs().is_empty()
+            && self.browser.spaces() == &elaris_session::spaces::Spaces::default();
+        if fresh && profile != ProfileId::DEFAULT {
+            self.browser
+                .set_space_profile(self.browser.active_space(), profile);
+        }
+        let fixed = self.browser.catalog.defaults(profile.raw()).space.is_some();
+        if fresh || default.is_some() || fixed || self.spaces_ui.published.is_some() {
+            self.load_catalog_spaces(profile, fresh);
+        }
+        if !fresh && default.is_none() && !fixed {
+            return Ok(());
+        }
+        if let Some(space) = self.preferred_space(profile) {
             if restore_tabs {
                 self.browser.focus_space(space);
             } else {
                 self.browser.enter_space(space);
             }
-        } else if self.browser.tabs().is_empty()
-            && self.browser.spaces() == &elaris_session::spaces::Spaces::default()
-        {
-            self.browser
-                .set_space_profile(self.browser.active_space(), profile);
         } else {
-            self.sync_profile_directory();
-            let name = self
-                .profile_directory
-                .iter()
-                .find(|info| info.id == profile)
-                .map_or("", |info| info.name.as_str());
-            let space = self.browser.create_space(name, None, None, profile).ok_or(
-                crate::browser::Error::Address(
-                    "No room for the default profile’s space in this window.",
-                ),
-            )?;
+            let space = self.space_for_profile(profile)?;
             self.browser.focus_space(space);
         }
         self.follow_space_profile();
@@ -941,6 +949,7 @@ fn launch_sessions(
     let mut opened = Vec::new();
     let commit = |windows: &[Session], skipped: &[Session]| {
         let mut merged: WindowSessions = windows.iter().cloned().collect();
+        merged.catalog = Arc::clone(&storage.space_catalog);
         merged.guard_skipped(skipped.iter().cloned());
         storage.commit_merged_session(&merged)
     };

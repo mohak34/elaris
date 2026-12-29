@@ -2,7 +2,7 @@
 
 //! Profiles: each has its own history, bookmarks, downloads, settings and website data.
 
-use elaris_core::context::ProfileId;
+use elaris_core::context::{ContainerId, ProfileId};
 use elaris_core::profiles::{ProfileInfo, ProfileState};
 use elaris_ui::tok::{space, type_};
 use elaris_ui::{El, col, row, text};
@@ -35,6 +35,37 @@ pub(super) static DEFAULT_PROFILE: Entry = Entry::new(
 .keywords(&["launch", "start", "new window", "profile"])
 .when(|state| !state.browser.private && (state.openable_profiles().count() > 1 || state.app_setting(|settings| settings.default_profile.is_some())));
 
+pub(super) static SHARE_SPACES: Entry = Entry::new(
+    "share-spaces",
+    "Share Spaces across profiles",
+    "Show the same Space list in every profile. Each Space keeps its own profile and sign-ins.",
+)
+.keywords(&["separate", "list", "shared", "order"])
+.when(AppState::offers_new_tab_profiles);
+
+pub(super) static DEFAULT_SPACE: Entry = Entry::new(
+    "default-space",
+    "Default Space",
+    "Open this Space when switching to this profile.",
+)
+.keywords(&["profile", "startup", "last used"])
+.when(|state| state.has_spaces() && state.window_profile_info().is_some());
+
+pub(super) static DEFAULT_CONTAINER: Entry = Entry::new(
+    "default-container",
+    "Default container",
+    "Use for new tabs unless a Space chooses its own container.",
+)
+.keywords(&["profile", "login", "account"])
+.when(|state| {
+    state.has_spaces()
+        && state.window_profile_info().is_some()
+        && state
+            .browser
+            .profile_lease(state.window_profile())
+            .is_some()
+});
+
 pub(super) static SHARE_SETTINGS: Entry = Entry::new(
     "share-settings",
     "Share settings across profiles",
@@ -53,7 +84,7 @@ pub(super) static ASK_NEW_TAB_PROFILE: Entry = Entry::new(
 pub(super) static PROFILE_TABS_IN_OWN_SPACE: Entry = Entry::new(
     "profile-tabs-in-own-space",
     "Use the selected profile’s space",
-    "When you choose another profile, open the tab in that profile’s last active space if available.",
+    "When you choose another profile for a tab, open it in that profile’s default or last used Space if available.",
 )
 .keywords(&[
     "new tab",
@@ -96,9 +127,6 @@ pub(super) fn profiles(cx: &mut PageContext) -> El {
                 .wrap(),
         );
     }
-    for profile in cx.state.profile_list() {
-        rows.push(profile_row(cx, profile));
-    }
     if (DEFAULT_PROFILE.visible)(cx.state) {
         let current = cx.state.app_setting(|settings| settings.default_profile);
         let mut choices = vec![(None, "Automatic".to_owned())];
@@ -117,6 +145,20 @@ pub(super) fn profiles(cx: &mut PageContext) -> El {
             .on_choose(AppState::set_default_profile)
             .build(cx.state, cx.theme, cx.overlays);
         rows.push(super::row::setting(cx, &DEFAULT_PROFILE, select));
+    }
+    if (SHARE_SPACES.visible)(cx.state) {
+        rows.push(super::row::preference(
+            cx,
+            &SHARE_SPACES,
+            |state| !state.browser.catalog.separate,
+            AppState::set_share_spaces,
+        ));
+    }
+    for profile in cx.state.profile_list() {
+        rows.push(profile_row(cx, profile));
+        if profile.id == cx.state.window_profile() && (DEFAULT_SPACE.visible)(cx.state) {
+            rows.extend(profile_defaults(cx, profile.id));
+        }
     }
     rows.extend(super::general::profile_switch(cx));
     rows.push(super::row::preference(
@@ -221,6 +263,60 @@ pub(super) fn profiles(cx: &mut PageContext) -> El {
         }
     }
     captioned_section(cx, PROFILES.title, &PROFILES, None, Some(create), rows)
+}
+
+fn profile_defaults(cx: &mut PageContext, profile: ProfileId) -> Vec<El> {
+    let width = super::shell::control_width(cx);
+    let browser = &cx.state.browser;
+    let defaults = browser.catalog.defaults(profile.raw());
+    let mut choices = vec![((profile, None), "Last used".to_owned())];
+    let mut current = None;
+    for space in browser
+        .spaces()
+        .all()
+        .iter()
+        .filter(|space| space.profile == profile.raw())
+    {
+        if defaults.space.is_some() && defaults.space == space.catalog_id {
+            current = Some(space.id);
+        }
+        choices.push(((profile, Some(space.id)), space.name.clone()));
+    }
+    let space = Dropdown::setting("settings-default-space", DEFAULT_SPACE.title)
+        .width(width)
+        .options(choices)
+        .current((profile, current))
+        .on_choose(AppState::set_default_space)
+        .build(cx.state, cx.theme, cx.overlays);
+    let mut rows = vec![super::row::setting(cx, &DEFAULT_SPACE, space)];
+    if (DEFAULT_CONTAINER.visible)(cx.state) {
+        let mut choices = vec![
+            ((profile, None), "Follow active tab".to_owned()),
+            (
+                (profile, Some(ContainerId::DEFAULT)),
+                "No container".to_owned(),
+            ),
+        ];
+        if let Ok(entries) = cx.state.containers_of(profile) {
+            choices.extend(
+                entries
+                    .iter()
+                    .map(|entry| ((profile, Some(entry.id)), entry.name.clone())),
+            );
+        }
+        let current = (profile, browser.profile_container(profile));
+        if !choices.iter().any(|(key, _)| *key == current) {
+            choices.push((current, "Unavailable container".to_owned()));
+        }
+        let container = Dropdown::setting("settings-default-container", DEFAULT_CONTAINER.title)
+            .width(width)
+            .options(choices)
+            .current(current)
+            .on_choose(AppState::set_default_container)
+            .build(cx.state, cx.theme, cx.overlays);
+        rows.push(super::row::setting(cx, &DEFAULT_CONTAINER, container));
+    }
+    rows
 }
 
 fn profile_row(cx: &mut PageContext, profile: &ProfileInfo) -> El {

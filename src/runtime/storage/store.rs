@@ -43,6 +43,7 @@ pub(crate) struct Storage {
     #[cfg(test)]
     pub(super) join_on_drop: bool,
     skipped_windows: Mutex<Vec<Session>>,
+    pub(crate) space_catalog: Arc<elaris_session::SpaceCatalog>,
     session: Mutex<Option<Vec<Session>>>,
     session_migration: SessionMigration,
     /// Exists once a session file holding every profile's windows has been saved.
@@ -175,9 +176,14 @@ impl Storage {
             (false, true) => SessionMigration::Unrecorded,
             (false, false) => SessionMigration::Pending,
         };
+        let mut space_catalog = Arc::default();
         let (session, skipped_windows, session_migration, session_writable) =
             match crate::startup_perf::measure_once("session_deserialization", || {
-                session::load_sessions(&paths.session_file)
+                session::load_sessions(&paths.session_file).inspect(|saved| {
+                    if let Some(saved) = saved {
+                        space_catalog = Arc::clone(&saved.catalog);
+                    }
+                })
             }) {
                 Ok(Some(saved)) if !saved.restore_on_launch => {
                     let mut skipped = saved.windows;
@@ -251,6 +257,7 @@ impl Storage {
             #[cfg(test)]
             join_on_drop: true,
             skipped_windows: Mutex::new(skipped_windows),
+            space_catalog,
             session: Mutex::new(session),
             session_migration,
             session_migration_marker,

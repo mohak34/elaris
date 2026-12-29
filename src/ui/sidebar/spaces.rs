@@ -53,22 +53,25 @@ pub(crate) fn dock(
     if !state.has_spaces() {
         return None;
     }
-    let spaces = state.browser.spaces();
+    let spaces = state.browser.listed_spaces();
+    let count = spaces.clone().count();
     let reduced = state.reduced_motion();
-    let open = spaces.index_of(state.browser.active_space()).unwrap_or(0);
+    let open = state
+        .browser
+        .space_index(state.browser.active_space())
+        .unwrap_or(0);
     let icons = spaces
-        .all()
-        .iter()
+        .clone()
         .any(|entry| crate::ui::spaces::symbol(entry.icon.as_deref()).is_some());
     let width = if icons {
-        let count = spaces.len() as f32;
+        let count = count as f32;
         let inset = (room - count * (theme::ICON + 2.0)).clamp(0.0, elaris_ui::tok::space::S2);
         ((room - inset) / count).min(theme::SPACE_CELL_MAX)
     } else {
-        cell_width(spaces.len(), room)
+        cell_width(count, room)
     };
     let height = theme::SPACE_PILL_HEIGHT;
-    let pill_width = (width * spaces.len() as f32 + 16.0).min(room);
+    let pill_width = (width * count as f32 + 16.0).min(room);
     let accent = theme.window_accent_ink();
     let ui = &state.spaces_ui;
     let motion = if ui.swiping() || reduced {
@@ -82,9 +85,9 @@ pub(crate) fn dock(
         .label("Spaces")
         .focus_group()
         .directional_focus();
-    for (at, entry) in spaces.all().iter().enumerate() {
+    for (at, entry) in spaces.enumerate() {
         let id = entry.id;
-        let lit = ink(at, open, spaces.len(), ui.position);
+        let lit = ink(at, open, count, ui.position);
         let selected = lit > 0.5 || (lit == 0.5 && at == open);
         let (color, hover, press) = if selected {
             (accent, Color::TRANSPARENT, Color::TRANSPARENT)
@@ -98,7 +101,7 @@ pub(crate) fn dock(
                 .help(entry.name.clone())
                 .checked(at == open)
                 .focus_selected(at == open)
-                .position_in_set(at + 1, spaces.len())
+                .position_in_set(at + 1, count)
                 .focusable(true)
                 .hover_group()
                 .w(width)
@@ -193,10 +196,12 @@ pub(crate) fn edge(state: &AppState, theme: &Theme) -> Vec<El> {
     if !state.has_spaces() {
         return Vec::new();
     }
-    let spaces = state.browser.spaces();
-    let at_last = spaces
-        .index_of(state.browser.active_space())
-        .is_some_and(|at| at + 1 == spaces.len());
+    let spaces = state.browser.listed_spaces();
+    let count = spaces.clone().count();
+    let at_last = state
+        .browser
+        .space_index(state.browser.active_space())
+        .is_some_and(|at| at + 1 == count);
     let pulled = state
         .spaces_ui
         .pulled_past_last(at_last, state.sidebar.width);
@@ -374,10 +379,9 @@ pub(super) fn pager(state: &AppState, theme: &Theme, content: El) -> El {
     }
     let ui = &state.spaces_ui;
     let width = state.sidebar.width;
-    let spaces = state.browser.spaces();
     let active = state.browser.active_space();
-    let at = spaces.index_of(active).unwrap_or(0);
-    let distance = |id| (spaces.index_of(id).unwrap_or(at) as f32 - at as f32) * width;
+    let at = state.browser.space_index(active).unwrap_or(0);
+    let distance = |id| (state.browser.space_index(id).unwrap_or(at) as f32 - at as f32) * width;
     let pager = &state.sidebar.pager;
     let shift = pager.shift(state, distance);
     let page = |id: SpaceId, body: El| {
@@ -486,7 +490,7 @@ pub(super) fn heading(
         .separator()
         .item(
             MenuItem::new("Delete Space…")
-                .disabled(state.browser.spaces().len() == 1)
+                .disabled(state.browser.listed_spaces().count() == 1)
                 .on_select_tx(move |state: &mut AppState, tx| {
                     state.spaces_ui.menu_open = false;
                     state.open_space_editor(Some(id), tx);
