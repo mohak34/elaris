@@ -208,6 +208,7 @@ pub(crate) struct BookmarksState {
     list: SharedBookmarks,
     pending_edits: Vec<edit::PendingEdit>,
     last_queued: bool,
+    input_revision: u64,
     pending_details: HashMap<String, Details>,
     missing: Option<HashMap<String, MissingDetails>>,
     /// Only incomplete bar buttons reported on screen by the scroll viewport.
@@ -563,13 +564,31 @@ impl AppState {
         self.change_bookmarks(add).map(Some)
     }
 
+    /// A delayed save must not redirect subsequent typing to a new editor.
+    pub(crate) fn cancel_pending_bookmark_focus(&mut self) {
+        if !self.bookmarks.pending_edits.is_empty() {
+            self.bookmarks.input_revision = self.bookmarks.input_revision.wrapping_add(1);
+        }
+    }
+
+    fn editor_request(&self, tx: &Tx) -> impl Fn(&Self, &Tx) -> bool + use<> {
+        let input = self.bookmarks.input_revision;
+        let focus = tx.focused().map(str::to_owned);
+        move |state, tx| {
+            state.bookmarks.input_revision == input
+                && tx.focused() == focus.as_deref()
+                && state.bookmarks.editor.is_none()
+        }
+    }
+
     /// Bookmarks a tab and confirms a new bookmark.
     pub(crate) fn bookmark_tab_with_toast(&mut self, tab: TabId, edit: bool, tx: &mut Tx) {
+        let requested = self.editor_request(tx);
         match self.bookmark_tab_change(tab, edit) {
             Ok(Some(id)) => self.after_save(tx, move |state, tx| {
                 state.toasts.show(tx, "Bookmark added");
                 if edit
-                    && state.bookmarks.editor.is_none()
+                    && requested(state, tx)
                     && let Some(active) = state.browser.active_tab()
                     && active.id() == tab
                     && matches!(state.other_services(active.profile()), Ok(None))
@@ -891,9 +910,10 @@ impl AppState {
             format!("{count} tabs bookmarked")
         };
         let tab = self.browser.active_tab().map(Tab::id);
+        let requested = self.editor_request(tx);
         self.after_save(tx, move |state, tx| {
             state.toasts.show(tx, message);
-            if state.browser.active_tab().map(Tab::id) == tab && state.bookmarks.editor.is_none() {
+            if state.browser.active_tab().map(Tab::id) == tab && requested(state, tx) {
                 open_bookmarks(state, tx);
                 state.name_new_bookmark_folder(BookmarkId::OTHER, folder, tx);
             }
@@ -1019,10 +1039,9 @@ impl AppState {
             self.change_bookmarks(|bookmarks| bookmarks.add_folder(parent, "New Folder", now()))
         {
             let tab = self.browser.active_tab().map(Tab::id);
+            let requested = self.editor_request(tx);
             self.after_save(tx, move |state, tx| {
-                if state.browser.active_tab().map(Tab::id) == tab
-                    && state.bookmarks.editor.is_none()
-                {
+                if state.browser.active_tab().map(Tab::id) == tab && requested(state, tx) {
                     state.name_new_bookmark_folder(parent, id, tx);
                 }
             });

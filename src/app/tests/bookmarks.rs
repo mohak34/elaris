@@ -1347,3 +1347,32 @@ fn a_stalled_bookmark_save_does_not_block_another_profile_or_hide_a_conflict() {
     assert!(state.bookmarks.error.is_none());
     assert!(work.shared().bookmarks(true).lock().bar().is_empty());
 }
+
+#[test]
+fn typing_on_the_page_during_a_bookmark_save_keeps_the_editor_closed() {
+    use crate::storage::{Paths, Storage};
+    let dir = tempfile::tempdir().unwrap();
+    let storage = Arc::new(Storage::open(Paths::for_profile_root(dir.path())).unwrap());
+    let (mut runtime, _fake) = super::page_undo::window();
+    runtime.set_on_key_capture(Some(crate::shortcuts::capture));
+    runtime
+        .state
+        .bookmarks
+        .shared_list()
+        .apply_startup(storage.take_bookmarks().unwrap());
+    runtime.state.storage = Some(storage.clone());
+    let resume = storage.stall();
+    runtime.update(|state, tx| state.bookmark_active_tab_with_toast(tx));
+    runtime.key(elaris_ui::KeyEvent {
+        key: elaris_ui::Key::Right,
+        mods: Default::default(),
+    });
+    runtime.frame(0.0);
+    drop(resume);
+    storage.flush_on_close().unwrap();
+    runtime.update(|state, tx| {
+        assert!(state.poll_bookmark_edit(tx));
+        assert!(state.bookmarks.editor.is_none());
+        assert!(bookmark_on(state).is_some());
+    });
+}
