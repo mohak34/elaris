@@ -383,21 +383,30 @@ pub(super) fn view(
     let mut widths = Widths::minimum(state);
     let minimum = measure(&widths.tabs);
     let mut editing_address = None;
+    let mut strip_new_tab = true;
     if compact {
         let tabs = minimum.min(
             areas::compact_tab_room(strip_width)
                 + overflow::button_width(state.browser.shown_tabs().len())
                 + theme::NAV_GAP,
         );
-        let width = (viewport_width
-            - button
-            - theme::ROW_HEIGHT
-            - theme::HORIZONTAL_TAB_MIN
-            - theme::NAV_GAP)
-            .clamp(theme::TOOLBAR_ADDRESS_MIN, theme::COMPACT_ADDRESS_WIDTH)
-            // A full toolbar narrows the field further instead of pushing the active tab out.
-            .min(viewport_width - theme::NAV_GAP - tabs)
-            .max(theme::ICON_BUTTON);
+        let field = |room: f32| {
+            (room - button - theme::ROW_HEIGHT - theme::HORIZONTAL_TAB_MIN - theme::NAV_GAP)
+                .clamp(theme::TOOLBAR_ADDRESS_MIN, theme::COMPACT_ADDRESS_WIDTH)
+                // A full toolbar narrows the field further instead of pushing the active tab out.
+                .min(room - theme::NAV_GAP - tabs)
+                .max(theme::ICON_BUTTON)
+        };
+        let mut width = field(viewport_width);
+        // A crowded field takes the room of the strip's New Tab button if the toolbar has one too.
+        if width < theme::TOOLBAR_ADDRESS_MIN
+            && state.toolbar_customize.is_none()
+            && state.toolbar().contains(ToolbarItem::NewTab)
+        {
+            strip_new_tab = false;
+            viewport_width += button;
+            width = field(viewport_width);
+        }
         let address = super::omnibox::address_bar(state, cx, theme, reduced, width, overlays);
         if super::omnibox::editing(state) {
             // The tabs keep their place while the field spans the strip above them.
@@ -500,7 +509,7 @@ pub(super) fn view(
                 })
                 .child(content),
         )
-        .child(new_tab)
+        .children(strip_new_tab.then_some(new_tab))
         .children(overflow_button);
     strip = strip.child(
         el().key("horizontal-window-drag")

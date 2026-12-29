@@ -302,26 +302,32 @@ fn crowd_compact_toolbar(state: &mut AppState) {
 /// A field too narrow for every control keeps the URL and leaves zoom and translate to the menus.
 #[test]
 fn a_crowded_compact_address_field_keeps_its_url_and_controls_inside() {
+    use elaris_core::permissions::PermissionKind;
+    use elaris_core::settings::ToolbarItem::{NewTab, Spacer};
     let mut state = AppState::new(Some("https://example.org/"));
     let tab = state.browser.active_tab().unwrap().id();
     crowd_compact_toolbar(&mut state);
     state.change_page_zoom(tab, 10);
     state.browser.tab_mut(tab).unwrap().translation.offered = true;
     let mut window = runtime(state, theme::WINDOW_MIN_SIZE.0);
-    for (width, squeezed, roomy) in [
-        (theme::WINDOW_MIN_SIZE.0, false, false),
-        (theme::WINDOW_MIN_SIZE.0, true, false),
-        (1600.0, false, true),
+    let activity = ["Microphone in use", "Camera in use"];
+    for (width, squeezed, used, roomy) in [
+        (theme::WINDOW_MIN_SIZE.0, false, 0, false),
+        (theme::WINDOW_MIN_SIZE.0, true, 0, false),
+        (theme::WINDOW_MIN_SIZE.0, true, 2, false),
+        (1600.0, false, 0, true),
     ] {
         window.set_viewport((width, 640.0), 1.0);
-        if squeezed {
-            use elaris_core::settings::ToolbarItem::{NewTab, Spacer};
-            window.update(|state, _| {
+        window.update(|state, _| {
+            if squeezed && !state.toolbar().contains(NewTab) {
                 state.edit_toolbar(|toolbar| {
                     toolbar.end.splice(1..1, [Spacer, NewTab]);
                 });
-            });
-        }
+            }
+            let tab = state.browser.tab_mut(tab).unwrap();
+            tab.permissions_in_use[PermissionKind::Microphone.index()] = used > 0;
+            tab.permissions_in_use[PermissionKind::Camera.index()] = used > 1;
+        });
         // The zoom shows over the page first, then in the field.
         for _ in 0..3 {
             window.frame(theme::ZOOM_CHIP_SECONDS);
@@ -331,6 +337,12 @@ fn a_crowded_compact_address_field_keeps_its_url_and_controls_inside() {
         assert_eq!(field >= theme::TOOLBAR_ADDRESS_MIN, roomy, "{field}");
         for key in ["zoom-indicator", "translate-button"] {
             assert_eq!(window.presented(key).is_some(), roomy, "{key} at {width}");
+        }
+        // The strip's New Tab button makes room only while the toolbar has its own.
+        assert_eq!(window.presented("new-tab").is_some(), !squeezed);
+        if squeezed {
+            let [x, _, w, _] = rect(&window, "toolbar-new-tab");
+            assert!(x >= left + field && x + w <= width);
         }
         // The star leaves before the URL does.
         assert_eq!(window.presented("bookmark-star").is_some(), !squeezed);
@@ -365,6 +377,18 @@ fn a_crowded_compact_address_field_keeps_its_url_and_controls_inside() {
         };
         assert!(url[2] >= room, "{url:?} at {width}, squeezed={squeezed}");
         assert!(url[0] + url[2] <= right + 0.5);
+        let elements = window.elements();
+        for label in &activity[..used] {
+            let [x, _, w, _] = elements
+                .iter()
+                .find(|element| !element.exiting && element.label.as_deref() == Some(*label))
+                .expect("the activity shows")
+                .rect;
+            assert!(
+                x >= url[0] + url[2] - 0.5 && x + w <= left + field + 0.5,
+                "{label}: {x}+{w} in {left}+{field}"
+            );
+        }
         let [x, _, w, _] = rect(&window, "toolbar-pinned-extension-a");
         let [pins, _, room, _] = rect(&window, "horizontal-extension-pins");
         assert!(x >= pins - 0.5 && x + w <= pins + room + 0.5);
