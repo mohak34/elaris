@@ -2281,6 +2281,35 @@ fn shields_waits_only_for_the_new_profiles_views() {
 }
 
 #[test]
+fn shields_cannot_be_enabled_when_the_profile_failed_to_load_its_filters() {
+    let root = tempfile::tempdir().unwrap();
+    let host = crate::profiles::host(Paths::for_profile_root(root.path())).unwrap();
+    let services = host.services(host.create("Work").unwrap()).unwrap();
+    let mut state = profile_window(services.clone());
+    state.settings.content_blocking.enabled = false;
+    let path = services.paths().application_dir.join("Shields");
+    std::fs::write(&path, "not a directory").unwrap();
+    state
+        .shared
+        .shields
+        .configure(services.lease(), &state.settings.content_blocking, false);
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    while !state.shared.shields.ready() {
+        assert!(std::time::Instant::now() < deadline);
+        std::thread::yield_now();
+    }
+    let (engine, fake) = crate::engine::Engine::fake();
+    state.browser.connect(engine.owned_by(state.engine_owner()));
+    state.set_content_blocking(true);
+    assert!(!state.settings.content_blocking.enabled);
+    assert!(state.configuration_issue.is_some());
+    assert!(!fake.commands.try_iter().any(|command| matches!(command,
+        crate::engine::Command::InSession(_, crate::engine::SessionCommand::Shields(policy)) if policy.enabled
+    )));
+    crate::app::unregister_window(state.window_id);
+}
+
+#[test]
 fn shields_choices_go_to_the_pages_profile() {
     use crate::engine::{Command, SessionCommand};
     use crate::shields::Action;

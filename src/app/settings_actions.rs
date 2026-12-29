@@ -1160,6 +1160,13 @@ impl super::AppState {
         if self.browser.private || self.settings.content_blocking.enabled == enabled {
             return;
         }
+        if enabled && let Some(error) = self.shared.shields.failure() {
+            self.configuration_issue = Some(error.into());
+            // Retry loading with the current setting. Do not advertise or save protection
+            // that a live session cannot install.
+            self.sync_engine_content_blocking();
+            return;
+        }
         self.settings.content_blocking.enabled = enabled;
         self.sync_engine_content_blocking();
         self.save_setting(SettingsChange::ContentBlocking(enabled));
@@ -1318,7 +1325,7 @@ impl super::AppState {
     /// from any window or page of the profile, may have missed is read again instead.
     pub(super) fn apply_config_load(
         &mut self,
-        load: ConfigLoad,
+        mut load: ConfigLoad,
         writes: u64,
         tx: &mut elaris_ui::Tx,
     ) {
@@ -1333,6 +1340,13 @@ impl super::AppState {
         let page_key = crate::ui::viewport::page_focus_key(&self.browser);
         #[cfg(target_os = "macos")]
         let dock_tag_changed = self.settings.show_dock_tag != load.settings.show_dock_tag;
+        if load.settings.content_blocking.enabled
+            && !self.settings.content_blocking.enabled
+            && let Some(error) = self.shared.shields.failure()
+        {
+            load.settings.content_blocking.enabled = false;
+            load.issues.push(error.into());
+        }
         self.shared.load_settings(&load.settings);
         let (settings, _) = self.shared.settings(load.settings);
         self.prepare_chrome(&settings);

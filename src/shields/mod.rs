@@ -235,6 +235,12 @@ impl Service {
         state.configuring == 0 && state.rules.is_some()
     }
 
+    /// A failed service can support a disabled session, but cannot turn it on.
+    pub fn failure(&self) -> Option<&'static str> {
+        let state = self.state.lock().unwrap();
+        state.rules.as_ref()?.as_ref().err().copied()
+    }
+
     pub fn submit(&self, job: Job) -> bool {
         let Some(sender) = self.sender.get() else {
             return false;
