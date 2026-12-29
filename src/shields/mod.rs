@@ -271,6 +271,9 @@ impl Service {
             let combined = combined.map(Rules::from);
             rules = combined.map(Arc::new);
         }
+        if !config.enabled && rules.is_err() {
+            rules = Ok(Arc::default());
+        }
         Policy {
             enabled: config.enabled,
             exceptions: config
@@ -384,10 +387,9 @@ mod tests {
     }
 
     #[test]
-    fn a_failed_first_publication_wakes_the_waiter_without_an_empty_policy() {
+    fn only_disabled_shields_can_open_after_a_failed_first_publication() {
         let service = Service::default();
         let _ = service.sender.set(mpsc::channel().0);
-        let early = service.policy(&ContentBlocking::default(), false);
         worker::publish(
             &service.state,
             "Cannot open filter lists".into(),
@@ -396,7 +398,17 @@ mod tests {
             false,
         );
         assert!(service.ready());
-        assert!(early.filters().is_err());
+        let disabled = ContentBlocking {
+            enabled: false,
+            ..Default::default()
+        };
+        assert!(service.policy(&disabled, false).filters().is_ok());
+        assert!(
+            service
+                .policy(&ContentBlocking::default(), false)
+                .filters()
+                .is_err()
+        );
     }
 
     #[test]
