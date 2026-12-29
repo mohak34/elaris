@@ -201,7 +201,15 @@ impl AppState {
         let mut changed = false;
         let mut index = 0;
         while index < self.bookmarks.pending_edits.len() {
-            let result = match self.bookmarks.pending_edits[index].result.try_recv() {
+            // Rune polls before dispatching this frame's input. Give the current
+            // control the first keystroke before a confirmation can move focus.
+            let pending = &self.bookmarks.pending_edits[index];
+            if tx.input_waiting() && pending.confirm.is_some() {
+                tx.wake_after(std::time::Duration::ZERO);
+                index += 1;
+                continue;
+            }
+            let result = match pending.result.try_recv() {
                 Ok(result) => result,
                 Err(mpsc::TryRecvError::Empty) => {
                     index += 1;
