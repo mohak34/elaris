@@ -72,10 +72,19 @@ pub(super) fn favourites(
             .gap(theme::FAVOURITE_GAP)
             .motion(motion)
             .animate_layout();
+        // The card animates separately. From release through landing, its
+        // hit target belongs at the final slot, above any tile sliding away.
+        let landed = |tile: El, landing| {
+            if landing {
+                tile.instant_changes().paint_order(1)
+            } else {
+                tile
+            }
+        };
         for index in range.clone() {
             let item = match &units[index] {
                 Unit::Split(split) => {
-                    tile_row = tile_row.child(favourite_split_tile(
+                    let tile = favourite_split_tile(
                         state,
                         split,
                         index,
@@ -83,7 +92,9 @@ pub(super) fn favourites(
                         width,
                         motion,
                         theme,
-                    ));
+                    );
+                    tile_row = tile_row
+                        .child(landed(tile, state.tab_drag.is_incoming_settle(split.focus)));
                     continue;
                 }
                 Unit::Item(item) => *item,
@@ -132,7 +143,14 @@ pub(super) fn favourites(
                     theme,
                 ),
             };
-            tile_row = tile_row.child(tile);
+            tile_row = tile_row.child(match item {
+                PreviewItem::DropSlot(..) => landed(
+                    tile,
+                    crate::app::cross_window_drag::release_pending(state.window_id),
+                ),
+                PreviewItem::Tab(id) => landed(tile, state.tab_drag.is_incoming_settle(id)),
+                _ => tile,
+            });
         }
         grid = grid.child(tile_row);
     }
@@ -297,8 +315,12 @@ pub(in crate::ui) fn line_key(
     dragged_folder: Option<FolderId>,
     prefix: &str,
 ) -> String {
-    let line_tab =
-        |id: TabId| crate::ui::split_tabs::members(state, section, id).map_or(id, |panes| panes[0]);
+    let line_tab = |id: TabId| {
+        crate::ui::split_tabs::members(state, section, id)
+            .or_else(|| crate::app::cross_window_drag::incoming_members(id))
+            .and_then(|panes| panes.first().copied())
+            .unwrap_or(id)
+    };
     match (kind, dragged_folder) {
         (RowKind::Item(PreviewItem::DropSlot(_, false)), _) => {
             format!("{prefix}{section:?}-drop-line")

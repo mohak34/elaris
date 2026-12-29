@@ -57,6 +57,9 @@ fn close_motion(state: &AppState, id: TabId, tx: &mut elaris_ui::Tx) {
 }
 
 pub(in crate::ui) fn close_pressed(state: &mut AppState, id: TabId, tx: &mut elaris_ui::Tx) {
+    if state.tab_drag.is_hidden(id) {
+        return;
+    }
     state.close(id);
     close_motion(state, id, tx);
 }
@@ -259,6 +262,7 @@ pub(super) fn tab_tile(
             split_tabs::badged_icon(state, tab, active, theme::FAVOURITE_ICON, theme),
         )
     };
+    let icon = if hidden { icon.inert() } else { icon };
     let mut tile = keyboard_reachable(el())
         .key(key)
         .w(width)
@@ -324,7 +328,7 @@ pub(super) fn tab_tile(
     tile = hint_if_asleep(tile, tab.asleep, show_hint, Some(tab.label()));
     tile = dim_if_asleep(tile, tab);
     if hidden {
-        tile = tile.opacity(0.0).opacity_motion(elaris_ui::Anim::INSTANT);
+        tile = tile.layer_opacity(0.);
     }
     hover::attach(tile, id)
 }
@@ -366,8 +370,10 @@ pub(super) fn favourite_split_tile(
     if !item.shown {
         tile = tile.fill(favourite_split_fill(state, &item.panes, theme));
     }
+    let members = item.panes.clone();
+    tile = tab_drag_handler(tile, item.focus, move |_| members.clone());
     if item.panes.iter().all(|id| state.tab_drag.is_hidden(*id)) {
-        tile = tile.opacity(0.0).opacity_motion(elaris_ui::Anim::INSTANT);
+        tile = tile.layer_opacity(0.);
     }
     let active = state.browser.active_tab().map(|tab| tab.id());
     for id in item.panes.iter().copied() {
@@ -538,6 +544,11 @@ impl<'a> TabLook<'a> {
     pub(super) fn frame(&self, leading: El, title: El, end: Option<El>, theme: &Theme) -> El {
         let Self { id, section, .. } = *self;
         let key = self.key();
+        let (leading, end) = if self.lifted {
+            (leading.inert(), end.map(El::inert))
+        } else {
+            (leading, end)
+        };
         let mut row = row_button_titled(&key, leading, &self.label, title, theme)
             .role("tab")
             .checked(self.active)
@@ -562,7 +573,8 @@ impl<'a> TabLook<'a> {
             row = row.opacity(theme::ASLEEP_OPACITY);
         }
         if self.lifted {
-            row = row.opacity(0.0).opacity_motion(elaris_ui::Anim::INSTANT);
+            // The landing overlay paints the card. The row still takes the next press.
+            row = row.layer_opacity(0.);
         }
         hover::attach(row, id)
     }

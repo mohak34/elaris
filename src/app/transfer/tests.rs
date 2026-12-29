@@ -11,13 +11,23 @@ pub(in crate::app) fn request(
     tabs: &[TabId],
     index: usize,
 ) {
+    request_into(source, destination, tabs, TabSection::Regular, index);
+}
+
+pub(in crate::app) fn request_into(
+    source: &AppState,
+    destination: &AppState,
+    tabs: &[TabId],
+    section: TabSection,
+    index: usize,
+) {
     TRANSFER.with_borrow_mut(|pending| {
         assert!(pending.is_none());
         *pending = Some(Transfer {
             source: source.window_id,
             destination: destination.window_id,
             tabs: tabs.to_vec(),
-            section: TabSection::Regular,
+            section,
             index,
             window_index: false,
             slot: None,
@@ -308,30 +318,35 @@ fn a_split_moves_to_another_window_whole_and_shown() {
     destination.workers_started = true;
     destination.browser.split_view_limit = 3;
     let [a, b, c] = three_pane_split(&mut source.browser);
-    request(
-        &source,
-        &destination,
-        &moving_tabs(&source.browser, b, true),
-        1,
-    );
+    source.workers_started = true;
+    for active in [a, c, b] {
+        source.browser.activate_tab(active);
+        request(
+            &source,
+            &destination,
+            &moving_tabs(&source.browser, b, true),
+            1,
+        );
 
-    let tx = &mut Tx::default();
-    assert!(destination.advance_tab_transfer(tx));
-    assert!(source.advance_tab_transfer(tx));
-    assert!(destination.advance_tab_transfer(tx));
-    assert!(source.advance_tab_transfer(tx));
-    let shown = destination.browser.displayed_split().unwrap();
-    assert_eq!(shown.tabs().collect::<Vec<_>>(), [a, b, c]);
-    assert_eq!(shown.dividers[0], 0.3);
-    assert_eq!(destination.browser.active_tab().unwrap().id(), b);
-    assert!(source.browser.split.is_none());
-    assert!(source.browser.parked_splits.is_empty());
-    assert!(
-        [a, b, c]
-            .iter()
-            .all(|tab| source.browser.tab(*tab).is_none())
-    );
-    assert_eq!(source.browser.tabs().len(), 1);
+        let tx = &mut Tx::default();
+        assert!(destination.advance_tab_transfer(tx));
+        assert!(source.advance_tab_transfer(tx));
+        assert!(destination.advance_tab_transfer(tx));
+        assert!(source.advance_tab_transfer(tx));
+        let shown = destination.browser.displayed_split().unwrap();
+        assert_eq!(shown.tabs().collect::<Vec<_>>(), [a, b, c]);
+        assert_eq!(shown.dividers[0], 0.3);
+        assert_eq!(destination.browser.active_tab().unwrap().id(), active);
+        assert!(source.browser.split.is_none());
+        assert!(source.browser.parked_splits.is_empty());
+        assert!(
+            [a, b, c]
+                .iter()
+                .all(|tab| source.browser.tab(*tab).is_none())
+        );
+        assert_eq!(source.browser.tabs().len(), 1);
+        std::mem::swap(&mut source, &mut destination);
+    }
 }
 
 #[test]
