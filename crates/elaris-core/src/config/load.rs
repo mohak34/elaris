@@ -594,7 +594,7 @@ fn read(document: &DocumentMut) -> ConfigLoad {
         match item.as_array() {
             Some(grants) => {
                 let mut listed = Vec::new();
-                for grant in grants {
+                for (index, grant) in grants.iter().enumerate() {
                     let table = grant.as_inline_table();
                     let field = |key| table.and_then(|table| table.get(key));
                     let number = |key| {
@@ -612,7 +612,7 @@ fn read(document: &DocumentMut) -> ConfigLoad {
                     match saved {
                         Some(grant) => listed.push(grant),
                         None => issues.push(format!(
-                            "Invalid entry in [extensions].works_in: {grant}; expected {{ id = \"...\", profile = 1, container = 2 }}"
+                            "Entry {} in [extensions].works_in needs an extension ID and a valid sign-in.", index + 1
                         )),
                     }
                 }
