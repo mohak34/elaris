@@ -1455,6 +1455,42 @@ fn delayed_bookmark_editor_opens_after_the_menu_returns_focus() {
 }
 
 #[test]
+fn delayed_bookmark_details_follow_a_profile_switch_with_identical_row_ids() {
+    use elaris_ui::{Env, Runtime};
+
+    let dir = tempfile::tempdir().unwrap();
+    let (mut state, _, work) = with_a_work_tab(&dir);
+    let space = state
+        .browser
+        .create_space("Work", None, None, work.id())
+        .unwrap();
+    let home_id = state
+        .bookmarks()
+        .add_link(BookmarkId::BAR, "Home", "https://home.test/", 1)
+        .unwrap();
+    let work_id = work
+        .shared()
+        .bookmarks(true)
+        .lock()
+        .add_link(BookmarkId::BAR, "Work", "https://work.test/", 1)
+        .unwrap();
+    assert_eq!(home_id, work_id);
+    crate::app::open_bookmarks(&mut state, &mut Tx::default());
+    let mut window = Runtime::new(state, crate::ui::view, (1280.0, 860.0), Env::default());
+    settle(&mut window);
+    assert!(window.state.bookmarks.page.visible.contains(&0));
+
+    window.update(|state, tx| {
+        state.browser.focus_space(space);
+        state.follow_space_profile();
+        crate::app::open_bookmarks(state, tx);
+    });
+    settle(&mut window);
+    assert_eq!(window.state.window_profile(), work.id());
+    assert!(window.state.bookmarks.page.visible.contains(&0));
+}
+
+#[test]
 fn showing_bookmark_rows_wakes_an_idle_window_for_details() {
     use elaris_ui::{Env, Runtime};
     use std::sync::atomic::{AtomicBool, Ordering};
