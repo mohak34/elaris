@@ -319,8 +319,8 @@ impl ProfileRegistry {
             return Err(invalid("Choose a different container name."));
         }
         let raw = document.next_id;
-        let id =
-            ProfileId::from_raw(raw).ok_or_else(|| invalid("No more containers can be created."))?;
+        let id = ProfileId::from_raw(raw)
+            .ok_or_else(|| invalid("No more containers can be created."))?;
         document.next_id = raw
             .checked_add(1)
             .ok_or_else(|| invalid("No more containers can be created."))?;
@@ -429,6 +429,17 @@ impl ProfileRegistry {
         color: Option<&str>,
         icon: Option<&str>,
     ) -> io::Result<()> {
+        self.update_record(id, name, color, icon, false)
+    }
+
+    fn update_record(
+        &self,
+        id: ProfileId,
+        name: Option<&str>,
+        color: Option<&str>,
+        icon: Option<&str>,
+        container: bool,
+    ) -> io::Result<()> {
         if let Some(name) = name {
             valid_name(name)?;
         }
@@ -438,6 +449,14 @@ impl ProfileRegistry {
         let _guard = self.lock()?;
         let mut document = self.load()?;
         self.record(&document, id)?;
+        if container
+            && let Some(name) = name
+            && document.profiles.iter().any(|record| {
+                record.id != id.raw() && record.name.to_lowercase() == name.trim().to_lowercase()
+            })
+        {
+            return Err(invalid("Choose a different container name."));
+        }
         if let Some(record) = document
             .profiles
             .iter_mut()

@@ -335,6 +335,19 @@ impl Profiles {
         renamed
     }
 
+    pub(crate) fn update_default_container(
+        &self,
+        id: ProfileId,
+        name: &str,
+        color: elaris_core::appearance::AccentColor,
+        icon: Option<&str>,
+    ) -> io::Result<()> {
+        self.registry
+            .update_details(id, Some(name), Some(color.config_key()), icon)?;
+        directory_changed();
+        Ok(())
+    }
+
     /// See [`Sharing::take_issue`].
     pub(crate) fn take_sharing_issue(&self) -> Option<String> {
         self.sharing.take_issue()
