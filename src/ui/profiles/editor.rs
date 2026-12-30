@@ -90,25 +90,6 @@ pub(in crate::ui) fn view(state: &AppState, theme: &Theme, overlays: &mut Vec<El
             .child(dot);
         colors = colors.child(swatch);
     }
-    let preview = row()
-        .key("container-preview")
-        .w_full()
-        .h(height - 2.0)
-        .px(space::S3)
-        .gap(space::S3)
-        .center_y()
-        .radius(space::S3)
-        .fill(theme.window)
-        .child(icon(&icons::GLOBE, theme::ICON).color(theme.text_muted))
-        .child(
-            text("University Mail")
-                .grow(1.0)
-                .font(type_::BODY)
-                .color(theme.text_muted),
-        )
-        .child(super::marker(editor.icon.as_deref(), editor.color, theme))
-        .inert()
-        .a11y_hidden();
     let grid = spaces::icon_picker::container_grid(state, theme);
     let body = col()
         .key("container-fields")
@@ -119,12 +100,6 @@ pub(in crate::ui) fn view(state: &AppState, theme: &Theme, overlays: &mut Vec<El
         .shrink()
         .min_h(0.0)
         .scroll(elaris_ui::ScrollSpec::default())
-        .child(super::container_fade(
-            preview,
-            Some(editor.color),
-            false,
-            theme,
-        ))
         .child(row().w_full().child(field))
         .child(colors)
         .child(grid);

@@ -337,8 +337,8 @@ by profile and keeps the container ID for retries.
 Container 1 is the ordinary session. Named IDs are allocated inside the profile’s
 `containers` registry with the same lock, ownership marker, recovery and deletion
 fence used for profiles. A name or colour never selects a directory. When a tab
-uses a different container from its Space, the sidebar, address field, and accessible
-name identify the container in use.
+uses a different container from its Space, the tab’s icon, colour fade and
+accessible name identify the container in use.
 
 1. Elaris UI calls `app::poll`. The browser sends changed viewport, focus, visibility and first-load
    state to the engine without waiting for a reply.

@@ -1441,84 +1441,7 @@ fn a_favourite_shown_in_another_space_says_where_it_went() {
 }
 
 #[test]
-fn the_address_field_ends_with_its_tabs_container() {
-    use crate::ui::theme;
-    use elaris_core::settings::{AddressBarPosition, TabLayout};
-    type Setup = fn(&mut AppState);
-    let layouts: [(Setup, &str, &str); 3] = [
-        (
-            |state| state.set_tab_layout(TabLayout::Horizontal),
-            "site-controls",
-            "bookmark-star",
-        ),
-        (
-            |state| state.set_address_bar(AddressBarPosition::Toolbar),
-            "site-controls",
-            "copy-link",
-        ),
-        (
-            |state| state.set_address_bar(AddressBarPosition::CompactToolbar),
-            "toolbar-navigation",
-            "toolbar-actions",
-        ),
-    ];
-    for (setup, leading, trailing) in layouts {
-        let root = tempfile::tempdir().unwrap();
-        let host = crate::profiles::host(Paths::for_profile_root(root.path())).unwrap();
-        let home = ProfileId::DEFAULT;
-        let lease = host.services(home).unwrap().lease();
-        let mail = lease.create_container("Mail", "blue").unwrap();
-        let mut state = AppState::new(Some(MAIL));
-        let ordinary = state.browser.active_tab().unwrap().id();
-        setup(&mut state);
-        state.open_in_container(home, mail, MAIL, &mut Tx::default());
-        let mut window = elaris_ui::Runtime::new(
-            state,
-            crate::ui::view,
-            (1040.0, 760.0),
-            elaris_ui::Env::new(true, 1.0),
-        );
-        super::settle(&mut window);
-        let find = |window: &elaris_ui::Runtime<AppState>, key: &str| {
-            window
-                .elements()
-                .into_iter()
-                .find(|element| element.key.as_deref() == Some(key))
-                .map(|element| element.rect)
-        };
-        let field = find(&window, "toolbar-address-bar").unwrap();
-        let marker = find(&window, "address-container").unwrap();
-        let first = find(&window, leading).unwrap();
-        let last = find(&window, trailing).unwrap();
-        let launcher = find(&window, "omnibox-launcher").unwrap();
-        assert!(first[0] - field[0] <= theme::ROW_PADDING, "{leading} leads");
-        assert!(launcher[0] >= first[0] + first[2]);
-        assert!(
-            marker[0] >= last[0] + last[2],
-            "the marker follows {trailing}"
-        );
-        let inset = field[0] + field[2] - marker[0] - marker[2];
-        assert!((inset - theme::NAV_GAP).abs() < 0.5, "{inset}");
-        assert!((marker[1] + marker[3] / 2.0 - field[1] - field[3] / 2.0).abs() <= 0.5);
-
-        if window.state.inline_omnibox() {
-            window.update(crate::app::open_from_launcher);
-            super::settle(&mut window);
-            let input = find(&window, "omnibox-input").unwrap();
-            assert_eq!(find(&window, "address-container").unwrap(), marker);
-            assert!(input[0] + input[2] <= marker[0]);
-            window.update(|state, _| state.omnibox.close());
-        }
-        window.update(|state, _| state.activate(ordinary));
-        super::settle(&mut window);
-        assert!(find(&window, "address-container").is_none());
-        crate::app::unregister_window(window.state.window_id);
-    }
-}
-
-#[test]
-fn tabs_and_the_address_field_show_the_same_container() {
-    use crate::ui::theme;
+fn container_tabs_keep_their_title_width_and_accessible_name() {
     use elaris_core::settings::{AddressBarPosition, TabLayout};
     const TITLE: &str = "Quarterly";
     const HOST: &str = "inbox.accounts.mail.example.test";
@@ -1541,22 +1464,6 @@ fn tabs_and_the_address_field_show_the_same_container() {
             && inner[1] >= outer[1] - 0.5
             && inner[0] + inner[2] <= outer[0] + outer[2] + 0.5
             && inner[1] + inner[3] <= outer[1] + outer[3] + 0.5
-    };
-    let assert_marks = |window: &Window, case: &str| {
-        let marker = find(window, "address-container");
-        let marked = window
-            .state
-            .browser
-            .active_tab()
-            .unwrap()
-            .container()
-            .is_some();
-        assert_eq!(marker.is_some(), marked, "{case}");
-        if let Some(marker) = marker {
-            assert_eq!(marker.label.as_deref(), Some("Mail container"));
-            let glyph = find(window, "address-container-icon").unwrap();
-            assert!(inside(marker.rect, glyph.rect), "{case}");
-        }
     };
     for (layout, setup) in layouts.into_iter().enumerate() {
         let root = tempfile::tempdir().unwrap();
@@ -1582,7 +1489,6 @@ fn tabs_and_the_address_field_show_the_same_container() {
             elaris_ui::Env::new(true, 1.0),
         );
         super::settle(&mut window);
-        assert_marks(&window, &format!("layout {layout}, regular"));
 
         let prefix = if layout == 0 { "horizontal-tab" } else { "tab" };
         // The tab's width, and its title's place and width in it.
@@ -1610,140 +1516,6 @@ fn tabs_and_the_address_field_show_the_same_container() {
         assert_eq!(room[2], plain[2]);
         assert!(find(&window, &format!("tab-container-{}", shown.raw())).is_none());
 
-        if layout == 1 {
-            let marker = find(&window, "address-container").unwrap();
-            assert_eq!(marker.label.as_deref(), Some("Mail container"));
-            let [x, y, width, height] = find(&window, "omnibox-launcher").unwrap().rect;
-            window.pointer_move(x + width / 2.0, y + height / 2.0);
-            super::settle(&mut window);
-            assert_eq!(
-                find(&window, "address-container").unwrap().rect,
-                marker.rect
-            );
-            let field = find(&window, "omnibox-launcher").unwrap().rect;
-            let inset = field[0] + field[2] - marker.rect[0] - marker.rect[2];
-            assert!((inset - theme::NAV_GAP).abs() < 0.5, "{inset}");
-            let actions = find(&window, "omnibox-buttons").unwrap().rect;
-            assert!(actions[0] + actions[2] <= marker.rect[0]);
-            let address = window
-                .elements()
-                .into_iter()
-                .find(|element| element.text.as_deref() == Some(HOST))
-                .unwrap()
-                .rect;
-            assert!(address[2] > 0.0 && address[0] + address[2] <= actions[0]);
-        }
-
-        for section in [
-            TabSection::Pinned,
-            TabSection::Favourite,
-            TabSection::Regular,
-        ] {
-            window.update(|state, _| state.browser.move_tab_to(contained, section, 0).unwrap());
-            super::settle(&mut window);
-            assert_marks(&window, &format!("layout {layout}, {section:?}"));
-        }
-        window.update(|state, _| state.place_split_tab(contained, 1));
-        super::settle(&mut window);
-        assert_marks(&window, &format!("layout {layout}, split"));
-        window.update(|state, _| state.activate(ordinary));
-        super::settle(&mut window);
-        assert_marks(&window, &format!("layout {layout}, split at rest"));
-        crate::app::unregister_window(window.state.window_id);
-    }
-}
-
-#[test]
-fn a_long_container_name_leaves_the_sidebar_address_room() {
-    use crate::ui::theme;
-    const HOST: &str = "inbox.accounts.mail.example.test";
-    const LONG: &str = "Corporate email account";
-    for (name, sidebar, zoom) in [
-        ("Mail", theme::SIDEBAR_WIDTH, None),
-        ("Mail", theme::SIDEBAR_MIN_WIDTH, None),
-        (LONG, theme::SIDEBAR_MIN_WIDTH, None),
-        ("Mail", theme::SIDEBAR_WIDTH, Some(110)),
-        ("Mail", theme::SIDEBAR_MIN_WIDTH, Some(110)),
-        (LONG, theme::SIDEBAR_MIN_WIDTH, Some(110)),
-        (LONG, theme::SIDEBAR_MIN_WIDTH, Some(400)),
-    ] {
-        let root = tempfile::tempdir().unwrap();
-        let host = crate::profiles::host(Paths::for_profile_root(root.path())).unwrap();
-        let home = ProfileId::DEFAULT;
-        let lease = host.services(home).unwrap().lease();
-        let container = lease.create_container(name, "pink").unwrap();
-        let mut state = AppState::new(Some(MAIL));
-        state.sidebar.width = sidebar;
-        let url = format!("https://{HOST}/");
-        state.open_in_container(home, container, &url, &mut Tx::default());
-        if let Some(zoom) = zoom {
-            let tab = state.browser.active_tab().unwrap().id();
-            state.change_page_zoom(tab, zoom);
-        }
-        let mut window = elaris_ui::Runtime::new(
-            state,
-            crate::ui::view,
-            (1040.0, 760.0),
-            elaris_ui::Env::new(true, 1.0),
-        );
-        super::settle(&mut window);
-        let find = |window: &elaris_ui::Runtime<AppState>, key: &str| {
-            window
-                .elements()
-                .into_iter()
-                .find(|element| !element.exiting && element.key.as_deref() == Some(key))
-                .map(|element| element.rect)
-        };
-        let resting = find(&window, "address-container").unwrap();
-        let resting_zoom = find(&window, "zoom-indicator");
-        assert_eq!(resting_zoom.is_some(), zoom.is_some());
-        let field = find(&window, "omnibox-launcher").unwrap();
-        window.pointer_move(field[0] + field[2] / 2.0, field[1] + field[3] / 2.0);
-        super::settle(&mut window);
-
-        let marker = find(&window, "address-container").unwrap();
-        let actions = find(&window, "omnibox-buttons").unwrap();
-        let glyph = find(&window, "address-container-icon").unwrap();
-        let elements = window.elements();
-        // The page's title is its address too, so look inside the field.
-        let address = elements
-            .iter()
-            .find(|element| {
-                element.text.as_deref() == Some(HOST)
-                    && element.rect[1] >= field[1]
-                    && element.rect[1] < field[1] + field[3]
-            })
-            .unwrap()
-            .rect;
-        let indicator = find(&window, "zoom-indicator");
-        let case = format!(
-            "{name} at {sidebar}, zoom {zoom:?}: {address:?} {indicator:?} {actions:?} {marker:?} \
-             {glyph:?} in {field:?}"
-        );
-        let readable = theme::ICON_BUTTON * if zoom.is_some() { 1.0 } else { 1.5 };
-        assert!(address[2] >= readable - 0.5, "{case}");
-        let before_actions = indicator.unwrap_or(address);
-        if let Some(indicator) = indicator {
-            assert!(address[0] + address[2] <= indicator[0], "{case}");
-            assert_eq!(indicator[2], resting_zoom.unwrap()[2], "{case}");
-        }
-        assert!(
-            before_actions[0] + before_actions[2] <= actions[0],
-            "{case}"
-        );
-        for key in ["bookmark-star", "copy-link", "site-controls"] {
-            assert_eq!(find(&window, key).unwrap()[2], theme::ICON_BUTTON, "{case}");
-        }
-        assert!(actions[0] + actions[2] <= marker[0], "{case}");
-        assert!(marker[0] + marker[2] <= field[0] + field[2], "{case}");
-        assert_eq!(glyph[2], 14.0, "{case}");
-        assert!(
-            glyph[0] >= marker[0] && glyph[0] + glyph[2] <= marker[0] + marker[2],
-            "{case}"
-        );
-        if name == "Mail" && (zoom.is_none() || sidebar == theme::SIDEBAR_WIDTH) {
-            assert_eq!(marker, resting, "{case}");
-        }
         crate::app::unregister_window(window.state.window_id);
     }
 }

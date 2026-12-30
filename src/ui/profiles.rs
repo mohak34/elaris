@@ -10,45 +10,17 @@ use super::theme::{self, Theme};
 
 use super::components::menu::{Menu, MenuItem, Submenu};
 use crate::app::{AppState, CopySource};
-use elaris_ui::{
-    row, text,
-    tok::{space, type_},
-};
+use elaris_ui::tok::type_;
 
 pub(super) fn container_glyph(token: Option<&str>) -> &'static elaris_ui::Icon {
     super::spaces::symbol(token).unwrap_or_else(|| super::spaces::symbol(Some("person")).unwrap())
 }
 
 pub(super) fn container_icon(info: crate::app::Container, theme: &Theme) -> El {
-    marker(info.icon, info.color, theme)
-}
-
-fn marker(token: Option<&str>, color: AccentColor, theme: &Theme) -> El {
-    icon(container_glyph(token), 14.0)
-        .color(theme.text_muted.mix(theme::accent_color(color), 0.45))
+    icon(container_glyph(info.icon), 14.0)
+        .color(theme.text_muted.mix(theme::accent_color(info.color), 0.45))
         .inert()
         .a11y_hidden()
-}
-
-pub(super) fn container_label(info: crate::app::Container, theme: &Theme) -> El {
-    row()
-        .center_y()
-        .gap(6.0)
-        .h(20.0)
-        .min_w(20.0)
-        .max_w(theme::ICON_BUTTON * 3.0 + space::S3)
-        .shrink()
-        .label(format!("{} container", info.label))
-        .help(format!("{} container", info.label))
-        .child(container_icon(info, theme).key("address-container-icon"))
-        .child(
-            text(info.label.to_owned())
-                .font(type_::LABEL)
-                .color(theme.text_muted)
-                .single_line()
-                .truncate()
-                .min_w(0.0),
-        )
 }
 
 /// Painted over the normal fill so grain, selection and hover remain visible.
