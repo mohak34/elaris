@@ -196,13 +196,13 @@ fn one_container_still_offers_to_create_another() {
 }
 
 #[test]
-fn only_a_tab_of_another_profile_than_its_space_shows_its_owner_badge() {
+fn only_a_tab_outside_its_spaces_container_shows_the_container_icon() {
     use elaris_core::settings::TabLayout;
-    owner_badges_in(TabLayout::Vertical, |id| format!("tab-{}", id.raw()));
-    owner_badges_in(TabLayout::Horizontal, crate::ui::horizontal_tabs::key);
+    container_icons_in(TabLayout::Vertical, |id| format!("tab-{}", id.raw()));
+    container_icons_in(TabLayout::Horizontal, crate::ui::horizontal_tabs::key);
 }
 
-fn owner_badges_in(
+fn container_icons_in(
     layout: elaris_core::settings::TabLayout,
     row_key: impl Fn(crate::tab::TabId) -> String,
 ) {
@@ -263,9 +263,9 @@ fn owner_badges_in(
     assert_eq!(label(own).as_deref(), Some("Own"));
 }
 
-/// A folded pane and a pinned tab shown as its icon keep the badge, clear of their buttons.
+/// Icon-only tabs keep their controls and name the container without an extra button.
 #[test]
-fn a_tab_shown_as_its_icon_keeps_its_owner_badge() {
+fn folded_and_pinned_tabs_keep_the_container_in_their_spoken_name() {
     use crate::tab::{TabId, TabSection};
     use elaris_core::settings::TabLayout;
     let shown = |runtime: &mut Runtime<AppState>, key: String| {
@@ -301,25 +301,29 @@ fn a_tab_shown_as_its_icon_keeps_its_owner_badge() {
         state.browser.toggle_muted(foreign);
 
         assert!(shown(&mut runtime, badge(own)).is_none(), "{layout:?}");
-        let mark = shown(&mut runtime, badge(foreign)).expect("a folded pane is badged");
+        assert!(shown(&mut runtime, badge(foreign)).is_none(), "{layout:?}");
         for button in ["close", "audio"] {
-            let button = shown(&mut runtime, format!("{button}-{}", foreign.raw())).unwrap();
-            let ([x, _, w, _], [left, ..]) = (mark.rect, button.rect);
-            assert!(x + w <= left, "{layout:?}: {mark:?} {button:?}");
+            assert!(shown(&mut runtime, format!("{button}-{}", foreign.raw())).is_some());
         }
         if layout == TabLayout::Vertical {
             continue;
         }
 
-        for id in [own, foreign, alone] {
-            let browser = &mut runtime.state.browser;
-            browser.move_tab_to(id, TabSection::Pinned, 0).unwrap();
-        }
+        runtime.update(|state, _| {
+            for id in [own, foreign, alone] {
+                state
+                    .browser
+                    .move_tab_to(id, TabSection::Pinned, 0)
+                    .unwrap();
+            }
+        });
         for active in [own, foreign] {
-            runtime.state.browser.activate_tab(active);
+            runtime.update(|state, _| {
+                state.browser.activate_tab(active);
+            });
             assert!(shown(&mut runtime, badge(own)).is_none());
-            assert!(shown(&mut runtime, badge(foreign)).is_some());
-            assert!(shown(&mut runtime, badge(alone)).is_some());
+            assert!(shown(&mut runtime, badge(foreign)).is_none());
+            assert!(shown(&mut runtime, badge(alone)).is_none());
         }
         let label = shown(&mut runtime, crate::ui::horizontal_tabs::key(alone))
             .and_then(|element| element.label);

@@ -900,7 +900,7 @@ fn search_field(
     let label = address
         .map(crate::omnibox::compact_address)
         .unwrap_or("Search or type a URL".into());
-    let container = super::omnibox::container_chip(state, theme);
+    let container = super::omnibox::container_label(state, theme);
     let mut title = row_title(
         &label,
         if address.is_some() {

@@ -570,7 +570,7 @@ fn a_favourite_dragged_over_another_window_keeps_its_border() {
         let mut visual = visual;
         (visual.section, visual.horizontal) = (section, horizontal);
         let mut other = elaris_ui::Runtime::new(
-            (DragAppearance::of(&runtime.state.browser, tabs), visual),
+            (DragAppearance::of(&runtime.state, tabs), visual),
             |(appearance, visual), _| {
                 let theme = crate::ui::theme::for_settings(&Default::default(), true);
                 crate::ui::floating_drag_preview(appearance, *visual, &theme, true)

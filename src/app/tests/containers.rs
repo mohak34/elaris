@@ -1494,23 +1494,26 @@ fn the_address_field_ends_with_its_tabs_container() {
                 .map(|element| element.rect)
         };
         let field = find(&window, "toolbar-address-bar").unwrap();
-        let chip = find(&window, "address-container").unwrap();
+        let marker = find(&window, "address-container").unwrap();
         let first = find(&window, leading).unwrap();
         let last = find(&window, trailing).unwrap();
         let launcher = find(&window, "omnibox-launcher").unwrap();
         assert!(first[0] - field[0] <= theme::ROW_PADDING, "{leading} leads");
         assert!(launcher[0] >= first[0] + first[2]);
-        assert!(chip[0] >= last[0] + last[2], "the chip follows {trailing}");
-        let inset = field[0] + field[2] - chip[0] - chip[2];
+        assert!(
+            marker[0] >= last[0] + last[2],
+            "the marker follows {trailing}"
+        );
+        let inset = field[0] + field[2] - marker[0] - marker[2];
         assert!((inset - theme::NAV_GAP).abs() < 0.5, "{inset}");
-        assert!((chip[1] + chip[3] / 2.0 - field[1] - field[3] / 2.0).abs() <= 0.5);
+        assert!((marker[1] + marker[3] / 2.0 - field[1] - field[3] / 2.0).abs() <= 0.5);
 
         if window.state.inline_omnibox() {
             window.update(crate::app::open_from_launcher);
             super::settle(&mut window);
             let input = find(&window, "omnibox-input").unwrap();
-            assert_eq!(find(&window, "address-container").unwrap(), chip);
-            assert!(input[0] + input[2] <= chip[0]);
+            assert_eq!(find(&window, "address-container").unwrap(), marker);
+            assert!(input[0] + input[2] <= marker[0]);
             window.update(|state, _| state.omnibox.close());
         }
         window.update(|state, _| state.activate(ordinary));
@@ -1547,7 +1550,7 @@ fn tabs_and_the_address_field_show_the_same_container() {
             && inner[1] + inner[3] <= outer[1] + outer[3] + 0.5
     };
     let assert_marks = |window: &Window, case: &str| {
-        let chip = find(window, "address-container");
+        let marker = find(window, "address-container");
         let marked = window
             .state
             .browser
@@ -1555,17 +1558,11 @@ fn tabs_and_the_address_field_show_the_same_container() {
             .unwrap()
             .container()
             .is_some();
-        assert_eq!(chip.is_some(), marked, "{case}");
-        if let Some(chip) = chip {
-            assert_eq!(chip.label.as_deref(), Some("Mail container"));
-            let dot = theme::accent_color(elaris_core::appearance::AccentColor::Pink);
-            assert!(
-                window
-                    .elements()
-                    .into_iter()
-                    .any(|e| !e.exiting && e.fill == dot && inside(chip.rect, e.rect)),
-                "{case}"
-            );
+        assert_eq!(marker.is_some(), marked, "{case}");
+        if let Some(marker) = marker {
+            assert_eq!(marker.label.as_deref(), Some("Mail container"));
+            let glyph = find(window, "address-container-icon").unwrap();
+            assert!(inside(marker.rect, glyph.rect), "{case}");
         }
     };
     for (layout, setup) in layouts.into_iter().enumerate() {
@@ -1617,20 +1614,24 @@ fn tabs_and_the_address_field_show_the_same_container() {
         assert!(find(&window, &format!("tab-container-{}", ordinary.raw())).is_none());
         let plain = look(ordinary).1;
         assert_eq!(room[..2], plain[..2]);
-        assert!(room[2] > 0.0 && room[2] <= plain[2]);
+        assert_eq!(room[2], plain[2]);
+        assert!(find(&window, &format!("tab-container-{}", shown.raw())).is_none());
 
         if layout == 1 {
-            let chip = find(&window, "address-container").unwrap();
-            assert_eq!(chip.label.as_deref(), Some("Mail container"));
+            let marker = find(&window, "address-container").unwrap();
+            assert_eq!(marker.label.as_deref(), Some("Mail container"));
             let [x, y, width, height] = find(&window, "omnibox-launcher").unwrap().rect;
             window.pointer_move(x + width / 2.0, y + height / 2.0);
             super::settle(&mut window);
-            assert_eq!(find(&window, "address-container").unwrap().rect, chip.rect);
+            assert_eq!(
+                find(&window, "address-container").unwrap().rect,
+                marker.rect
+            );
             let field = find(&window, "omnibox-launcher").unwrap().rect;
-            let inset = field[0] + field[2] - chip.rect[0] - chip.rect[2];
+            let inset = field[0] + field[2] - marker.rect[0] - marker.rect[2];
             assert!((inset - theme::NAV_GAP).abs() < 0.5, "{inset}");
             let actions = find(&window, "omnibox-buttons").unwrap().rect;
-            assert!(actions[0] + actions[2] <= chip.rect[0]);
+            assert!(actions[0] + actions[2] <= marker.rect[0]);
             let address = window
                 .elements()
                 .into_iter()
@@ -1707,20 +1708,10 @@ fn a_long_container_name_leaves_the_sidebar_address_room() {
         window.pointer_move(field[0] + field[2] / 2.0, field[1] + field[3] / 2.0);
         super::settle(&mut window);
 
-        let chip = find(&window, "address-container").unwrap();
+        let marker = find(&window, "address-container").unwrap();
         let actions = find(&window, "omnibox-buttons").unwrap();
-        let dot = theme::accent_color(elaris_core::appearance::AccentColor::Pink);
+        let glyph = find(&window, "address-container-icon").unwrap();
         let elements = window.elements();
-        let dot = elements
-            .iter()
-            .find(|element| {
-                element.fill == dot
-                    && element.rect[2] <= theme::ICON
-                    && element.rect[1] >= chip[1]
-                    && element.rect[1] < chip[1] + chip[3]
-            })
-            .unwrap()
-            .rect;
         // The page's title is its address too, so look inside the field.
         let address = elements
             .iter()
@@ -1733,8 +1724,8 @@ fn a_long_container_name_leaves_the_sidebar_address_room() {
             .rect;
         let indicator = find(&window, "zoom-indicator");
         let case = format!(
-            "{name} at {sidebar}, zoom {zoom:?}: {address:?} {indicator:?} {actions:?} {chip:?} \
-             {dot:?} in {field:?}"
+            "{name} at {sidebar}, zoom {zoom:?}: {address:?} {indicator:?} {actions:?} {marker:?} \
+             {glyph:?} in {field:?}"
         );
         let readable = theme::ICON_BUTTON * if zoom.is_some() { 1.0 } else { 1.5 };
         assert!(address[2] >= readable - 0.5, "{case}");
@@ -1750,15 +1741,15 @@ fn a_long_container_name_leaves_the_sidebar_address_room() {
         for key in ["bookmark-star", "copy-link", "site-controls"] {
             assert_eq!(find(&window, key).unwrap()[2], theme::ICON_BUTTON, "{case}");
         }
-        assert!(actions[0] + actions[2] <= chip[0], "{case}");
-        assert!(chip[0] + chip[2] <= field[0] + field[2], "{case}");
-        assert_eq!(dot[2], elaris_ui::tok::space::S2, "{case}");
+        assert!(actions[0] + actions[2] <= marker[0], "{case}");
+        assert!(marker[0] + marker[2] <= field[0] + field[2], "{case}");
+        assert_eq!(glyph[2], 14.0, "{case}");
         assert!(
-            dot[0] >= chip[0] && dot[0] + dot[2] <= chip[0] + chip[2],
+            glyph[0] >= marker[0] && glyph[0] + glyph[2] <= marker[0] + marker[2],
             "{case}"
         );
         if name == "Mail" && (zoom.is_none() || sidebar == theme::SIDEBAR_WIDTH) {
-            assert_eq!(chip, resting, "{case}");
+            assert_eq!(marker, resting, "{case}");
         }
         crate::app::unregister_window(window.state.window_id);
     }

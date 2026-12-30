@@ -13,9 +13,9 @@ use elaris_core::settings::ToolbarItem;
 use elaris_ui::tok::type_;
 use elaris_ui::{Cx, El, Spring, Transition, col, el, row, text};
 
-const CONTAINER_CHIP: &str = "address-container";
+const CONTAINER_LABEL: &str = "address-container";
 /// The container label's height in the shrunk compact pill.
-const PILL_CHIP_HEIGHT: f32 = 16.0;
+const PILL_LABEL_HEIGHT: f32 = 16.0;
 
 /// Whether the toolbar field is currently the omnibox editor.
 pub(crate) fn editing(state: &AppState) -> bool {
@@ -41,7 +41,7 @@ const STAR_FIELD_MIN: f32 =
     2.0 * (theme::HORIZONTAL_FIELD_INSET + theme::CLOSE_BUTTON) + FIELD_GAP + theme::ICON_BUTTON;
 
 /// Reserve the URL and its actions before the container label takes the remaining width.
-/// None means that even with a dot for the container some actions have to leave.
+/// None means that even with just the container icon some actions have to leave.
 fn launcher_minimum(state: &AppState, width: f32) -> Option<f32> {
     if !width.is_finite() {
         return Some(0.0);
@@ -61,12 +61,12 @@ fn launcher_minimum(state: &AppState, width: f32) -> Option<f32> {
             actions += sidebar::header::zoom_indicator_width(zoom) + theme::NAV_GAP;
         }
     }
-    let chip = if state.tab_container(tab).is_some() {
+    let label_width = if state.tab_container(tab).is_some() {
         FIELD_GAP + theme::CLOSE_BUTTON + theme::NAV_GAP - theme::HORIZONTAL_FIELD_INSET
     } else {
         0.0
     };
-    (width >= STAR_FIELD_MIN + actions + chip)
+    (width >= STAR_FIELD_MIN + actions + label_width)
         .then_some(theme::ICON_BUTTON + theme::CLOSE_BUTTON + actions)
 }
 
@@ -300,7 +300,7 @@ pub(in crate::ui) fn address_bar(
         })
         .children(prefix)
         .child(input)
-        .children(container_chip(state, theme));
+        .children(container_label(state, theme));
     overlays.push(dismiss_layer(state));
     if let Some(bounds) = bounds.filter(|_| hangs) {
         overlays.push(suggestions_panel(state, cx, theme, suggestions, bounds));
@@ -309,9 +309,9 @@ pub(in crate::ui) fn address_bar(
 }
 
 /// The active tab’s container, at the field's trailing end.
-pub(in crate::ui) fn container_chip(state: &AppState, theme: &Theme) -> Option<El> {
+pub(in crate::ui) fn container_label(state: &AppState, theme: &Theme) -> Option<El> {
     let info = state.tab_container(state.browser.active_tab()?)?;
-    Some(crate::ui::profiles::container_chip(info, theme).key(CONTAINER_CHIP))
+    Some(crate::ui::profiles::container_label(info, theme).key(CONTAINER_LABEL))
 }
 
 fn address_slot() -> El {
@@ -348,8 +348,8 @@ fn launcher(
     let activity = tab
         .map(|tab| permission_prompt::address_indicators(tab, theme))
         .unwrap_or_default();
-    // Crowded, the chip is only its dot, which keeps its name for its tooltip and takes the star's
-    // place. Camera, microphone and location use take the place of both.
+    // In a crowded field the container icon keeps its tooltip and replaces the star.
+    // Camera, microphone and location use take priority over both.
     let editing_bookmark = state.address_bookmark_editor_open();
     let anchored = editing_bookmark
         || state.translate_menu.is_some()
@@ -357,13 +357,13 @@ fn launcher(
             state.zoom_menu,
             Some((_, crate::ui::ZoomAnchor::AddressBar))
         );
-    let container = container_chip(state, theme)
+    let container = container_label(state, theme)
         .filter(|_| !crowded || (activity.is_empty() && !anchored))
-        .map(|chip| {
+        .map(|label| {
             if crowded {
-                chip.max_w(theme::CLOSE_BUTTON)
+                label.max_w(theme::CLOSE_BUTTON)
             } else {
-                chip
+                label
             }
         });
     let starred = !crowded
@@ -406,7 +406,7 @@ fn launcher(
     };
     let bar = if compact && viewport::toolbar_shrunk(state) {
         bar.child(compact_launcher(launcher, title))
-            .children(container.map(|chip| chip.h(PILL_CHIP_HEIGHT).ml(theme::NAV_GAP)))
+            .children(container.map(|label| label.h(PILL_LABEL_HEIGHT).ml(theme::NAV_GAP)))
     } else if compact {
         let controls = |key: &'static str| {
             row()
@@ -425,10 +425,10 @@ fn launcher(
         );
         // Balance the actual control widths, including the variable-width zoom label.
         let width = |key| elaris_ui::memo::layout_size(key).map_or(0.0, |size| size[0]);
-        let chip = container
+        let label_width = container
             .as_ref()
-            .map_or(0.0, |_| width(CONTAINER_CHIP) + theme::NAV_GAP);
-        let balance = width("toolbar-actions") + chip - width("toolbar-navigation");
+            .map_or(0.0, |_| width(CONTAINER_LABEL) + theme::NAV_GAP);
+        let balance = width("toolbar-actions") + label_width - width("toolbar-navigation");
         bar.child(
             controls("toolbar-navigation")
                 .child(nav(ToolbarItem::Back))
@@ -454,7 +454,7 @@ fn launcher(
                 )
                 .child(nav(ToolbarItem::Reload)),
         )
-        .children(container.map(|chip| chip.ml(theme::NAV_GAP)))
+        .children(container.map(|label| label.ml(theme::NAV_GAP)))
     } else {
         let translate = (!crowded || state.translate_menu.is_some())
             .then(|| translate::button(state, theme, overlays))

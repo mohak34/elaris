@@ -29,8 +29,6 @@ use crate::ui::split_tabs::{self, SplitItem};
 use crate::ui::tab_name;
 use crate::ui::theme::{self, Theme};
 
-const OWNER_MARK: f32 = 10.0;
-
 /// Shows the pressed tab, or changes the selection under Ctrl (Cmd on macOS) or Shift. Web pages
 /// switch instantly because their surface may not be ready; internal pages render in this frame.
 pub(in crate::ui) fn activate_pressed(state: &mut AppState, id: TabId, tx: &mut elaris_ui::Tx) {
@@ -75,14 +73,13 @@ pub(in crate::ui) fn end_button(
 ) -> Option<El> {
     let action = end_action(state, tab, section);
     let left_page = left_page(tab, section);
-    let badged = state.tab_container(tab).is_some();
     end_buttons(
         tab.id(),
         action,
         left_page,
         active,
         Some(section),
-        badged,
+        state.tab_container(tab),
         theme,
     )
 }
@@ -90,15 +87,15 @@ pub(in crate::ui) fn end_button(
 /// The buttons at the end of a tab, shown on hover or when the tab is active. A pinned tab away
 /// from its pinned page always shows a back arrow, so the list tells which ones have wandered
 /// off; the action button sits right of it, as [`end_action`] picks. The horizontal strip, which
-/// passes its section as `strip`, draws them smaller, and a pin on a pinned tab at rest unless it
-/// is `badged` with its owner there.
+/// passes its section as `strip`, draws them smaller, and a pin on a pinned tab at rest unless the
+/// container icon occupies the same slot.
 fn end_buttons(
     id: TabId,
     action: Option<EndAction>,
     left_page: Option<&str>,
     active: bool,
     strip: Option<TabSection>,
-    badged: bool,
+    owner: Option<Container>,
     theme: &Theme,
 ) -> Option<El> {
     let button = action.map(|action| {
@@ -107,7 +104,7 @@ fn end_buttons(
             EndAction::Unload(label) => (label, &icons::MINIMIZE),
         };
         let key = format!("close-{}", id.raw());
-        let button = if strip.is_some() {
+        if strip.is_some() {
             compact_icon_button_style(
                 &key,
                 label,
@@ -130,23 +127,43 @@ fn end_buttons(
             } else {
                 close_pressed(state, id, tx);
             }
-        });
-        if active {
-            button
-        } else if strip == Some(TabSection::Pinned) && left_page.is_none() && !badged {
-            el().size(theme::COMPACT_CLOSE_BUTTON, theme::COMPACT_CLOSE_BUTTON)
-                .center()
-                .child(
-                    elaris_ui::icon(&icons::PIN, theme::COMPACT_CLOSE_ICON)
-                        .color(theme.text_muted)
-                        .inert()
-                        .group_opacity(1.0, 0.0),
-                )
-                .child(button.absolute(0.0, 0.0).group_opacity(0.0, 1.0))
-        } else {
-            button.group_opacity(0.0, 1.0)
-        }
+        })
     });
+    let resting = if active {
+        None
+    } else if let Some(info) = owner {
+        Some(profiles::container_icon(info, theme).key(format!("tab-container-{}", id.raw())))
+    } else if strip == Some(TabSection::Pinned) && left_page.is_none() && button.is_some() {
+        Some(
+            elaris_ui::icon(&icons::PIN, theme::COMPACT_CLOSE_ICON)
+                .color(theme.text_muted)
+                .inert(),
+        )
+    } else {
+        None
+    };
+    let button = if let Some(resting) = resting {
+        let size = if strip.is_some() {
+            theme::COMPACT_CLOSE_BUTTON
+        } else {
+            theme::CLOSE_BUTTON
+        };
+        let resting = if button.is_some() {
+            resting.group_opacity(1.0, 0.0)
+        } else {
+            resting
+        };
+        Some(
+            el().size(size, size)
+                .center()
+                .child(resting)
+                .children(button.map(|b| b.absolute(0.0, 0.0).group_opacity(0.0, 1.0))),
+        )
+    } else if active {
+        button
+    } else {
+        button.map(|b| b.group_opacity(0.0, 1.0))
+    };
     let Some(page) = left_page else {
         return button;
     };
@@ -329,8 +346,9 @@ pub(super) fn tab_tile(
         tile.children(border.map(|colors| {
             favicon_border::view(format!("favicon-border-{}", id.raw()), colors, width)
         }));
+    tile = profiles::container_fade(tile, state.tab_container(tab).map(|c| c.color), true, theme);
     let show_hint = tab.asleep && !active && tab_name::allows_tooltip(state, id);
-    tile = hint_if_asleep(tile, tab.asleep, show_hint, Some(tab.label()));
+    tile = hint_if_asleep(tile, tab.asleep, show_hint, Some(&spoken_label(state, tab)));
     tile = dim_if_asleep(tile, tab);
     if hidden {
         tile = tile.layer_opacity(0.);
@@ -423,8 +441,10 @@ pub(super) fn favourite_split_tile(
         } else if item.shown && id == item.focus {
             pane = pane.fill(theme.address_field);
         }
+        pane =
+            profiles::container_fade(pane, state.tab_container(tab).map(|c| c.color), true, theme);
         let show_hint = tab.asleep && Some(id) != active && tab_name::allows_tooltip(state, id);
-        pane = hint_if_asleep(pane, tab.asleep, show_hint, Some(tab.label()));
+        pane = hint_if_asleep(pane, tab.asleep, show_hint, Some(&spoken_label(state, tab)));
         let members = item.panes.clone();
         pane = tab_drag_handler(dim_if_asleep(pane, tab), id, move |_| members.clone());
         tile = tile.child(hover::attach(pane, id));
@@ -531,18 +551,16 @@ impl<'a> TabLook<'a> {
         current_row_title(self.title, self.active, color)
     }
 
-    /// The container label stays beside the row buttons, including on the active tab.
     pub(super) fn end(&self, theme: &Theme) -> Option<El> {
-        let end = end_buttons(
+        end_buttons(
             self.id,
             self.action,
             self.left_page,
             self.active,
             None,
-            self.owner.is_some(),
+            self.owner,
             theme,
-        );
-        marked_end(self.owner, self.id, end, theme)
+        )
     }
 
     /// What every tab's row shares, in a split or not, around `leading`, `title` and `end`.
@@ -574,6 +592,7 @@ impl<'a> TabLook<'a> {
                     tx.live_only();
                 }
             });
+        row = profiles::container_fade(row, self.owner.map(|c| c.color), false, theme);
         if self.asleep {
             row = row.opacity(theme::ASLEEP_OPACITY);
         }
@@ -586,7 +605,8 @@ impl<'a> TabLook<'a> {
 
     /// The name field takes presses and drags while renaming. The tab still announces sleep.
     pub(super) fn actions(&self, row: El, renaming: bool, untitled: Option<&str>) -> El {
-        let row = hint_if_asleep(row, self.asleep, self.show_hint, untitled);
+        let title = self.owner.map(|_| self.label.as_ref()).or(untitled);
+        let row = hint_if_asleep(row, self.asleep, self.show_hint, title);
         if renaming {
             return row;
         }
@@ -622,54 +642,4 @@ fn spoken<'a>(owner: Option<Container>, tab: &'a Tab) -> Cow<'a, str> {
 
 pub(in crate::ui) fn spoken_label<'a>(state: &AppState, tab: &'a Tab) -> Cow<'a, str> {
     spoken(state.tab_container(tab), tab)
-}
-
-fn marked_end(owner: Option<Container>, id: TabId, end: Option<El>, theme: &Theme) -> Option<El> {
-    let Some(owner) = owner else { return end };
-    let chip = profiles::container_chip(owner, theme)
-        .key(format!("tab-container-{}", id.raw()))
-        .a11y_hidden();
-    Some(
-        row()
-            .center_y()
-            .gap(elaris_ui::tok::space::S1)
-            .shrink()
-            .min_w(theme::CLOSE_BUTTON)
-            .child(chip)
-            .children(end),
-    )
-}
-
-pub(in crate::ui) fn with_owner_badge(
-    state: &AppState,
-    tab: &Tab,
-    end: Option<El>,
-    theme: &Theme,
-) -> Option<El> {
-    marked_end(state.tab_container(tab), tab.id(), end, theme)
-}
-
-/// A tab's `icon` of `size` with its owner's badge, when it has one to show, for a tab without
-/// room beside the icon. The badge keeps to the bottom left: the close and back badges take the
-/// right corners.
-pub(in crate::ui) fn with_owner_mark(
-    state: &AppState,
-    tab: &Tab,
-    icon: El,
-    size: f32,
-    theme: &Theme,
-) -> El {
-    let Some(owner) = state.tab_container(tab) else {
-        return icon;
-    };
-    let mark = el()
-        .key(format!("tab-container-{}", tab.id().raw()))
-        .pin(Some(-6.0), None, None, Some(-4.0))
-        .size(OWNER_MARK, OWNER_MARK)
-        .radius(OWNER_MARK / 2.0)
-        .fill(theme::accent_color(owner.color))
-        .border(1.0, theme.window)
-        .a11y_hidden()
-        .inert();
-    el().size(size, size).child(icon).child(mark)
 }

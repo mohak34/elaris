@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
-use elaris_ui::{El, el, icon};
+use elaris_ui::{El, icon};
 
 mod editor;
 pub(super) use editor::view as editor;
@@ -25,40 +25,56 @@ pub(super) fn container_icon(info: crate::app::Container, theme: &Theme) -> El {
         .a11y_hidden()
 }
 
-const CHIP_HEIGHT: f32 = 20.0;
-const CHIP_PADDING: f32 = 6.0;
-const CHIP_RADIUS: f32 = 5.0;
-const CHIP_FILL_ALPHA: f32 = 0.08;
-
-pub(super) fn container_dot(color: elaris_core::appearance::AccentColor) -> El {
-    el().size(space::S2, space::S2)
-        .radius(space::S1)
-        .fill(theme::accent_color(color))
-        .a11y_hidden()
-}
-
-pub(super) fn container_chip(info: crate::app::Container, theme: &Theme) -> El {
+pub(super) fn container_label(info: crate::app::Container, theme: &Theme) -> El {
     row()
         .center_y()
-        .gap(space::S1)
-        .h(CHIP_HEIGHT)
-        .px(CHIP_PADDING)
-        .min_w(space::S2 + 2.0 * CHIP_PADDING)
-        .max_w(theme::ICON_BUTTON * 3.0 + 2.0 * CHIP_PADDING)
+        .gap(6.0)
+        .h(20.0)
+        .min_w(20.0)
+        .max_w(theme::ICON_BUTTON * 3.0 + space::S3)
         .shrink()
-        .radius(CHIP_RADIUS)
-        .fill(theme.text.alpha(CHIP_FILL_ALPHA))
         .label(format!("{} container", info.label))
         .help(format!("{} container", info.label))
-        .child(container_dot(info.color))
+        .child(container_icon(info, theme).key("address-container-icon"))
         .child(
             text(info.label.to_owned())
                 .font(type_::LABEL)
-                .color(theme.text)
+                .color(theme.text_muted)
                 .single_line()
                 .truncate()
                 .min_w(0.0),
         )
+}
+
+/// Painted over the normal fill so grain, selection and hover remain visible.
+pub(super) fn container_fade(
+    surface: El,
+    color: Option<elaris_core::appearance::AccentColor>,
+    tile: bool,
+    theme: &Theme,
+) -> El {
+    let Some(color) = color else { return surface };
+    let color = theme::accent_color(color);
+    let peak = if !theme.dark {
+        0.24
+    } else if theme.wash.is_some() {
+        0.28
+    } else {
+        0.20
+    };
+    let (angle, start, middle) = if tile {
+        (std::f32::consts::PI, 0.25, 0.65)
+    } else {
+        (std::f32::consts::FRAC_PI_2, 0.32, 0.72)
+    };
+    surface.linear_gradient(
+        angle,
+        [
+            (start, color.alpha(0.0)),
+            (middle, color.alpha(peak * 0.42)),
+            (1.0, color.alpha(peak)),
+        ],
+    )
 }
 
 pub(super) fn container_menu(state: &AppState, menu: Menu, source: CopySource, url: &str) -> Menu {
