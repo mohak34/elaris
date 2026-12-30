@@ -119,14 +119,12 @@ pub(crate) fn context_menu(state: &AppState, theme: &Theme, layer: &mut Vec<El>)
             );
         }
         menu = menu.separator();
-        if let Some(sleepable) = state
+        let bookmarkable = state
             .browser
             .tab(tab)
-            .filter(|candidate| !candidate.is_internal() && !candidate.asleep)
-        {
-            let bookmarked = state
-                .is_bookmarked(sleepable)
-                .then(|| sleepable.url.clone());
+            .filter(|candidate| !candidate.is_internal() && !candidate.asleep);
+        if let Some(page) = bookmarkable {
+            let bookmarked = state.is_bookmarked(page).then(|| page.url.clone());
             menu = menu.item(
                 MenuItem::new(if bookmarked.is_some() {
                     "Remove Bookmark"
@@ -157,7 +155,9 @@ pub(crate) fn context_menu(state: &AppState, theme: &Theme, layer: &mut Vec<El>)
                 .on_select(move |state: &mut AppState| state.hibernate(Some(tab))),
             );
         }
-        menu = menu.separator();
+        if bookmarkable.is_some() || !targets.is_empty() {
+            menu = menu.separator();
+        }
         if let Some(page) = state.browser.tab(tab)
             && app::opens_in_containers(&page.url)
         {
