@@ -524,9 +524,10 @@ help with Wayland layer presentation issues; it does not disable GPU sharing.
 
 ## Keyboard shortcuts
 
-Type `>` first in the address bar to list every action below, searchable by name, with its current
-key beside it. Up and Down move, Enter runs, and
-Escape, Tab, or Backspace on an empty search leave it.
+Type `>` first in the address bar to search commands by name and see their current shortcuts.
+The command palette excludes menu-only actions such as `hibernate_tab_menu`. Use Up and Down
+to select a command and Enter to run it. Press Escape or Tab to leave the palette, or Backspace
+when the search is empty.
 
 Settings → Keyboard shortcuts lists every action with its keys. Click the keys, then press the new
 chord: Backspace removes the action's keys, Escape or a click elsewhere cancels, and the reset button
