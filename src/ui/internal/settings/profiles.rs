@@ -233,6 +233,12 @@ fn space_row(cx: &mut PageContext, space: &Space) -> El {
             .min_w(0.0)
     };
     let current = id == cx.state.browser.active_space();
+    let status = || {
+        text("This Space")
+            .font(type_::LABEL)
+            .color(cx.theme.text_muted)
+            .wrap()
+    };
     row()
         .key(format!("space-row-{}", id.raw()))
         .w_full()
@@ -250,9 +256,10 @@ fn space_row(cx: &mut PageContext, space: &Space) -> El {
                 .grow(1.0)
                 .min_w(0.0)
                 .child(name(cx, &space.name))
-                .children(sharing.map(muted)),
+                .children(sharing.map(muted))
+                .children((current && cx.narrow()).then(status)),
         )
-        .children(current.then(|| muted("This Space".into())))
+        .children((current && !cx.narrow()).then(status))
         .child(menu)
 }
 
@@ -264,7 +271,7 @@ fn container_row(cx: &PageContext, info: Container) -> El {
     let title = row()
         .center_y()
         .gap(space::S2)
-        .min_w(110.0)
+        .min_w(cx.theme.widen(110.0))
         .grow(1.0)
         .child(profiles::container_icon(info, cx.theme))
         .child(name(cx, info.label).help(info.label.to_owned()).grow(1.0));
