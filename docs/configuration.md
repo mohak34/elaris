@@ -87,7 +87,7 @@ See [upgrades](profile-migrations.md) for the former `[profiles].default` key.
 
 ## Share settings
 
-Spaces that share history also share settings. When you use **Separate Profile**,
+Spaces that share history also share settings. When you use **New Profile**,
 **Settings → General → Spaces → Share settings** lets you keep selected preferences
 the same across all Spaces. Appearance, Tabs & sidebar, Performance, and Keyboard
 shortcuts start shared. Open windows keep their sidebar width and visibility.

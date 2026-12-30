@@ -20,11 +20,10 @@ move. A named container holds leases on both registries. Ladybird uses its own
 `data/Identity-N` and `cache/Identity-N` directories for that container. The first
 profile's default session keeps the original layout.
 
-The Space editor groups Spaces by profile. Selecting a profile resets the
-container to the representative Space's default. Creating a container writes
-its record immediately. **Separate Profile** allocates a profile and uses its
-default container only when the new Space is saved. Editing a Space can change
-its container within the same profile.
+The Space editor lists active profiles by name. Switching profiles selects
+the profile's ordinary session. Creating a container writes its record
+immediately. **New Profile** allocates a profile only when the new Space
+is saved. Editing any Space can change its profile and container.
 
 ## Names and tab ownership
 
@@ -32,12 +31,12 @@ its container within the same profile.
 profile defaults and named containers. It skips profiles being deleted.
 `AppState::container_info` reads a named container's name, colour and optional
 icon from its registry record. The default container uses the profile record.
-Until customised, its label follows the Space with the lowest catalog ID using
-the pair, falling back to the profile name. Missing icons use the person glyph.
+The picker calls the default **None**. Tab menus call it **No Container** for
+the current profile and use profile names for other profiles. Missing icons use the person glyph.
 
 `Browser::space_tab_targets` selects the regular and pinned tabs eligible for an
 explicit reload. It skips tabs already using the target pair. Moving a tab keeps
-its live view. The sidebar, address bar, and accessible name use the same comparison
+its live view. The tab mark and accessible name use the same comparison
 between the tab and its Space. The engine checks the tab's owner for every view
 command. Only the original ordinary context can manage extensions. The tab
 archive stores no container ID, so it skips tabs in named containers.

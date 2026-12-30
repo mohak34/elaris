@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 use elaris_ui::tok::type_;
-use elaris_ui::{El, PopupItem, PopupMenu, icon, row, text};
+use elaris_ui::{Align, El, PopupItem, PopupMenu, Side, icon, row, text};
 
 use super::{Menu, MenuItem};
 use crate::app::AppState;
@@ -24,6 +24,7 @@ pub(crate) struct Dropdown<T> {
     style: FieldStyle,
     current: Option<T>,
     options: Vec<(T, String)>,
+    separator: Option<usize>,
     on_open: Option<fn(&mut AppState, &mut elaris_ui::Tx)>,
     choose: Option<fn(&mut AppState, T)>,
     search: Option<El>,
@@ -39,6 +40,7 @@ impl<T: Clone + PartialEq + 'static> Dropdown<T> {
             style: FieldStyle::Outlined,
             current: None,
             options: Vec::new(),
+            separator: None,
             on_open: None,
             choose: None,
             search: None,
@@ -54,6 +56,14 @@ impl<T: Clone + PartialEq + 'static> Dropdown<T> {
             .into_iter()
             .map(|(value, label)| (value, label.into()))
             .collect();
+        self
+    }
+
+    pub(crate) fn separate_option(mut self, value: T, label: &str) -> Self {
+        if !self.options.is_empty() {
+            self.separator = Some(self.options.len());
+        }
+        self.options.push((value, label.into()));
         self
     }
 
@@ -184,18 +194,19 @@ impl<T: Clone + PartialEq + 'static> Dropdown<T> {
             if let Some(on_open) = self.on_open {
                 on_open(state, tx);
             }
-            let menu =
-                PopupMenu::new()
-                    .hide_state_column()
-                    .items(
-                        self.options
-                            .iter()
-                            .enumerate()
-                            .map(|(index, (value, label))| {
-                                PopupItem::new(index.to_string(), label.clone())
-                                    .checked(Some(value) == self.current.as_ref())
-                            }),
-                    );
+            let mut menu = PopupMenu::new();
+            if !matches!(self.style, FieldStyle::Pill(_)) {
+                menu = menu.hide_state_column();
+            }
+            for (index, (value, label)) in self.options.iter().enumerate() {
+                if self.separator == Some(index) {
+                    menu = menu.separator();
+                }
+                menu = menu.item(
+                    PopupItem::new(index.to_string(), label.clone())
+                        .checked(Some(value) == self.current.as_ref()),
+                );
+            }
             let values = self
                 .options
                 .iter()
@@ -247,8 +258,20 @@ impl<T: Clone + PartialEq + 'static> Dropdown<T> {
         if let Some(field) = self.search {
             menu = menu.search(field);
         }
-        for (value, label) in self.options {
-            let mut item = MenuItem::new(label).selected(Some(&value) == self.current.as_ref());
+        if matches!(self.style, FieldStyle::Pill(_)) {
+            menu = menu.placement(Side::Bottom, Align::End);
+        }
+        for (index, (value, label)) in self.options.into_iter().enumerate() {
+            if self.separator == Some(index) {
+                menu = menu.separator();
+            }
+            let selected = Some(&value) == self.current.as_ref();
+            let item = MenuItem::new(label);
+            let mut item = if matches!(self.style, FieldStyle::Pill(_)) {
+                item.checked(selected)
+            } else {
+                item.selected(selected)
+            };
             if let Some(lead) = self.lead.and_then(|lead| lead(state, theme, &value)) {
                 item = item.lead(lead);
             }

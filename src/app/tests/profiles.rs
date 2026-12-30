@@ -843,7 +843,7 @@ fn editing_the_profile_waits_for_pages_and_reports_why_it_cannot_start() {
         state.browser.add_profile(work, None);
         state.browser.tab_mut(first).unwrap().engine.pending_load = None;
         state.open_space_editor(Some(state.browser.active_space()), &mut tx);
-        state.share_with_test_space(work, None);
+        state.pick_space_profile(Some(work));
         state.save_space_editor(&mut tx);
         state.answer_space_reload(true, &mut tx);
         assert!(state.profile_error.is_none());
@@ -855,7 +855,7 @@ fn editing_the_profile_waits_for_pages_and_reports_why_it_cannot_start() {
         );
 
         state.open_space_editor(Some(state.browser.active_space()), &mut tx);
-        state.share_with_test_space(work, None);
+        state.pick_space_profile(Some(work));
         state.save_space_editor(&mut tx);
         state.answer_space_reload(true, &mut tx);
         assert_eq!(
@@ -2222,7 +2222,7 @@ fn a_failed_space_creation_keeps_the_name_for_retry() {
     let mut state = AppState::new_in(&ProfileShared::detached(), None);
     let tx = &mut Tx::default();
     state.open_space_editor(None, tx);
-    state.toggle_separate_profile();
+    state.pick_space_profile(None);
     state.spaces_ui.editor.as_mut().unwrap().name.text = "Work".into();
     state.save_space_editor(tx);
     let editor = state.spaces_ui.editor.as_ref().unwrap();

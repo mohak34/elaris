@@ -10,41 +10,43 @@ folders.
 In **New Space**, enter a name and choose an icon. By default the new Space uses
 the current Space's profile and container.
 
-- **Share Profile with…** lists Spaces grouped by profile. Choosing a group
-  selects its first Space's default container.
-- **Container** chooses which logins new tabs use. Choose **New Container…** to
-  start signed out while keeping the same history and bookmarks. Choose an icon,
-  name and colour, then click **Create** to return to the Space with that container
-  selected. The container remains available even if you discard the Space.
-- Turn on **Separate Profile** to give the Space its own profile and default
-  container when you create it. You can still [share selected settings](configuration.md#share-settings).
+- **Profile** lists profiles by name, including those without Spaces. Choose
+  **New Profile** to create a profile when you save the Space. You can still
+  [share selected settings](configuration.md#share-settings).
+- **Container** chooses which logins new tabs use. **None** uses the profile's
+  ordinary session. Choose **New Container…** to start signed out while keeping
+  the same history and bookmarks. Choose a name, colour and icon, then click
+  **Create** to return to the Space with that container selected. The container
+  remains available even if you discard the Space.
 
 [Passkeys](passkeys.md#spaces-and-shared-credential-services) and system credentials
 stay shared. Separate containers do not hide network activity. You can
 [choose where extensions work](configuration.md#extensions-and-containers).
 
-In **Edit Space**, use the arrows to reorder Spaces. **Share Profile with…**
-appears only when another Space uses the same profile. You can change the search
-engine and default container. If the change affects open tabs, choose **Leave
-them** to keep their current logins or **Reload open tabs** to reopen eligible
-regular and pinned tabs in the new container. Save unfinished work first.
-Reloading loses form contents and Back and Forward history. Staying on a page
-that asks before closing cancels the edit. Favourites keep their containers.
+In **Edit Space**, use the arrows to reorder Spaces. You can change the profile,
+container and search engine of any Space. If the change affects open tabs,
+choose **Leave them** to keep their current logins or **Reload open tabs** to
+reopen eligible regular and pinned tabs in the new container. Save unfinished
+work first. Reloading loses form contents and Back and Forward history. Staying
+on a page that asks before closing cancels the edit. Favourites keep their
+containers.
 
 ## Use a different container for one tab
 
 Right-click a web tab or link and choose **Open in**, then a container. Elaris
-opens a copy in the current Space. The original tab keeps its history and form
-contents. Choose **New Container…** to create a container and open the copy there.
-For a blank tab, right-click the sidebar and choose **New Tab in**, or right-click
-**New Tab** to see the choices directly. Files and web addresses with embedded
-credentials omit these commands, as do private and mini windows.
+opens a copy in the current Space. **No Container** uses the current profile's
+ordinary session. Other profiles' ordinary sessions appear by profile name. The
+original tab keeps its history and form contents. Choose **New Container…** to
+create a container and open the copy there. For a blank tab, right-click the
+sidebar and choose **New Tab in**, or right-click **New Tab** to see the choices
+directly. Files and web addresses with embedded credentials omit these commands,
+as do private and mini windows.
 
-Links and popups use the container of the tab that opened them. **Move to Space**
-moves the live tab without reloading it. When its container differs from the
-Space's default, the tab has a colour fade and the address bar shows the icon
-and name. Hover over the tab for the name. To switch to the destination Space's
-container, choose **Reload as** followed by its name. Save unfinished work first.
+Links and popups use the container of the tab that opened them. **Move to
+Space** moves the live tab without reloading it. When its container differs from
+the Space's default, a colour fade and icon identify the container on the tab.
+Hover over the tab for the name. To switch to the destination Space's container,
+choose **Reload as** followed by its name. Save unfinished work first.
 
 ## Manage Spaces
 
@@ -52,10 +54,12 @@ Open **Settings → General → Spaces** to edit or delete a Space. Under [**Sta
 choose **Last used** or a Space for startup and new regular windows. To open a
 particular Space once, choose **Open in New Window** from its menu.
 
-**Containers** lists every container. Choose **Edit** to change its icon, name or
-colour. For a container that no Space uses by default, choose **Make a Space**
-to create a Space that uses it. **Delete…** asks before erasing data. The original
-container is protected. Close tabs and finish downloads before erasing a container.
+**Containers** lists named containers and each profile's ordinary session.
+Editing an ordinary session changes the profile's name, colour or icon. Editing
+a named container changes only that container. For a container that no Space
+uses by default, choose **Make a Space** to create a Space that uses it.
+**Delete…** asks before erasing data. The original container is protected. Close
+tabs and finish downloads before erasing a container.
 
 ### Delete a Space
 
@@ -376,7 +380,7 @@ Production admission stays closed: only the default profile opens, and no entry 
 Still open and still blocking admission:
 
 * **One engine, one profile directory.** Resolved in Stage 4: the runtime opens a profile's views in a native session in roots that profile owns (`two_profiles`).
-* **Bridge-wide commands.** Resolved in Stage 4: autoplay, force-dark, content blocking, download directory, download prompts and permissions are session commands for any other profile. A profile’s prompt preference applies to its named containers and private views. A Save dialog answers only the originating view’s request in the same engine generation.
+* **Bridge-wide commands.** Resolved in Stage 4: autoplay, force-dark, content blocking, download directory, download prompts and permissions are session commands for any other profile. A profile's prompt preference applies to its named containers and private views. A Save dialog answers only the originating view’s request in the same engine generation.
 * **Host downloads** start in the session of the window that asked (`session_host_downloads`).
 * **Session restoration** records profile and container per window session and refuses a mismatch (`a_session_restores_only_into_the_identity_that_saved_it`). Private windows never save, and no runtime handle is serialised. A refused file is preserved byte for byte: the storage holds session writes for the rest of the process (`a_refused_session_file_survives_every_later_save`). Legacy sessions without an identity restore as the default profile's. Verified through real native sessions by `session_restoration`. **Outstanding:** Space identity is not recorded or restored, since no Space model owns tabs yet.
 * **Credentials.** Prompt routing is audited and covered. Platform passkeys live in OS credential services shared by all profiles (`passkeys.md`) and must not be called isolated. Elaris has no password manager.

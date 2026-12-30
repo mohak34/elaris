@@ -250,7 +250,7 @@ impl AppState {
                     self.open_in_container(profile, id, &url, tx);
                 } else if editor.id.is_none()
                     && let Some(space) = &mut self.spaces_ui.editor
-                    && space.profile == profile
+                    && space.profile == Some(profile)
                 {
                     space.container = id;
                     space.error = None;

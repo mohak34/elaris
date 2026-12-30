@@ -1154,7 +1154,7 @@ mod tests {
         source.extension_window.moving = Some((9, tab, false));
         assert!(destination.advance_tab_transfer(&mut tx));
         source.open_space_editor(Some(source.browser.active_space()), &mut tx);
-        source.share_with_test_space(work, None);
+        source.pick_space_profile(Some(work));
         source.save_space_editor(&mut tx);
         source.answer_space_reload(true, &mut tx);
         assert!(source.browser.tab(tab).is_none(), "reopened as a new tab");

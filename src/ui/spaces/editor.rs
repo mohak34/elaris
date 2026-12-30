@@ -2,7 +2,7 @@
 
 use elaris_ui::tok::{space, type_};
 use elaris_ui::{Align, El, ScrollSpec, TextStyle, col, el, icon, row, text};
-use elaris_ui_kit::{Button, ButtonVariant, Kit};
+use elaris_ui_kit::{Button, ButtonVariant};
 
 use super::{fields, icon_picker};
 use crate::app::{AppState, space_actions::SpaceConfirm};
@@ -100,7 +100,7 @@ pub(in crate::ui) fn view(state: &AppState, theme: &Theme) -> Option<El> {
         body = body
             .child(icon_picker::header(state, editor, theme, compact))
             .child(name_row)
-            .child(profile_options(state, theme, &kit, &mut menus));
+            .child(profile_options(state, theme, &mut menus));
     }
     body = body.children(editor.error.as_ref().map(|error| {
         text(error.clone())
@@ -212,7 +212,7 @@ pub(in crate::ui) fn view(state: &AppState, theme: &Theme) -> Option<El> {
     )
 }
 
-fn profile_options(state: &AppState, theme: &Theme, kit: &Kit, menus: &mut Vec<El>) -> El {
+fn profile_options(state: &AppState, theme: &Theme, menus: &mut Vec<El>) -> El {
     let editor = state.spaces_ui.editor.as_ref().unwrap();
     let height = field_height(state);
     let setting = |label| {
@@ -230,28 +230,16 @@ fn profile_options(state: &AppState, theme: &Theme, kit: &Kit, menus: &mut Vec<E
                     .a11y_hidden(),
             )
     };
-    let mut rows = Vec::new();
-    if editor.target.is_none() {
-        let switch = elaris_ui_kit::Switch::new(editor.separate)
-            .label("Separate Profile")
-            .hide_label()
-            .control_size(elaris_ui_kit::ControlSize::Regular)
-            .on_toggle(AppState::toggle_separate_profile)
-            .build(kit)
-            .key("space-separate-profile")
-            .mr(6.0);
-        rows.push(setting("Separate Profile").child(switch));
-    }
-    if !editor.separate {
-        rows.push(
-            setting("Share Profile with…")
-                .child(fields::shared_space_picker(state, theme, editor, menus)),
-        );
-    }
-    if !editor.separate || editor.target.is_some() {
-        rows.push(
-            setting("Container").child(fields::container_picker(state, theme, editor, menus)),
-        );
+    let mut rows =
+        vec![setting("Profile").child(fields::profile_picker(state, theme, editor, menus))];
+    if let Some(profile) = editor.profile {
+        rows.push(setting("Container").child(fields::container_picker(
+            state,
+            theme,
+            profile,
+            editor.container,
+            menus,
+        )));
     }
     if editor.target.is_some() {
         let native = crate::ui::components::menu::native_menus();

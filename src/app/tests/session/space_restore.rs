@@ -197,7 +197,7 @@ fn a_launch_window_whose_space_got_another_profile_is_kept() {
         elaris_ui::Env::default(),
     );
     window.update(|state, tx| state.open_space_editor(Some(space), tx));
-    window.update(|state, _| state.share_with_test_space(other, None));
+    window.update(|state, _| state.pick_space_profile(Some(other)));
     window.update(|state, tx| state.save_space_editor(tx));
     window.update(|state, tx| state.answer_space_reload(true, tx));
     assert_eq!(window.state.browser.space_profile(space), other);

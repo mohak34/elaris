@@ -1089,7 +1089,7 @@ fn a_page_reopened_in_another_profile_brings_no_title_or_icon_to_its_bookmarks()
     state.browser.tab_mut(front).unwrap().engine.pending_load = None;
     let space = state.browser.active_space();
     state.open_space_editor(Some(space), &mut tx);
-    state.share_with_test_space(work, None);
+    state.pick_space_profile(Some(work));
     state.save_space_editor(&mut tx);
     state.answer_space_reload(true, &mut tx);
     state.follow_space_profile();

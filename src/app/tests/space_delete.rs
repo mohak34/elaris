@@ -608,7 +608,7 @@ fn a_new_space_cannot_share_another_spaces_old_containers() {
 }
 
 #[test]
-fn a_deleted_source_stops_a_reload_while_pages_are_deciding() {
+fn a_changed_space_stops_a_reload_while_pages_are_deciding() {
     let mut desk = Desk::new();
     let state = &mut desk.state;
     state.persist_session();
@@ -621,15 +621,14 @@ fn a_deleted_source_stops_a_reload_while_pages_are_deciding() {
     state.browser.tab_mut(tab).unwrap().engine.pending_load = None;
     let tx = &mut Tx::default();
     state.open_space_editor(Some(home), tx);
-    state.pick_shared_space(desk.space);
+    state.pick_space_container(Some(desk.id));
     state.save_space_editor(tx);
     state.answer_space_reload(true, tx);
     assert!(state.browser.tab(tab).unwrap().awaiting_close);
 
     other
         .browser
-        .delete_space(other.browser.active_space())
-        .unwrap();
+        .set_space_container(other.browser.spaces().first(), Some(desk.id.raw()));
     other.publish_spaces();
     fake.updates.send(Update::CloseDecision(tab, true)).unwrap();
     let polled = state.browser.poll();

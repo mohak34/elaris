@@ -611,7 +611,7 @@ fn a_new_profile_is_made_even_when_the_settings_it_shares_cannot_be_saved() {
     let create = |state: &mut AppState, name: &str| {
         let tx = &mut Tx::default();
         state.open_space_editor(None, tx);
-        state.toggle_separate_profile();
+        state.pick_space_profile(None);
         state.spaces_ui.editor.as_mut().unwrap().name.text = name.into();
         state.save_space_editor(tx);
         assert!(

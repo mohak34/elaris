@@ -28,6 +28,13 @@ pub(crate) enum SpaceConfirm {
     Delete(Box<super::space_delete::DeleteSpace>),
 }
 
+#[derive(Clone, Copy)]
+pub(super) struct SpaceSource {
+    id: SpaceId,
+    profile: ProfileId,
+    container: ContainerId,
+}
+
 /// The popover that creates a space or edits one.
 pub(crate) struct SpaceEditor {
     /// The space being edited, or `None` while creating one.
@@ -38,13 +45,10 @@ pub(crate) struct SpaceEditor {
     pub(crate) closed_height: Option<f32>,
     /// The provider the space searches with, by key, or `None` to follow the browser's.
     pub(crate) engine: Option<String>,
-    /// The profile to use for the space's tabs.
-    pub(crate) profile: ProfileId,
-    pub(crate) source: SpaceId,
-    pub(crate) separate: bool,
+    /// None creates a profile on save.
+    pub(crate) profile: Option<ProfileId>,
     pub(crate) container: ContainerId,
-    /// Check the source's original default even when a different container was picked.
-    source_default: ContainerId,
+    source: SpaceSource,
     /// The question in place of the fields, if any.
     pub(crate) confirm: Option<SpaceConfirm>,
     /// `profile`'s settings when it is not the window's own, for its search providers.
@@ -295,7 +299,7 @@ impl AppState {
     }
 
     pub(crate) const SPACE_SEARCH_ENGINE_PICKER: &str = "space-search-engine";
-    pub(crate) const SHARED_SPACE_PICKER: &str = "shared-space";
+    pub(crate) const SPACE_PROFILE_PICKER: &str = "space-profile";
     pub(crate) const CONTAINER_PICKER: &str = "space-container";
     pub(crate) const SPACE_ICON_PICKER: &str = "space-icon-picker";
 
@@ -304,7 +308,7 @@ impl AppState {
             .take_if(|key| {
                 [
                     Self::SPACE_SEARCH_ENGINE_PICKER,
-                    Self::SHARED_SPACE_PICKER,
+                    Self::SPACE_PROFILE_PICKER,
                     Self::CONTAINER_PICKER,
                     Self::SPACE_ICON_PICKER,
                 ]
@@ -333,20 +337,15 @@ impl AppState {
             .browser
             .space_container_key(source)
             .map_or(ContainerId::DEFAULT, |key| key.1);
-        let separate = !creating
-            && !self
-                .browser
-                .spaces()
-                .all()
-                .iter()
-                .any(|s| s.id != source && s.profile == profile.raw());
         self.spaces_ui.editor = Some(SpaceEditor {
             settings: self.draft_settings(profile),
-            profile,
-            separate,
+            profile: Some(profile),
             container,
-            source,
-            source_default: container,
+            source: SpaceSource {
+                id: source,
+                profile,
+                container,
+            },
             confirm: None,
             target: existing.as_ref().map(|space| space.id),
             name: TextEdit::new(existing.as_ref().map_or("", |space| space.name.as_str())),
@@ -368,61 +367,30 @@ impl AppState {
         }
     }
 
-    pub(crate) fn toggle_separate_profile(&mut self) {
-        if let Some(editor) = self.spaces_ui.editor.as_mut()
-            && editor.target.is_none()
-        {
-            editor.separate = !editor.separate;
-            editor.error = None;
-            self.dismiss_space_picker();
-        }
-    }
-
-    pub(crate) fn shared_profiles(&self) -> Vec<(SpaceId, String)> {
-        let mut groups = Vec::<(SpaceId, String)>::new();
-        let mut seen = std::collections::HashMap::new();
-        for space in self.browser.spaces().all() {
-            if self
-                .spaces_ui
-                .editor
-                .as_ref()
-                .is_some_and(|e| e.target == Some(space.id))
-            {
-                continue;
-            }
-            let index = *seen.entry(space.profile).or_insert_with(|| {
-                groups.push((space.id, String::new()));
-                groups.len() - 1
-            });
-            let name = &mut groups[index].1;
-            if !name.is_empty() {
-                name.push_str(", ");
-            }
-            name.push_str(&space.name);
-        }
-        groups
-    }
-
-    pub(crate) fn pick_shared_space(&mut self, source: SpaceId) {
-        let Some((profile, container)) = self.browser.space_container_key(source) else {
+    pub(crate) fn pick_space_profile(&mut self, profile: Option<ProfileId>) {
+        let Some(editor) = &self.spaces_ui.editor else {
             return;
         };
-        let settings = self.draft_settings(profile);
-        if let Some(editor) = self.spaces_ui.editor.as_mut()
-            && editor.target != Some(source)
-        {
-            editor.source = source;
-            editor.profile = profile;
-            editor.source_default = container;
-            editor.container = container;
-            editor.engine = offered_engine(
-                editor.engine.take(),
-                settings.as_deref().unwrap_or(&self.settings),
-            );
-            editor.settings = settings;
-            editor.error = None;
-            self.dismiss_space_picker();
+        if editor.profile == profile || (profile.is_none() && editor.target.is_some()) {
+            return;
         }
+        if let Some(id) = profile
+            && self.represent_profile(id.raw()).is_none()
+        {
+            self.spaces_ui.editor.as_mut().unwrap().error = Some(CANNOT_OPEN.into());
+            return;
+        }
+        let settings = profile.and_then(|id| self.draft_settings(id));
+        let editor = self.spaces_ui.editor.as_mut().unwrap();
+        editor.profile = profile;
+        editor.container = ContainerId::DEFAULT;
+        editor.engine = offered_engine(
+            editor.engine.take(),
+            settings.as_deref().unwrap_or(&self.settings),
+        );
+        editor.settings = settings;
+        editor.error = None;
+        self.dismiss_space_picker();
     }
 
     pub(crate) fn pick_space_container(&mut self, choice: Option<ContainerId>) {
@@ -432,8 +400,7 @@ impl AppState {
         if let Some(id) = choice {
             editor.container = id;
             editor.error = None;
-        } else {
-            let profile = editor.profile;
+        } else if let Some(profile) = editor.profile {
             self.edit_container(profile, None);
         }
     }
@@ -522,33 +489,21 @@ impl AppState {
         {
             return Err(error);
         }
-        let target = if editor.separate && editor.target.is_none() {
-            SpaceTarget::NewProfile
-        } else {
-            if self.browser.space_container_key(editor.source)
-                != Some((editor.profile, editor.source_default))
-            {
-                return Err(
-                    "The chosen Space changed in another window. Reopen the editor.".into(),
-                );
-            }
+        let source = editor.source;
+        let target = if let Some(profile) = editor.profile {
+            self.check_space_source(source)?;
             SpaceTarget::Existing(
                 self.browser
-                    .site(editor.profile, editor.container)
+                    .site(profile, editor.container)
                     .ok_or(CANNOT_OPEN)?,
             )
+        } else {
+            SpaceTarget::NewProfile
         };
-        let source = self
-            .browser
-            .spaces()
-            .get(editor.source)
-            .and_then(|s| s.catalog_id)
-            .map(|key| (key, editor.source_default));
-        self.check_space_source(source, &target)?;
         if let Some(id) = editor.target {
             let space = existing.ok_or("This Space is unavailable.")?;
-            let unchanged =
-                self.browser.space_container_key(id) == Some((editor.profile, editor.container));
+            let profile = editor.profile.ok_or(CANNOT_OPEN)?;
+            let unchanged = (source.profile, source.container) == (profile, editor.container);
             let mut edit = Space {
                 name,
                 icon,
@@ -561,7 +516,7 @@ impl AppState {
                 if !self.closing_tabs.is_empty() {
                     return Err("Wait for the pending tab close to finish.".into());
                 }
-                edit.profile = editor.profile.raw();
+                edit.profile = profile.raw();
                 let tabs: Vec<_> = self
                     .browser
                     .space_tab_targets(id, &target)
@@ -700,34 +655,32 @@ impl AppState {
     }
 
     /// The editor keeps its local copy while other windows can change or delete the source.
-    fn check_space_source(
-        &self,
-        source: Option<(u64, ContainerId)>,
-        target: &SpaceTarget,
-    ) -> Result<(), String> {
-        let Some((key, original)) = source else {
+    fn check_space_source(&self, source: SpaceSource) -> Result<(), String> {
+        let changed = "The chosen Space changed in another window. Reopen the editor.";
+        if self.browser.space_container_key(source.id) != Some((source.profile, source.container)) {
+            return Err(changed.into());
+        }
+        let Some(key) = self
+            .browser
+            .spaces()
+            .get(source.id)
+            .and_then(|s| s.catalog_id)
+        else {
             return Ok(());
         };
         let shared = self.session_shared();
         let sessions = shared.sessions();
-        let current = sessions
-            .catalog
-            .entries()
-            .iter()
-            .find(|entry| entry.catalog_id == Some(key));
-        let valid = match target {
-            SpaceTarget::Existing(site) => current.is_some_and(|entry| {
-                let container = entry
+        if sessions.catalog.entries().iter().any(|entry| {
+            entry.catalog_id == Some(key)
+                && entry.profile == source.profile.raw()
+                && entry
                     .default_container
-                    .unwrap_or(ContainerId::DEFAULT.raw());
-                entry.profile == site.profile.raw() && container == original.raw()
-            }),
-            SpaceTarget::NewProfile => true,
-        };
-        if valid {
+                    .unwrap_or(ContainerId::DEFAULT.raw())
+                    == source.container.raw()
+        }) {
             Ok(())
         } else {
-            Err("The chosen Space changed in another window. Reopen the editor.".into())
+            Err(changed.into())
         }
     }
 
@@ -735,11 +688,11 @@ impl AppState {
         &mut self,
         edit: Space,
         target: SpaceTarget,
-        source: Option<(u64, ContainerId)>,
+        source: SpaceSource,
         approved: &[crate::tab::TabId],
     ) {
         if let Err(error) = self
-            .check_space_source(source, &target)
+            .check_space_source(source)
             .and_then(|()| self.commit_space_edit(edit, target, Some(approved)))
         {
             self.address_error = Some(error);

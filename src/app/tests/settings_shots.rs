@@ -1026,7 +1026,7 @@ pub(super) fn fixture(key: &'static str) -> AppState {
                 }
                 state.open_space_editor((!creating).then_some(space), &mut tx);
                 match key {
-                    "containers-new-everything" => state.toggle_separate_profile(),
+                    "containers-new-everything" => state.pick_space_profile(None),
                     "containers-new-separate" | "containers-reload" => {
                         state.pick_space_container(Some(lease.containers().unwrap()[1].id))
                     }
@@ -1758,7 +1758,7 @@ pub(super) fn fixture(key: &'static str) -> AppState {
                 "spaces-new" | "spaces-new-shared" | "spaces-new-icons" => {
                     state.open_space_editor(None, tx);
                     if key != "spaces-new-shared" {
-                        state.toggle_separate_profile();
+                        state.pick_space_profile(None);
                     }
                 }
                 "spaces-edit" => state.open_space_editor(Some(work), tx),

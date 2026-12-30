@@ -1315,7 +1315,8 @@ fn space_editor_round_trip_from_settings() {
         click(&mut ui, "space-create");
         click(&mut ui, "space-name");
         ui.paste("Work");
-        click(&mut ui, "space-separate-profile");
+        click(&mut ui, "space-profile-field");
+        click(&mut ui, "space-profile-item2");
         assert_eq!(host.list().unwrap().len(), 1);
         click(&mut ui, "space-save");
         let work = host.list().unwrap().pop().unwrap();

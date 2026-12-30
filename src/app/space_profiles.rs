@@ -193,7 +193,7 @@ impl AppState {
                     .spaces_ui
                     .editor
                     .as_ref()
-                    .is_some_and(|editor| editor.profile == profile)
+                    .is_some_and(|editor| editor.profile == Some(profile))
                 || self.closing_tabs.iter().any(|close| {
                     close
                         .space_edit()
