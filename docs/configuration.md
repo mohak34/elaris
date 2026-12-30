@@ -122,7 +122,7 @@ requests session cookies for restored web tabs unless you cleared cookies on qui
 To manage extensions, open `elaris://extensions` in a regular tab using the original
 sign-ins. Open an extension's details to choose where it can run.
 
-- **Works in** lists the same sign-ins as **Open Here as**. Enabled extensions always
+- **Works in** lists your sign-ins, including the current one. Enabled extensions always
   have access to the original sign-in. Every other sign-in starts with access off.
   Spaces that share sign-ins use the same switch.
 - **Allow in private windows** lets the extension see or change activity in private

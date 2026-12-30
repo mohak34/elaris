@@ -50,83 +50,89 @@ pub(super) fn sign_in_chip(info: crate::app::SignIn, theme: &Theme) -> El {
         )
 }
 
-pub(super) fn sign_in_menu(
-    state: &AppState,
-    mut menu: Menu,
-    source: CopySource,
-    url: &str,
-) -> Menu {
+pub(super) fn sign_in_menu(state: &AppState, menu: Menu, source: CopySource, url: &str) -> Menu {
     if !state.has_spaces() || !crate::app::opens_in_containers(url) {
         return menu;
     }
     let active = state.browser.active_space();
-    let new_tab = matches!(source, CopySource::NewTab);
     let current = source
         .tab()
         .and_then(|tab| state.browser.tab(tab))
         .map(|tab| (tab.profile(), tab.container_id()))
         .or_else(|| state.browser.space_sign_in(active));
-    let mut choices = Submenu::new(if new_tab {
-        "New Tab as"
-    } else {
-        "Open Here as"
-    });
-    let mut has_choice = false;
-    for sign_in in state.sign_ins() {
-        let (profile, container) = (sign_in.profile, sign_in.container);
-        if current == Some((profile, container)) {
-            continue;
-        }
-        let url = url.to_owned();
-        choices = choices.item(
-            MenuItem::new(sign_in.label)
-                .lead(sign_in_dot(sign_in.color))
-                .on_select_tx(move |state: &mut AppState, tx| {
-                    state.copy_address(source, &url, tx, |state, tx| {
-                        state.open_in_container(profile, container, &url, tx);
-                    })
-                }),
-        );
-        has_choice = true;
-    }
-    if state
+    let can_create = state
         .browser
         .profile_lease(state.browser.active_profile())
-        .is_some()
-    {
-        if has_choice {
-            choices = choices.separator();
-        }
-        let url = url.to_owned();
-        choices = choices.item(MenuItem::new("New sign-in...").on_select_tx(
-            move |state: &mut AppState, tx| {
-                state.copy_address(source, &url, tx, |state, _| state.new_sign_in(&url));
-            },
-        ));
-        has_choice = true;
-    }
-    if has_choice {
-        menu = menu.nested(choices);
-    }
+        .is_some();
+    let sign_ins = state.sign_ins();
     let spaces = state.browser.spaces();
-    if spaces.len() > 1 {
-        let mut destinations = Submenu::new(if new_tab {
-            "New Tab in Space"
-        } else {
-            "Open in Space"
-        });
-        for space in spaces.all().iter().filter(|s| s.id != active) {
-            let id = space.id;
+    let destinations = spaces.all().iter().filter(|s| s.id != active);
+    let has_sign_ins = can_create || sign_ins.iter().any(|s| Some(s.key()) != current);
+    if !has_sign_ins && spaces.len() <= 1 {
+        return menu;
+    }
+
+    // Measure before filtering. The tab and the Space can have different current sign-ins.
+    const NEW: &str = "New sign-in…";
+    let width = sign_ins
+        .iter()
+        .map(|s| s.label)
+        .chain(destinations.clone().map(|s| s.name.as_str()))
+        .chain(can_create.then_some(NEW))
+        .map(|label| elaris_ui::text::advance(label, type_::BODY))
+        .fold(0.0, f32::max)
+        .ceil()
+        .min(theme::HORIZONTAL_TAB_MAX);
+    let item = |name: &str| MenuItem::new(name).label_width(width);
+    let new_tab = matches!(source, CopySource::NewTab);
+    let mut choices = Submenu::new(if new_tab { "New Tab in" } else { "Open in" });
+    if has_sign_ins {
+        choices = choices.group_label("Sign-ins");
+        for sign_in in sign_ins.into_iter().filter(|s| Some(s.key()) != current) {
+            let (profile, container) = sign_in.key();
             let url = url.to_owned();
-            destinations = destinations.item(MenuItem::new(space.name.clone()).on_select_tx(
+            choices = choices.item(
+                item(sign_in.label)
+                    .description("Use this sign-in in the current Space")
+                    .lead(sign_in_dot(sign_in.color))
+                    .on_select_tx(move |state: &mut AppState, tx| {
+                        state.copy_address(source, &url, tx, |state, tx| {
+                            state.open_in_container(profile, container, &url, tx);
+                        })
+                    }),
+            );
+        }
+        if can_create {
+            let url = url.to_owned();
+            choices = choices.item(item(NEW).icon(&super::icons::PLUS).on_select_tx(
                 move |state: &mut AppState, tx| {
-                    state.copy_address(source, &url, tx, |state, tx| {
-                        state.open_in_space(id, &url, tx)
-                    });
+                    state.copy_address(source, &url, tx, |state, _| state.new_sign_in(&url));
                 },
             ));
         }
-        menu = menu.nested(destinations);
     }
-    menu
+    if spaces.len() > 1 {
+        if has_sign_ins {
+            choices = choices.separator();
+        }
+        choices = choices.group_label("Spaces");
+        for space in destinations {
+            let id = space.id;
+            let url = url.to_owned();
+            choices = choices.item(
+                item(&space.name)
+                    .description("Open in this Space")
+                    .on_select_tx(move |state: &mut AppState, tx| {
+                        state.copy_address(source, &url, tx, |state, tx| {
+                            state.open_in_space(id, &url, tx)
+                        });
+                    }),
+            );
+        }
+    }
+    if new_tab && state.new_tab_menu_open() {
+        menu.inline(choices)
+    } else {
+        menu.nested(choices)
+    }
 }

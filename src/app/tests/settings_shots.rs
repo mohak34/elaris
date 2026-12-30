@@ -9,6 +9,7 @@
 //! ```
 //!
 //! `./elaris shots` wraps this, adds `--only` and `--baseline`, and compares with a tolerance (see `shot_diff`).
+//! Set `ELARIS_SETTINGS_FONT` to capture the interface in an installed font family.
 
 use super::*;
 use elaris_ui::render::{Gpu, Offscreen, Renderer, write_png};
@@ -129,6 +130,7 @@ fn settings_screenshots() {
     );
     std::fs::create_dir_all(&dir).unwrap();
     let only = std::env::var("ELARIS_SETTINGS_ONLY").ok();
+    let font = std::env::var("ELARIS_SETTINGS_FONT").ok();
     let baseline = std::env::var_os("ELARIS_SHOTS_BASELINE").map(std::path::PathBuf::from);
     if let Some(path) = &baseline {
         assert_ne!(
@@ -300,6 +302,7 @@ fn settings_screenshots() {
                 "containers-tab-menu",
                 "containers-link-menu",
                 "containers-new-tab-menu",
+                "containers-sidebar-menu",
                 "containers-settings",
                 "spaces",
                 "spaces-new",
@@ -381,6 +384,9 @@ fn settings_screenshots() {
                     size,
                     elaris_ui::Env::new(dark, scale),
                 );
+                if let Some(font) = &font {
+                    runtime.update(|_, tx| AppState::apply_interface_font(tx, font));
+                }
                 if key.starts_with("onboarding-") {
                     runtime.add_font(
                         include_bytes!("../../../assets/fonts/allo/AlloVariable.ttf").as_slice(),
@@ -436,10 +442,13 @@ fn settings_screenshots() {
                 }
                 if matches!(
                     key,
-                    "containers-tab-menu" | "containers-link-menu" | "containers-new-tab-menu"
+                    "containers-tab-menu"
+                        | "containers-link-menu"
+                        | "containers-new-tab-menu"
+                        | "containers-sidebar-menu"
                 ) {
                     let link = key == "containers-link-menu";
-                    let new_tab = key == "containers-new-tab-menu";
+                    let sidebar = key == "containers-sidebar-menu";
                     runtime.frame(0.0);
                     runtime.update(|state, _| {
                         let tab = state.browser.active_tab().unwrap().id();
@@ -453,18 +462,14 @@ fn settings_screenshots() {
                                 point,
                                 super::page_menu::link("https://mail.example/"),
                             );
-                        } else if new_tab {
+                        } else if key == "containers-new-tab-menu" {
                             state.open_new_tab_menu(point);
                         } else {
-                            state.open_context_menu(Some(tab), point);
+                            state.open_context_menu((!sidebar).then_some(tab), point);
                         }
                     });
                     runtime.frame(0.2);
-                    let title = if new_tab {
-                        "New Tab as"
-                    } else {
-                        "Open Here as"
-                    };
+                    let title = if sidebar { "New Tab in" } else { "Open in" };
                     if let Some(target) = runtime
                         .elements()
                         .into_iter()
@@ -821,6 +826,7 @@ pub(super) fn fixture(key: &'static str) -> AppState {
             "containers-marked"
             | "containers-tab-menu"
             | "containers-link-menu"
+            | "containers-sidebar-menu"
             | "containers-new-tab-menu" => {
                 state
                     .browser

@@ -769,11 +769,8 @@ fn opening_a_container_tab_in_a_profile_uses_the_default_container() {
         elaris_ui::Env::new(true, 1.0),
     );
     runtime.frame(0.0);
-    let rows = crate::ui::components::menu::open_submenu(
-        &mut runtime,
-        "sidebar-context-menu",
-        "Open Here as",
-    );
+    let rows =
+        crate::ui::components::menu::open_submenu(&mut runtime, "sidebar-context-menu", "Open in");
     runtime.frame(0.1);
     let choices: Vec<_> = runtime
         .elements()

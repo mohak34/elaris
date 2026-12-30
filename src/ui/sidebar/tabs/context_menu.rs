@@ -1290,8 +1290,8 @@ mod tests {
         state.sync_profile_directory();
         let tab = state.browser.active_tab().unwrap().id();
         state.open_context_menu(Some(tab), PointerPress { x: 120.0, y: 160.0 });
-        let (focused, prefix) = keyboard_focus(state, "Open Here as", &[Key::Right]);
-        assert_eq!(focused, [Some(format!("{prefix}0"))]);
+        let (focused, prefix) = keyboard_focus(state, "Open in", &[Key::Right]);
+        assert_eq!(focused, [Some(format!("{prefix}1"))]);
     }
 
     #[test]
@@ -1312,8 +1312,8 @@ mod tests {
             .to_vec();
         let tab = state.browser.active_tab().unwrap().id();
         state.open_context_menu(Some(tab), PointerPress { x: 120.0, y: 160.0 });
-        let (focused, prefix) = keyboard_focus(state, "Open Here as", &[Key::Right]);
-        assert_eq!(focused, [Some(format!("{prefix}0"))]);
+        let (focused, prefix) = keyboard_focus(state, "Open in", &[Key::Right]);
+        assert_eq!(focused, [Some(format!("{prefix}1"))]);
     }
 
     #[test]

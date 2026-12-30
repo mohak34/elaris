@@ -232,7 +232,7 @@ fn a_link_opens_in_another_profile_without_the_page_it_was_on() {
         let source_url = state.browser.tab(tab).unwrap().url.clone();
         open_menu(&mut runtime, &fake, tab, link(url));
         assert_eq!(
-            labels(&runtime).contains(&"Open Here as".to_owned()),
+            labels(&runtime).contains(&"Open in".to_owned()),
             offered,
             "{url}"
         );
@@ -240,11 +240,7 @@ fn a_link_opens_in_another_profile_without_the_page_it_was_on() {
             continue;
         }
 
-        crate::ui::components::menu::open_submenu(
-            &mut runtime,
-            "page-context-menu",
-            "Open Here as",
-        );
+        crate::ui::components::menu::open_submenu(&mut runtime, "page-context-menu", "Open in");
         runtime.frame(0.5);
         runtime.frame(0.9);
         choose(&mut runtime, "Work");
@@ -291,7 +287,7 @@ fn only_web_links_without_sign_in_details_open_in_a_container() {
         open_menu(&mut runtime, &fake, tab, link(url));
         let rows = labels(&runtime);
         let offers = |label: &str| rows.iter().any(|row| row == label);
-        assert_eq!(offers("Open Here as"), offered, "{url}");
+        assert_eq!(offers("Open in"), offered, "{url}");
         assert!(offers("Open Link in New Tab"), "{url}");
         assert_eq!(offers("Save Link As…"), url.starts_with("https:"), "{url}");
 
@@ -373,7 +369,7 @@ fn a_native_page_menu_answers_only_for_itself() {
         })
     };
 
-    for answer in [Some("Open Link in New Tab"), Some("New sign-in..."), None] {
+    for answer in [Some("Open Link in New Tab"), Some("New sign-in…"), None] {
         open_menu(&mut runtime, &fake, tab, link("https://target.example/a"));
         let stale = queued_native(&mut runtime);
         runtime.update(|state, _| state.dismiss_page_menu());
@@ -399,7 +395,7 @@ fn a_native_page_menu_answers_only_for_itself() {
         let state = &mut runtime.state;
         assert!(!state.page_menu.open(), "{answer:?}");
         let editing = state.sign_in_editor.is_some();
-        assert_eq!(editing, answer == Some("New sign-in..."));
+        assert_eq!(editing, answer == Some("New sign-in…"));
         runtime.update(|state, _| state.close_sign_in_editor());
         runtime.frame(1.0);
     }

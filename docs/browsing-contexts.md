@@ -34,15 +34,17 @@ asks before closing, Elaris cancels the edit. Favourites keep their sign-ins.
 
 ## Use different sign-ins for one tab
 
-Right-click a web tab or link in Personal. **Open Here as → University** opens a
-copy in Personal with University's sign-ins. The tab and address bar show University.
-**Open in Space → University** opens a new tab in University instead. Both commands
-copy the address. The original tab keeps its history and form contents. Files and
-web addresses with embedded credentials do not offer these commands.
+Right-click a web tab or link in Personal and choose **Open in**. Choose
+**University** under **Sign-ins** to open a copy in Personal using University's
+sign-ins. The tab and address bar show University. Choose **University** under
+**Spaces** to switch to University and open the address there. The original tab
+keeps its history and form contents. Files and web addresses with embedded
+credentials do not offer these commands.
 
-Choose **Open Here as → New sign-in...** to create another set of sign-ins without
-creating a Space. Enter a name and colour. Saving opens the address and keeps the
-new sign-in on the menu. Right-click **New Tab** for **New Tab as** and **New Tab in Space**.
+Choose **New sign-in…** under **Sign-ins** to create a sign-in without creating
+a Space. Enter a name and colour. Saving opens the address and keeps the new
+sign-in on the menu. For a blank tab, right-click the sidebar and choose
+**New Tab in**, or right-click **New Tab** to see the choices directly.
 Private and mini windows omit these menus.
 
 **Move to Space** moves the live tab without reloading it. Move a University tab

@@ -94,8 +94,6 @@ fn the_new_tab_menu_opens_a_tab_with_the_chosen_sign_in_here() {
     runtime.frame(0.5);
     assert!(runtime.state.new_tab_menu_open());
     let tabs = runtime.state.browser.tabs().len();
-    crate::ui::components::menu::open_submenu(&mut runtime, "sidebar-context-menu", "New Tab as");
-    runtime.frame(0.8);
     let (x, y) = centre(&mut runtime, |element| {
         element.label.as_deref() == Some("Work")
     });
@@ -149,19 +147,84 @@ fn every_new_tab_button_offers_sign_ins() {
 }
 
 #[test]
-fn new_tab_as_stays_here_and_new_tab_in_space_visits_the_destination() {
-    let (mut runtime, work) = window();
-    let home = runtime.state.browser.active_space();
-    let office = runtime
-        .state
-        .browser
-        .create_space("Office", None, None, work)
-        .unwrap();
-    let url = "elaris://newtab";
-    runtime.update(|state, tx| state.open_in_container(work, ContainerId::DEFAULT, url, tx));
-    assert_eq!(active_owner(&runtime.state), (home, work));
-    runtime.update(|state, tx| state.open_in_space(office, url, tx));
-    assert_eq!(active_owner(&runtime.state), (office, work));
+fn new_tab_in_distinguishes_a_sign_in_and_space_with_the_same_name() {
+    for pick_space in [false, true] {
+        let (mut runtime, work) = window();
+        let home = runtime.state.browser.active_space();
+        let office = runtime
+            .state
+            .browser
+            .create_space("Office", None, None, work)
+            .unwrap();
+        runtime.update(|state, _| {
+            state.open_context_menu(None, PointerPress { x: 120.0, y: 160.0 });
+        });
+        super::settle(&mut runtime);
+        let rows = crate::ui::components::menu::open_submenu(
+            &mut runtime,
+            "sidebar-context-menu",
+            "New Tab in",
+        );
+        super::settle(&mut runtime);
+        let choices: Vec<_> = runtime
+            .elements()
+            .into_iter()
+            .filter(|e| e.label.as_deref() == Some("Office"))
+            .filter_map(|e| e.key.filter(|key| key.starts_with(&rows)))
+            .collect();
+        assert_eq!(choices.len(), 2);
+        press_key(&mut runtime, &choices[usize::from(pick_space)]);
+        let space = if pick_space { office } else { home };
+        assert_eq!(active_owner(&runtime.state), (space, work));
+        assert_eq!(runtime.state.browser.active_space(), space);
+    }
+}
+
+#[test]
+fn destination_menus_keep_the_same_width_and_divider_gaps_across_sign_ins() {
+    for font in ["Inter", "Allo Variable"] {
+        let geometry = |on_tab: bool| {
+            let (mut runtime, work) = window();
+            runtime
+                .add_font(include_bytes!("../../../assets/fonts/allo/AlloVariable.ttf").as_slice());
+            let state = &mut runtime.state;
+            state.profile_directory[1].name = "Wide worldwide workspace".into();
+            state
+                .browser
+                .create_space("Reading", None, None, ProfileId::DEFAULT)
+                .unwrap();
+            let tab = open_page(state, "https://example.org/", work);
+            runtime.update(|state, tx| {
+                AppState::apply_interface_font(tx, font);
+                state.open_context_menu(on_tab.then_some(tab), PointerPress { x: 80.0, y: 80.0 });
+            });
+            super::settle(&mut runtime);
+            let title = if on_tab { "Open in" } else { "New Tab in" };
+            let rows = crate::ui::components::menu::open_submenu(
+                &mut runtime,
+                "sidebar-context-menu",
+                title,
+            );
+            super::settle(&mut runtime);
+            let menu = rows.strip_suffix("-item").unwrap();
+            let rect = |key: &str| runtime.presented(&format!("{menu}-{key}")).unwrap().0;
+            let [_, y, _, h] = rect("item1");
+            let [_, line, _, thickness] = rect("sep2");
+            let above = line - (y + h);
+            let below = rect("label3")[1] - (line + thickness);
+            assert!(above > 0.0 && (above - below).abs() <= 1.0);
+            let heading = runtime
+                .elements()
+                .into_iter()
+                .find(|e| e.text.as_deref() == Some("Spaces") && e.rect[1] > line && !e.exiting)
+                .unwrap();
+            assert_eq!(heading.text_style.unwrap().family.as_deref(), Some(font));
+            assert!(heading.rect[1] >= line + thickness + below);
+            assert!(heading.text_size.unwrap()[1] <= rect("label3")[3]);
+            (rect("menu")[2], above, below)
+        };
+        assert_eq!(geometry(true), geometry(false), "{font}");
+    }
 }
 
 #[test]
@@ -176,13 +239,11 @@ fn one_sign_in_still_offers_to_create_another() {
     });
     runtime.frame(1.0);
     assert!(runtime.state.new_tab_menu_open());
-    crate::ui::components::menu::open_submenu(&mut runtime, "sidebar-context-menu", "New Tab as");
-    runtime.frame(1.0);
     assert!(
         runtime
             .elements()
             .iter()
-            .any(|e| e.label.as_deref() == Some("New sign-in..."))
+            .any(|e| e.label.as_deref() == Some("New sign-in…"))
     );
     crate::app::unregister_window(runtime.state.window_id);
 }
@@ -404,9 +465,9 @@ fn bookmark_menus_open_the_saved_address_with_the_chosen_sign_in() {
             format!("bookmarks-menu-{}", id.get())
         };
         super::settle(&mut runtime);
-        let rows = crate::ui::components::menu::open_submenu(&mut runtime, &menu, "Open Here as");
+        let rows = crate::ui::components::menu::open_submenu(&mut runtime, &menu, "Open in");
         runtime.frame(1.0);
-        press_key(&mut runtime, &format!("{rows}0"));
+        press_key(&mut runtime, &format!("{rows}1"));
         let copy = runtime.state.browser.active_tab().unwrap();
         assert_eq!((copy.url.as_str(), copy.profile()), (URL, work));
         assert!(runtime.state.bookmarks.row_menu.is_none());
@@ -415,7 +476,7 @@ fn bookmark_menus_open_the_saved_address_with_the_chosen_sign_in() {
 }
 
 #[test]
-fn open_here_as_copies_the_address_and_leaves_the_tab_and_its_split() {
+fn open_in_copies_the_address_and_leaves_the_tab_and_its_split() {
     use crate::tab::TabSection;
     use elaris_core::settings::TabLayout;
     const URL: &str = "https://shop.example/basket?item=1#top";
@@ -435,7 +496,7 @@ fn open_here_as_copies_the_address_and_leaves_the_tab_and_its_split() {
         let rows = crate::ui::components::menu::open_submenu(
             &mut runtime,
             "sidebar-context-menu",
-            "Open Here as",
+            "Open in",
         );
         runtime.frame(0.516);
         runtime.frame(1.0);
@@ -508,7 +569,7 @@ fn opening_elsewhere_changes_space_only_when_chosen() {
 }
 
 #[test]
-fn open_here_as_refuses_an_unsafe_address_or_a_stale_choice() {
+fn open_in_refuses_an_unsafe_address_or_a_stale_choice() {
     const URL: &str = "https://shop.example/";
     let refused = |url: &str, change: &dyn Fn(&mut AppState, crate::tab::TabId)| {
         let (mut runtime, work) = window();
@@ -681,8 +742,8 @@ fn a_tab_menu_copies_a_background_tab_but_not_a_page_it_has_left() {
 }
 
 #[test]
-fn open_here_as_skips_sign_ins_being_deleted() {
-    const TITLE: &str = "Open Here as";
+fn open_in_skips_sign_ins_being_deleted() {
+    const TITLE: &str = "Open in";
     let (mut runtime, _) = window();
     let new_tab = runtime.state.browser.active_tab().unwrap().id();
     let page = open_page(
@@ -701,7 +762,7 @@ fn open_here_as_skips_sign_ins_being_deleted() {
 }
 
 #[test]
-fn a_private_window_neither_offers_nor_takes_open_here_as() {
+fn a_private_window_neither_offers_nor_takes_open_in() {
     const URL: &str = "https://shop.example/";
     let work = crate::profiles::other_profile_id();
     let mut state = AppState::new_private_window_with_url(URL);
@@ -715,7 +776,7 @@ fn a_private_window_neither_offers_nor_takes_open_here_as() {
         Env::new(false, 1.0),
     );
     open_tab_menu(&mut runtime, tab);
-    assert!(!offers(&runtime, "Open Here as"));
+    assert!(!offers(&runtime, "Open in"));
     for profile in [ProfileId::DEFAULT, work] {
         runtime.update(|state, tx| state.open_in_container(profile, ContainerId::DEFAULT, URL, tx));
         assert_eq!(runtime.state.browser.tabs().len(), 1);
