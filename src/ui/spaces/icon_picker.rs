@@ -293,7 +293,11 @@ fn button(state: &AppState, editor: &SpaceEditor, theme: &Theme, size: f32) -> E
         .center()
         .radius(diameter / 2.0)
         .border(3.0, theme.overlay_panel)
-        .fill(theme.overlay_panel.mix(theme.text, 0.09))
+        .fill(
+            theme
+                .overlay_panel
+                .mix(theme.text, if theme.dark { 0.09 } else { 0.40 }),
+        )
         .inert()
         .a11y_hidden()
         .child(
