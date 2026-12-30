@@ -1,7 +1,7 @@
-# How Elaris stores sign-ins
+# How Elaris stores containers
 
-[Spaces and sign-ins](browsing-contexts.md) describes the controls. A Space is the
-unit users see. The pair `(profile, container)` identifies its sign-ins in storage.
+[Spaces and containers](browsing-contexts.md) describes the controls. A Space is the
+unit users see. The pair `(profile, container)` identifies its container in storage.
 Several Spaces can use the same pair. A tab stores its own pair so a move, a restore,
 or an edit to its Space cannot silently change the tab's website data.
 
@@ -9,9 +9,9 @@ or an edit to its Space cannot silently change the tab's website data.
 
 | Owner | Data |
 | --- | --- |
-| Space catalog | Stable IDs, order, names, appearance, search choices, default sign-ins, and the optional starting Space |
+| Space catalog | Stable IDs, order, names, appearance, search choices, default containers, and the optional starting Space |
 | Window | Tabs, folders, splits, and active Space, saved in the shared window collection for ordinary windows |
-| Profile | History, bookmarks, settings, permissions, Shields rules, and download records |
+| Profile | History, bookmarks, extensions, settings, permissions, Shields rules, and download records |
 | Container within a profile | A Ladybird session with cookies, website storage, and cache |
 
 A Space stores `profile` and `default_container`. Both `None` and `Some(1)` select
@@ -20,19 +20,20 @@ move. A named container holds leases on both registries. Ladybird uses its own
 `data/Identity-N` and `cache/Identity-N` directories for that container. The first
 profile's default session keeps the original layout.
 
-In `src/app/space_actions.rs`, sharing reuses a pair. Separate sign-ins allocate
-a named container in the selected Space's profile. Separate everything allocates
-a profile and uses its default container. The editor derives the current choice
-by comparing pairs first, then profiles. Saving an unchanged choice allocates
-nothing. Creation waits for validation and any required leave prompts.
+The Space editor groups Spaces by profile. Selecting a profile resets the
+container to the representative Space's default. Creating a container writes
+its record immediately. **Separate Profile** allocates a profile and uses its
+default container only when the new Space is saved. Editing a Space can change
+its container within the same profile.
 
 ## Names and tab ownership
 
-`AppState::sign_ins` lists distinct pairs in Space order, then the remaining
+`AppState::containers` lists distinct pairs in Space order, then the remaining
 profile defaults and named containers. It skips profiles being deleted.
-`AppState::sign_in` takes the name of the Space with the lowest catalog ID using
-the pair. Without a Space it uses the container name, then the profile name.
-Renaming a Space can change the label without changing the storage key.
+`AppState::container_info` reads a named container's name, colour and optional
+icon from its registry record. The default container uses the profile record.
+Until customised, its label follows the Space with the lowest catalog ID using
+the pair, falling back to the profile name. Missing icons use the person glyph.
 
 `Browser::space_tab_targets` selects the regular and pinned tabs eligible for an
 explicit reload. It skips tabs already using the target pair. Moving a tab keeps
@@ -50,7 +51,7 @@ container in that profile. The first profile's default container cannot be remov
 
 Before confirmation and again before committing, other regular windows publish
 pending edits. Elaris checks the catalog, live and saved windows, favourites,
-active downloads, and sibling sign-ins. A transfer can block deletion. A changed
+active downloads, and sibling containers. A transfer can block deletion. A changed
 plan invalidates the confirmation. For a move, `Browser::space_successor` prefers
 a Space using the same pair, then a neighbour.
 
@@ -58,7 +59,7 @@ Erasure waits for normal tab close approval and the session write. If the engine
 still holds a lease, Elaris retries for up to ten seconds and checks for new users
 on every attempt. Once the registry blocks access, Elaris invalidates recently
 closed entries and their undo actions across windows. A failure before that
-point leaves the sign-ins available. A later failure leaves the remaining
+point leaves the containers available. A later failure leaves the remaining
 files for cleanup on startup.
 
 ## Verification

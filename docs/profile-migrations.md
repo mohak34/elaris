@@ -15,18 +15,18 @@ If **Start in** is unset, Elaris selects the last Space used by that profile whe
 available. It saves the updated catalog before removing the old key from the
 configuration file. A failed session write leaves the key in place for another try.
 
-A Space with no stored `default_container` uses its profile's default sign-ins for
-new tabs. Existing tabs keep their recorded sign-ins. No website data moves.
+A Space with no stored `default_container` uses its profile's default container for
+new tabs. Existing tabs keep their recorded containers. No website data moves.
 Windows with named containers require the [version 8 session reader](multi-window.md#startup-and-restore).
 Back up `profiles/default/containers` and `profiles/<id>/containers` with the shared
-`session.json`. Recreating a sign-in with the same name allocates a different ID.
+`session.json`. Recreating a container with the same name allocates a different ID.
 
 The first launch with shared window sessions merges per-profile snapshots into the
 default profile's `session.json`. Elaris skips windows that belong to a different profile or container
 and leaves the original file untouched if it skipped any. It retries on the next
 launch. After saving the merged file, Elaris records
 completion in `session-migrated`. It keeps the old files. Windows left closed at
-launch stay in `skipped` and prevent erasure of their sign-ins.
+launch stay in `skipped` and prevent erasure of their containers.
 
 If the merged file goes missing or an older build replaces it, Elaris offers to
 reopen windows from readable old files. It preserves the replacement as

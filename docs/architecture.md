@@ -130,7 +130,7 @@ the [architecture review, captures and measurements](refinement/README.md).
 | `src/app/transfer.rs` and `transfer/transit.rs` | The window handoff state machine, then the pages, positions and split state needed for commit and rollback. |
 | `src/platform/desktop_drag.rs` | Window hit testing and placement. The app chooses eligible windows; only the platform layer knows native pointer coordinates. |
 | `src/ui/window.rs` | Assembles chrome and viewport, gathers transient overlays, then decides which foreground panel may host native glass. |
-| `src/ui/spaces/`, `src/ui/profiles/` and `src/ui/components/identity.rs` | The Space editor chooses sign-ins and data. The sign-in editor takes a name and colour. Menus and tab marks use the same sign-in labels. |
+| `src/ui/spaces/`, `src/ui/profiles/` and `src/ui/components/identity.rs` | The Space editor chooses a profile and container. The container editor takes an icon, name and colour. Menus and tab marks use the same container labels. |
 | `src/engine/commands.rs` and `src/engine/updates.rs` | Typed requests, events and bounded retention; the engine handle still enforces ownership. |
 | `src/platform/` | Operating-system integration. Shared facades (default browser, trackpad) select the implementation in `macos/` or `linux/`. |
 | `src/engine/` | The engine thread and everything it owns (see below). |
@@ -336,8 +336,8 @@ by profile and keeps the container ID for retries.
 Container 1 is the ordinary session. Named IDs are allocated inside the profile’s
 `containers` registry with the same lock, ownership marker, recovery and deletion
 fence used for profiles. A name or colour never selects a directory. When a tab
-uses different sign-ins from its Space, the sidebar, address field, and accessible
-name identify the sign-ins in use.
+uses a different container from its Space, the sidebar, address field, and accessible
+name identify the container in use.
 
 1. Elaris UI calls `app::poll`. The browser sends changed viewport, focus, visibility and first-load
    state to the engine without waiting for a reply.

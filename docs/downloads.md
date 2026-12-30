@@ -18,8 +18,8 @@ Picking a different folder for one file keeps the **Downloads folder** setting u
 already taken when the download finishes, Elaris saves a numbered copy and keeps
 the existing file, even if the system dialog offered to replace it.
 
-The transfer uses the initiating tab's sign-ins. **Retry** uses those same
-sign-ins, even if the tab moved to a different Space. If you erased the sign-ins,
+The transfer uses the initiating tab's container. **Retry** uses the same
+container, even if the tab moved to a different Space. If you erased the container,
 Elaris refuses the retry. Files already on disk stay in place.
 
 Elaris uses the pinned Ladybird `LibWebView::FileDownloader` for page initiated and direct HTTP(S) downloads. The bridge does not implement HTTP, write response bodies, or maintain a second transfer engine.

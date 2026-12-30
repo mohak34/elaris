@@ -66,7 +66,7 @@ HDR and linear blending let more of a bright wallpaper through.
 ## Spare renderer
 
 **Open new tabs faster** trades idle memory for faster new tabs with the original
-sign-ins. The setting is off by default. You can change it in a regular window
+container. The setting is off by default. You can change it in a regular window
 that uses the original settings, or in any regular window while Performance is shared.
 
 ```toml
@@ -87,7 +87,7 @@ See [upgrades](profile-migrations.md) for the former `[profiles].default` key.
 
 ## Share settings
 
-Spaces that share history also share settings. When you use **Separate everything**,
+Spaces that share history also share settings. When you use **Separate Profile**,
 **Settings → General → Spaces → Share settings** lets you keep selected preferences
 the same across all Spaces. Appearance, Tabs & sidebar, Performance, and Keyboard
 shortcuts start shared. Open windows keep their sidebar width and visibility.
@@ -98,7 +98,7 @@ restores the separate values. Private windows use shared settings but cannot cha
 which groups you share.
 
 A Space with its own search engine keeps it even when Search is shared. Spaces set
-to **Default** use the shared engine. Sharing preferences never combines sign-ins,
+to **Default** use the shared engine. Sharing preferences never combines containers,
 history, bookmarks, downloads, site permissions, or website data. Accent colours,
 per-site exceptions, link rules, page zoom, Shields, **Clear data on quit**, Memory
 Saver exceptions, and the archive interval also stay separate.
@@ -107,41 +107,41 @@ Elaris reads `shared-settings.toml` beside the original `config.toml` at startup
 Changes to a shared group in an individual `config.toml` take effect when you stop
 sharing it. **Reset…** resets shared groups in all Spaces.
 
-## Sign-ins and website data
+## Containers and website data
 
-See [Spaces and sign-ins](browsing-contexts.md) to choose what to share, open a
-page with different sign-ins, or delete a Space. On a focused tab, press Shift+F10
+See [Spaces and containers](browsing-contexts.md) to choose what to share, open a
+page in a different container, or delete a Space. On a focused tab, press Shift+F10
 to open the tab menu. Use the arrow keys and Enter to choose an action.
 
-**Clear browsing data** includes all sign-ins that share the current Space's
+**Clear browsing data** includes all containers that share the current Space's
 history. A page's cache command affects only its own session. On startup, Elaris
 requests session cookies for restored web tabs unless you cleared cookies on quit.
 
-## Extensions and sign-ins
+## Extensions and containers
 
 To manage extensions, open `elaris://extensions` in a regular tab using the original
-sign-ins. Open an extension's details to choose where it can run.
+container. Open an extension's details to choose where it can run.
 
-- **Works in** lists your sign-ins, including the current one. Enabled extensions always
-  have access to the original sign-in. Every other sign-in starts with access off.
-  Spaces that share sign-ins use the same switch.
+- **Works in** lists your containers, including the current one. Enabled extensions always
+  have access to the original container. Every other container starts with access off.
+  Spaces that share a container use the same switch.
 - **Allow in private windows** lets the extension see or change activity in private
   windows opened from Spaces that share the original history. Other private sessions
   do not inherit this grant.
 
-Each additional sign-in runs its own copy while you have a page open there. It sees
-only that sign-in’s tabs, requests and cookies. Sign in to a password manager separately
+Each additional container runs its own copy while you have a page open there. It sees
+only that container’s tabs, requests and cookies. Sign in to a password manager separately
 in each copy. Optional permissions are separate too. The first new tab may show Elaris’s
 own page until the copy starts.
 
 Reload open pages after turning access on. Turning access off stops the copy immediately.
 Reload to clear any changes it already made to open pages. Its data stays until you
-remove the extension or erase the sign-in. A closed sign-in cleans up removed extensions
+remove the extension or erase the container. A closed container cleans up removed extensions
 the next time it opens. Clearing site data clears IndexedDB but keeps extension local storage.
 
-Copies cannot open private windows, close windows that contain other sign-ins, use
+Copies cannot open private windows, close windows that contain other containers, use
 bookmarks, history, recently closed tabs or DNS lookups, or change browser-wide
-settings. Extensions loaded from a folder run only with the original sign-ins.
+settings. Extensions loaded from a folder run only with the original container.
 
 ## Elaris Shields
 
@@ -394,7 +394,7 @@ beside the copy link button; with horizontal tabs, **Pin to toolbar** adds it to
 Choose **Unpin** there to remove it from either. You can also right-click an extension in Site
 Control Center to pin or unpin it, or to move a toolbar button with **Pin to Address Bar** when
 tabs are vertical. Address bar pins have `location = "address-bar"` in the same list.
-A pinned extension's button runs the extension on the active website tab, in that tab's sign-in, and
+A pinned extension's button runs the extension on the active website tab, in that tab's container, and
 opens the Extensions page where that website has no button for it. On Elaris pages the icon is
 dimmed and inactive. Buttons are matched to pins by extension ID, so one drawn before another window
 removed its pin does nothing. Elaris saves pins under `[extensions]` in the original `config.toml`, regardless of the Space
@@ -405,7 +405,7 @@ you pin from. Removing an extension also removes its pin.
 pinned = [{ id = "uBlock0@raymondhill.net", name = "uBlock Origin" }]
 ```
 
-The same section keeps where each extension [works](#extensions-and-sign-ins) beside the ordinary sign-in,
+The same section keeps where each extension [works](#extensions-and-containers) beside the ordinary container,
 by profile and container number. The first container of every profile is its default one, number 1:
 
 ```toml

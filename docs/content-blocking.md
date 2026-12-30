@@ -39,7 +39,7 @@ cannot edit them. Their pauses are separate and temporary.
 
 Shields follows the tab when you move it. **Settings and rules** and the element
 picker need a Space that shares the page's history. If none exists, choose
-**Make a Space** under [Other sign-ins](browsing-contexts.md#manage-spaces).
+**Make a Space** under [Containers](browsing-contexts.md#manage-spaces).
 
 - When Shields blocked something on a page that loaded, the Site Control Center
   shows **Page not working? Try disabling Shields**. It pauses Shields for the

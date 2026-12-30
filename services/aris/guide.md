@@ -49,10 +49,10 @@ Alt is Option on macOS.
 
 ## Spaces, profiles and containers
 
-- **Spaces** are separate sets of tabs in one window, up to 16. Cmd/Ctrl+Alt+N makes one. Switch by swiping sideways with two fingers over the sidebar, clicking the dots, or Cmd/Ctrl+Alt+1 to 9. Cmd/Ctrl+Alt+Shift+N edits the space's name, icon, profile and search engine.
+- **Spaces** are separate sets of tabs in one window, up to 16. Cmd/Ctrl+Alt+N makes one. Switch by swiping sideways with two fingers over the sidebar, clicking the dots, or Cmd/Ctrl+Alt+1 to 9. Cmd/Ctrl+Alt+Shift+N edits the space's name, icon, container and search engine.
 - **Colours for a space:** right-click empty space in the sidebar or tab bar → Customize…. Drag the dot for a colour, mix up to three, choose light, system or dark, and set the tint, blur and grain. Each space keeps its own. Right-click the colour field to remove the mix.
-- **Profiles** keep separate history, bookmarks, cookies, sign-ins and settings, for example for work and personal. Create one in Settings → General → Profiles → New Profile. Each space can use its own profile.
-- **Site containers** give separate sign-ins while sharing one profile's bookmarks, history and settings, so you can use two accounts on one site. Create one in Settings → General → Site containers, then right-click a tab or link → Open in Container.
+- **Profiles** hold history, bookmarks, extensions, settings and containers. New Space shares a profile by default. Choose an existing profile with **Share Profile with…** or turn on **Separate Profile** to start a new one.
+- **Containers** keep logins and site data separate. Right-click a tab or link and choose **Open in → New Container…** to use another account. Choose a default container in the Space editor.
 - Use a space to organise tabs, a container for a second account, and a profile to keep everything apart.
 
 ## Split View, Peek and mini windows
@@ -79,8 +79,8 @@ Open with Cmd/Ctrl+, or the gear. Use the search box at the top to find any sett
 - Default web browser: Make Default.
 - Show the Send feedback button: on by default.
 - Downloads: Download location; Ask where to save each file before downloading (off by default); Hide the Downloads button at startup (it appears after the first download).
-- Profiles: create, edit, switch and delete profiles. Switching profiles: Same window (default) or Open a new window. Close previous window. Share settings across profiles. Ask which profile to use for new tabs. Open other profiles' tabs in their own space.
-- Site containers: New Container, delete containers.
+- In **Spaces**, manage Spaces, choose where to start and share settings across profiles.
+- In **Containers**, edit names, icons and colours. For containers with no Space, choose **Make a Space** or **Delete…**.
 
 ### Appearance
 - Page style: As a card (default) or Edge to edge.

@@ -1,56 +1,49 @@
-# Spaces and sign-ins
+# Spaces and containers
 
-A Space groups tabs and chooses which sign-ins new tabs use. All regular windows
-share the list of Spaces. Each window keeps its own tabs and folders.
-
-Two rules explain what happens to your sign-ins.
-
-1. A new tab uses its Space's sign-ins. Links and popups use the sign-ins of the tab that opened them.
-2. An open tab keeps its sign-ins until you choose to change them. Elaris marks the tab only when its sign-ins differ from its Space's.
+A Space groups tabs. Its **profile** holds history, bookmarks, extensions,
+settings and containers. A **container** holds logins, cookies, website storage
+and cache. Regular windows share the list of Spaces and keep their own tabs and
+folders.
 
 ## Choose what to share
 
-In **New Space**, give the Space a name and choose **Sign-ins and data**.
-The example starts with a Space called Personal.
+In **New Space**, enter a name and choose an icon. By default the new Space uses
+the current Space's profile and container.
 
-| Choice | Example | What the new Space can use |
-| --- | --- | --- |
-| **Share with a Space** | Reading shares with Personal | The same sign-ins, history, bookmarks, settings, and downloads list. The current Space is selected by default. |
-| **Separate sign-ins** | University starts signed out | Its own cookies, website storage, and cache. History, bookmarks, settings, and the downloads list stay shared with Personal. |
-| **Separate everything** | Client starts signed out | Its own sign-ins, history, bookmarks, settings, and downloads list. [Share settings](configuration.md#share-settings) can still link selected preferences. |
+- **Share Profile with…** lists Spaces grouped by profile. Choosing a group
+  selects its first Space's default container.
+- **Container** chooses which logins new tabs use. Choose **New Container…** to
+  start signed out while keeping the same history and bookmarks. Choose an icon,
+  name and colour, then click **Create** to return to the Space with that container
+  selected. The container remains available even if you discard the Space.
+- Turn on **Separate Profile** to give the Space its own profile and default
+  container when you create it. You can still [share selected settings](configuration.md#share-settings).
 
-Elaris creates new sign-ins only when you save. [Passkeys](passkeys.md#spaces-and-shared-credential-services)
-and system credentials stay shared in all three cases. Separate sign-ins do not hide
-your network activity. In regular tabs, installed extensions start with the original
-sign-ins. [Choose where each extension works](configuration.md#extensions-and-sign-ins)
-to let it run with other sign-ins. Private access has a separate switch.
+[Passkeys](passkeys.md#spaces-and-shared-credential-services) and system credentials
+stay shared. Separate containers do not hide network activity. You can
+[choose where extensions work](configuration.md#extensions-and-containers).
 
-**Edit Space** shows how the Space shares data now. With only one Space, the sharing
-choices are hidden. If a change affects open tabs, choose **Leave them** to keep those
-tabs signed in as they are. Choose **Reload open tabs** to reopen eligible regular and
-pinned tabs with the new sign-ins. Save unfinished work first. Reopened tabs lose
-form contents and Back and Forward history. If you choose to stay on a page that
-asks before closing, Elaris cancels the edit. Favourites keep their sign-ins.
+**Edit Space** shows whether the profile is separate. You can change the default
+container within that profile. If the change affects open tabs, choose **Leave
+them** to keep their current logins or **Reload open tabs** to reopen eligible
+regular and pinned tabs in the new container. Save unfinished work first.
+Reloading loses form contents and Back and Forward history. Staying on a page
+that asks before closing cancels the edit. Favourites keep their containers.
 
-## Use different sign-ins for one tab
+## Use a different container for one tab
 
-Right-click a web tab or link in Personal and choose **Open in**. Choose
-**University** under **Sign-ins** to open a copy in Personal using University's
-sign-ins. The tab and address bar show University. Choose **University** under
-**Spaces** to switch to University and open the address there. The original tab
-keeps its history and form contents. Files and web addresses with embedded
-credentials do not offer these commands.
+Right-click a web tab or link and choose **Open in**, then a container. Elaris
+opens a copy in the current Space. The original tab keeps its history and form
+contents. Choose **New Container…** to create a container and open the copy there.
+For a blank tab, right-click the sidebar and choose **New Tab in**, or right-click
+**New Tab** to see the choices directly. Files and web addresses with embedded
+credentials omit these commands, as do private and mini windows.
 
-Choose **New sign-in…** under **Sign-ins** to create a sign-in without creating
-a Space. Enter a name and colour. Saving opens the address and keeps the new
-sign-in on the menu. For a blank tab, right-click the sidebar and choose
-**New Tab in**, or right-click **New Tab** to see the choices directly.
-Private and mini windows omit these menus.
-
-**Move to Space** moves the live tab without reloading it. Move a University tab
-to Personal and the University mark appears. Move it back and the mark disappears.
-To switch just that tab to Personal's sign-ins, choose **Reload as Personal** while
-the tab is in Personal. Save any unfinished work before you reload.
+Links and popups use the container of the tab that opened them. **Move to Space**
+moves the live tab without reloading it. When its container differs from the
+Space's default, the tab has a colour fade and the address bar shows the icon
+and name. Hover over the tab for the name. To switch to the destination Space's
+container, choose **Reload as** followed by its name. Save unfinished work first.
 
 ## Manage Spaces
 
@@ -58,10 +51,10 @@ Open **Settings → General → Spaces** to edit or delete a Space. Under [**Sta
 choose **Last used** or a Space for startup and new regular windows. To open a
 particular Space once, choose **Open in New Window** from its menu.
 
-**Other sign-ins** lists sign-ins that no Space uses for new tabs. Choose
-**Make a Space** to create a Space that uses them. **Delete…** asks before erasing data.
-The original sign-ins have no delete button. Before erasing other sign-ins,
-close tabs and finish downloads that still use them.
+**Containers** lists every container. Choose **Edit** to change its icon, name or
+colour. For a container that no Space uses by default, choose **Make a Space**
+to create a Space that uses it. **Delete…** asks before erasing data. The original
+container is protected. Close tabs and finish downloads before erasing a container.
 
 ### Delete a Space
 
@@ -70,19 +63,18 @@ would leave them nowhere to appear. Read the confirmation before you continue.
 
 | Situation | What happens |
 | --- | --- |
-| Another Space uses the same sign-ins | Tabs move to that Space and stay signed in. Nothing is erased. |
-| Only this Space uses the sign-ins and Elaris can erase them | Its regular and pinned tabs close. **Erase sign-ins** removes cookies, website storage, and cache. Shared history and bookmarks stay. **Erase Space data** also removes the separate history, bookmarks, settings, and downloads list. Downloaded files and passkeys stay. |
-| No Space shares the sign-ins, but Elaris must keep them | Tabs move to a neighbouring Space and keep their sign-ins. Their marks show which sign-ins they use. Nothing is erased. The original sign-ins are always protected. A tab elsewhere, a favourite, a saved window, a download, or other sign-ins that share the data can also prevent erasure. |
+| Another Space uses the same container | Tabs move there and stay signed in. Nothing is erased. |
+| Only this Space uses the container and Elaris can erase it | Its regular and pinned tabs close. **Erase Container** removes cookies, website storage and cache. Shared history and bookmarks stay. **Erase Space data** also removes the separate history, bookmarks, settings and downloads list. Downloaded files and passkeys stay. |
+| Elaris must keep the container | Tabs move to a neighbouring Space and keep their containers. The original container is protected. A tab elsewhere, a favourite, a saved window, a download or other containers in the profile can also prevent erasure. |
 
-Choosing to stay on a page that asks before closing cancels the deletion. After
-erasure, **Reopen Closed Tab** cannot bring back tabs that used the erased data.
-If Elaris cannot start erasing the data, the sign-ins stay under **Other sign-ins**.
-If it has already blocked access to the data, it tells you it will finish erasing
-the files the next time it starts.
+Staying on a page that asks before closing cancels deletion. **Reopen Closed Tab**
+cannot recover tabs that used erased data. If Elaris cannot start erasing the
+data, the container stays in **Containers**. If it has already blocked access,
+Elaris tells you it will finish erasing the files the next time it starts.
 
 ## Contributor reference
 
-See [how Elaris stores sign-ins](profiles-spaces-containers-plan.md) for the storage
+See [how Elaris stores containers](profiles-spaces-containers-plan.md) for the storage
 keys and deletion checks. See [startup and restore](multi-window.md#startup-and-restore)
 for missing data and older sessions.
 

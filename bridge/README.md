@@ -28,7 +28,7 @@ grant. Named containers and other profiles run only the extensions set with
 `elaris_ladybird_set_session_extensions`. Their private windows and `elaris_ladybird_create_private_view`
 run none. Native messaging uses Ladybird's permission and host manifest checks. Elaris reserves
 browser shortcuts before dispatching extension commands and uses new-tab overrides only for
-ordinary tabs of a sign-in the extension runs in.
+ordinary tabs of a container the extension runs in.
 An extension sidebar has its own view alongside the active page. It stays open across tab
 switches and can be resized without adding a tab to the user's session.
 
@@ -40,11 +40,11 @@ the engine thread after the UI reports the changes. Extension popouts use mini w
 moving a live tab uses the same handoff as detaching a tab. The engine-features fixture
 queries the current window, pins a tab and opens, resizes and removes a popup.
 
-A window is reported once to each sign-in it takes part in: the ordinary one while it uses the
-default profile, and any other while it has a tab of that sign-in and an extension is turned on
-there. Tabs of other sign-ins are reported as unnamed slots and never as the current tab, and
-requests cannot name them. New windows and popouts open in the sign-in of the extension that asked,
-whichever space is on screen. An extension cannot close a window that also holds another sign-in's
+A window is reported once to each container it takes part in: the ordinary one while it uses the
+default profile, and any other while it has a tab of that container and an extension is turned on
+there. Tabs of other containers are reported as unnamed slots and never as the current tab, and
+requests cannot name them. New windows and popouts open in the container of the extension that asked,
+whichever space is on screen. An extension cannot close a window that also holds another container's
 tabs, or one a tab is moving to or from. Requests that name a window no longer taking part are refused, as
 is an ordinary popout when only private windows take part.
 
@@ -54,7 +54,7 @@ tab and navigation events, network observation and package access to the owning 
 
 The `extension-copies` patches run an extension in another persistent session. Ladybird's own path
 for private windows shares one background page, one storage area and the default cookie jar with
-them, so reusing it would carry data between sign-ins. Each session instead loads its own copy from
+them, so reusing it would carry data between containers. Each session instead loads its own copy from
 the installed package, with its own background page, origin, storage, optional permissions, window
 model and window IDs. `BrowsingSession::extension_realm()` names the session a copy belongs to, and
 is zero for the default session and its private windows, which keep the installed instance. Only the
@@ -62,7 +62,7 @@ installed instance is listed, updated and removed. Calls and events of a copy ar
 own session. Copies cannot use browser-wide bookmarks, history, sessions, DNS, privacy or browser
 settings. The `extension-copies-rust` patch stages LibWebView's Rust crate in the build tree so a
 copy's load, permissions and unload cannot change which extension controls the browser's settings.
-It binds a copy to the original ID and approved package digest, releases each sign-in's window model
+It binds a copy to the original ID and approved package digest, releases each container's window model
 on close and uses Ladybird's installed-package parser to identify which copies to keep. Removal clears
 the copy under its session's directory now or when the session next opens. An unreadable or damaged
 package list skips cleanup. Drop these patches when Ladybird runs extensions per session.

@@ -11,7 +11,7 @@ The historical compatibility research and architecture notes are retained in [`d
 
 ## Decision
 
-Elaris uses Ladybird’s native WebExtensions implementation. The [bridge](../../bridge/README.md) keeps extension management in the original sign-in. People can [allow each extension](../configuration.md#extensions-and-sign-ins) in other sign-ins and separately in private windows. Each additional regular sign-in runs an isolated copy. Engine changes are staged in the build directory.
+Elaris uses Ladybird’s native WebExtensions implementation. The [bridge](../../bridge/README.md) keeps extension management in the original container. People can [allow each extension](../configuration.md#extensions-and-containers) in other containers and separately in private windows. Each additional regular container runs an isolated copy. Engine changes are staged in the build directory.
 
 ## Consequences
 

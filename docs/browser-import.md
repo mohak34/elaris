@@ -10,7 +10,7 @@ For individual options or file imports, open **Settings → Bookmarks & import**
 
 1. Leave **Include open tabs** on to restore saved Spaces and windows alongside your existing Spaces. Turn it off to skip the session.
 2. Turn on **Include browsing history** for the next browser import only. This doesn’t apply to file imports.
-3. Choose the browser. Switch to an imported Space to see its bookmarks and history. If a source profile has no imported Space, open **Settings → General → Spaces → Other sign-ins** and choose **Make a Space**. Pages load when selected.
+3. Choose the browser. Switch to an imported Space to see its bookmarks and history. If a source profile has no imported Space, open **Settings → General → Spaces → Containers** and choose **Make a Space**. Pages load when selected.
 
 Elaris recognises the source browser's profile on repeat imports and reuses matching Spaces in the same window. A matching display name alone does not count. Elaris adds missing items rather than overwriting edits or removing tabs. A bookmarks file, unlike a browser import, goes into **Imported from …** under **Other bookmarks** in the current Space's bookmarks.
 

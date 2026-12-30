@@ -11,21 +11,21 @@ late notifications are discarded.
 All regular windows share the [Space catalog](profiles-spaces-containers-plan.md).
 A window keeps its own tabs, folders, splits, and selection. Switching Spaces
 selects which settings, bookmarks, and history the window shows. Each tab keeps
-its own sign-ins and unsaved work.
+its own container and unsaved work.
 
 [Start in](configuration.md#starting-space) selects the Space for the first window
 at startup and for new regular windows. The catalog stores its ID. Deletion clears
 that choice across windows. Opening a link in its own window keeps the source tab's
-sign-ins. **Open in New Window** on a Space opens that Space directly.
+container. **Open in New Window** on a Space opens that Space directly.
 
 Over the sidebar, the Back and Forward mouse buttons switch to the previous and next
 Space. They stop at either end. Over a web page, they navigate that page's history.
 
-See [Spaces and sign-ins](browsing-contexts.md) for the difference between
-opening a copy, moving a live tab, and reloading it with different sign-ins.
+See [Spaces and containers](browsing-contexts.md) for the difference between
+opening a copy, moving a live tab, and reloading it in a different container.
 
 **Move to Space** and its shortcuts move a tab to the end of its section in the
-destination Space. The tab keeps its live page and sign-ins. Moving any tab of a
+destination Space. The tab keeps its live page and container. Moving any tab of a
 split moves the entire split with its layout. When the picked tab, or one it is split with, is among the selected
 tabs, the rest of the selection moves too. Otherwise the selection stays. Favourites stay. A
 split with more panes than that Space allows stays where it is, along with anything selected
@@ -34,7 +34,7 @@ with it, and a message says why.
 History writes, page downloads, popups, searches for selected text, and links
 opened in split view follow the originating tab. A Space keeps its own **Maximum
 panes** limit even when another Space is visible. An extension's New Tab page
-applies only to eligible tabs with the original sign-ins. A pending engine check
+applies only to eligible tabs with the original container. A pending engine check
 can supply that page later. Installing an extension leaves existing tabs alone.
 
 Spaces that share history show the same favourites by default. If no Space can
@@ -60,9 +60,9 @@ skipped, never reopened as Default. Remaining Spaces that lost their profile use
 for new tabs. The original session file is held against writes to preserve recovery data.
 An older file holding a window of another profile or container is held the same way.
 
-A window left closed at launch still counts as a user of its saved sign-ins.
+A window left closed at launch still counts as a user of its saved containers.
 It can [prevent erasure](browsing-contexts.md#delete-a-space) even when no live
-tab needs those sign-ins.
+tab needs those containers.
 
 Launching the same link again can replace its untouched launch window. Initial redirects
 count as part of that launch. A later address change keeps the window even if the page
@@ -102,9 +102,9 @@ window.
   (the get-URL Apple event). On Linux a link launches a new process, which opens its
   page in a full window as before.
 - **Links from a page.** Cmd+Option-click on macOS, Ctrl+Alt-click on Linux, or **Open Link in Mini
-  Window** opens a link in a mini window with the page's sign-ins and privacy mode. It loads the
+  Window** opens a link in a mini window with the page's container and privacy mode. It loads the
   navigation the page prepared, so the referrer and origin are kept. Headless tooling and windows
-  that cannot create a matching mini window open it as a tab in the page's Space with its sign-ins.
+  that cannot create a matching mini window open it as a tab in the page's Space with its container.
 - **Popups.** `window.open` popups no longer become tabs. The opener's browser reports the pending
   popup, the app opens a mini window, and that window adopts the popup's view once its engine
   connection is up, so `window.opener` keeps working. Private windows open private popups.
