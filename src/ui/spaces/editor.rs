@@ -40,16 +40,14 @@ pub(in crate::ui) fn view(state: &AppState, theme: &Theme) -> Option<El> {
     let height = field_height(state);
     let compact = height == theme::ACTION_HEIGHT && editor.confirm.is_none();
     let action_height = height.min(theme::FIELD_HEIGHT);
-    let empty = editor.name.text.is_empty();
     let name = fields::name(theme, editor)
-        .placeholder("Space Name...", theme.text_muted.alpha(0.65))
+        .placeholder("Space Name…", theme.text_muted.alpha(0.65))
         .font(TextStyle::new(15.0, 400.0))
-        .align(if empty { Align::Start } else { Align::Center })
+        .align(Align::Center)
         .align_y(Align::Center)
         .caret(theme.accent, theme.selection)
         .h(height)
-        .pl(if empty { 84.0 } else { space::S3 })
-        .pr(space::S3)
+        .px(space::S3)
         .radius(height / 2.0)
         .fill(well)
         .on_input_change(|state: &mut AppState, _| {

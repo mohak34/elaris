@@ -296,6 +296,7 @@ fn settings_screenshots() {
                 "containers-editor",
                 "containers-space",
                 "containers-new-space",
+                "containers-new-empty",
                 "containers-new-separate",
                 "containers-new-everything",
                 "containers-reload",
@@ -851,6 +852,7 @@ pub(super) fn fixture(key: &'static str) -> AppState {
             "containers-editor" => state.edit_sign_in(profile, None),
             "containers-space"
             | "containers-new-space"
+            | "containers-new-empty"
             | "containers-new-separate"
             | "containers-new-everything"
             | "containers-reload" => {
@@ -866,6 +868,7 @@ pub(super) fn fixture(key: &'static str) -> AppState {
                 }
                 state.open_space_editor((!creating).then_some(space), &mut tx);
                 let (data, name) = match key {
+                    "containers-new-empty" => (SpaceData::SignIns, ""),
                     "containers-new-separate" | "containers-reload" => {
                         (SpaceData::SignIns, "University")
                     }
