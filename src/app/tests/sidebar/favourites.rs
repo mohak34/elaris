@@ -370,7 +370,7 @@ fn a_tab_favourites_cannot_take_says_why() {
     assert!(state.tab_drag.visual().is_none());
     assert_eq!(
         state.toasts.shown[0].toast.message,
-        "To favourite this tab, create a Space with its sign-ins"
+        "To favourite this tab, create a Space with its container"
     );
 }
 

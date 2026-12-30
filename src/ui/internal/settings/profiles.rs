@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
-//! The Spaces section of General: every Space, where Elaris starts, and the sign-ins no Space uses.
+//! The Spaces section of General: every Space, where Elaris starts, and the containers no Space uses.
 
 use elaris_core::context::{ContainerId, ProfileId};
 use elaris_session::spaces::Space;
@@ -9,7 +9,7 @@ use elaris_ui::{El, col, row, text};
 use elaris_ui_kit::{Button, ButtonVariant};
 
 use crate::app::space_actions::SpaceData;
-use crate::app::{AppState, SignIn};
+use crate::app::{AppState, Container};
 use crate::ui::components::widgets::actions;
 use crate::ui::components::{
     controls,
@@ -24,7 +24,7 @@ use super::entry::Entry;
 pub(super) static SPACES: Entry = Entry::new(
     "spaces",
     "Spaces",
-    "Keep tabs for different parts of your life apart. Each Space can share sign-ins with another Space or have its own.",
+    "Keep tabs for different parts of your life apart. Each Space can share containers with another Space or have its own.",
 )
 .keywords(&[
     "accounts",
@@ -75,10 +75,10 @@ pub(super) static SHARE_SETTINGS: Entry = Entry::new(
             .any(|space| space.profile != ProfileId::DEFAULT.raw())
 });
 
-pub(super) static OTHER_SIGN_INS: Entry = Entry::new(
-    "other-sign-ins",
-    "Other sign-ins",
-    "Sign-ins that no Space uses for new tabs.",
+pub(super) static OTHER_CONTAINERS: Entry = Entry::new(
+    "other-containers",
+    "Other Containers",
+    "Containers that no Space uses for new tabs.",
 )
 .keywords(&[
     "accounts",
@@ -89,7 +89,7 @@ pub(super) static OTHER_SIGN_INS: Entry = Entry::new(
     "make a space",
     "delete",
 ])
-.when(|state| state.has_spaces() && state.sign_ins().iter().any(|s| s.space.is_none()));
+.when(|state| state.has_spaces() && state.containers().iter().any(|s| s.space.is_none()));
 
 pub(super) fn section(cx: &mut PageContext) -> El {
     let create = Button::new("New Space")
@@ -99,14 +99,14 @@ pub(super) fn section(cx: &mut PageContext) -> El {
         .build(&cx.kit)
         .key("space-create");
     let mut rows = Vec::new();
-    if cx.state.sign_in_editor.is_none()
+    if cx.state.container_editor.is_none()
         && let Some(error) = &cx.state.profile_error
     {
         rows.push(alert(cx, error.clone()));
     }
     for profile in cx.state.openable_profiles() {
         if let Err(error) = cx.state.containers_of(profile.id) {
-            rows.push(alert(cx, format!("Could not read sign-ins: {error}")));
+            rows.push(alert(cx, format!("Could not read containers: {error}")));
         }
     }
     for space in cx.state.browser.spaces().all() {
@@ -132,27 +132,27 @@ pub(super) fn section(cx: &mut PageContext) -> El {
     }
     let extras: Vec<_> = cx
         .state
-        .sign_ins()
+        .containers()
         .into_iter()
-        .filter(|sign_in| sign_in.space.is_none())
+        .filter(|container| container.space.is_none())
         .collect();
     if !extras.is_empty() {
         let heading = col()
             .w_full()
             .child(
-                text(OTHER_SIGN_INS.title)
+                text(OTHER_CONTAINERS.title)
                     .role("heading")
                     .font(type_::TITLE)
                     .color(cx.theme.text),
             )
             .child(
-                text(OTHER_SIGN_INS.description)
+                text(OTHER_CONTAINERS.description)
                     .font(type_::BODY)
                     .color(cx.theme.text_muted)
                     .wrap(),
             );
-        rows.push(super::row::marked(cx, OTHER_SIGN_INS.key(), heading));
-        rows.extend(extras.into_iter().map(|sign_in| sign_in_row(cx, sign_in)));
+        rows.push(super::row::marked(cx, OTHER_CONTAINERS.key(), heading));
+        rows.extend(extras.into_iter().map(|container| container_row(cx, container)));
     }
     captioned_section(cx, SPACES.title, &SPACES, None, Some(create), rows)
 }
@@ -180,10 +180,10 @@ fn space_row(cx: &mut PageContext, space: &Space) -> El {
     let only = spaces.len() == 1;
     let sharing = (!only).then(|| match cx.state.space_data(id) {
         (SpaceData::Share, with) => format!(
-            "Shares sign-ins with {}",
+            "Shares containers with {}",
             spaces.get(with).map_or("another Space", |s| &s.name)
         ),
-        (SpaceData::SignIns, _) => "Separate sign-ins".into(),
+        (SpaceData::Containers, _) => "Separate containers".into(),
         (SpaceData::Everything, _) => "Separate everything".into(),
     });
     let key = format!("space-row-{}-actions", id.raw());
@@ -260,25 +260,25 @@ fn space_row(cx: &mut PageContext, space: &Space) -> El {
         .child(menu)
 }
 
-fn sign_in_row(cx: &PageContext, sign_in: SignIn) -> El {
-    let SignIn {
+fn container_row(cx: &PageContext, info: Container) -> El {
+    let Container {
         profile, container, ..
-    } = sign_in;
-    let id = format!("sign-in-{}-{}", profile.raw(), container.raw());
+    } = info;
+    let id = format!("container-{}-{}", profile.raw(), container.raw());
     let line = row()
         .w_full()
         .center_y()
         .gap(space::S2)
         .flex_wrap()
-        .child(profiles::sign_in_dot(sign_in.color))
-        .child(name(cx, sign_in.label).grow(1.0));
-    if cx.state.sign_in_delete == Some((profile, container)) {
+        .child(profiles::container_dot(info.color))
+        .child(name(cx, info.label).grow(1.0));
+    if cx.state.container_delete == Some((profile, container)) {
         return col()
             .key(id)
             .w_full()
             .gap(space::S2)
             .child(line)
-            .child(delete_confirmation(cx, sign_in));
+            .child(delete_confirmation(cx, info));
     }
     let original = (profile, container) == (ProfileId::DEFAULT, ContainerId::DEFAULT);
     let delete = (!original).then(|| {
@@ -286,12 +286,12 @@ fn sign_in_row(cx: &PageContext, sign_in: SignIn) -> El {
             .variant(ButtonVariant::Neutral)
             .on_press_tx(move |state: &mut AppState, tx| {
                 state.profile_error = None;
-                state.sign_in_delete = Some((profile, container));
-                tx.focus_when_shown("sign-in-delete-cancel", true);
+                state.container_delete = Some((profile, container));
+                tx.focus_when_shown("container-delete-cancel", true);
             })
             .build(&cx.kit)
             .key(format!("{id}-delete"))
-            .label(format!("Delete {} sign-in", sign_in.label))
+            .label(format!("Delete {} container", info.label))
     });
     line.key(id.clone())
         .child(
@@ -303,17 +303,17 @@ fn sign_in_row(cx: &PageContext, sign_in: SignIn) -> El {
                 })
                 .build(&cx.kit)
                 .key(format!("{id}-make-space"))
-                .label(format!("Make a Space from {}", sign_in.label)),
+                .label(format!("Make a Space from {}", info.label)),
         )
         .children(delete)
 }
 
 /// Says what deleting removes, and what it does not, before it can happen.
-fn delete_confirmation(cx: &PageContext, sign_in: SignIn) -> El {
-    let data = if sign_in.container == ContainerId::DEFAULT {
-        "sign-ins, history, bookmarks and settings"
+fn delete_confirmation(cx: &PageContext, info: Container) -> El {
+    let data = if info.container == ContainerId::DEFAULT {
+        "logins, site data, history, bookmarks and settings"
     } else {
-        "sign-ins"
+        "logins and site data"
     };
     col()
         .w_full()
@@ -321,7 +321,7 @@ fn delete_confirmation(cx: &PageContext, sign_in: SignIn) -> El {
         .child(
             text(format!(
                 "Delete “{}”? Its {data} are erased. Downloaded files and passkeys stay.",
-                sign_in.label
+                info.label
             ))
             .font(type_::BODY)
             .color(cx.theme.text)
@@ -329,16 +329,16 @@ fn delete_confirmation(cx: &PageContext, sign_in: SignIn) -> El {
         )
         .child(
             actions([
-                Button::new("Erase sign-ins")
+                Button::new("Erase Container")
                     .variant(ButtonVariant::Danger)
-                    .on_press_tx(AppState::delete_sign_in)
+                    .on_press_tx(AppState::delete_container)
                     .build(&cx.kit)
-                    .key("sign-in-delete-confirm"),
+                    .key("container-delete-confirm"),
                 Button::new("Cancel")
                     .variant(ButtonVariant::Neutral)
-                    .on_press(|state: &mut AppState| state.sign_in_delete = None)
+                    .on_press(|state: &mut AppState| state.container_delete = None)
                     .build(&cx.kit)
-                    .key("sign-in-delete-cancel"),
+                    .key("container-delete-cancel"),
             ])
             .flex_wrap(),
         )

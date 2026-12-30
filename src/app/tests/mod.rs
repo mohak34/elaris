@@ -20,7 +20,7 @@ impl AppState {
             .spaces()
             .all()
             .iter()
-            .find(|s| Some(s.id) != target && self.browser.space_sign_in(s.id) == Some(key))
+            .find(|s| Some(s.id) != target && self.browser.space_container_key(s.id) == Some(key))
             .map(|s| s.id);
         let source = id.unwrap_or_else(|| {
             let id = self

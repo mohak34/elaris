@@ -1415,14 +1415,14 @@ impl super::AppState {
             || !self
                 .browser
                 .tab(tab)
-                .is_some_and(|page| self.browser.shows(page) && self.tab_sign_in(page).is_some())
+                .is_some_and(|page| self.browser.shows(page) && self.tab_container(page).is_some())
         {
             return;
         }
         if let Some(site) = self.browser.space_site(space) {
             self.begin_close(vec![tab], CloseAction::ReloadAs(space, site));
         } else {
-            self.address_error = Some("This Space’s sign-ins are unavailable.".into());
+            self.address_error = Some("This Space’s container is unavailable.".into());
         }
     }
 

@@ -67,7 +67,7 @@
      ByteString new_tab_page;
      if (namespace_name.starts_with("privacy."sv) || namespace_name.starts_with("browserSettings"sv)) {
 +        if (realm() != 0)
-+            return { ExtensionAPIAnswer::Kind::Error, "Browser settings are not available in this sign-in."_string };
++            return { ExtensionAPIAnswer::Kind::Error, "Browser settings are not available in this container."_string };
          auto const& settings = Application::settings();
          new_tab_page = settings.new_tab_page_url().serialize().to_byte_string();
          auto color_scheme = settings.appearance().website_color_scheme;
@@ -754,7 +754,7 @@
 +ErrorOr<NonnullRefPtr<Extension>, ExtensionError> ExtensionRegistry::load_copy(BrowsingSession& session, StringView id)
 +{
 +    auto fail = [&](StringView detail) {
-+        return ExtensionError { "The extension could not be turned on for this sign-in."_string, MUST(String::formatted("{}: {}", id, detail)) };
++        return ExtensionError { "The extension could not be turned on for this container."_string, MUST(String::formatted("{}: {}", id, detail)) };
 +    };
 +    auto package = installed_package(m_directory, id);
 +    if (!package.has_value() || package->digest.is_empty())
@@ -826,7 +826,7 @@
 +                continue;
 +        }
 +        if (auto result = FileSystem::remove(path, FileSystem::RecursionMode::Allowed); result.is_error())
-+            warnln("Could not delete what an extension kept for a sign-in: {}", result.error());
++            warnln("Could not delete what an extension kept for a container: {}", result.error());
 +    }
 +    return origins;
 +}

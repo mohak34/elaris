@@ -112,13 +112,13 @@ impl AppState {
     /// default profile's pages in an ordinary window.
     pub(crate) fn extension_controls_allowed(&self) -> bool {
         !self.browser.private
-            && self.browser.sign_in_on_screen() == Some((ProfileId::DEFAULT, ContainerId::DEFAULT))
+            && self.browser.container_on_screen() == Some((ProfileId::DEFAULT, ContainerId::DEFAULT))
     }
 
     /// Whether any extension may run in the page on screen, whose buttons can then be shown.
     pub(crate) fn extension_actions_allowed(&self) -> bool {
         self.browser
-            .sign_in_on_screen()
+            .container_on_screen()
             .is_some_and(|site| self.browser.extensions_allowed_for(site))
     }
 
@@ -310,7 +310,7 @@ impl AppState {
         }
         if !self.browser.extensions_allowed(tab) {
             self.extensions_page.load_error =
-                Some("Manage extensions in a regular tab using the original sign-ins.".into());
+                Some("Manage extensions in a regular tab using the original container.".into());
             return;
         }
         self.request_extensions(tab, action);

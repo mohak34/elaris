@@ -260,7 +260,7 @@ impl Browser {
                 continue;
             }
             // Only the default session is started with the engine. A copy can name a page
-            // here if another window already has that sign-in open.
+            // here if another window already has that container open.
             if tab.default_context() && self.awaiting_extension_bindings(tab.profile()) {
                 continue;
             }

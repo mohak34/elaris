@@ -301,7 +301,7 @@ fn only_web_links_without_sign_in_details_open_in_a_container() {
                 assert_eq!(state.browser.active_tab().unwrap().id(), tab);
                 assert_eq!(
                     state.toasts.shown.last().unwrap().toast.message,
-                    "Could not open this page with the selected sign-in"
+                    "Could not open this page with the selected container"
                 );
             }
         }
@@ -369,7 +369,7 @@ fn a_native_page_menu_answers_only_for_itself() {
         })
     };
 
-    for answer in [Some("Open Link in New Tab"), Some("New sign-in…"), None] {
+    for answer in [Some("Open Link in New Tab"), Some("New Container…"), None] {
         open_menu(&mut runtime, &fake, tab, link("https://target.example/a"));
         let stale = queued_native(&mut runtime);
         runtime.update(|state, _| state.dismiss_page_menu());
@@ -385,7 +385,7 @@ fn a_native_page_menu_answers_only_for_itself() {
         assert!(!opens(&fake, 7), "{answer:?}");
         let state = &runtime.state;
         assert!(state.page_menu_answers(tab, 8), "{answer:?}");
-        assert!(state.sign_in_editor.is_none(), "{answer:?}");
+        assert!(state.container_editor.is_none(), "{answer:?}");
         assert_eq!(state.toasts.shown.is_empty(), answer.is_none());
 
         // The newer menu still answers for itself.
@@ -394,9 +394,9 @@ fn a_native_page_menu_answers_only_for_itself() {
         assert_eq!(opens(&fake, 8), answer == Some("Open Link in New Tab"));
         let state = &mut runtime.state;
         assert!(!state.page_menu.open(), "{answer:?}");
-        let editing = state.sign_in_editor.is_some();
-        assert_eq!(editing, answer == Some("New sign-in…"));
-        runtime.update(|state, _| state.close_sign_in_editor());
+        let editing = state.container_editor.is_some();
+        assert_eq!(editing, answer == Some("New Container…"));
+        runtime.update(|state, _| state.close_container_editor());
         runtime.frame(1.0);
     }
     crate::app::unregister_window(runtime.state.window_id);

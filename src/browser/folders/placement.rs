@@ -159,7 +159,7 @@ impl Browser {
         }
         if section == TabSection::Favourite && self.last_space_of(tab.profile()).is_none() {
             return Err(Error::Address(
-                "To favourite this tab, create a Space with its sign-ins",
+                "To favourite this tab, create a Space with its container",
             ));
         }
         Ok(())

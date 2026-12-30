@@ -17,11 +17,11 @@ impl ContainerInfo {
     fn read(record: ProfileInfo) -> io::Result<Self> {
         let color = record
             .color
-            .ok_or_else(|| invalid("missing sign-in colour"))?;
+            .ok_or_else(|| invalid("missing container colour"))?;
         let color = AccentColor::from_config_key(&color)
-            .ok_or_else(|| invalid("invalid sign-in colour"))?;
+            .ok_or_else(|| invalid("invalid container colour"))?;
         Ok(Self {
-            id: ContainerId::from_raw(record.id.raw()).ok_or_else(|| invalid("invalid sign-in"))?,
+            id: ContainerId::from_raw(record.id.raw()).ok_or_else(|| invalid("invalid container"))?,
             name: record.name,
             color,
         })
@@ -69,14 +69,14 @@ impl ProfileLease {
 
     pub fn create_container(&self, name: &str, color: &str) -> io::Result<ContainerId> {
         if AccentColor::from_config_key(color).is_none() {
-            return Err(invalid("Choose a sign-in colour."));
+            return Err(invalid("Choose a container colour."));
         }
         if super::valid_name(name).is_err() {
-            return Err(invalid("Enter a sign-in name of 1 to 64 characters."));
+            return Err(invalid("Enter a container name of 1 to 64 characters."));
         }
         let registry = self.container_registry()?;
         let id = registry.create_record(name, Some(color), None, true, None)?;
-        ContainerId::from_raw(id.raw()).ok_or_else(|| invalid("invalid sign-in"))
+        ContainerId::from_raw(id.raw()).ok_or_else(|| invalid("invalid container"))
     }
 
     /// A lease on each container, or why that one cannot be opened. Fails only when the containers
@@ -84,7 +84,7 @@ impl ProfileLease {
     pub fn container_leases(&self) -> io::Result<Vec<io::Result<Self>>> {
         let open = |record: ProfileInfo| {
             let id =
-                ContainerId::from_raw(record.id.raw()).ok_or_else(|| invalid("invalid sign-in"))?;
+                ContainerId::from_raw(record.id.raw()).ok_or_else(|| invalid("invalid container"))?;
             self.in_container(id)
         };
         Ok(self.container_records()?.into_iter().map(open).collect())

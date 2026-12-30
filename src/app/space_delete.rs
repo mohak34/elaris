@@ -23,7 +23,7 @@ pub(crate) enum EraseRefusal {
     Window,
     SavedWindow,
     Download,
-    OtherSignIns,
+    OtherContainers,
     Transfer,
     Busy,
     Unavailable,
@@ -43,15 +43,15 @@ impl From<std::io::Error> for EraseRefusal {
 impl std::fmt::Display for EraseRefusal {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str(match self {
-            Self::Protected => "The original sign-ins cannot be erased.",
+            Self::Protected => "The original container cannot be erased.",
             Self::Space => "Another Space still uses this data.",
-            Self::Window => "A window still uses these sign-ins.",
-            Self::SavedWindow => "A saved window still uses these sign-ins.",
-            Self::Download => "Finish the downloads that use these sign-ins first.",
-            Self::OtherSignIns => "Delete the other sign-ins that share this data first.",
+            Self::Window => "A window still uses this container.",
+            Self::SavedWindow => "A saved window still uses this container.",
+            Self::Download => "Finish the downloads that use this container first.",
+            Self::OtherContainers => "Delete the other containers that share this data first.",
             Self::Transfer => super::transfer::WAIT,
-            Self::Busy => "These sign-ins are still in use. Try again in a moment.",
-            Self::Unavailable => "These sign-ins are unavailable.",
+            Self::Busy => "This container is still in use. Try again in a moment.",
+            Self::Unavailable => "This container is unavailable.",
             Self::ProfileUsers(message) | Self::Failed(message) => message,
         })
     }
@@ -140,7 +140,7 @@ impl DeleteSpace {
         match self.action {
             Action::Move { .. } => "Delete Space",
             Action::Erase if self.site.whole_profile() => "Erase Space data",
-            Action::Erase => "Erase sign-ins",
+            Action::Erase => "Erase Container",
         }
     }
 
@@ -155,15 +155,15 @@ impl DeleteSpace {
                 };
                 let kept = extra.as_ref().map_or_else(
                     || "Nothing is erased.".to_owned(),
-                    |label| format!("“{label}” stays in Other sign-ins because it’s still in use."),
+                    |label| format!("“{label}” stays in Other Containers because it’s still in use."),
                 );
                 format!("{tabs} {kept}")
             }
             Action::Erase => {
                 let data = if self.site.whole_profile() {
-                    "sign-ins, history, bookmarks and settings"
+                    "logins, site data, history, bookmarks and settings"
                 } else {
-                    "sign-ins"
+                    "logins and site data"
                 };
                 let tabs = match self.tabs.len() {
                     0 => "It has no tabs. Its".to_owned(),
@@ -178,7 +178,7 @@ impl DeleteSpace {
 }
 
 impl AppState {
-    pub(super) fn sign_in_name(&self, site: SiteId, fallback: &str) -> String {
+    pub(super) fn container_name(&self, site: SiteId, fallback: &str) -> String {
         self.containers_of(site.profile)
             .ok()
             .and_then(|items| items.iter().find(|item| item.id == site.container))
@@ -242,7 +242,7 @@ impl AppState {
         {
             return Err(EraseRefusal::SavedWindow);
         }
-        // The default site's directory also contains any other sign-ins created alongside it.
+        // The default site's directory also contains any other containers created alongside it.
         if site.whole_profile()
             && let Some(host) = crate::profiles::opened()
             && !host
@@ -251,7 +251,7 @@ impl AppState {
                 .containers()?
                 .is_empty()
         {
-            return Err(EraseRefusal::OtherSignIns);
+            return Err(EraseRefusal::OtherContainers);
         }
         Ok(())
     }
@@ -316,7 +316,7 @@ impl AppState {
             Err(reason) => Action::Move {
                 destination: successor.name.clone(),
                 extra: (!shared && reason != EraseRefusal::Protected)
-                    .then(|| self.sign_in_name(site, &space.name)),
+                    .then(|| self.container_name(site, &space.name)),
             },
         };
         let tabs = self
@@ -450,12 +450,12 @@ impl AppState {
                     n => format!("{n} tabs moved to “{destination}”"),
                 };
                 if let Some(label) = extra {
-                    moved.push_str(&format!(". “{label}” stays in Other sign-ins."));
+                    moved.push_str(&format!(". “{label}” stays in Other Containers."));
                 }
                 self.toasts.show(tx, moved);
             }
             Action::Erase => {
-                let label = self.sign_in_name(delete.site, name);
+                let label = self.container_name(delete.site, name);
                 self.erase_unused_site(
                     delete.site.profile,
                     delete.site.container,
@@ -466,7 +466,7 @@ impl AppState {
                         } else if state.finishes_erasing_later(delete.site) {
                             finishes_later(&label)
                         } else {
-                            format!("Could not erase “{label}”. It stays in Other sign-ins.")
+                            format!("Could not erase “{label}”. It stays in Other Containers.")
                         };
                         state.toasts.show(tx, message);
                     },
@@ -475,7 +475,7 @@ impl AppState {
         }
     }
 
-    /// The registry hides a fenced sign-in before removing its files.
+    /// The registry hides a fenced container before removing its files.
     pub(super) fn finishes_erasing_later(&mut self, site: SiteId) -> bool {
         self.sync_profile_directory();
         if site.whole_profile() {

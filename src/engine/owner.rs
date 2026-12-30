@@ -48,7 +48,7 @@ impl Owner {
         self.is_engine_default() && !self.private
     }
 
-    /// Whether extensions run here only when a person turns them on: every sign-in but the
+    /// Whether extensions run here only when a person turns them on: every container but the
     /// default one, and never another profile's private windows.
     pub(crate) fn runs_granted_extensions(self) -> bool {
         !self.private && !self.is_engine_default()
@@ -216,12 +216,12 @@ impl Ownership {
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         match command {
-            // The extensions of the default sign-in see windows through it, and those a person
+            // The extensions of the default container see windows through it, and those a person
             // turned on elsewhere through their own.
             Command::ReportWindow(report) => {
                 application
                     && owner.private == report.private
-                    && match report.sign_in {
+                    && match report.container {
                         None => owner.is_engine_default(),
                         Some(key) => owner.runs_granted_extensions() && key == owner.key(),
                     }
@@ -269,7 +269,7 @@ impl Ownership {
             }
             Command::SetDisplay(many, _) => many.iter().all(|tab| registry.owns(owner, tab)),
             Command::View(tab, super::ViewCommand::Extension(action)) => {
-                // The bridge refuses an extension that was not turned on for the page's sign-in.
+                // The bridge refuses an extension that was not turned on for the page's container.
                 use elaris::ladybird::ExtensionCommand;
                 registry.owns(owner, tab)
                     && match action {

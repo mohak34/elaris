@@ -223,7 +223,7 @@ fn start_in_finds_a_later_windows_space_even_when_local_ids_collide() {
 }
 
 #[test]
-fn start_in_refuses_to_open_with_other_sign_ins_when_the_chosen_site_is_missing() {
+fn start_in_refuses_to_open_with_other_containers_when_the_chosen_site_is_missing() {
     let root = tempfile::tempdir().unwrap();
     let paths = Paths::for_profile_root(root.path());
     let host = crate::profiles::host(paths.clone()).unwrap();
@@ -277,7 +277,7 @@ link_routes = [{ host = "elsewhere.test", space = "Office" }]"#,
 }
 
 #[test]
-fn an_external_link_to_an_unavailable_sign_in_cannot_retry_in_a_mini_window() {
+fn an_external_link_to_an_unavailable_container_cannot_retry_in_a_mini_window() {
     let mut state = AppState::new(Some("https://existing.test/"));
     let home = state.browser.active_space();
     let office = state
@@ -860,7 +860,7 @@ fn editing_the_profile_waits_for_pages_and_reports_why_it_cannot_start() {
         state.answer_space_reload(true, &mut tx);
         assert_eq!(
             state.spaces_ui.editor.as_ref().unwrap().error.as_deref(),
-            Some("Wait for the sign-in change to finish.")
+            Some("Wait for the container change to finish.")
         );
         state.close_space_editor();
 
@@ -1364,14 +1364,14 @@ fn a_closed_window_that_blocks_a_profile_deletion_can_be_reopened() {
     let mut state = AppState::new(None);
 
     let mut tx = Tx::default();
-    state.sign_in_delete = Some((work, elaris_core::context::ContainerId::DEFAULT));
-    state.delete_sign_in(&mut tx);
+    state.container_delete = Some((work, elaris_core::context::ContainerId::DEFAULT));
+    state.delete_container(&mut tx);
     assert!(
         state.toasts.shown.is_empty(),
         "an open window needs no offer"
     );
-    state.sign_in_delete = Some((play, elaris_core::context::ContainerId::DEFAULT));
-    state.delete_sign_in(&mut tx);
+    state.container_delete = Some((play, elaris_core::context::ContainerId::DEFAULT));
+    state.delete_container(&mut tx);
     let offer = &state.toasts.shown.last().unwrap().toast;
     assert_eq!(offer.action.as_ref().unwrap().label, "Restore");
     assert_eq!(skipped_urls(&paths), ["https://play.example/"]);
@@ -1403,16 +1403,16 @@ fn a_confirmed_deletion_waits_for_the_profiles_last_writes() {
     );
 
     let mut tx = Tx::default();
-    state.sign_in_delete = Some((work, elaris_core::context::ContainerId::DEFAULT));
-    state.delete_sign_in(&mut tx);
+    state.container_delete = Some((work, elaris_core::context::ContainerId::DEFAULT));
+    state.delete_container(&mut tx);
     assert!(!state.poll_site_erase(&mut tx));
     assert!(state.profile_error.is_none());
     assert!(host.registry().get(work).is_ok());
 
     // Confirming another meanwhile neither deletes it nor drops the first.
     let play = host.create("Play").unwrap();
-    state.sign_in_delete = Some((play, elaris_core::context::ContainerId::DEFAULT));
-    state.delete_sign_in(&mut tx);
+    state.container_delete = Some((play, elaris_core::context::ContainerId::DEFAULT));
+    state.delete_container(&mut tx);
     assert!(state.profile_error.take().unwrap().contains("Try again"));
 
     resume.send(()).unwrap();
@@ -1423,8 +1423,8 @@ fn a_confirmed_deletion_waits_for_the_profiles_last_writes() {
     assert!(host.registry().get(work).is_err());
     assert!(host.registry().get(play).is_ok());
     assert!(!state.poll_site_erase(&mut tx), "tried once");
-    state.sign_in_delete = Some((play, elaris_core::context::ContainerId::DEFAULT));
-    state.delete_sign_in(&mut tx);
+    state.container_delete = Some((play, elaris_core::context::ContainerId::DEFAULT));
+    state.delete_container(&mut tx);
     assert!(host.registry().get(play).is_err());
 }
 
@@ -1451,8 +1451,8 @@ fn restoring_closed_windows_leaves_out_history_cleared_since_the_offer() {
     shared.sessions().guard_skipped([pinned]);
 
     let mut tx = Tx::default();
-    state.sign_in_delete = Some((play, elaris_core::context::ContainerId::DEFAULT));
-    state.delete_sign_in(&mut tx);
+    state.container_delete = Some((play, elaris_core::context::ContainerId::DEFAULT));
+    state.delete_container(&mut tx);
     let offer = &state.toasts.shown.last().unwrap().toast;
     assert_eq!(offer.action.as_ref().unwrap().label, "Restore");
     state.clear_saved_history(play).unwrap();
@@ -3989,12 +3989,12 @@ fn changing_a_shared_spaces_profile_reaches_other_windows_without_reloading_tabs
     assert_eq!(two.browser.tab(page).unwrap().profile(), ProfileId::DEFAULT);
     assert_eq!(two.browser.tab(page).unwrap().url, ORIGIN);
     two.sync_profile_directory();
-    let sign_in = two.tab_sign_in(two.browser.tab(page).unwrap()).unwrap();
-    assert_eq!(sign_in.profile, ProfileId::DEFAULT);
-    assert_eq!(sign_in.space, None);
+    let container = two.tab_container(two.browser.tab(page).unwrap()).unwrap();
+    assert_eq!(container.profile, ProfileId::DEFAULT);
+    assert_eq!(container.space, None);
     let new = two.browser.open_tab(ORIGIN).unwrap();
     assert_eq!(two.browser.tab(new).unwrap().profile(), work);
-    assert!(two.tab_sign_in(two.browser.tab(new).unwrap()).is_none());
+    assert!(two.tab_container(two.browser.tab(new).unwrap()).is_none());
     one.sync_space_catalog();
     assert_eq!(one.browser.spaces().get(first).unwrap().name, "Invoices");
     assert_eq!(one.browser.active_profile(), work);

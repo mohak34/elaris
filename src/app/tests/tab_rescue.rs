@@ -432,8 +432,8 @@ fn open_client(state: &mut AppState, id: ContainerId, url: &str) -> TabId {
 }
 
 fn delete_container(state: &mut AppState, id: ContainerId) {
-    state.sign_in_delete = Some((ProfileId::DEFAULT, id));
-    state.delete_sign_in(&mut Tx::default());
+    state.container_delete = Some((ProfileId::DEFAULT, id));
+    state.delete_container(&mut Tx::default());
     assert_eq!(state.profile_error, None);
 }
 
@@ -555,7 +555,7 @@ fn a_tab_of_a_deleted_container_does_not_block_older_closes() {
     rescue(&mut state);
     assert_eq!(active_url(&state), "https://docs.test");
     let open = state.browser.tabs().len();
-    // Erased sign-ins leave nothing behind for a second Undo.
+    // Erased containers leave nothing behind for a second Undo.
     rescue(&mut state);
     assert_eq!(state.browser.tabs().len(), open);
     assert!(closed_urls(&state).is_empty());
@@ -1119,7 +1119,7 @@ fn undo_stays_put_and_says_why_when_a_closed_address_cannot_reopen() {
     assert_eq!(state.browser.tabs().len(), 1);
     assert_eq!(state.recently_closed().len(), 4);
     let shown = &state.toasts.shown.last().unwrap().toast.message;
-    assert_ne!(shown, "The closed page’s sign-ins are unavailable");
+    assert_ne!(shown, "The closed page’s containers are unavailable");
 }
 
 #[test]

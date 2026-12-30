@@ -13,7 +13,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 static REVISION: AtomicU64 = AtomicU64::new(1);
 
 #[derive(Clone, Copy, Hash)]
-pub(crate) struct SignIn<'a> {
+pub(crate) struct Container<'a> {
     pub(crate) profile: ProfileId,
     pub(crate) container: ContainerId,
     pub(crate) space: Option<SpaceId>,
@@ -21,16 +21,16 @@ pub(crate) struct SignIn<'a> {
     pub(crate) color: AccentColor,
 }
 
-impl SignIn<'_> {
+impl Container<'_> {
     pub(crate) fn key(&self) -> (ProfileId, ContainerId) {
         (self.profile, self.container)
     }
 }
 
-/// The New Sign-in dialog.
-pub(crate) struct SignInEditor {
+/// The New Container dialog.
+pub(crate) struct ContainerEditor {
     pub(crate) profile: ProfileId,
-    /// The page to load once the sign-in is made.
+    /// The page to load once the container is made.
     pub(crate) url: Option<String>,
     pub(crate) name: elaris_ui::TextEdit,
     pub(crate) color: AccentColor,
@@ -43,15 +43,15 @@ pub(super) struct Directory {
 }
 
 impl AppState {
-    /// Space order determines menu order. A shared sign-in keeps the oldest Space's name.
-    pub(crate) fn sign_ins(&self) -> Vec<SignIn<'_>> {
+    /// Space order determines menu order. A shared container keeps the oldest Space's name.
+    pub(crate) fn containers(&self) -> Vec<Container<'_>> {
         let mut seen = std::collections::HashSet::new();
         let spaces = self
             .browser
             .spaces()
             .all()
             .iter()
-            .filter_map(|s| self.browser.space_sign_in(s.id));
+            .filter_map(|s| self.browser.space_container_key(s.id));
         let extras = self.openable_profiles().flat_map(|info| {
             let profile = info.id;
             std::iter::once((profile, ContainerId::DEFAULT)).chain(
@@ -64,11 +64,15 @@ impl AppState {
         spaces
             .chain(extras)
             .filter(|key| seen.insert(*key))
-            .filter_map(|(profile, container)| self.sign_in(profile, container))
+            .filter_map(|(profile, container)| self.container_info(profile, container))
             .collect()
     }
 
-    pub(crate) fn sign_in(&self, profile: ProfileId, container: ContainerId) -> Option<SignIn<'_>> {
+    pub(crate) fn container_info(
+        &self,
+        profile: ProfileId,
+        container: ContainerId,
+    ) -> Option<Container<'_>> {
         let owner = self.openable_profiles().find(|info| info.id == profile)?;
         let named = self
             .containers_of(profile)
@@ -80,7 +84,7 @@ impl AppState {
             .spaces()
             .all()
             .iter()
-            .filter(|s| self.browser.space_sign_in(s.id) == Some((profile, container)))
+            .filter(|s| self.browser.space_container_key(s.id) == Some((profile, container)))
             .min_by_key(|s| (s.catalog_id.unwrap_or(u64::MAX), s.id.raw()));
         let label = space
             .map(|s| &s.name)
@@ -95,7 +99,7 @@ impl AppState {
                     .and_then(AccentColor::from_config_key)
             })
             .unwrap_or_default();
-        Some(SignIn {
+        Some(Container {
             profile,
             container,
             space: space.map(|s| s.id),
@@ -104,11 +108,11 @@ impl AppState {
         })
     }
 
-    pub(crate) fn tab_sign_in(&self, tab: &crate::tab::Tab) -> Option<SignIn<'_>> {
+    pub(crate) fn tab_container(&self, tab: &crate::tab::Tab) -> Option<Container<'_>> {
         if !self.has_spaces() || !self.browser.differs_from_space(tab) {
             return None;
         }
-        self.sign_in(tab.profile(), tab.container_id())
+        self.container_info(tab.profile(), tab.container_id())
     }
 
     pub(super) fn sync_containers(&mut self) -> bool {
@@ -130,7 +134,7 @@ impl AppState {
             .openable_profiles()
             .map(|info| {
                 let profile = info.id;
-                // A sign-in can outlive the last Space that used its profile.
+                // A container can outlive the last Space that used its profile.
                 let entries = match self.browser.profile_lease(profile) {
                     Some(lease) => lease.containers(),
                     None => host.as_ref().map_or(Ok(Vec::new()), |host| {
@@ -152,12 +156,12 @@ impl AppState {
             .map_or(Ok(&[]), |entry| entry.1.as_deref().map_err(String::as_str))
     }
 
-    /// Opens the New Sign-in dialog for `profile`, which then loads `url` with what it made.
-    pub(crate) fn edit_sign_in(&mut self, profile: ProfileId, url: Option<String>) {
+    /// Opens the New Container dialog for `profile`, which then loads `url` with what it made.
+    pub(crate) fn edit_container(&mut self, profile: ProfileId, url: Option<String>) {
         if !self.browser.private && self.browser.profile_lease(profile).is_some() {
             self.profile_error = None;
-            self.sign_in_delete = None;
-            self.sign_in_editor = Some(SignInEditor {
+            self.container_delete = None;
+            self.container_editor = Some(ContainerEditor {
                 profile,
                 url,
                 name: elaris_ui::TextEdit::default(),
@@ -166,8 +170,8 @@ impl AppState {
         }
     }
 
-    pub(crate) fn close_sign_in_editor(&mut self) {
-        self.sign_in_editor = None;
+    pub(crate) fn close_container_editor(&mut self) {
+        self.container_editor = None;
         self.profile_error = None;
     }
 
@@ -176,8 +180,8 @@ impl AppState {
         self.sync_profile_directory();
     }
 
-    pub(crate) fn save_sign_in(&mut self, tx: &mut Tx) {
-        let Some(editor) = &self.sign_in_editor else {
+    pub(crate) fn save_container(&mut self, tx: &mut Tx) {
+        let Some(editor) = &self.container_editor else {
             return;
         };
         let profile = editor.profile;
@@ -186,13 +190,13 @@ impl AppState {
             .profile_lease(profile)
             .filter(|_| !self.browser.private)
         else {
-            self.profile_error = Some("These sign-ins are unavailable.".into());
+            self.profile_error = Some("This container is unavailable.".into());
             return;
         };
         match lease.create_container(&editor.name.text, editor.color.config_key()) {
             Ok(id) => {
-                let url = self.sign_in_editor.take().and_then(|editor| editor.url);
-                self.close_sign_in_editor();
+                let url = self.container_editor.take().and_then(|editor| editor.url);
+                self.close_container_editor();
                 self.containers_changed();
                 if let Some(url) = url {
                     self.open_in_container(profile, id, &url, tx);
@@ -202,18 +206,18 @@ impl AppState {
         }
     }
 
-    /// Erases the extra sign-in Settings asked about, or says why it stays.
-    pub(crate) fn delete_sign_in(&mut self, tx: &mut Tx) {
-        let Some((profile, container)) = self.sign_in_delete.take() else {
+    /// Erases the extra container Settings asked about, or says why it stays.
+    pub(crate) fn delete_container(&mut self, tx: &mut Tx) {
+        let Some((profile, container)) = self.container_delete.take() else {
             return;
         };
         self.profile_error = None;
         let site = SiteId { profile, container };
-        let label = self.sign_in_name(site, "These sign-ins");
+        let label = self.container_name(site, "These containers");
         self.erase_unused_site(profile, container, tx, move |state, tx, result| {
             let Err(refusal) = result else {
                 state.profile_error = None;
-                state.toasts.show(tx, "Sign-in deleted");
+                state.toasts.show(tx, "Container deleted");
                 return;
             };
             if state.finishes_erasing_later(site) {
@@ -221,10 +225,10 @@ impl AppState {
                 return;
             }
             state.profile_error = Some(refusal.to_string());
-            // Nothing else can take the sign-in out of a saved window that is not open.
+            // Nothing else can take the container out of a saved window that is not open.
             if refusal == EraseRefusal::SavedWindow {
                 state.offer_skipped_windows(
-                    "Saved windows still use this sign-in",
+                    "Saved windows still use this container",
                     "Reopen them to change their Spaces or close tabs",
                     move |session| {
                         if container == ContainerId::DEFAULT {
@@ -326,24 +330,24 @@ impl AppState {
         None
     }
 
-    fn dismiss_sign_in_menu(&mut self) {
+    fn dismiss_container_menu(&mut self) {
         self.dismiss_context_menu();
         self.dismiss_page_menu();
         self.bookmarks.row_menu = None;
         self.bookmarks.close_bar_menus();
     }
 
-    pub(crate) fn new_sign_in(&mut self, url: &str) {
-        self.dismiss_sign_in_menu();
+    pub(crate) fn new_container(&mut self, url: &str) {
+        self.dismiss_container_menu();
         if !self.has_spaces() || !opens_in_containers(url) {
             return;
         }
         let profile = self.browser.active_profile();
-        self.edit_sign_in(profile, Some(url.to_owned()));
+        self.edit_container(profile, Some(url.to_owned()));
     }
 
     pub(crate) fn open_in_space(&mut self, space: SpaceId, url: &str, tx: &mut Tx) {
-        self.dismiss_sign_in_menu();
+        self.dismiss_container_menu();
         if !self.has_spaces() || !opens_in_containers(url) {
             return;
         }
@@ -368,7 +372,7 @@ impl AppState {
         url: &str,
         tx: &mut Tx,
     ) {
-        self.dismiss_sign_in_menu();
+        self.dismiss_container_menu();
         self.sync_profile_directory();
         let available = self.openable_profiles().any(|p| p.id == profile);
         if self.has_spaces()
@@ -387,6 +391,6 @@ impl AppState {
             }
         }
         self.toasts
-            .show(tx, "Could not open this page with the selected sign-in");
+            .show(tx, "Could not open this page with the selected container");
     }
 }

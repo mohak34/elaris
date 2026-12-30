@@ -24,7 +24,7 @@ impl PinIcon {
 }
 
 impl AppState {
-    /// Pins are shared by all sign-ins and saved in the default profile.
+    /// Pins are shared by all containers and saved in the default profile.
     pub(crate) fn pinned_extensions(&self) -> PinnedExtensions {
         self.app_setting(|settings| settings.pinned_extensions.clone())
     }

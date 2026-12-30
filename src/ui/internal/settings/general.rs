@@ -77,7 +77,7 @@ pub(super) const ENTRIES: &[&Entry] = &[
     &super::profiles::SPACES,
     &super::profiles::START_IN,
     &super::profiles::SHARE_SETTINGS,
-    &super::profiles::OTHER_SIGN_INS,
+    &super::profiles::OTHER_CONTAINERS,
     &FEEDBACK_BAR,
 ];
 

@@ -57,11 +57,11 @@ impl Browser {
 
     /// The extension page a New Tab of the active space opens on.
     pub(crate) fn extension_new_tab(&self) -> Option<String> {
-        let (profile, container) = self.space_sign_in(self.active_space)?;
+        let (profile, container) = self.space_container_key(self.active_space)?;
         self.extension_new_tab_in(profile, container)
     }
 
-    /// The extension page a New Tab of a sign-in opens on.
+    /// The extension page a New Tab of a container opens on.
     pub(crate) fn extension_new_tab_in(
         &self,
         profile: ProfileId,
@@ -155,12 +155,12 @@ impl Browser {
             }
         }
         let site = self.space_site(self.active_space).ok_or(Error::Address(
-            "This Space’s sign-ins are unavailable. Choose another in Edit Space.",
+            "This Space’s container is unavailable. Choose another in Edit Space.",
         ))?;
         self.open_tab_as(address, site)
     }
 
-    /// Opens a tab in the active Space with the selected sign-in.
+    /// Opens a tab in the active Space with the selected container.
     pub(crate) fn open_tab_as(
         &mut self,
         address: &str,

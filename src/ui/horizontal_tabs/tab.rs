@@ -491,7 +491,7 @@ fn titled_icon(state: &AppState, tab: &Tab, active: bool, width: f32, theme: &Th
     }
 }
 
-/// A titled tab keeps its sign-in beside the controls.
+/// A titled tab keeps its container beside the controls.
 fn badged_end(
     state: &AppState,
     tab: &Tab,

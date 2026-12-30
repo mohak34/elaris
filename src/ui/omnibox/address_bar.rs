@@ -13,8 +13,8 @@ use elaris_core::settings::ToolbarItem;
 use elaris_ui::tok::type_;
 use elaris_ui::{Cx, El, Spring, Transition, col, el, row, text};
 
-const SIGN_IN_CHIP: &str = "address-sign-in";
-/// The sign-in label's height in the shrunk compact pill.
+const CONTAINER_CHIP: &str = "address-container";
+/// The container label's height in the shrunk compact pill.
 const PILL_CHIP_HEIGHT: f32 = 16.0;
 
 /// Whether the toolbar field is currently the omnibox editor.
@@ -40,8 +40,8 @@ const FIELD_GAP: f32 = theme::TOOLBAR_EDIT_PADDING + theme::ICON + theme::ROW_GA
 const STAR_FIELD_MIN: f32 =
     2.0 * (theme::HORIZONTAL_FIELD_INSET + theme::CLOSE_BUTTON) + FIELD_GAP + theme::ICON_BUTTON;
 
-/// Reserve the URL and its actions before the sign-in label takes the remaining width.
-/// None means that even with a dot for the sign-in some actions have to leave.
+/// Reserve the URL and its actions before the container label takes the remaining width.
+/// None means that even with a dot for the container some actions have to leave.
 fn launcher_minimum(state: &AppState, width: f32) -> Option<f32> {
     if !width.is_finite() {
         return Some(0.0);
@@ -61,7 +61,7 @@ fn launcher_minimum(state: &AppState, width: f32) -> Option<f32> {
             actions += sidebar::header::zoom_indicator_width(zoom) + theme::NAV_GAP;
         }
     }
-    let chip = if state.tab_sign_in(tab).is_some() {
+    let chip = if state.tab_container(tab).is_some() {
         FIELD_GAP + theme::CLOSE_BUTTON + theme::NAV_GAP - theme::HORIZONTAL_FIELD_INSET
     } else {
         0.0
@@ -119,7 +119,7 @@ pub(in crate::ui) fn address_bar(
     let contained = state
         .browser
         .active_tab()
-        .is_some_and(|tab| state.tab_sign_in(tab).is_some());
+        .is_some_and(|tab| state.tab_container(tab).is_some());
     if contained {
         bar = bar.pr(theme::NAV_GAP);
     }
@@ -300,7 +300,7 @@ pub(in crate::ui) fn address_bar(
         })
         .children(prefix)
         .child(input)
-        .children(sign_in_chip(state, theme));
+        .children(container_chip(state, theme));
     overlays.push(dismiss_layer(state));
     if let Some(bounds) = bounds.filter(|_| hangs) {
         overlays.push(suggestions_panel(state, cx, theme, suggestions, bounds));
@@ -308,10 +308,10 @@ pub(in crate::ui) fn address_bar(
     bar
 }
 
-/// The active tab’s sign-in, at the field's trailing end.
-pub(in crate::ui) fn sign_in_chip(state: &AppState, theme: &Theme) -> Option<El> {
-    let info = state.tab_sign_in(state.browser.active_tab()?)?;
-    Some(crate::ui::profiles::sign_in_chip(info, theme).key(SIGN_IN_CHIP))
+/// The active tab’s container, at the field's trailing end.
+pub(in crate::ui) fn container_chip(state: &AppState, theme: &Theme) -> Option<El> {
+    let info = state.tab_container(state.browser.active_tab()?)?;
+    Some(crate::ui::profiles::container_chip(info, theme).key(CONTAINER_CHIP))
 }
 
 fn address_slot() -> El {
@@ -357,7 +357,7 @@ fn launcher(
             state.zoom_menu,
             Some((_, crate::ui::ZoomAnchor::AddressBar))
         );
-    let container = sign_in_chip(state, theme)
+    let container = container_chip(state, theme)
         .filter(|_| !crowded || (activity.is_empty() && !anchored))
         .map(|chip| {
             if crowded {
@@ -427,7 +427,7 @@ fn launcher(
         let width = |key| elaris_ui::memo::layout_size(key).map_or(0.0, |size| size[0]);
         let chip = container
             .as_ref()
-            .map_or(0.0, |_| width(SIGN_IN_CHIP) + theme::NAV_GAP);
+            .map_or(0.0, |_| width(CONTAINER_CHIP) + theme::NAV_GAP);
         let balance = width("toolbar-actions") + chip - width("toolbar-navigation");
         bar.child(
             controls("toolbar-navigation")

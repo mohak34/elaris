@@ -320,12 +320,12 @@ impl AppState {
     /// Why `closed` cannot reopen now.
     fn cannot_reopen_message(&self, closed: &RecentlyClosedTab) -> &'static str {
         match self.reopen_space(closed) {
-            None => "To reopen this favourite, create a Space with its sign-ins",
+            None => "To reopen this favourite, create a Space with its container",
             Some(space) => self
                 .browser
                 .restore_target(&closed.url, space, closed.profile)
                 .err()
-                .unwrap_or("The closed page’s sign-ins are unavailable"),
+                .unwrap_or("The closed page’s containers are unavailable"),
         }
     }
 

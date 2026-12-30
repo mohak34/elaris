@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
-//! The sign-ins that each extension works in, which the Extensions page lists and changes.
+//! The containers that each extension works in, which the Extensions page lists and changes.
 
 use super::{AppState, REMOVALS};
 use crate::engine::Command;
@@ -40,7 +40,7 @@ impl AppState {
         self.change_extension_access(|access| access.set(extension, profile, container, on));
     }
 
-    /// Saves what `change` does to the sign-ins that extensions work in, if it changes anything,
+    /// Saves what `change` does to the containers that extensions work in, if it changes anything,
     /// and applies it to open pages.
     pub(in crate::app) fn change_extension_access(
         &mut self,
@@ -58,7 +58,7 @@ impl AppState {
         self.sync_extension_access();
     }
 
-    /// Follows the sign-ins that extensions work in, which any window can change.
+    /// Follows the containers that extensions work in, which any window can change.
     pub(in crate::app) fn sync_extension_access(&mut self) -> bool {
         if self.browser.private {
             return false;

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
-//! Choosing a sign-in or Space from the New Tab button and page menus.
+//! Choosing a container or Space from the New Tab button and page menus.
 
 use super::*;
 use elaris_core::context::{ContainerId, ProfileId};
@@ -61,7 +61,7 @@ fn active_owner(state: &AppState) -> (elaris_session::spaces::SpaceId, ProfileId
 }
 
 #[test]
-fn new_tab_shortcut_on_a_foreign_blank_uses_the_spaces_sign_in() {
+fn new_tab_shortcut_on_a_foreign_blank_uses_the_spaces_container() {
     let (mut runtime, university) = window();
     let state = &mut runtime.state;
     let tx = &mut Tx::default();
@@ -83,7 +83,7 @@ fn new_tab_shortcut_on_a_foreign_blank_uses_the_spaces_sign_in() {
 }
 
 #[test]
-fn the_new_tab_menu_opens_a_tab_with_the_chosen_sign_in_here() {
+fn the_new_tab_menu_opens_a_tab_with_the_chosen_container_here() {
     let (mut runtime, work) = window();
     let (x, y) = centre(&mut runtime, |element| {
         element.key.as_deref() == Some("new-tab")
@@ -112,7 +112,7 @@ fn the_new_tab_menu_opens_a_tab_with_the_chosen_sign_in_here() {
 
 /// The strip's button and the toolbar's offer the same choice as the sidebar's.
 #[test]
-fn every_new_tab_button_offers_sign_ins() {
+fn every_new_tab_button_offers_containers() {
     use elaris_core::settings::{TabLayout, ToolbarArea, ToolbarItem};
     for (layout, key) in [
         (TabLayout::Vertical, "new-tab"),
@@ -147,7 +147,7 @@ fn every_new_tab_button_offers_sign_ins() {
 }
 
 #[test]
-fn new_tab_in_distinguishes_a_sign_in_and_space_with_the_same_name() {
+fn new_tab_in_distinguishes_a_container_and_space_with_the_same_name() {
     for pick_space in [false, true] {
         let (mut runtime, work) = window();
         let home = runtime.state.browser.active_space();
@@ -181,7 +181,7 @@ fn new_tab_in_distinguishes_a_sign_in_and_space_with_the_same_name() {
 }
 
 #[test]
-fn destination_menus_keep_the_same_width_and_divider_gaps_across_sign_ins() {
+fn destination_menus_keep_the_same_width_and_divider_gaps_across_containers() {
     for font in ["Inter", "Allo Variable"] {
         let geometry = |on_tab: bool| {
             let (mut runtime, work) = window();
@@ -228,7 +228,7 @@ fn destination_menus_keep_the_same_width_and_divider_gaps_across_sign_ins() {
 }
 
 #[test]
-fn one_sign_in_still_offers_to_create_another() {
+fn one_container_still_offers_to_create_another() {
     let root = tempfile::tempdir().unwrap();
     let _host =
         crate::profiles::host(elaris_core::paths::Paths::for_profile_root(root.path())).unwrap();
@@ -243,7 +243,7 @@ fn one_sign_in_still_offers_to_create_another() {
         runtime
             .elements()
             .iter()
-            .any(|e| e.label.as_deref() == Some("New sign-in…"))
+            .any(|e| e.label.as_deref() == Some("New Container…"))
     );
     crate::app::unregister_window(runtime.state.window_id);
 }
@@ -297,7 +297,7 @@ fn owner_badges_in(
     runtime.frame(0.0);
     let elements = runtime.elements();
     let badged = |id: crate::tab::TabId| {
-        let key = format!("tab-sign-in-{}", id.raw());
+        let key = format!("tab-container-{}", id.raw());
         elements
             .iter()
             .any(|element| !element.exiting && element.key.as_deref() == Some(key.as_str()))
@@ -312,7 +312,7 @@ fn owner_badges_in(
             .find(|element| element.key.as_deref() == Some(key.as_str()))
             .and_then(|element| element.label.clone())
     };
-    assert_eq!(label(foreign).as_deref(), Some("Work page, Work sign-in"));
+    assert_eq!(label(foreign).as_deref(), Some("Work page, Work container"));
     assert_eq!(label(own).as_deref(), Some("Own"));
 }
 
@@ -329,7 +329,7 @@ fn a_tab_shown_as_its_icon_keeps_its_owner_badge() {
             .into_iter()
             .find(|element| !element.exiting && element.key.as_deref() == Some(key.as_str()))
     };
-    let badge = |id: TabId| format!("tab-sign-in-{}", id.raw());
+    let badge = |id: TabId| format!("tab-container-{}", id.raw());
     for layout in [TabLayout::Vertical, TabLayout::Horizontal] {
         let (mut runtime, work) = window();
         let state = &mut runtime.state;
@@ -376,7 +376,7 @@ fn a_tab_shown_as_its_icon_keeps_its_owner_badge() {
         }
         let label = shown(&mut runtime, crate::ui::horizontal_tabs::key(alone))
             .and_then(|element| element.label);
-        assert_eq!(label.as_deref(), Some("Page, Work sign-in"));
+        assert_eq!(label.as_deref(), Some("Page, Work container"));
     }
 }
 
@@ -413,7 +413,7 @@ fn the_hidden_tabs_menu_names_the_profile_of_a_tab_of_another() {
             .key
             .as_deref()
             .is_some_and(|key| key.starts_with("tab-overflow-item"))
-            && element.label.as_deref() == Some("Work page, Work sign-in")
+            && element.label.as_deref() == Some("Work page, Work container")
     }));
 }
 
@@ -445,7 +445,7 @@ fn offers(runtime: &Runtime<AppState>, label: &str) -> bool {
 }
 
 #[test]
-fn bookmark_menus_open_the_saved_address_with_the_chosen_sign_in() {
+fn bookmark_menus_open_the_saved_address_with_the_chosen_container() {
     const URL: &str = "https://bookmark.example/";
     for bar in [true, false] {
         let (mut runtime, work) = window();
@@ -742,7 +742,7 @@ fn a_tab_menu_copies_a_background_tab_but_not_a_page_it_has_left() {
 }
 
 #[test]
-fn open_in_skips_sign_ins_being_deleted() {
+fn open_in_skips_containers_being_deleted() {
     const TITLE: &str = "Open in";
     let (mut runtime, _) = window();
     let new_tab = runtime.state.browser.active_tab().unwrap().id();
@@ -871,9 +871,9 @@ fn a_picked_default_profile_opens_the_extension_new_tab_in_any_space() {
     }
 }
 
-/// Turned on for another sign-in, an extension's page opens there and in no other.
+/// Turned on for another container, an extension's page opens there and in no other.
 #[test]
-fn a_new_tab_opens_the_page_of_an_extension_turned_on_for_its_sign_in() {
+fn a_new_tab_opens_the_page_of_an_extension_turned_on_for_its_container() {
     use elaris_core::context::{ContainerId, ContextKey};
     const WORK_PAGE: &str = "moz-extension://00000000-0000-4000-8000-000000000002/tab.html";
     let (mut runtime, work) = window();
@@ -882,7 +882,7 @@ fn a_new_tab_opens_the_page_of_an_extension_turned_on_for_its_sign_in() {
     state.browser.connect(engine);
     let bindings = crate::engine::Update::ExtensionBindings(elaris::ladybird::ExtensionBindings {
         sessions: vec![elaris::ladybird::SessionBindings {
-            sign_in: Some(ContextKey::Persistent(work, ContainerId::DEFAULT)),
+            container: Some(ContextKey::Persistent(work, ContainerId::DEFAULT)),
             new_tab: Some(WORK_PAGE.into()),
             new_tab_owner: Some("tabs".into()),
             ..Default::default()
@@ -921,7 +921,7 @@ fn a_new_tab_opens_the_page_of_an_extension_turned_on_for_its_sign_in() {
 }
 
 #[test]
-fn a_new_window_uses_an_already_running_sign_ins_override_without_losing_its_owner() {
+fn a_new_window_uses_an_already_running_containers_override_without_losing_its_owner() {
     use elaris_core::context::ContextKey;
     let root = tempfile::tempdir().unwrap();
     let host =
@@ -938,7 +938,7 @@ fn a_new_window_uses_an_already_running_sign_ins_override_without_losing_its_own
         .send(crate::engine::Update::ExtensionBindings(
             elaris::ladybird::ExtensionBindings {
                 sessions: vec![elaris::ladybird::SessionBindings {
-                    sign_in: Some(ContextKey::Persistent(profile, university)),
+                    container: Some(ContextKey::Persistent(profile, university)),
                     new_tab: Some(EXTENSION_PAGE.into()),
                     new_tab_owner: Some("tabs".into()),
                     ..Default::default()

@@ -327,7 +327,7 @@ impl Ladybird {
     }
 
     pub fn report_window(&mut self, report: &crate::ladybird::WindowReport) -> Result<(), String> {
-        let session = match report.sign_in {
+        let session = match report.container {
             // A session that has closed took its extensions with it.
             Some(key) => match self.native_of(key) {
                 Ok(session) => session.0.get(),

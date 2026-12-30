@@ -753,7 +753,7 @@ impl super::AppState {
         self.bring_to_front(tab, added)
     }
 
-    /// Opens a new active tab in the Space on screen with the selected sign-in.
+    /// Opens a new active tab in the Space on screen with the selected container.
     pub(crate) fn open_tab_in_front_as(
         &mut self,
         url: &str,

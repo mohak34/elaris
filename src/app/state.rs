@@ -320,9 +320,9 @@ pub(crate) struct AppState {
     /// The host filter above Settings' list of saved site settings.
     pub(crate) site_filter: TextEdit,
     pub(crate) spaces_ui: super::space_actions::SpaceUi,
-    pub(crate) sign_in_editor: Option<super::containers::SignInEditor>,
-    /// The extra sign-in Settings is asking whether to erase.
-    pub(crate) sign_in_delete: Option<(
+    pub(crate) container_editor: Option<super::containers::ContainerEditor>,
+    /// The extra container Settings is asking whether to erase.
+    pub(crate) container_delete: Option<(
         elaris_core::context::ProfileId,
         elaris_core::context::ContainerId,
     )>,
@@ -333,7 +333,7 @@ pub(crate) struct AppState {
     /// a read of the registry file and opens no profile.
     pub(crate) profile_directory: Vec<elaris_core::profiles::ProfileInfo>,
     pub(super) profile_directory_revision: u64,
-    /// Why the last change to a sign-in failed, until the next one.
+    /// Why the last change to a container failed, until the next one.
     pub(crate) profile_error: Option<String>,
     /// The filter above Settings' list of keyboard shortcuts.
     pub(crate) shortcut_filter: TextEdit,

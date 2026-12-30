@@ -6,7 +6,7 @@ use elaris_core::extension_access::ExtensionAccess;
 
 const NOTES: &str = "notes@example.org";
 
-struct SignIns {
+struct Containers {
     page: Page,
     host: std::sync::Arc<crate::profiles::Profiles>,
     office: ContainerId,
@@ -15,7 +15,7 @@ struct SignIns {
 }
 
 /// The Extensions page with a container in the default profile and a second profile.
-fn sign_ins() -> SignIns {
+fn containers() -> Containers {
     let root = tempfile::tempdir().unwrap();
     let paths = elaris_core::paths::Paths::for_profile_root(root.path());
     let host = crate::profiles::host(paths).unwrap();
@@ -25,7 +25,7 @@ fn sign_ins() -> SignIns {
     let mut page = Page::open();
     page.answer(list(vec![extension(NOTES, true), extension("other", true)]));
     page.frame();
-    SignIns {
+    Containers {
         page,
         host,
         office,
@@ -34,7 +34,7 @@ fn sign_ins() -> SignIns {
     }
 }
 
-impl SignIns {
+impl Containers {
     fn close(self) {
         crate::app::unregister_window(self.page.runtime.state.window_id);
     }
@@ -57,14 +57,14 @@ impl SignIns {
 }
 
 #[test]
-fn each_sign_in_has_a_switch_that_turns_one_extension_on_there() {
-    let mut signed = sign_ins();
-    let labels = signed.page.runtime.state.sign_ins();
+fn each_container_has_a_switch_that_turns_one_extension_on_there() {
+    let mut signed = containers();
+    let labels = signed.page.runtime.state.containers();
     assert_eq!(labels[0].key(), (ProfileId::DEFAULT, ContainerId::DEFAULT));
     assert_eq!(
         labels[1..]
             .iter()
-            .map(|sign_in| (sign_in.profile, sign_in.container, sign_in.label))
+            .map(|container| (container.profile, container.container, container.label))
             .collect::<Vec<_>>(),
         [
             (ProfileId::DEFAULT, signed.office, "Office"),
@@ -106,7 +106,7 @@ fn each_sign_in_has_a_switch_that_turns_one_extension_on_there() {
 
 #[test]
 fn saving_an_unrelated_setting_cannot_restore_a_grant_revoked_in_another_window() {
-    let mut signed = sign_ins();
+    let mut signed = containers();
     let site = (ProfileId::DEFAULT, signed.office);
     let state = &mut signed.page.runtime.state;
     state.set_extension_works_in(NOTES, site, true);
@@ -126,7 +126,7 @@ fn saving_an_unrelated_setting_cannot_restore_a_grant_revoked_in_another_window(
 
 #[test]
 fn a_window_with_an_old_extension_list_cannot_grant_access_after_removal() {
-    let mut signed = sign_ins();
+    let mut signed = containers();
     let site = (ProfileId::DEFAULT, signed.office);
     let mut other = Page::open();
     let page = &mut signed.page;
@@ -172,16 +172,16 @@ fn a_window_with_an_old_extension_list_cannot_grant_access_after_removal() {
 }
 
 #[test]
-fn another_sign_in_shows_only_its_own_buttons_without_management_controls() {
-    let mut signed = sign_ins();
-    let office = signed.page.runtime.state.sign_ins()[1].key();
+fn another_container_shows_only_its_own_buttons_without_management_controls() {
+    let mut signed = containers();
+    let office = signed.page.runtime.state.containers()[1].key();
     signed.page.runtime.update(move |state, tx| {
         state.set_extension_works_in(NOTES, office, true);
         state.set_extension_pinned(NOTES, true);
         state.set_extension_pinned("other", true);
         state.open_in_container(office.0, office.1, "https://example.org/", tx);
         let tab = state.browser.active_tab().unwrap().id();
-        // Another sign-in's stale button must not survive a revocation.
+        // Another container's stale button must not survive a revocation.
         state.browser.tab_mut(tab).unwrap().extensions =
             Some(vec![button(7, NOTES), button(9, "other")]);
         state.site_permissions_open = true;
@@ -203,11 +203,11 @@ fn another_sign_in_shows_only_its_own_buttons_without_management_controls() {
 }
 
 #[test]
-fn each_sign_ins_sidebar_returns_with_its_tabs() {
-    let mut signed = sign_ins();
+fn each_containers_sidebar_returns_with_its_tabs() {
+    let mut signed = containers();
     let page = &mut signed.page;
     let state = &mut page.runtime.state;
-    let office = state.sign_ins()[1].key();
+    let office = state.containers()[1].key();
     state.set_extension_works_in(NOTES, office, true);
     let url = "https://example.org/";
     let ordinary = state.browser.open_tab(url).unwrap();
@@ -237,8 +237,8 @@ fn each_sign_ins_sidebar_returns_with_its_tabs() {
 
 #[test]
 fn removing_an_extension_on_the_page_forgets_grants_even_when_deletion_is_pending() {
-    let mut signed = sign_ins();
-    let office = signed.page.runtime.state.sign_ins()[1].key();
+    let mut signed = containers();
+    let office = signed.page.runtime.state.containers()[1].key();
     signed.page.runtime.update(move |state, _| {
         state.set_extension_works_in(NOTES, office, true);
         state.set_extension_works_in("other", office, true);
@@ -293,18 +293,18 @@ fn removing_an_extension_on_the_page_forgets_grants_even_when_deletion_is_pendin
 
 #[test]
 fn removing_an_extension_from_site_controls_forgets_where_it_works() {
-    let mut signed = sign_ins();
+    let mut signed = containers();
     let list: Vec<_> = signed
         .page
         .runtime
         .state
-        .sign_ins()
+        .containers()
         .iter()
         .map(|site| site.key())
         .collect();
     signed.page.runtime.update(move |state, _| {
-        for &sign_in in &list[1..] {
-            state.set_extension_works_in(NOTES, sign_in, true);
+        for &container in &list[1..] {
+            state.set_extension_works_in(NOTES, container, true);
         }
         state.set_extension_works_in("other", list[1], true);
     });
@@ -327,23 +327,23 @@ fn removing_an_extension_from_site_controls_forgets_where_it_works() {
 }
 
 #[test]
-fn deleting_a_sign_in_forgets_the_extensions_turned_on_there() {
-    let mut signed = sign_ins();
+fn deleting_a_container_forgets_the_extensions_turned_on_there() {
+    let mut signed = containers();
     let list: Vec<_> = signed
         .page
         .runtime
         .state
-        .sign_ins()
+        .containers()
         .iter()
         .map(|site| site.key())
         .collect();
     let (office, work) = (signed.office, signed.work);
     signed.page.runtime.update(move |state, tx| {
-        for &sign_in in &list[1..] {
-            state.set_extension_works_in(NOTES, sign_in, true);
+        for &container in &list[1..] {
+            state.set_extension_works_in(NOTES, container, true);
         }
-        state.sign_in_delete = Some((ProfileId::DEFAULT, office));
-        state.delete_sign_in(tx);
+        state.container_delete = Some((ProfileId::DEFAULT, office));
+        state.delete_container(tx);
         assert_eq!(state.profile_error, None);
     });
     let mut left = ExtensionAccess::default();
@@ -351,13 +351,13 @@ fn deleting_a_sign_in_forgets_the_extensions_turned_on_there() {
     assert_eq!(signed.saved(), left);
 
     signed.page.runtime.update(move |state, tx| {
-        state.sign_in_delete = Some((work, ContainerId::DEFAULT));
-        state.delete_sign_in(tx);
+        state.container_delete = Some((work, ContainerId::DEFAULT));
+        state.delete_container(tx);
         assert_eq!(state.profile_error, None);
     });
     assert_eq!(signed.saved(), ExtensionAccess::default());
     signed.page.frame();
-    assert_eq!(signed.page.runtime.state.sign_ins().len(), 1);
+    assert_eq!(signed.page.runtime.state.containers().len(), 1);
     assert_eq!(signed.host.list().unwrap().len(), 1);
     signed.close();
 }

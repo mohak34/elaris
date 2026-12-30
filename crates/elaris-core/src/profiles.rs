@@ -127,7 +127,7 @@ impl ProfileLease {
         if self.registry.get(self.id)?.state != ProfileState::Active {
             return Err(io::Error::new(
                 io::ErrorKind::NotFound,
-                "these sign-ins are unavailable",
+                "this container is unavailable",
             ));
         }
         let name = format!("Identity-{}", container.raw());
@@ -139,7 +139,7 @@ impl ProfileLease {
                 if record.state != ProfileState::Active
                     || !lease.registry.owns_root(&lease.native_base, record.owner)?
                 {
-                    return Err(invalid("could not verify ownership of the sign-in data"));
+                    return Err(invalid("could not verify ownership of the container data"));
                 }
                 &lease.native_base
             }
@@ -316,18 +316,18 @@ impl ProfileRegistry {
                 .iter()
                 .any(|record| record.name.to_lowercase() == name.trim().to_lowercase())
         {
-            return Err(invalid("Choose a different sign-in name."));
+            return Err(invalid("Choose a different container name."));
         }
         let raw = document.next_id;
         let id =
-            ProfileId::from_raw(raw).ok_or_else(|| invalid("No more sign-ins can be created."))?;
+            ProfileId::from_raw(raw).ok_or_else(|| invalid("No more containers can be created."))?;
         document.next_id = raw
             .checked_add(1)
-            .ok_or_else(|| invalid("No more sign-ins can be created."))?;
+            .ok_or_else(|| invalid("No more containers can be created."))?;
         let mut owner = [0; 16];
         getrandom::fill(&mut owner).map_err(|error| {
             io::Error::other(format!(
-                "could not create an ownership token for the sign-in data: {error}"
+                "could not create an ownership token for the container data: {error}"
             ))
         })?;
         document.profiles.push(Record {
@@ -460,7 +460,7 @@ impl ProfileRegistry {
         if record.state != ProfileState::Active {
             return Err(io::Error::new(
                 io::ErrorKind::NotFound,
-                "these sign-ins are unavailable",
+                "this container is unavailable",
             ));
         }
         if id != ProfileId::DEFAULT && !self.owns_root(&self.root(id), record.owner)? {
@@ -472,7 +472,7 @@ impl ProfileRegistry {
             Err(TryLockError::WouldBlock) => {
                 return Err(io::Error::new(
                     io::ErrorKind::WouldBlock,
-                    "these sign-ins are being updated",
+                    "this container is being updated",
                 ));
             }
             Err(TryLockError::Error(error)) => return Err(error),
@@ -635,7 +635,7 @@ impl ProfileRegistry {
             .iter()
             .find(|record| record.id == id.raw())
             .cloned()
-            .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "unknown sign-ins"))
+            .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "unknown containers"))
     }
 
     fn registry_file(&self) -> PathBuf {
@@ -661,7 +661,7 @@ impl ProfileRegistry {
             Ok(()) => Ok(file),
             Err(TryLockError::WouldBlock) => Err(io::Error::new(
                 io::ErrorKind::WouldBlock,
-                "these sign-ins are still in use",
+                "this container is still in use",
             )),
             Err(TryLockError::Error(error)) => Err(error),
         }
@@ -682,29 +682,29 @@ impl ProfileRegistry {
     fn load(&self) -> io::Result<Document> {
         let path = self.registry_file();
         if !path.symlink_metadata()?.is_file() {
-            return Err(invalid("the sign-in index is not a regular file"));
+            return Err(invalid("the container index is not a regular file"));
         }
         let document: Document = serde_json::from_slice(&fs::read(&path)?)
-            .map_err(|error| invalid(format!("the sign-in index is damaged: {error}")))?;
+            .map_err(|error| invalid(format!("the container index is damaged: {error}")))?;
         if document.version != VERSION {
             return Err(invalid(
-                "the sign-in index is from another version of Elaris",
+                "the container index is from another version of Elaris",
             ));
         }
         let mut seen = std::collections::HashSet::new();
         for record in &document.profiles {
             if record.id == 0 || record.id >= document.next_id || !seen.insert(record.id) {
-                return Err(invalid("the sign-in index has invalid entries"));
+                return Err(invalid("the container index has invalid entries"));
             }
             valid_name(&record.name)
-                .map_err(|_| invalid("the sign-in index has an invalid name"))?;
+                .map_err(|_| invalid("the container index has an invalid name"))?;
         }
         let default = document
             .profiles
             .iter()
             .find(|record| record.id == ProfileId::DEFAULT.raw());
         if default.is_none_or(|record| record.state != ProfileState::Active) {
-            return Err(invalid("the sign-in index is missing its default entry"));
+            return Err(invalid("the container index is missing its default entry"));
         }
         Ok(document)
     }

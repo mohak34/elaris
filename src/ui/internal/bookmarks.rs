@@ -499,7 +499,7 @@ fn row_menu(
                 }),
         );
         if let Some(url) = bookmark.url() {
-            menu = crate::ui::profiles::sign_in_menu(
+            menu = crate::ui::profiles::container_menu(
                 state,
                 menu,
                 crate::app::CopySource::Bookmark(id),

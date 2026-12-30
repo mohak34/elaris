@@ -433,10 +433,10 @@ fn a_crowded_container_field_keeps_the_url_and_activity_inside() {
     let profile = elaris_core::context::ProfileId::DEFAULT;
     let (engine, _fake) = crate::engine::Engine::fake();
     state.browser.connect(engine);
-    state.edit_sign_in(profile, None);
-    state.sign_in_editor.as_mut().unwrap().name = elaris_ui::TextEdit::new("Office");
+    state.edit_container(profile, None);
+    state.container_editor.as_mut().unwrap().name = elaris_ui::TextEdit::new("Office");
     let mut tx = Tx::default();
-    state.save_sign_in(&mut tx);
+    state.save_container(&mut tx);
     let id = state.containers_of(profile).unwrap()[0].id;
     state.open_in_container(profile, id, URL, &mut tx);
     let tab = state.browser.active_tab().unwrap().id();
@@ -516,7 +516,7 @@ fn a_crowded_container_field_keeps_the_url_and_activity_inside() {
             ("translate-button", roomy),
             ("bookmark-star", roomy),
             ("zoom-indicator", roomy || zoom_open),
-            ("address-sign-in", roomy || used == 0),
+            ("address-container", roomy || used == 0),
         ] {
             assert_eq!(window.presented(key).is_some(), shown, "{key} at {width}");
             if shown {
@@ -527,7 +527,7 @@ fn a_crowded_container_field_keeps_the_url_and_activity_inside() {
         }
         assert_eq!(window.presented("page-zoom-out").is_some(), zoom_open);
         assert!(rect(&window, &horizontal_tabs::key(tab))[0] >= left + field);
-        // This sign-in has no extension grants.
+        // This container has no extension grants.
         assert!(window.presented("toolbar-pinned-extension-a").is_none());
     }
 }

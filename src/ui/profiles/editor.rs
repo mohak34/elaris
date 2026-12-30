@@ -8,19 +8,19 @@ use elaris_ui::{
     tok::{space, type_},
 };
 
-/// The New Sign-in dialog.
+/// The New Container dialog.
 pub(in crate::ui) fn view(state: &AppState, theme: &Theme, overlays: &mut Vec<El>) {
-    let Some(editor) = &state.sign_in_editor else {
+    let Some(editor) = &state.container_editor else {
         return;
     };
     let kit = theme.dialog_kit();
-    let title = "New Sign-in";
-    let field_label = "Sign-in name";
-    let field = widgets::search_editor(theme, &editor.name, "sign-in-name", field_label, |state| {
-        &mut state.sign_in_editor.as_mut().unwrap().name
+    let title = "New Container";
+    let field_label = "Container name";
+    let field = widgets::search_editor(theme, &editor.name, "container-name", field_label, |state| {
+        &mut state.container_editor.as_mut().unwrap().name
     })
     .on_input_change(|state: &mut AppState, _| state.profile_error = None)
-    .on_submit(AppState::save_sign_in)
+    .on_submit(AppState::save_container)
     .autofocus();
     let field = widgets::field_frame(theme, field);
     let body = col()
@@ -50,14 +50,14 @@ pub(in crate::ui) fn view(state: &AppState, theme: &Theme, overlays: &mut Vec<El
         );
     let mut colors = row()
         .role("radiogroup")
-        .label("Sign-in colour")
+        .label("Container colour")
         .focus_group()
         .gap(space::S1)
         .flex_wrap();
     for color in elaris_core::appearance::AccentColor::ALL {
         let selected = editor.color == color;
         let mut swatch = el()
-            .key(format!("sign-in-{}", color.config_key()))
+            .key(format!("container-{}", color.config_key()))
             .role("radio")
             .label(color.label())
             .help(color.label())
@@ -71,7 +71,7 @@ pub(in crate::ui) fn view(state: &AppState, theme: &Theme, overlays: &mut Vec<El
             .hover(theme.hover)
             .press(theme.press)
             .on_press(move |state: &mut AppState| {
-                if let Some(editor) = state.sign_in_editor.as_mut() {
+                if let Some(editor) = state.container_editor.as_mut() {
                     editor.color = color;
                 }
             })
@@ -106,17 +106,17 @@ pub(in crate::ui) fn view(state: &AppState, theme: &Theme, overlays: &mut Vec<El
         &kit,
         [
             controls::editor_cancel()
-                .on_press(AppState::close_sign_in_editor)
+                .on_press(AppState::close_container_editor)
                 .build(&kit)
-                .key("sign-in-cancel"),
+                .key("container-cancel"),
             controls::editor_submit("Save")
-                .on_press_tx(AppState::save_sign_in)
+                .on_press_tx(AppState::save_container)
                 .build(&kit)
-                .key("sign-in-save"),
+                .key("container-save"),
         ],
     );
     let panel = col()
-        .key("sign-in-editor")
+        .key("container-editor")
         .role("dialog")
         .label(title)
         .w_full()
@@ -131,7 +131,7 @@ pub(in crate::ui) fn view(state: &AppState, theme: &Theme, overlays: &mut Vec<El
         .child(body.child(intro).child(form))
         .child(actions);
     overlays.push(
-        el().key("sign-in-scrim")
+        el().key("container-scrim")
             .absolute(0.0, 0.0)
             .w_full()
             .h_full()
@@ -141,7 +141,7 @@ pub(in crate::ui) fn view(state: &AppState, theme: &Theme, overlays: &mut Vec<El
     );
     overlays.push(
         col()
-            .key("sign-in-layer")
+            .key("container-layer")
             .absolute(0.0, 0.0)
             .w_full()
             .h_full()
@@ -149,7 +149,7 @@ pub(in crate::ui) fn view(state: &AppState, theme: &Theme, overlays: &mut Vec<El
             .center()
             .child(
                 kit.elevate(panel, &kit.elevation.overlay)
-                    .modal(false, AppState::close_sign_in_editor),
+                    .modal(false, AppState::close_container_editor),
             ),
     );
 }

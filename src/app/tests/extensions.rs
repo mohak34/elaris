@@ -823,7 +823,7 @@ fn private_windows_do_not_manage_extensions() {
             .extensions_page
             .load_error
             .as_deref()
-            .is_some_and(|error| error.contains("regular tab using the original sign-ins"))
+            .is_some_and(|error| error.contains("regular tab using the original container"))
     );
 }
 

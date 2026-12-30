@@ -15,7 +15,7 @@ const SECTIONS: &[(&Icon, &str, &[&str])] = &[
         &icons::SYSTEM,
         "On this device",
         &[
-            "Elaris saves your history, open tabs, bookmarks, settings, site permissions and download records on this device. Ladybird, the web engine, keeps cookies and cached files separate for each set of sign-ins.",
+            "Elaris saves your history, open tabs, bookmarks, settings, site permissions and download records on this device. Ladybird, the web engine, keeps cookies and cached files separate for each container.",
             "In Settings → Privacy & security → Clear browsing data, you can remove visits, site data, cached files and download history. Clearing download history keeps the files you downloaded. You can remove bookmarks and reset settings separately.",
         ],
     ),
@@ -40,7 +40,7 @@ const SECTIONS: &[(&Icon, &str, &[&str])] = &[
         &icons::SHIELD,
         "Privacy controls",
         &[
-            "By default, Elaris sends the Global Privacy Control signal to ask websites not to sell or share your personal information. To turn it off, go to Settings → Privacy & security → Website privacy in a regular window using the original sign-ins. Restart Elaris to apply the change to all Spaces and private windows.",
+            "By default, Elaris sends the Global Privacy Control signal to ask websites not to sell or share your personal information. To turn it off, go to Settings → Privacy & security → Website privacy in a regular window using the original container. Restart Elaris to apply the change to all Spaces and private windows.",
             "Elaris Shields updates enabled filter lists daily and checks requests on this device. The optional log of blocked hosts stays in memory for the current page only. It isn’t available in private windows.",
         ],
     ),

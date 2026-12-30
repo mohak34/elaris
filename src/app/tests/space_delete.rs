@@ -119,7 +119,7 @@ fn toast(state: &AppState) -> &str {
 }
 
 #[test]
-fn shared_sign_ins_win_over_a_closer_neighbour() {
+fn shared_containers_win_over_a_closer_neighbour() {
     let mut desk = Desk::new();
     let state = &mut desk.state;
     let first = state.browser.spaces().first();
@@ -141,7 +141,7 @@ fn shared_sign_ins_win_over_a_closer_neighbour() {
 }
 
 #[test]
-fn original_sign_ins_follow_the_tabs_to_the_neighbour() {
+fn original_containers_follow_the_tabs_to_the_neighbour() {
     let mut desk = Desk::new();
     let state = &mut desk.state;
     let first = state.browser.spaces().first();
@@ -164,7 +164,7 @@ fn original_sign_ins_follow_the_tabs_to_the_neighbour() {
 }
 
 #[test]
-fn deleting_named_sign_ins_closes_pins_and_forgets_only_their_history() {
+fn deleting_named_containers_closes_pins_and_forgets_only_their_history() {
     let mut desk = Desk::new();
     let home = desk.state.browser.spaces().first();
     desk.state.browser.focus_space(home);
@@ -194,7 +194,7 @@ fn deleting_named_sign_ins_closes_pins_and_forgets_only_their_history() {
     assert!(disk().windows[0].uses_container(1, desk.id.raw()));
     assert!(
         desk.ask()
-            .contains("Its 2 tabs close and its sign-ins are erased.")
+            .contains("Its 2 tabs close and its logins and site data are erased.")
     );
     desk.confirm();
     assert!(!desk.exists());
@@ -229,7 +229,7 @@ fn a_separate_space_erases_its_profile_after_teardown() {
     let message = ask(state, space);
     assert!(
         message.contains(
-            "Its tab closes and its sign-ins, history, bookmarks and settings are erased."
+            "Its tab closes and its logins, site data, history, bookmarks and settings are erased."
         )
     );
     assert!(message.contains("Downloaded files and passkeys stay."));
@@ -302,18 +302,18 @@ fn a_catalog_entry_without_an_open_window_blocks_profile_erase() {
 }
 
 #[test]
-fn another_windows_tab_keeps_the_sign_in() {
+fn another_windows_tab_keeps_the_container() {
     let mut desk = Desk::new();
     let tab = desk.tab();
     desk.state.persist_session();
     let mut other = AppState::new_window();
     other.open_in_container(HOME, desk.id, MAIL, &mut Tx::default());
     other.persist_session();
-    assert!(desk.ask().contains("“Campus” stays in Other sign-ins"));
+    assert!(desk.ask().contains("“Campus” stays in Other Containers"));
     desk.confirm();
     assert!(desk.exists());
     assert!(desk.state.browser.tab(tab).is_some());
-    assert!(toast(&desk.state).contains("Other sign-ins"));
+    assert!(toast(&desk.state).contains("Other Containers"));
     assert_eq!(
         erase(&mut desk.state, HOME, desk.id),
         Err(EraseRefusal::Window)
@@ -322,7 +322,7 @@ fn another_windows_tab_keeps_the_sign_in() {
 }
 
 #[test]
-fn a_skipped_window_keeps_the_sign_in() {
+fn a_skipped_window_keeps_the_container() {
     let mut desk = Desk::new();
     let mut other = AppState::new_window();
     other.open_in_container(HOME, desk.id, MAIL, &mut Tx::default());
@@ -342,14 +342,14 @@ fn a_skipped_window_keeps_the_sign_in() {
 }
 
 #[test]
-fn a_favourite_keeps_the_sign_in() {
+fn a_favourite_keeps_the_container() {
     let mut desk = Desk::new();
     let favourite = desk.tab();
     desk.state
         .browser
         .move_tab_to(favourite, TabSection::Favourite, 0)
         .unwrap();
-    assert!(desk.ask().contains("Other sign-ins"));
+    assert!(desk.ask().contains("Other Containers"));
     desk.confirm();
     assert!(desk.exists());
     assert_eq!(
@@ -363,7 +363,7 @@ fn a_favourite_keeps_the_sign_in() {
 }
 
 #[test]
-fn a_download_keeps_the_sign_in() {
+fn a_download_keeps_the_container() {
     let mut desk = Desk::new();
     desk.state
         .browser
@@ -375,7 +375,7 @@ fn a_download_keeps_the_sign_in() {
     );
     download.container = desk.id;
     desk.state.browser.seed_download(download);
-    assert!(desk.ask().contains("Other sign-ins"));
+    assert!(desk.ask().contains("Other Containers"));
     desk.confirm();
     assert_eq!(
         erase(&mut desk.state, HOME, desk.id),
@@ -442,7 +442,7 @@ fn a_cancelled_leave_or_changed_tabs_cancel_the_whole_delete() {
 }
 
 #[test]
-fn a_busy_engine_leaves_an_extra_sign_in_until_the_lease_drops() {
+fn a_busy_engine_leaves_an_extra_container_until_the_lease_drops() {
     let mut desk = Desk::new();
     desk.tab();
     let lease = desk
@@ -484,7 +484,7 @@ fn a_new_user_during_teardown_blocks_the_retry() {
         .unwrap();
     assert!(
         desk.ask()
-            .contains("It has no tabs. Its sign-ins are erased.")
+            .contains("It has no tabs. Its logins and site data are erased.")
     );
     desk.confirm();
     drop(lease);
@@ -493,11 +493,11 @@ fn a_new_user_during_teardown_blocks_the_retry() {
     desk.state.poll_site_erase(&mut Tx::default());
     assert!(desk.exists());
     assert!(desk.state.spaces_ui.erasing.is_none());
-    assert!(toast(&desk.state).contains("Other sign-ins"));
+    assert!(toast(&desk.state).contains("Other Containers"));
 }
 
 #[test]
-fn a_failed_session_commit_keeps_the_sign_in() {
+fn a_failed_session_commit_keeps_the_container() {
     let mut desk = Desk::new();
     desk.tab();
     desk.ask();
@@ -509,13 +509,13 @@ fn a_failed_session_commit_keeps_the_sign_in() {
 }
 
 #[test]
-fn a_fenced_sign_in_is_hidden_even_when_removing_its_files_fails() {
+fn a_fenced_container_is_hidden_even_when_removing_its_files_fails() {
     let mut desk = Desk::new();
     let tab = desk.tab();
     desk.state.close(tab);
     desk.state.browser.set_space_container(desk.space, None);
     desk.state.persist_session();
-    desk.state.sign_in_delete = Some((HOME, desk.id));
+    desk.state.container_delete = Some((HOME, desk.id));
     let marker = Paths::for_profile_root(desk.root.path())
         .application_dir
         .join("profiles/default/containers")
@@ -523,14 +523,14 @@ fn a_fenced_sign_in_is_hidden_even_when_removing_its_files_fails() {
         .join(".elaris-profile-owner");
     let owner = std::fs::read(&marker).unwrap();
     std::fs::write(&marker, b"unverified").unwrap();
-    desk.state.delete_sign_in(&mut Tx::default());
+    desk.state.delete_container(&mut Tx::default());
     assert!(desk.state.recently_closed().is_empty());
     assert_eq!(
         toast(&desk.state),
         "Elaris will finish erasing “Campus” next time it starts."
     );
     assert!(!desk.exists());
-    assert!(desk.state.sign_ins().iter().all(|s| s.container != desk.id));
+    assert!(desk.state.containers().iter().all(|s| s.container != desk.id));
     std::fs::write(&marker, owner).unwrap();
     assert!(
         desk.host
@@ -586,7 +586,7 @@ fn a_space_deleted_in_another_window_cannot_be_edited() {
 }
 
 #[test]
-fn a_new_space_cannot_share_another_spaces_old_sign_ins() {
+fn a_new_space_cannot_share_another_spaces_old_containers() {
     let mut desk = Desk::new();
     let state = &mut desk.state;
     state.persist_session();
@@ -634,14 +634,14 @@ fn a_deleted_source_stops_a_reload_while_pages_are_deciding() {
     assert!(state.address_error.is_some());
     assert_eq!(state.browser.active_tab().unwrap().id(), tab);
     assert_eq!(
-        state.browser.space_sign_in(home),
+        state.browser.space_container_key(home),
         Some((HOME, ContainerId::DEFAULT))
     );
     crate::app::unregister_window(other.window_id);
 }
 
 #[test]
-fn recovery_offer_protects_a_sign_in_until_dismissed() {
+fn recovery_offer_protects_a_container_until_dismissed() {
     let mut desk = Desk::new();
     desk.tab();
     let saved = desk.state.session_snapshot();
@@ -653,8 +653,8 @@ fn recovery_offer_protects_a_sign_in_until_dismissed() {
     desk.state.offer_session_recovery(&mut Tx::default());
     let offer = desk.state.toasts.shown.last().unwrap().id;
     let mut other = AppState::new_window();
-    other.sign_in_delete = Some((HOME, desk.id));
-    other.delete_sign_in(&mut Tx::default());
+    other.container_delete = Some((HOME, desk.id));
+    other.delete_container(&mut Tx::default());
     assert_eq!(
         other.profile_error,
         Some(EraseRefusal::SavedWindow.to_string())
@@ -668,7 +668,7 @@ fn recovery_offer_protects_a_sign_in_until_dismissed() {
 }
 
 #[test]
-fn a_failed_registry_write_leaves_a_usable_extra_sign_in() {
+fn a_failed_registry_write_leaves_a_usable_extra_container() {
     let mut desk = Desk::new();
     desk.tab();
     desk.ask();
@@ -687,7 +687,7 @@ fn a_failed_registry_write_leaves_a_usable_extra_sign_in() {
 }
 
 #[test]
-fn separate_data_is_kept_when_another_sign_in_shares_its_directory() {
+fn separate_data_is_kept_when_another_container_shares_its_directory() {
     let mut desk = Desk::new();
     let work = desk.host.create("Clients").unwrap();
     let extra = desk
@@ -703,11 +703,11 @@ fn separate_data_is_kept_when_another_sign_in_shares_its_directory() {
         .browser
         .create_space("Clients", None, None, work)
         .unwrap();
-    assert!(ask(state, space).contains("Other sign-ins"));
+    assert!(ask(state, space).contains("Other Containers"));
     state.delete_space_confirmed(&mut Tx::default());
     assert_eq!(
         erase(state, work, ContainerId::DEFAULT),
-        Err(EraseRefusal::OtherSignIns)
+        Err(EraseRefusal::OtherContainers)
     );
     assert!(
         desk.host
@@ -770,7 +770,7 @@ fn the_dialog_focuses_keep_and_requires_a_live_confirmation() {
 }
 
 #[test]
-fn another_window_publishes_its_pending_edit_before_sign_in_removal() {
+fn another_window_publishes_its_pending_edit_before_container_removal() {
     let mut desk = Desk::new();
     desk.state.browser.set_space_container(desk.space, None);
     desk.state.persist_session();
@@ -792,7 +792,7 @@ fn another_window_publishes_its_pending_edit_before_sign_in_removal() {
 }
 
 #[test]
-fn live_tabs_left_out_by_a_history_clear_still_guard_their_sign_in() {
+fn live_tabs_left_out_by_a_history_clear_still_guard_their_container() {
     let mut desk = Desk::new();
     desk.state.browser.set_space_container(desk.space, None);
     desk.state.persist_session();

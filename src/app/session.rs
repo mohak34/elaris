@@ -93,7 +93,7 @@ impl super::AppState {
         if !unavailable.is_empty() {
             refuse(self, "tabs with unavailable containers");
             self.address_error =
-                Some("Some sign-ins are unavailable. The saved session was preserved.".into());
+                Some("Some containers are unavailable. The saved session was preserved.".into());
             session.retain_tabs(|index, _| unavailable.binary_search(&index).is_err());
         }
         kept.then_some(session)

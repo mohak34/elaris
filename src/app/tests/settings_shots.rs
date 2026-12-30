@@ -409,7 +409,7 @@ fn settings_screenshots() {
                     });
                 }
                 let preview = match key {
-                    "containers-settings" => Some("sign-in-1-3-make-space"),
+                    "containers-settings" => Some("container-1-3-make-space"),
                     "page-extensions-works-in" => Some("extension-works-in-bitwarden@example.com"),
                     "settings-preview-pinned" => Some("setting-empty-window-address-bar"),
                     "settings-preview-sidebar" => Some("setting-hidden-sidebar"),
@@ -436,7 +436,7 @@ fn settings_screenshots() {
                     let target = match key {
                         "profiles-start-in" if size_name != "min" => "setting-share-settings",
                         "profiles" | "profiles-start-in" => "setting-start-in",
-                        "profiles-delete" => "sign-in-delete-confirm",
+                        "profiles-delete" => "container-delete-confirm",
                         _ => "setting-spaces",
                     };
                     runtime.update(|_, tx| tx.scroll_into_view(target));
@@ -849,7 +849,7 @@ pub(super) fn fixture(key: &'static str) -> AppState {
                     state.browser.activate_tab(home);
                 }
             }
-            "containers-editor" => state.edit_sign_in(profile, None),
+            "containers-editor" => state.edit_container(profile, None),
             "containers-space"
             | "containers-new-space"
             | "containers-new-empty"
@@ -868,9 +868,9 @@ pub(super) fn fixture(key: &'static str) -> AppState {
                 }
                 state.open_space_editor((!creating).then_some(space), &mut tx);
                 let (data, name) = match key {
-                    "containers-new-empty" => (SpaceData::SignIns, ""),
+                    "containers-new-empty" => (SpaceData::Containers, ""),
                     "containers-new-separate" | "containers-reload" => {
-                        (SpaceData::SignIns, "University")
+                        (SpaceData::Containers, "University")
                     }
                     "containers-new-everything" => (SpaceData::Everything, "Client"),
                     "containers-new-space" => (SpaceData::Share, "Reading"),
@@ -913,13 +913,13 @@ pub(super) fn fixture(key: &'static str) -> AppState {
                 match key {
                     "profiles-actions" => state.space_actions_menu = Some(home),
                     "profiles-error" => {
-                        state.edit_sign_in(profile, None);
-                        state.save_sign_in(&mut tx);
+                        state.edit_container(profile, None);
+                        state.save_container(&mut tx);
                     }
                     "profiles-new" => state.open_space_editor(None, &mut tx),
                     "profiles-edit" => state.open_space_editor(Some(home), &mut tx),
                     "profiles-delete" => {
-                        state.sign_in_delete = Some((profile, lease.containers().unwrap()[0].id))
+                        state.container_delete = Some((profile, lease.containers().unwrap()[0].id))
                     }
                     _ => {}
                 }

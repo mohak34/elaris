@@ -603,13 +603,13 @@ fn read(document: &DocumentMut) -> ConfigLoad {
                     match saved {
                         Some(grant) => listed.push(grant),
                         None => issues.push(format!(
-                            "Entry {} in [extensions].works_in needs an extension ID and a valid sign-in.", index + 1
+                            "Entry {} in [extensions].works_in needs an extension ID and a valid container.", index + 1
                         )),
                     }
                 }
                 settings.extension_access = ExtensionAccess::new(listed);
             }
-            None => issues.push("[extensions].works_in must be a list of sign-ins".to_owned()),
+            None => issues.push("[extensions].works_in must be a list of containers".to_owned()),
         }
     }
     // `keep_awake` is the older name for `never_hibernate`.

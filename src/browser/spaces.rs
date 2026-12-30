@@ -25,7 +25,7 @@ pub(crate) fn opens_in_containers(url: &str) -> bool {
 
 pub(crate) enum SpaceTarget {
     Existing(Site),
-    SignIns(ProfileId),
+    Containers(ProfileId),
     Everything,
 }
 
@@ -39,7 +39,7 @@ impl SpaceTarget {
         let plain = match self {
             Self::Everything => true,
             Self::Existing(site) => site.container.is_none() && site.profile != tab.profile(),
-            Self::SignIns(_) => false,
+            Self::Containers(_) => false,
         };
         (plain && tab.container().is_none())
             || (opens_in_containers(&tab.url)
@@ -454,12 +454,12 @@ impl Browser {
     }
 
     pub(crate) fn space_site(&self, id: SpaceId) -> Option<Site> {
-        let (profile, container) = self.space_sign_in(id)?;
+        let (profile, container) = self.space_container_key(id)?;
         self.site(profile, container)
     }
 
-    /// Comparing sign-ins must not acquire a storage lease or open a tab.
-    pub(crate) fn space_sign_in(&self, id: SpaceId) -> Option<(ProfileId, ContainerId)> {
+    /// Comparing containers must not acquire a storage lease or open a tab.
+    pub(crate) fn space_container_key(&self, id: SpaceId) -> Option<(ProfileId, ContainerId)> {
         let space = self.spaces.get(id)?;
         let profile = self.profile_by_raw(space.profile)?;
         let container = space
@@ -503,7 +503,7 @@ impl Browser {
         }
     }
 
-    /// Prefer another Space with the same sign-ins, including when another window deleted it.
+    /// Prefer another Space with the same containers, including when another window deleted it.
     pub(crate) fn space_successor(&self, id: SpaceId) -> Option<SpaceId> {
         let space = self.spaces.get(id)?;
         self.spaces
@@ -670,13 +670,13 @@ impl Browser {
     }
 
     pub(crate) fn differs_from_space(&self, tab: &Tab) -> bool {
-        // A favourite may be visible in several Spaces with different sign-ins.
+        // A favourite may be visible in several Spaces with different containers.
         let space = if tab.section() == TabSection::Favourite {
             self.active_space()
         } else {
             tab.space()
         };
-        self.space_sign_in(space) != Some((tab.profile(), tab.container_id()))
+        self.space_container_key(space) != Some((tab.profile(), tab.container_id()))
     }
 
     pub(crate) fn space_tab_targets(
@@ -723,7 +723,7 @@ impl Browser {
         let index = self.tab_slot(id)?;
         let tab = &self.tabs[index];
         if self.private
-            || self.space_sign_in(space) != Some(site.key())
+            || self.space_container_key(space) != Some(site.key())
             || !self.tab_in_space(tab, space, site.profile)
             || !SpaceTarget::Existing(site.clone()).replaces(tab)
         {

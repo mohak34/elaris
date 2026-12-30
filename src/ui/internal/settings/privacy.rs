@@ -117,7 +117,7 @@ fn website_privacy(cx: &mut PageContext) -> El {
         described(
             cx,
             &GPC,
-            "Change Global Privacy Control in a regular window using the original sign-ins, then restart Elaris.",
+            "Change Global Privacy Control in a regular window using the original container, then restart Elaris.",
             text(value).font(type_::BODY).color(cx.theme.text_muted),
         )
     };

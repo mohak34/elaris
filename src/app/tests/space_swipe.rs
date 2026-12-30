@@ -803,7 +803,7 @@ fn picking_another_profile_for_a_space_reopens_its_tabs_in_place() {
 }
 
 #[test]
-fn keeping_the_same_sign_in_leaves_mixed_tabs_in_an_inactive_space_alone() {
+fn keeping_the_same_container_leaves_mixed_tabs_in_an_inactive_space_alone() {
     use elaris_core::context::ProfileId;
     let mut state = AppState::new(Some("https://home.example/"));
     let browser = &mut state.browser;

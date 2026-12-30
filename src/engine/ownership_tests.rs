@@ -663,8 +663,8 @@ fn only_the_default_profiles_application_handle_reports_and_answers_for_windows(
     assert_eq!(queued(&fake).len(), 3);
 }
 
-/// Extensions of another sign-in hear of windows only from its own handle, which speaks for no
-/// other, so none of them can be told of tabs of a sign-in they were not turned on for.
+/// Extensions of another container hear of windows only from its own handle, which speaks for no
+/// other, so none of them can be told of tabs of a container they were not turned on for.
 #[test]
 fn a_window_report_reaches_only_the_extensions_of_the_sender() {
     let (_dir, first, second, fake) = two_profiles();
@@ -674,9 +674,9 @@ fn a_window_report_reaches_only_the_extensions_of_the_sender() {
     });
     let other = second.owner.key();
     let named = container.owner.key();
-    let report = |sign_in, private| {
+    let report = |container, private| {
         Command::ReportWindow(Box::new(elaris::ladybird::WindowReport {
-            sign_in,
+            container,
             private,
             ..Default::default()
         }))
@@ -710,7 +710,7 @@ fn only_an_ordinary_windows_application_handle_sets_where_extensions_work() {
     assert_eq!(queued(&fake).len(), 2);
 }
 
-/// The bridge decides which extensions a page of another sign-in has. A private window of
+/// The bridge decides which extensions a page of another container has. A private window of
 /// another profile has none, and no handle reaches a tab that is not its own.
 #[test]
 fn extension_buttons_and_shortcuts_reach_the_senders_own_pages() {

@@ -19,18 +19,18 @@ use crate::platform::haptics::{self, Haptic};
 use crate::tab::{Tab, TabSection};
 use crate::ui::theme;
 
-const CANNOT_OPEN: &str = "These sign-ins are unavailable. Choose another Space.";
+const CANNOT_OPEN: &str = "This container is unavailable. Choose another Space.";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum SpaceData {
     Share,
-    SignIns,
+    Containers,
     Everything,
 }
 
 /// What the Space editor asks before it acts.
 pub(crate) enum SpaceConfirm {
-    /// Whether the open tabs take the new sign-ins too.
+    /// Whether the open tabs take the new containers too.
     Reload,
     Delete(Box<super::space_delete::DeleteSpace>),
 }
@@ -352,15 +352,15 @@ impl AppState {
     pub(crate) fn space_data(&self, id: SpaceId) -> (SpaceData, SpaceId) {
         let active = self.browser.active_space();
         let others = self.browser.spaces().all().iter().filter(|s| s.id != id);
-        let same = self.browser.space_sign_in(id);
-        let sign_ins = self.sign_ins();
-        let owner = sign_ins
+        let same = self.browser.space_container_key(id);
+        let containers = self.containers();
+        let owner = containers
             .iter()
             .find(|s| Some((s.profile, s.container)) == same)
             .and_then(|s| s.space);
         if let Some(space) = others
             .clone()
-            .filter(|s| self.browser.space_sign_in(s.id) == same)
+            .filter(|s| self.browser.space_container_key(s.id) == same)
             .min_by_key(|s| Some(s.id) != owner)
         {
             return (SpaceData::Share, space.id);
@@ -369,7 +369,7 @@ impl AppState {
             .clone()
             .find(|s| self.browser.space_profile(s.id) == self.browser.space_profile(id))
         {
-            return (SpaceData::SignIns, space.id);
+            return (SpaceData::Containers, space.id);
         }
         (
             SpaceData::Everything,
@@ -413,11 +413,11 @@ impl AppState {
     pub(crate) fn space_lacks_extensions(&self, editor: &SpaceEditor) -> bool {
         match editor.data {
             SpaceData::Share => false,
-            SpaceData::SignIns | SpaceData::Everything => !editor.target.is_some_and(|id| {
+            SpaceData::Containers | SpaceData::Everything => !editor.target.is_some_and(|id| {
                 self.space_data(id).0 == editor.data
                     && self
                         .browser
-                        .space_sign_in(id)
+                        .space_container_key(id)
                         .is_some_and(|(profile, container)| {
                             self.browser.extension_access.any(profile, container)
                         })
@@ -509,7 +509,7 @@ impl AppState {
             SpaceData::Share => {
                 SpaceTarget::Existing(self.browser.space_site(editor.source).ok_or(CANNOT_OPEN)?)
             }
-            SpaceData::SignIns => SpaceTarget::SignIns(editor.profile),
+            SpaceData::Containers => SpaceTarget::Containers(editor.profile),
             SpaceData::Everything => SpaceTarget::Everything,
         };
         let source = self
@@ -524,7 +524,7 @@ impl AppState {
             }
             let space = existing.ok_or("This Space is unavailable.")?;
             let unchanged = match &target {
-                SpaceTarget::Existing(site) => self.browser.space_sign_in(id) == Some(site.key()),
+                SpaceTarget::Existing(site) => self.browser.space_container_key(id) == Some(site.key()),
                 _ => {
                     editor.data == self.space_data(id).0
                         && editor.profile == self.browser.space_profile(id)
@@ -604,13 +604,13 @@ impl AppState {
         Ok(())
     }
 
-    /// Gives a sign-in that no Space uses a Space of its own, under the same name.
+    /// Gives a container that no Space uses a Space of its own, under the same name.
     pub(crate) fn make_space(&mut self, profile: ProfileId, container: ContainerId, tx: &mut Tx) {
-        self.sign_in_delete = None;
+        self.container_delete = None;
         self.profile_error = None;
         self.sync_profile_directory();
-        let name = self.sign_in(profile, container).map(|sign_in| {
-            sign_in
+        let name = self.container_info(profile, container).map(|container| {
+            container
                 .label
                 .chars()
                 .take(MAX_NAME_CHARS)
@@ -623,7 +623,7 @@ impl AppState {
             (Some(name), Some(site)) => {
                 self.create_space(&name, None, None, SpaceTarget::Existing(site), tx)
             }
-            _ => Err("These sign-ins are unavailable.".into()),
+            _ => Err("This container is unavailable.".into()),
         };
         self.profile_error = result.err();
     }
@@ -636,7 +636,7 @@ impl AppState {
     ) -> Result<crate::tab::Site, String> {
         match target {
             SpaceTarget::Existing(site) => Ok(site.clone()),
-            SpaceTarget::SignIns(profile) => {
+            SpaceTarget::Containers(profile) => {
                 let lease = self.browser.profile_lease(*profile).ok_or(CANNOT_OPEN)?;
                 let colors = elaris_core::appearance::AccentColor::ALL;
                 let color =
@@ -674,7 +674,7 @@ impl AppState {
     ) -> Result<(), String> {
         match target {
             SpaceTarget::Existing(_) => (),
-            SpaceTarget::SignIns(_) => {
+            SpaceTarget::Containers(_) => {
                 self.browser
                     .profile_lease(profile)
                     .ok_or(CANNOT_OPEN)?
@@ -723,7 +723,7 @@ impl AppState {
                     .unwrap_or(ContainerId::DEFAULT.raw());
                 entry.profile == site.profile.raw() && container == site.container_id().raw()
             }),
-            SpaceTarget::SignIns(profile) => {
+            SpaceTarget::Containers(profile) => {
                 current.is_some_and(|entry| entry.profile == profile.raw())
             }
             SpaceTarget::Everything => true,
@@ -804,7 +804,7 @@ impl AppState {
         self.closing_tabs
             .iter()
             .any(|close| close.space_edit().is_some_and(|edit| edit.id == space))
-            .then(|| "Wait for the sign-in change to finish.".into())
+            .then(|| "Wait for the container change to finish.".into())
     }
 
     /// Moves a space `step` places in the dock, which does nothing at either end.

@@ -726,7 +726,7 @@ impl Engine {
         self.updates.first_new_tab.get() == Some(&true)
     }
 
-    /// The New Tab page of the extensions running in this handle's sign-in.
+    /// The New Tab page of the extensions running in this handle's container.
     pub(crate) fn extension_new_tab(
         &self,
         access: &elaris_core::extension_access::ExtensionAccess,
@@ -751,13 +751,13 @@ impl Engine {
         session.new_tab.clone()
     }
 
-    /// What extensions turned on for this handle's sign-in bind, when it is not the default one.
+    /// What extensions turned on for this handle's container bind, when it is not the default one.
     fn session_bindings<'a>(
         &self,
         bindings: &'a elaris::ladybird::ExtensionBindings,
     ) -> Option<&'a elaris::ladybird::SessionBindings> {
         bindings.sessions.iter().find(|bound| {
-            self.owner.runs_granted_extensions() && bound.sign_in == Some(self.owner.key())
+            self.owner.runs_granted_extensions() && bound.container == Some(self.owner.key())
         })
     }
 

@@ -77,8 +77,8 @@ impl Runtime {
         updates
     }
 
-    /// The sign-in behind the bridge's number for an open session.
-    fn sign_in_of(&self, session: u64) -> Option<ContextKey> {
+    /// The container behind the bridge's number for an open session.
+    fn container_of(&self, session: u64) -> Option<ContextKey> {
         self.ladybird
             .context_of(NativeSessionId(session.try_into().ok()?))
     }
@@ -99,8 +99,8 @@ impl Runtime {
                     .ok_or("Invalid window request")
                     .and_then(|mut request| {
                         if request.session != 0 {
-                            let sign_in = self.sign_in_of(request.session);
-                            request.sign_in = Some(sign_in.ok_or("Window not found")?);
+                            let container = self.container_of(request.session);
+                            request.container = Some(container.ok_or("Window not found")?);
                         }
                         Ok(request)
                     });
@@ -112,8 +112,8 @@ impl Runtime {
             }
             if let Event::ExtensionBindings(mut bindings) = event {
                 bindings.sessions.retain_mut(|bound| {
-                    bound.sign_in = self.sign_in_of(bound.session);
-                    bound.sign_in.is_some()
+                    bound.container = self.container_of(bound.session);
+                    bound.container.is_some()
                 });
                 updates.push(Update::ExtensionBindings(bindings));
                 continue;

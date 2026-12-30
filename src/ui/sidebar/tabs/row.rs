@@ -15,7 +15,7 @@ use super::icon::{
     with_audio,
 };
 use super::split;
-use crate::app::{AppState, SignIn};
+use crate::app::{AppState, Container};
 use crate::tab::{Tab, TabId, TabSection};
 use crate::ui::components::controls::{
     compact_icon_button_style, current_row_title, icon_button_style, keyboard_reachable,
@@ -75,7 +75,7 @@ pub(in crate::ui) fn end_button(
 ) -> Option<El> {
     let action = end_action(state, tab, section);
     let left_page = left_page(tab, section);
-    let badged = state.tab_sign_in(tab).is_some();
+    let badged = state.tab_container(tab).is_some();
     end_buttons(
         tab.id(),
         action,
@@ -461,7 +461,7 @@ pub(super) struct TabLook<'a> {
     /// The title of the pinned page the tab has left, for the button back to it.
     left_page: Option<&'a str>,
     action: Option<EndAction>,
-    owner: Option<SignIn<'a>>,
+    owner: Option<Container<'a>>,
     /// Lifted by a drag, which draws the tab under the pointer.
     lifted: bool,
     selected: bool,
@@ -472,7 +472,7 @@ pub(super) struct TabLook<'a> {
 impl<'a> TabLook<'a> {
     pub(super) fn of(state: &'a AppState, tab: &'a Tab, section: TabSection, active: bool) -> Self {
         let id = tab.id();
-        let owner = state.tab_sign_in(tab);
+        let owner = state.tab_container(tab);
         let asleep = looks_asleep(tab);
         Self {
             id,
@@ -531,7 +531,7 @@ impl<'a> TabLook<'a> {
         current_row_title(self.title, self.active, color)
     }
 
-    /// The sign-in label stays beside the row buttons, including on the active tab.
+    /// The container label stays beside the row buttons, including on the active tab.
     pub(super) fn end(&self, theme: &Theme) -> Option<El> {
         let end = end_buttons(
             self.id,
@@ -613,21 +613,21 @@ impl<'a> TabLook<'a> {
     }
 }
 
-fn spoken<'a>(owner: Option<SignIn>, tab: &'a Tab) -> Cow<'a, str> {
+fn spoken<'a>(owner: Option<Container>, tab: &'a Tab) -> Cow<'a, str> {
     match owner {
-        Some(owner) => format!("{}, {} sign-in", tab.label(), owner.label).into(),
+        Some(owner) => format!("{}, {} container", tab.label(), owner.label).into(),
         None => tab.label().into(),
     }
 }
 
 pub(in crate::ui) fn spoken_label<'a>(state: &AppState, tab: &'a Tab) -> Cow<'a, str> {
-    spoken(state.tab_sign_in(tab), tab)
+    spoken(state.tab_container(tab), tab)
 }
 
-fn marked_end(owner: Option<SignIn>, id: TabId, end: Option<El>, theme: &Theme) -> Option<El> {
+fn marked_end(owner: Option<Container>, id: TabId, end: Option<El>, theme: &Theme) -> Option<El> {
     let Some(owner) = owner else { return end };
-    let chip = profiles::sign_in_chip(owner, theme)
-        .key(format!("tab-sign-in-{}", id.raw()))
+    let chip = profiles::container_chip(owner, theme)
+        .key(format!("tab-container-{}", id.raw()))
         .a11y_hidden();
     Some(
         row()
@@ -646,7 +646,7 @@ pub(in crate::ui) fn with_owner_badge(
     end: Option<El>,
     theme: &Theme,
 ) -> Option<El> {
-    marked_end(state.tab_sign_in(tab), tab.id(), end, theme)
+    marked_end(state.tab_container(tab), tab.id(), end, theme)
 }
 
 /// A tab's `icon` of `size` with its owner's badge, when it has one to show, for a tab without
@@ -659,11 +659,11 @@ pub(in crate::ui) fn with_owner_mark(
     size: f32,
     theme: &Theme,
 ) -> El {
-    let Some(owner) = state.tab_sign_in(tab) else {
+    let Some(owner) = state.tab_container(tab) else {
         return icon;
     };
     let mark = el()
-        .key(format!("tab-sign-in-{}", tab.id().raw()))
+        .key(format!("tab-container-{}", tab.id().raw()))
         .pin(Some(-6.0), None, None, Some(-4.0))
         .size(OWNER_MARK, OWNER_MARK)
         .radius(OWNER_MARK / 2.0)

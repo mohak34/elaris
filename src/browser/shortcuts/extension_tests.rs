@@ -105,22 +105,22 @@ fn new_tab_override_is_ordinary_only_and_private_commands_require_permission() {
 }
 
 #[test]
-fn a_sign_in_uses_only_what_extensions_turned_on_for_it_bind() {
+fn a_container_uses_only_what_extensions_turned_on_for_it_bind() {
     let (engine, fake) = Engine::fake();
-    let sign_in = |id| Owner {
+    let container = |id| Owner {
         container: ContainerId::from_raw(id).unwrap(),
         ..Owner::DEFAULT
     };
-    let granted = engine.owned_by(sign_in(2));
+    let granted = engine.owned_by(container(2));
     let mut access = elaris_core::extension_access::ExtensionAccess::default();
-    access.set("tabs", sign_in(2).profile, sign_in(2).container, true);
+    access.set("tabs", container(2).profile, container(2).container, true);
     let page = "moz-extension://00000000-0000-4000-8000-000000000002/tab.html";
     fake.updates
         .send(Update::ExtensionBindings(ExtensionBindings {
             normal: vec!["Ctrl+Shift+Y".into()],
             sessions: vec![SessionBindings {
                 session: 9,
-                sign_in: Some(sign_in(2).key()),
+                container: Some(container(2).key()),
                 keys: vec!["Ctrl+Shift+U".into()],
                 new_tab: Some(page.into()),
                 new_tab_owner: Some("tabs".into()),
@@ -133,12 +133,12 @@ fn a_sign_in_uses_only_what_extensions_turned_on_for_it_bind() {
     assert!(granted.has_extension_shortcut("Ctrl+Shift+U"));
     assert!(!granted.has_extension_shortcut("Ctrl+Shift+Y"));
 
-    // The ordinary sign-in keeps its own, and private windows and other sign-ins get nothing.
+    // The ordinary container keeps its own, and private windows and other containers get nothing.
     assert!(engine.has_extension_shortcut("Ctrl+Shift+Y"));
     for other in [
         engine.clone(),
         granted.in_mode(true),
-        engine.owned_by(sign_in(3)),
+        engine.owned_by(container(3)),
     ] {
         assert!(!other.has_extension_shortcut("Ctrl+Shift+U"));
         assert!(other.extension_new_tab(&access).is_none());

@@ -158,7 +158,7 @@ fn context_menu(
         );
         if let Some(url) = item.url() {
             menu =
-                crate::ui::profiles::sign_in_menu(state, menu, app::CopySource::Bookmark(id), url);
+                crate::ui::profiles::container_menu(state, menu, app::CopySource::Bookmark(id), url);
         }
     }
     menu.separator()

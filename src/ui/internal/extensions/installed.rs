@@ -345,7 +345,7 @@ fn private_access(cx: &mut PageContext, item: &InstalledExtension) -> El {
     )
 }
 
-/// The sign-ins this extension runs in, with a switch for each but the ordinary one.
+/// The containers this extension runs in, with a switch for each but the ordinary one.
 fn works_in(cx: &mut PageContext, item: &InstalledExtension) -> El {
     let theme = cx.theme;
     let mut section = col()
@@ -358,30 +358,30 @@ fn works_in(cx: &mut PageContext, item: &InstalledExtension) -> El {
                 .role("heading")
                 .color(theme.text),
         );
-    let sign_ins = cx.state.sign_ins();
+    let containers = cx.state.containers();
     let revision = cx.state.extensions_page.list_revision;
-    let others = sign_ins.len() > 1;
-    for sign_in in sign_ins {
-        let site = sign_in.key();
+    let others = containers.len() > 1;
+    for container in containers {
+        let site = container.key();
         if site == (ProfileId::DEFAULT, ContainerId::DEFAULT) {
             let always = text("Always allowed")
                 .font(type_::BODY)
                 .color(theme.text_muted);
-            let label = widgets::row_title(sign_in.label, theme)
+            let label = widgets::row_title(container.label, theme)
                 .grow(1.0)
                 .min_w(0.0)
                 .wrap();
             section = section.child(widgets::inline_setting(cx, label, always));
             continue;
         }
-        let label = sign_in.label;
+        let label = container.label;
         let on = cx.state.extension_works_in(&item.id, site);
         let id = item.id.clone();
         let switch = cx.switch(
             &format!(
                 "extension-works-in-{id}-{}-{}",
-                sign_in.profile.raw(),
-                sign_in.container.raw()
+                container.profile.raw(),
+                container.container.raw()
             ),
             &format!("Use {} in {label}", item.name),
             move |_| on,
@@ -396,12 +396,12 @@ fn works_in(cx: &mut PageContext, item: &InstalledExtension) -> El {
     section.child(hint(
         theme,
         if others {
-            "Each sign-in keeps its own extension data, so you may need to log in to the \
+            "Each container keeps its own extension data, so you may need to log in to the \
              extension again. Reload open pages after you turn access on. Turning it off stops \
              the extension there at once, but pages it already changed stay that way until you \
              reload them."
         } else {
-            "Other sign-ins you add appear here."
+            "Other Containers you add appear here."
         },
     ))
 }

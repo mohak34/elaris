@@ -57,19 +57,19 @@ pub struct ExtensionBindings {
     pub normal: Vec<String>,
     pub private: Vec<String>,
     pub new_tab: Option<String>,
-    /// The other sign-ins that extensions run in.
+    /// The other containers that extensions run in.
     #[serde(default)]
     pub sessions: Vec<SessionBindings>,
 }
 
-/// What the extensions running in one other sign-in bind there.
+/// What the extensions running in one other container bind there.
 #[derive(Debug, Clone, Default, PartialEq, Eq, serde::Deserialize)]
 pub struct SessionBindings {
     /// The bridge's number for the session.
     pub session: u64,
-    /// The sign-in that number stands for, which the engine thread fills in.
+    /// The container that number stands for, which the engine thread fills in.
     #[serde(skip)]
-    pub sign_in: Option<elaris_core::context::ContextKey>,
+    pub container: Option<elaris_core::context::ContextKey>,
     pub keys: Vec<String>,
     pub new_tab: Option<String>,
     /// The installed ID lets the UI reject this page as soon as access is revoked.
@@ -78,9 +78,9 @@ pub struct SessionBindings {
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct WindowReport {
-    /// The sign-in whose extensions hear this. `None` is the ordinary one and private windows,
+    /// The container whose extensions hear this. `None` is the ordinary one and private windows,
     /// which share their extensions.
-    pub sign_in: Option<elaris_core::context::ContextKey>,
+    pub container: Option<elaris_core::context::ContextKey>,
     pub key: u64,
     pub tabs: Vec<u64>,
     pub pinned: usize,
@@ -106,12 +106,12 @@ pub enum WindowAction {
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Deserialize)]
 pub struct WindowRequest {
-    /// The bridge's number for the session whose extension asked, or 0 as [`Self::sign_in`] `None`.
+    /// The bridge's number for the session whose extension asked, or 0 as [`Self::container`] `None`.
     #[serde(default)]
     pub session: u64,
-    /// As [`WindowReport::sign_in`]. The engine thread fills it in.
+    /// As [`WindowReport::container`]. The engine thread fills it in.
     #[serde(skip)]
-    pub sign_in: Option<elaris_core::context::ContextKey>,
+    pub container: Option<elaris_core::context::ContextKey>,
     pub kind: WindowAction,
     pub window: u64,
     pub tab: Option<u64>,

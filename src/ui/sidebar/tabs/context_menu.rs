@@ -36,7 +36,7 @@ pub(crate) fn context_menu(state: &AppState, theme: &Theme, layer: &mut Vec<El>)
     let menu = menu_at("sidebar-context-menu", el(), Some(point), window_height)
         .on_close(|state: &mut AppState| state.dismiss_context_menu());
     if state.new_tab_menu_open() {
-        crate::ui::profiles::sign_in_menu(
+        crate::ui::profiles::container_menu(
             state,
             menu,
             CopySource::NewTab,
@@ -159,7 +159,7 @@ pub(crate) fn context_menu(state: &AppState, theme: &Theme, layer: &mut Vec<El>)
             && app::opens_in_containers(&page.url)
         {
             let source = CopySource::Tab(tab);
-            if state.tab_sign_in(page).is_some()
+            if state.tab_container(page).is_some()
                 && page
                     .pinned_page()
                     .is_none_or(|pin| app::opens_in_containers(&pin.url))
@@ -177,7 +177,7 @@ pub(crate) fn context_menu(state: &AppState, theme: &Theme, layer: &mut Vec<El>)
                     ),
                 );
             }
-            menu = crate::ui::profiles::sign_in_menu(state, menu, source, &page.url);
+            menu = crate::ui::profiles::container_menu(state, menu, source, &page.url);
         }
         // Private windows keep no favourites or pinned tabs.
         if !state.browser.private {
@@ -264,7 +264,7 @@ pub(crate) fn context_menu(state: &AppState, theme: &Theme, layer: &mut Vec<El>)
                     app::new_tab(state, tx);
                 }),
         );
-        menu = crate::ui::profiles::sign_in_menu(
+        menu = crate::ui::profiles::container_menu(
             state,
             menu,
             CopySource::NewTab,

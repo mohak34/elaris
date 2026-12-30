@@ -112,7 +112,7 @@ pub(in crate::ui) fn view(state: &AppState, theme: &Theme) -> Option<El> {
             }
         }
         if matches!(editor.confirm, Some(SpaceConfirm::Reload)) {
-            body = body.child(text("Reload the tabs in this Space with its new sign-ins, or leave them signed in as they are.")
+            body = body.child(text("Reload the tabs in this Space with its new containers, or leave them signed in as they are.")
                 .key("space-reload-question").font(type_::BODY).color(theme.text).wrap().w_full().px(space::S3));
         } else {
             body = body.child(edit_options(
@@ -228,9 +228,9 @@ fn data_options(state: &AppState, theme: &Theme, menus: &mut Vec<El>) -> El {
         .gap(space::S1)
         .role("radiogroup")
         .focus_group()
-        .label("Sign-ins and data")
+        .label("Containers and data")
         .child(
-            text("Sign-ins and data")
+            text("Containers and data")
                 .font(type_::LABEL)
                 .color(theme.text_muted)
                 .pl(space::S3),
@@ -240,19 +240,19 @@ fn data_options(state: &AppState, theme: &Theme, menus: &mut Vec<El>) -> El {
             SpaceData::Share,
             "space-share",
             "Share with a Space",
-            "Same sign-ins, history and bookmarks.".to_owned(),
+            "Same containers, history and bookmarks.".to_owned(),
         ),
         (
-            SpaceData::SignIns,
-            "space-sign-ins",
-            "Separate sign-ins",
+            SpaceData::Containers,
+            "space-containers",
+            "Separate containers",
             format!("Starts signed out. History and bookmarks stay shared with {source}."),
         ),
         (
             SpaceData::Everything,
             "space-everything",
             "Separate everything",
-            "Own sign-ins, history, bookmarks and downloads list. Passkeys stay shared.".to_owned(),
+            "Own containers, history, bookmarks and downloads list. Passkeys stay shared.".to_owned(),
         ),
     ]
     .into_iter()

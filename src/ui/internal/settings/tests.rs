@@ -117,13 +117,13 @@ fn spacing_aligns_switches_and_dialog_actions() {
             assert!((sy + sh / 2.0 - y - h / 2.0).abs() <= 1.0, "{key}");
             assert!((sx - *trailing.get_or_insert(sx)).abs() <= 1.0, "{key}");
         }
-        ui.update(|state, _| state.edit_sign_in(state.window_profile(), None));
+        ui.update(|state, _| state.edit_container(state.window_profile(), None));
         for _ in 0..30 {
             ui.frame(0.016);
         }
-        let [x, y, w, h] = rect(&ui, "sign-in-cancel").unwrap();
-        let [sx, sy, sw, sh] = rect(&ui, "sign-in-save").unwrap();
-        let [left, _, width, _] = rect(&ui, "sign-in-editor").unwrap();
+        let [x, y, w, h] = rect(&ui, "container-cancel").unwrap();
+        let [sx, sy, sw, sh] = rect(&ui, "container-save").unwrap();
+        let [left, _, width, _] = rect(&ui, "container-editor").unwrap();
         assert!(x >= left && sx + sw <= left + width + 1.0);
         assert_eq!((y, h, sh), (sy, ACTION_HEIGHT, ACTION_HEIGHT));
         assert!((sx - x - w - space::S2).abs() <= 1.0);
@@ -1277,16 +1277,16 @@ fn two_profiles() -> (tempfile::TempDir, Vec<elaris_core::profiles::ProfileInfo>
 }
 
 #[test]
-fn other_sign_ins_offer_a_space_and_require_confirmation_to_erase() {
+fn other_containers_offer_a_space_and_require_confirmation_to_erase() {
     let (_dir, listed) = two_profiles();
     let other = listed[1].id.raw();
     let mut state = settings_state("settings-general");
     state.profile_directory = listed;
     let mut ui = runtime(state);
-    let row = format!("sign-in-{other}-1");
+    let row = format!("container-{other}-1");
     let open = keys(&ui);
     assert!(open.contains(&format!("{row}-make-space")));
-    assert!(!open.contains(&"sign-in-delete-confirm".to_owned()));
+    assert!(!open.contains(&"container-delete-confirm".to_owned()));
     assert!(!open.contains(&"setting-share-settings".to_owned()));
     let delete = format!("{row}-delete");
     ui.update(|_, tx| tx.scroll_into_view(delete.clone()));
@@ -1294,8 +1294,8 @@ fn other_sign_ins_offer_a_space_and_require_confirmation_to_erase() {
         ui.frame(0.016);
     }
     click(&mut ui, &delete);
-    assert!(rect(&ui, "sign-in-delete-confirm").is_some());
-    assert_eq!(ui.state.sign_in_delete.unwrap().0.raw(), other);
+    assert!(rect(&ui, "container-delete-confirm").is_some());
+    assert_eq!(ui.state.container_delete.unwrap().0.raw(), other);
 }
 
 #[test]

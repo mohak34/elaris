@@ -82,7 +82,7 @@ fn panel(state: &AppState, theme: &Theme) -> El {
         });
     if entries.is_empty() {
         let message = if !state.extension_actions_allowed() {
-            "No extension is turned on for this sign-in."
+            "No extension is turned on for this container."
         } else if state.browser.engine_error().is_some() {
             "Couldn’t load extensions."
         } else if waiting {

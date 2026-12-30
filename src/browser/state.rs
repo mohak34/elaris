@@ -98,7 +98,7 @@ pub(crate) struct Browser {
     pub(super) view_slots: Option<Vec<usize>>,
     /// The order or availability of the views reported to extensions may have changed.
     pub(super) extension_tabs_changed: bool,
-    /// The sign-ins that extensions were turned on for, as this window last read them.
+    /// The containers that extensions were turned on for, as this window last read them.
     pub(crate) extension_access: ExtensionAccess,
     pub(super) resetting_loads: std::collections::HashSet<TabId>,
     /// Bumped whenever the tabs change in a way the omnibox suggestions read: the list itself,

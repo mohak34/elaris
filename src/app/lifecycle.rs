@@ -195,7 +195,7 @@ pub(crate) fn open_new_tab_omnibox(state: &mut AppState, tx: &mut Tx) {
     if state.mini {
         return;
     }
-    // The omnibox reuses a blank tab on screen, which may have been opened with other sign-ins.
+    // The omnibox reuses a blank tab on screen, which may have been opened with other containers.
     let foreign_blank = state.browser.active_tab().is_some_and(|tab| {
         tab.url == InternalPage::NewTab.address() && state.browser.differs_from_space(tab)
     });
@@ -217,7 +217,7 @@ pub(crate) fn new_tab(state: &mut AppState, tx: &mut Tx) {
     new_tab_as(state, None, tx);
 }
 
-/// A secondary press offers sign-ins and destinations in regular windows.
+/// A secondary press offers containers and destinations in regular windows.
 pub(crate) fn open_new_tab_menu(state: &mut AppState, point: elaris_ui::PointerPress, _: &mut Tx) {
     if state.has_spaces() {
         state.open_new_tab_menu(point);
@@ -226,7 +226,7 @@ pub(crate) fn open_new_tab_menu(state: &mut AppState, point: elaris_ui::PointerP
     }
 }
 
-/// Opens a New Tab with the chosen sign-in, defaulting to the active Space’s.
+/// Opens a New Tab with the chosen container, defaulting to the active Space’s.
 pub(super) fn new_tab_as(state: &mut AppState, site: Option<Site>, tx: &mut Tx) {
     if state.mini {
         return;

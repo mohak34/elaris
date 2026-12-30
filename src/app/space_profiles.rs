@@ -76,7 +76,7 @@ impl AppState {
         }
     }
 
-    /// Opens the New Tab button’s sign-in and Space menu where `point` was pressed.
+    /// Opens the New Tab button’s container and Space menu where `point` was pressed.
     pub(crate) fn open_new_tab_menu(&mut self, point: elaris_ui::PointerPress) {
         self.open_context_menu(None, point);
         self.context_new_tab = true;
@@ -922,7 +922,7 @@ impl ProfileUsers {
         .into_iter()
         .flatten()
         .collect();
-        (!parts.is_empty()).then(|| format!("These sign-ins are still in use. {}", parts.join(" ")))
+        (!parts.is_empty()).then(|| format!("This container is still in use. {}", parts.join(" ")))
     }
 }
 

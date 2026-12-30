@@ -419,7 +419,7 @@ pub(crate) fn view(state: &AppState, theme: &Theme, layer: &mut Vec<El>) {
             let source = CopySource::Link { tab: id, request };
             menu = link_destinations(menu, state, id, request, &url);
             menu = menu.separator();
-            menu = crate::ui::profiles::sign_in_menu(state, menu, source, &url);
+            menu = crate::ui::profiles::container_menu(state, menu, source, &url);
             menu = secondary_link_actions(menu, id, request, &url);
         }
         // Private windows keep nothing on disk they weren't asked to, and only web addresses
@@ -494,7 +494,7 @@ pub(crate) fn view(state: &AppState, theme: &Theme, layer: &mut Vec<El>) {
                 s.browser.take_screenshot(id, true)
             }))
             .separator();
-        menu = crate::ui::profiles::sign_in_menu(
+        menu = crate::ui::profiles::container_menu(
             state,
             menu,
             CopySource::Link { tab: id, request },

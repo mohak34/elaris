@@ -12,12 +12,12 @@ pub(crate) struct ExtensionSidebar {
     pub(crate) bounds: Option<[f32; 4]>,
 }
 
-fn sign_in(page: &Tab) -> (ProfileId, ContainerId) {
+fn container(page: &Tab) -> (ProfileId, ContainerId) {
     (page.profile(), page.container_id())
 }
 
 impl Browser {
-    /// The open sidebar, while a page of its own sign-in is on screen. Another sign-in's pages
+    /// The open sidebar, while a page of its own container is on screen. Another container's pages
     /// never show it, and it comes back with its own.
     pub(crate) fn shown_sidebar(&self) -> Option<&ExtensionSidebar> {
         self.extension_sidebar
@@ -28,16 +28,16 @@ impl Browser {
     fn sidebar_matches(&self, panel: &ExtensionSidebar) -> bool {
         panel.visible
             && self.extensions_run_in(&panel.page)
-            && self.sign_in_on_screen() == Some(sign_in(&panel.page))
+            && self.container_on_screen() == Some(container(&panel.page))
     }
 
-    pub(crate) fn sign_in_on_screen(&self) -> Option<(ProfileId, ContainerId)> {
+    pub(crate) fn container_on_screen(&self) -> Option<(ProfileId, ContainerId)> {
         self.active_tab()
-            .map(sign_in)
-            .or_else(|| self.space_sign_in(self.active_space()))
+            .map(container)
+            .or_else(|| self.space_container_key(self.active_space()))
     }
 
-    /// Ladybird keeps a separate open sidebar for each sign-in. Switching sign-ins alone
+    /// Ladybird keeps a separate open sidebar for each container. Switching containers alone
     /// does not cause it to send a visibility change.
     pub(super) fn select_extension_sidebar(&mut self) {
         if self.hidden_sidebars.is_empty() || self.shown_sidebar().is_some() {
@@ -98,13 +98,13 @@ impl Browser {
     }
 
     fn show_sidebar(&mut self, panel: ExtensionSidebar) {
-        let owner = sign_in(&panel.page);
+        let owner = container(&panel.page);
         if let Some(mut old) = self.extension_sidebar.replace(panel) {
             old.focused = false;
             self.hidden_sidebars.push(old);
         }
         for old in &mut self.hidden_sidebars {
-            if sign_in(&old.page) == owner {
+            if container(&old.page) == owner {
                 old.visible = false;
             }
         }

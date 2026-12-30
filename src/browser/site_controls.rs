@@ -278,7 +278,7 @@ impl SiteControlPresentation {
 
 impl AppState {
     /// The tab whose extension buttons the site controls show: the active tab, or on a native
-    /// page, which has no web view of its own, the first website tab of its sign-in that has
+    /// page, which has no web view of its own, the first website tab of its container that has
     /// them.
     pub(crate) fn extension_source_tab(&self) -> Option<&crate::tab::Tab> {
         let active = self.browser.active_tab()?;

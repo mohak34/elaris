@@ -2025,7 +2025,7 @@ fn pinned_extensions_round_trip_in_order_and_skip_invalid_pins() {
 }
 
 #[test]
-fn extension_access_round_trips_and_skips_invalid_sign_ins() {
+fn extension_access_round_trips_and_skips_invalid_containers() {
     use crate::context::{ContainerId, ProfileId};
     use crate::extension_access::ExtensionAccess;
     let directory = std::env::temp_dir().join(format!(

@@ -310,8 +310,8 @@ impl AppState {
             route_editor: Default::default(),
             site_filter: TextEdit::default(),
             spaces_ui: Default::default(),
-            sign_in_editor: None,
-            sign_in_delete: None,
+            container_editor: None,
+            container_delete: None,
             space_actions_menu: None,
             containers: Default::default(),
             profile_directory: Vec::new(),
@@ -865,7 +865,7 @@ impl AppState {
                     .transpose()
             });
         if let Err(error) = opened {
-            // A deferred external link must not retry in a mini window with other sign-ins.
+            // A deferred external link must not retry in a mini window with other containers.
             self.launch_link = None;
             if start.is_some()
                 && let Some(session) = session

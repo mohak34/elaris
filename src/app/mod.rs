@@ -82,7 +82,7 @@ mod lifecycle;
 mod memory_saver;
 pub(crate) use memory_saver::freed as memory_saver_freed;
 mod containers;
-pub(crate) use containers::{SignIn, opens_in_containers};
+pub(crate) use containers::{Container, opens_in_containers};
 mod fonts;
 mod fullscreen;
 mod mini;

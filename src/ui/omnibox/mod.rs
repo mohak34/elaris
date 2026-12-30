@@ -9,5 +9,5 @@ mod panel;
 mod results;
 
 pub(crate) use address_bar::editing;
-pub(in crate::ui) use address_bar::{address_bar, crowded_out, sign_in_chip};
+pub(in crate::ui) use address_bar::{address_bar, crowded_out, container_chip};
 pub(crate) use panel::view;

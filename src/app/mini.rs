@@ -243,7 +243,7 @@ pub(crate) fn open_external_url(state: &mut AppState, url: &str, tx: &mut Tx) {
         } else {
             state
                 .toasts
-                .show(tx, "Could not open the link with these sign-ins");
+                .show(tx, "Could not open the link with this container");
         }
     }
 }

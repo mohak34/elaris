@@ -694,7 +694,7 @@ fn peek_held(state: &AppState) -> bool {
         || state.folder_close_prompt().is_some()
         || state.spaces_ui.menu_open
         || state.spaces_ui.editor.is_some()
-        || state.sign_in_editor.is_some()
+        || state.container_editor.is_some()
         || state.feedback.open
         || state.customize.is_some()
         || state.sidebar.overflow_menu_open
@@ -900,7 +900,7 @@ fn search_field(
     let label = address
         .map(crate::omnibox::compact_address)
         .unwrap_or("Search or type a URL".into());
-    let container = super::omnibox::sign_in_chip(state, theme);
+    let container = super::omnibox::container_chip(state, theme);
     let mut title = row_title(
         &label,
         if address.is_some() {

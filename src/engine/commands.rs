@@ -27,7 +27,7 @@ pub(crate) enum ExtensionTarget {
 pub(crate) enum Command {
     ReportWindow(Box<elaris::ladybird::WindowReport>),
     WindowRequestDone(u64, Result<Option<u64>, &'static str>),
-    /// Every sign-in that extensions may run in, replacing what was sent before.
+    /// Every container that extensions may run in, replacing what was sent before.
     SetExtensionAccess(ExtensionAccess),
     /// Creates the tab's view, which shows its frames in the surface and paces them to the
     /// display. The context travels with the request, so a view can never open in another

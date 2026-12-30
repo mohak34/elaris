@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
-//! The sign-ins that a person let each extension work in, beside the ordinary one: the default
+//! The containers that a person let each extension work in, beside the ordinary one: the default
 //! container of the default profile, where every extension works without being listed here.
 
 use crate::context::{ContainerId, ContextKey, ProfileId};
@@ -45,8 +45,8 @@ impl ExtensionAccess {
         self.0.iter()
     }
 
-    /// Turns `extension` on or off for a sign-in. Returns whether anything changed, which it never
-    /// does for the ordinary sign-in.
+    /// Turns `extension` on or off for a container. Returns whether anything changed, which it never
+    /// does for the ordinary container.
     pub fn set(
         &mut self,
         extension: &str,
@@ -64,7 +64,7 @@ impl ExtensionAccess {
         }
     }
 
-    /// Whether `extension` works in a sign-in.
+    /// Whether `extension` works in a container.
     pub fn allows(&self, extension: &str, profile: ProfileId, container: ContainerId) -> bool {
         ContextKey::Persistent(profile, container) == ContextKey::DEFAULT
             || self
@@ -72,13 +72,13 @@ impl ExtensionAccess {
                 .any(|id| id == extension)
     }
 
-    /// Whether any extension may work in a sign-in.
+    /// Whether any extension may work in a container.
     pub fn any(&self, profile: ProfileId, container: ContainerId) -> bool {
         ContextKey::Persistent(profile, container) == ContextKey::DEFAULT
             || self.extensions_in(profile, container).next().is_some()
     }
 
-    /// The extensions turned on for a sign-in. Nothing for the ordinary one, which has them all.
+    /// The extensions turned on for a container. Nothing for the ordinary one, which has them all.
     pub fn extensions_in(
         &self,
         profile: ProfileId,
@@ -122,7 +122,7 @@ mod tests {
     }
 
     #[test]
-    fn a_grant_reaches_only_its_extension_and_sign_in() {
+    fn a_grant_reaches_only_its_extension_and_container() {
         let mut access = ExtensionAccess::default();
         let (profile, work) = site(1, 2);
         assert!(!access.any(profile, work));
@@ -139,7 +139,7 @@ mod tests {
     }
 
     #[test]
-    fn the_ordinary_sign_in_always_has_every_extension() {
+    fn the_ordinary_container_always_has_every_extension() {
         let mut access = ExtensionAccess::default();
         let (profile, container) = site(1, 1);
         assert!(!access.set("a@x", profile, container, false));
