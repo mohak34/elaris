@@ -4,8 +4,9 @@
 
 use super::*;
 use crate::engine::{Command, Engine, FakeEngine, Update, ViewCommand};
-use elaris::engine_api::{FormPicker, MouseKind};
+use elaris::engine_api::{FormPicker, LinkClick, MouseKind, modifier};
 use elaris_core::settings::{AddressBarPosition, CompactToolbarStyle};
+use elaris_ui::PhysicalInput::Modifiers;
 use elaris_ui::{Cx, El, Env, GesturePhase, MagnifyEvent, Mods, Runtime};
 use std::cell::Cell;
 
@@ -17,7 +18,7 @@ thread_local! {
 
 fn view(state: &AppState, cx: &mut Cx<AppState>) -> El {
     BUILDS.set(BUILDS.get() + 1);
-    crate::ui::view(state, cx)
+    super::site_controls::window_with_site_controls(state, cx)
 }
 
 /// A settled window whose page has the keyboard and the pointer.
@@ -38,6 +39,85 @@ fn window(state: AppState) -> (Runtime<AppState>, FakeEngine) {
 
 fn page_window() -> (Runtime<AppState>, FakeEngine) {
     window(AppState::new(Some("example.com")))
+}
+
+fn release_with_shift(
+    window: &mut Runtime<AppState>,
+    fake: &FakeEngine,
+    (x, y): (f32, f32),
+    remaining: Mods,
+    shift_at_up: bool,
+) -> Vec<(TabId, MouseKind, i32, LinkClick)> {
+    if !shift_at_up {
+        window.physical_input(Modifiers(remaining));
+    }
+    window.pointer_up(x, y);
+    if shift_at_up {
+        window.physical_input(Modifiers(remaining));
+    }
+    window.frame(0.016);
+    fake.commands
+        .try_iter()
+        .filter_map(|command| match command {
+            Command::View(id, ViewCommand::Mouse(event))
+                if matches!(event.kind, MouseKind::Up | MouseKind::Cancel) =>
+            {
+                Some((id, event.kind, event.modifiers, event.link_click))
+            }
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn page_click_uses_the_modifiers_held_at_mouse_up() {
+    use super::page_undo::primary;
+
+    let command = if cfg!(target_os = "macos") {
+        modifier::SUPER
+    } else {
+        modifier::CTRL
+    };
+    for (shift_at_up, expected) in [(false, command), (true, command | modifier::SHIFT)] {
+        for open in [page_window, peek_window] {
+            let (mut window, fake) = open();
+            let page = window.state.browser.input_page().unwrap();
+            window.set_modifier_keys(true);
+            window.physical_input(Modifiers(primary(true)));
+            window.pointer_down(AT.0, AT.1);
+            window.frame(0.016);
+            assert_eq!(
+                release_with_shift(&mut window, &fake, AT, primary(false), shift_at_up),
+                [(page, MouseKind::Up, expected, LinkClick::Engine)],
+                "shift_at_up: {shift_at_up}"
+            );
+        }
+    }
+}
+
+#[test]
+fn peek_backdrop_uses_the_modifiers_held_at_mouse_up() {
+    for (shift_at_up, kind, mods, click) in [
+        (false, MouseKind::Cancel, 0, LinkClick::Engine),
+        (true, MouseKind::Up, modifier::SHIFT, LinkClick::Peek),
+    ] {
+        let (mut window, fake) = peek_window();
+        let source = window.state.browser.active_tab().unwrap().id();
+        let [left, top, _, height] = window.state.split_rect;
+        let (x, y) = (left + 12.0, top + height / 2.0);
+        window.set_modifier_keys(true);
+        window.physical_input(Modifiers(Mods {
+            shift: true,
+            ..Mods::default()
+        }));
+        window.pointer_down(x, y);
+        assert_eq!(
+            release_with_shift(&mut window, &fake, (x, y), Mods::default(), shift_at_up),
+            [(source, kind, mods, click)],
+            "shift_at_up: {shift_at_up}"
+        );
+        assert!(window.state.browser.peek.is_none());
+    }
 }
 
 #[test]
@@ -961,5 +1041,52 @@ fn reader_wheel_scrolls_the_article_in_wide_and_narrow_panes() {
         settle(&mut ui);
         let after = top(&ui);
         assert!(after < before, "{viewport:?}: {before} -> {after}");
+    }
+}
+
+/// Lands on something the page says has `title`, rests there, and returns the tooltip's box.
+fn page_tooltip(
+    window: &mut Runtime<AppState>,
+    tab: TabId,
+    title: &str,
+    (x, y): (f32, f32),
+) -> [f32; 4] {
+    window.pointer_move(x, y);
+    window.update(|state, _| {
+        let tab = state.browser.tab_mut(tab).unwrap();
+        tab.update(crate::engine::TabUpdate::Tooltip(title.into()));
+    });
+    window.frame(0.016);
+    window.frame(window.help_delay + 0.1);
+    let (text, rect) = window.help_tooltip().expect("the page's tooltip");
+    assert_eq!(text, title);
+    rect
+}
+
+#[test]
+fn a_page_tooltip_shows_by_the_pointer_in_each_pane() {
+    let (mut window, _fake) = page_window();
+    let left = window.state.browser.active_tab().unwrap().id();
+    let mut right = left;
+    window.update(|state, _| {
+        right = state.browser.open_tab("other.example").unwrap();
+        state.browser.place_split(left, 0);
+    });
+    settle(&mut window);
+    // One link straight after another, then a link in the other pane.
+    for (tab, title, at) in [
+        (left, "First", (500.0, 120.0)),
+        (left, "Second", (560.0, 300.0)),
+        (right, "Third", (1100.0, 200.0)),
+        (right, "Fourth", (1270.0, 780.0)),
+    ] {
+        let [x, y, w, h] = page_tooltip(&mut window, tab, title, at);
+        assert!(x >= 0.0 && x + w <= 1280.0 && y >= 0.0 && y + h <= 800.0);
+        assert!(
+            x <= at.0 && at.0 <= x + w + 12.0,
+            "{title} at {x} for {at:?}"
+        );
+        let gap = (y - at.1).max(at.1 - (y + h));
+        assert!((0.0..=24.0).contains(&gap), "{title} is {gap} from {at:?}");
     }
 }

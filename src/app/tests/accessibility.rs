@@ -96,6 +96,26 @@ fn window(address: &str, size: (f32, f32)) -> Runtime<AppState> {
 }
 
 #[test]
+fn responsive_devtools_names_the_controls_and_reports_the_active_mode() {
+    for size in [(1280.0, 860.0), crate::ui::WINDOW_MIN_SIZE] {
+        let runtime = scene(super::settings_shots::fixture("devtools"), size);
+        assert_named("Developer tools", &runtime);
+        let tree = runtime.accessibility_json();
+        let toggle = key_of(&tree, "devtools-responsive");
+        assert_eq!(toggle["role"], "switch");
+        assert!(has_state(toggle, "checked"), "{toggle}");
+        for label in ["Viewport width", "Viewport height"] {
+            assert!(
+                nodes(&tree, "text-input")
+                    .iter()
+                    .any(|node| node["name"] == label),
+                "{label}"
+            );
+        }
+    }
+}
+
+#[test]
 fn authentication_suggestions_and_extension_sidebars_name_their_controls() {
     for (key, name) in [
         ("http-authentication", "Sign in"),
@@ -128,24 +148,27 @@ fn site_containers_name_their_tabs_editor_settings_and_menus() {
             );
         }
     };
-    let work_tab = ("tab", "Work container, Inbox (12) – Mail");
+    let work_tab = ("tab", "Inbox (12) – Mail, Work container");
     for (key, expected) in [
         ("containers-tabs", &[work_tab][..]),
-        ("containers-horizontal", &[work_tab]),
+        (
+            "containers-horizontal",
+            &[("tab", "Pull requests, Work container")],
+        ),
         (
             "containers-editor",
             &[
-                ("dialog", "Create a new container"),
+                ("dialog", "New Container"),
                 ("text-input", "Container name"),
                 ("radio-group", "Container colour"),
                 ("radio-button", "Blue"),
-                ("button", "Create Container"),
+                ("button", "Create"),
             ],
         ),
         (
             "containers-settings",
             &[
-                ("button", "New Container"),
+                ("button", "Make a Space from Work"),
                 ("button", "Delete Work container"),
             ],
         ),
@@ -154,7 +177,7 @@ fn site_containers_name_their_tabs_editor_settings_and_menus() {
         assert_names(key, &runtime, expected);
     }
 
-    for (on_tab, trigger) in [(true, "Open in Container"), (false, "New Tab in Container")] {
+    for (on_tab, trigger) in [(true, "Open in"), (false, "New Tab in")] {
         let mut state = super::settings_shots::fixture("containers-tabs");
         let tab = state.browser.active_tab().unwrap().id();
         let point = elaris_ui::PointerPress { x: 120.0, y: 160.0 };
@@ -173,13 +196,11 @@ fn site_containers_name_their_tabs_editor_settings_and_menus() {
         assert_names(
             trigger,
             &runtime,
-            &[
-                ("menu-item", trigger),
-                ("menu-item", "New Container\u{2026}"),
-            ],
+            &[("menu-item", trigger), ("menu-item", "New Container…")],
         );
         let tree = runtime.accessibility_json();
-        for name in ["Default", "Personal", "Work"] {
+        let current = if on_tab { "Work" } else { "No Container" };
+        for name in ["No Container", "Personal", "Work"] {
             let mut found = false;
             walk(&tree, &mut |node| {
                 found |= node["name"] == name
@@ -187,9 +208,21 @@ fn site_containers_name_their_tabs_editor_settings_and_menus() {
                         .as_str()
                         .is_some_and(|role| role.starts_with("menu-item"));
             });
-            assert!(found, "{trigger} does not offer {name}");
+            assert_eq!(found, name != current, "{trigger} choice {name}");
         }
     }
+}
+
+#[test]
+fn new_tab_button_offers_containers_without_space_destinations() {
+    let mut state = super::settings_shots::fixture("containers-new-tab-menu");
+    state.open_new_tab_menu(elaris_ui::PointerPress { x: 100.0, y: 120.0 });
+    let runtime = scene(state, (1280.0, 800.0));
+    assert_named("New Tab destinations", &runtime);
+    let tree = runtime.accessibility_json();
+    let items = nodes(&tree, "menu-item");
+    assert!(items.iter().any(|node| node["name"] == "Work"));
+    assert!(!items.iter().any(|node| node["name"] == "University"));
 }
 
 #[test]
@@ -202,6 +235,7 @@ fn extensions_name_the_actions_on_each_surface() {
         ("page-extensions-list", "Review Focus Mode"),
         ("page-extensions-filter", "Needs attention"),
         ("page-extensions-discover", "Add uBlock Origin to Elaris"),
+        ("page-extensions-warning", "Before you install extensions"),
         ("page-extensions-removal", "Remove extension?"),
         (
             "horizontal-extensions",
@@ -238,6 +272,51 @@ fn the_browser_window_names_every_control() {
         assert!(runtime.find("omnibox-input").is_some());
         assert_named(&format!("omnibox {size:?}"), &runtime);
     }
+}
+
+#[test]
+fn tab_search_names_its_dialog_field_and_options() {
+    let mut runtime = window("example.com", (960.0, 640.0));
+    runtime.update(crate::ui::tab_switcher::search);
+    settle(&mut runtime);
+    assert_named("tab search", &runtime);
+    let tree = runtime.accessibility_json();
+    let dialog = key_of(&tree, "quick-tab-switcher");
+    assert_eq!(dialog["role"], "dialog");
+    assert_eq!(
+        key_of(dialog, "tab-search-input")["name"],
+        "Search open tabs"
+    );
+    assert_eq!(nodes(dialog, "list-box-option").len(), 1);
+}
+
+#[test]
+fn tab_search_exposes_selection_as_state_when_moving_between_results() {
+    let mut state = AppState::new(Some("first.example"));
+    state.browser.open_tab("second.example").unwrap();
+    let mut runtime = scene(state, (960.0, 640.0));
+    runtime.update(crate::ui::tab_switcher::search);
+    let check = |runtime: &mut Runtime<AppState>, selected: usize| {
+        settle(runtime);
+        let tree = runtime.accessibility_json();
+        let options = nodes(key_of(&tree, "quick-tab-switcher"), "list-box-option");
+        assert_eq!(options.len(), 2);
+        assert_eq!(
+            key_of(&tree, "tab-search-input")["activeDescendant"],
+            options[selected]["key"]
+        );
+        for (index, option) in options.iter().enumerate() {
+            assert_eq!(has_state(option, "selected"), index == selected, "{option}");
+            assert_eq!(
+                has_state(option, "unselected"),
+                index != selected,
+                "{option}"
+            );
+        }
+    };
+    check(&mut runtime, 0);
+    runtime.key(elaris_ui::Key::Down.into());
+    check(&mut runtime, 1);
 }
 
 #[test]
@@ -420,6 +499,18 @@ fn the_folder_picker_is_a_named_dialog_of_radio_groups() {
 fn the_shared_settings_dialog_names_its_checkboxes_and_actions() {
     use elaris_core::shared_settings::SettingsGroup;
     let mut state = AppState::new(Some(InternalPage::Settings.address()));
+    let dir = tempfile::tempdir().unwrap();
+    let registry = elaris_core::profiles::ProfileRegistry::open(
+        elaris_core::paths::Paths::for_profile_root(dir.path()),
+    )
+    .unwrap();
+    let work = registry.create("Work").unwrap();
+    state.profile_directory = registry.list().unwrap();
+    state.browser.add_profile(work, None);
+    state
+        .browser
+        .create_space("Office", None, None, work)
+        .unwrap();
     let groups = SettingsGroup::ALL.into_iter();
     state.sharing_editor = Some(groups.filter(|g| *g != SettingsGroup::Search).collect());
     let runtime = scene(state, (1280.0, 800.0));

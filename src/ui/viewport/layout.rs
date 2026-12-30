@@ -56,7 +56,7 @@ fn page_layout(state: &AppState) -> El {
             }
             state.split_rect = rect;
             let size = [rect[2], rect[3]];
-            if crate::ui::sidebar::resize::active(state) {
+            if crate::ui::sidebar::resize::active(state) || crate::ui::sidebar::toggling(state) {
                 state.browser.resize_viewport_async(size);
             } else {
                 state.browser.set_viewport(size);
@@ -94,7 +94,7 @@ pub(super) fn view(
     });
     let Some(split) = split else {
         let page = slot(panel.view(panes[0], 0, cx, overlays, reduced_motion), 1.0);
-        let preview_pane = || slot(panel.preview(), 1.0);
+        let mut preview_pane = || slot(panel.preview(overlays), 1.0);
         let layout = match preview_side {
             Some(0) => layout
                 .child(preview_pane())

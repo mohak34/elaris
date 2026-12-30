@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 use elaris_ui::{Cx, El, NativeControlSize, NativeSwitch, NativeValue, col, icon, row, text};
-use elaris_ui_kit::Switch;
 
 use super::content::{Edit, note, press, row_icon, title_stack};
 use crate::shields::{Action, Site};
@@ -37,7 +36,7 @@ fn status(site: &Site) -> (&'static str, String) {
 
 fn card(theme: &Theme, site: &Site, title: &str, detail: &str) -> El {
     let (ink, well) = if site.enabled && !site.excluded && !site.paused {
-        (theme.accent, theme.accent.alpha(0.14))
+        (theme.accent, theme.accent.alpha(theme::BADGE_TINT))
     } else {
         (theme.icon, theme.overlay_control)
     };
@@ -71,16 +70,9 @@ fn protection_switch<S: 'static>(
     let label = "Elaris Shields for this site";
     let kit = theme.kit(theme.overlay_panel);
     let toggle = apply.on(SiteControlEvent::Shields(action));
-    let fallback = Switch::new(on)
-        .label(label)
-        .hide_label()
-        .on_toggle_tx(move |state: &mut S, tx| {
-            if enabled {
-                toggle(state, tx);
-            }
-        })
-        .build(&kit)
-        .disabled(!enabled);
+    let fallback = apply
+        .switch_drag
+        .switch(&kit, key, label, on, enabled, toggle);
     let toggle = apply.on(SiteControlEvent::Shields(action));
     cx.native_view(
         key,
@@ -302,7 +294,7 @@ pub(super) fn body<S: 'static>(
                 .py(GAP)
                 .radius(design::INNER_RADIUS)
                 .fill(if active {
-                    theme.accent.alpha(0.09)
+                    theme.hover
                 } else {
                     theme.overlay_control
                 })

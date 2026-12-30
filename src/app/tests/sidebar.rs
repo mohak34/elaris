@@ -4,6 +4,7 @@ use super::*;
 use elaris_core::settings::SidebarSide;
 use elaris_ui::Mods;
 
+mod background;
 mod clear_button;
 mod close_motion;
 mod download_panel;
@@ -15,6 +16,7 @@ mod layout;
 mod panels;
 mod pinned_grid;
 mod pinned_rows;
+mod players;
 mod reveal;
 mod scroll_memory;
 mod split_drag;

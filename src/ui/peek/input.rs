@@ -35,7 +35,7 @@ pub(in crate::ui) fn page_input(id: TabId, key: &'static str) -> El {
                 viewport::mouse_kind(drag.phase, drag.cancelled()),
                 [drag.x, drag.y],
                 tx.button(),
-                tx.mods(),
+                drag.mods,
                 drag.clicks,
             ) {
                 // A transformed Peek card's local point is in Ladybird's unscaled coordinates.
@@ -73,6 +73,7 @@ pub(in crate::ui) fn page_input(id: TabId, key: &'static str) -> El {
             state.browser.pinch_page(id, magnify, tx.mods());
             true
         })
+        .on_focus_lost(AppState::cancel_pending_key_menu)
         .on_key(viewport::page_key)
         .on_key_up(|state: &mut AppState, key, tx| {
             tx.live_only();
@@ -96,7 +97,7 @@ pub(in crate::ui) fn backdrop(theme: &Theme) -> El {
             let point = drag.window_point();
             if drag.phase == Phase::Down {
                 if tx.button() == PointerButton::Primary
-                    && peek::link_click(state.browser.peek_click, tx.mods()) == LinkClick::Peek
+                    && peek::link_click(state.browser.peek_click, drag.mods) == LinkClick::Peek
                     && let Some(side) = pane_at(state, point)
                 {
                     drag.data = side as f32 + 1.0;
@@ -116,12 +117,12 @@ pub(in crate::ui) fn backdrop(theme: &Theme) -> El {
                     viewport::mouse_kind(
                         drag.phase,
                         drag.cancelled()
-                            || peek::link_click(state.browser.peek_click, tx.mods())
+                            || peek::link_click(state.browser.peek_click, drag.mods)
                                 != LinkClick::Peek,
                     ),
                     [point[0] - x, point[1] - y],
                     tx.button(),
-                    tx.mods(),
+                    drag.mods,
                     drag.clicks,
                 );
             }

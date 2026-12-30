@@ -4,6 +4,7 @@
 //! last told about it. The browser owns every tab and is the only one to change them.
 
 mod favicon_colors;
+mod player;
 mod surface;
 
 use crate::engine::{TabUpdate, Thumbnail};
@@ -16,7 +17,8 @@ use elaris_session::internal::InternalRoute;
 use elaris_session::spaces::SpaceId;
 pub(crate) use elaris_session::tabs::{FolderId, TabId, TabSection};
 use elaris_ui::{Live, Pixels};
-use std::cell::Cell;
+use std::cell::{Cell, OnceCell, RefCell};
+use std::rc::Rc;
 use std::sync::OnceLock;
 
 pub(crate) use favicon_colors::FaviconColors;
@@ -108,8 +110,10 @@ impl Eq for TabExtensionButton {}
 
 pub(crate) struct ExtensionReview {
     pub(crate) visit: u64,
-    pub(crate) pending: usize,
+    /// Installation list revision for each request, in engine reply order.
+    pub(crate) pending: std::collections::VecDeque<u64>,
     pub(crate) packages: std::collections::VecDeque<std::path::PathBuf>,
+    pub(crate) install_warning: bool,
     pub(crate) download: Option<tempfile::TempPath>,
     pub(crate) prompts: std::collections::VecDeque<elaris::ladybird::ExtensionPrompt>,
 }
@@ -120,8 +124,9 @@ impl Default for ExtensionReview {
         static NEXT_VISIT: AtomicU64 = AtomicU64::new(1);
         Self {
             visit: NEXT_VISIT.fetch_add(1, Ordering::Relaxed),
-            pending: 0,
+            pending: Default::default(),
             packages: Default::default(),
+            install_warning: false,
             download: None,
             prompts: Default::default(),
         }
@@ -145,6 +150,18 @@ pub(crate) enum ExtensionPageWait {
 pub(crate) struct Site {
     pub(crate) profile: ProfileId,
     pub(crate) container: Option<std::sync::Arc<ProfileLease>>,
+}
+
+impl Site {
+    pub(crate) fn key(&self) -> (ProfileId, ContainerId) {
+        (self.profile, self.container_id())
+    }
+
+    pub(crate) fn container_id(&self) -> ContainerId {
+        self.container
+            .as_ref()
+            .map_or(ContainerId::DEFAULT, |lease| lease.container_id())
+    }
 }
 
 impl From<ProfileId> for Site {
@@ -179,6 +196,12 @@ pub(crate) struct WebpageColors {
     background: Option<[u8; 3]>,
     pub(crate) settled: Option<[u8; 3]>,
     pub(crate) provisional_until: Option<f64>,
+}
+
+#[derive(Default)]
+struct SettingsScroll {
+    query: RefCell<String>,
+    offset: Rc<Cell<f32>>,
 }
 
 pub(crate) struct Tab {
@@ -244,6 +267,7 @@ pub(crate) struct Tab {
     pub(crate) playing_audio: bool,
     pub(crate) screen_wake_lock: bool,
     pub(crate) playback: Option<elaris::engine_api::Playback>,
+    player: player::Standing,
     pub(crate) artwork: Option<Pixels>,
     /// The user muted the tab. The engine forgets it with the view, so each new view gets it again.
     pub(crate) muted: bool,
@@ -278,6 +302,7 @@ pub(crate) struct Tab {
     pub(crate) shields: Option<elaris::engine_api::ShieldsSnapshot>,
     pub(crate) error: Option<String>,
     pub(crate) internal: Option<InternalRoute>,
+    settings_scroll: OnceCell<Box<SettingsScroll>>,
     /// The internal pages this tab has shown, so Back and Forward work between them. Web pages
     /// keep their history in the engine instead.
     internal_trail: Trail,
@@ -294,7 +319,10 @@ pub(crate) struct Tab {
     pub(crate) navigation_items: Vec<elaris::engine_api::NavigationItem>,
     pub(crate) navigation_request: u64,
     pub(crate) can_go_back: bool,
+    /// The tab whose link Back returns to, once this page has no history of its own.
     pub(crate) link_source: Option<TabId>,
+    /// The tab whose page opened this one, popups included; see [`super::Browser::close_tab`].
+    pub(super) opener: Option<TabId>,
     pub(crate) can_go_forward: bool,
     /// The query and latest acknowledged Ladybird result for this tab.
     pub(crate) find: FindState,
@@ -423,7 +451,17 @@ impl Tab {
         self.navigated_at = std::time::Instant::now();
         self.url = route.address();
         self.title = route.title().to_owned();
+        self.settings_scroll.take();
         self.internal = Some(route);
+    }
+
+    pub(crate) fn settings_scroll(&self, query: &str) -> Rc<Cell<f32>> {
+        let saved = self.settings_scroll.get_or_init(Default::default);
+        if *saved.query.borrow() != query {
+            query.clone_into(&mut saved.query.borrow_mut());
+            saved.offset.set(0.0);
+        }
+        saved.offset.clone()
     }
 
     /// Works out what Back and Forward can do. On an internal page that is the trail; on a website
@@ -451,6 +489,7 @@ impl Tab {
     /// Notes that the tab shows a website (set `internal` to none first), which follows the internal pages shown so far and
     /// replaces any website Forward would have returned to.
     pub(crate) fn leave_for_web(&mut self) {
+        self.settings_scroll.take();
         self.internal_trail.web_forward = None;
         self.web_history = (false, false);
         self.internal_trail.truncate_forward();
@@ -539,6 +578,7 @@ impl Tab {
             playing_audio: false,
             screen_wake_lock: false,
             playback: None,
+            player: Default::default(),
             artwork: None,
             muted: false,
             crash: None,
@@ -563,6 +603,7 @@ impl Tab {
             error: None,
             omnibox_open: false,
             internal: None,
+            settings_scroll: Default::default(),
             internal_trail: Trail::default(),
             web_history: (false, false),
             zoom_override: None,
@@ -571,6 +612,7 @@ impl Tab {
             navigation_request: 0,
             can_go_back: false,
             link_source: None,
+            opener: None,
             can_go_forward: false,
             find: FindState::default(),
             surface: Default::default(),
@@ -592,14 +634,12 @@ impl Tab {
         self.id
     }
 
-    /// Whether this is still a New Tab of the default profile that has gone nowhere else, which an
+    /// Whether this is still a New Tab that has gone nowhere else, which an
     /// extension's page can replace.
-    pub(crate) fn is_fresh_default_new_tab(&self) -> bool {
-        self.default_context()
-            && self
-                .internal
-                .as_ref()
-                .is_some_and(InternalRoute::is_new_tab)
+    pub(crate) fn is_fresh_new_tab(&self) -> bool {
+        self.internal
+            .as_ref()
+            .is_some_and(InternalRoute::is_new_tab)
             && self.section() == TabSection::Regular
             && !self.can_go_back
             && !self.can_go_forward
@@ -638,8 +678,7 @@ impl Tab {
     }
 
     pub(crate) fn container_id(&self) -> ContainerId {
-        self.container()
-            .map_or(ContainerId::DEFAULT, |info| info.id)
+        self.site.container_id()
     }
 
     pub(crate) fn default_context(&self) -> bool {
@@ -703,6 +742,7 @@ impl Tab {
         }
         if section != TabSection::Regular {
             self.link_source = None;
+            self.opener = None;
         }
         if section == TabSection::Regular {
             self.set_pinned_page(None);
@@ -968,12 +1008,7 @@ impl Tab {
             TabUpdate::PlayingAudio(playing) => {
                 return std::mem::replace(&mut self.playing_audio, playing) != playing;
             }
-            TabUpdate::Playback(playback) => {
-                if playback.is_none() {
-                    self.artwork = None;
-                }
-                self.playback = playback;
-            }
+            TabUpdate::Playback(playback) => self.set_playback(playback),
             TabUpdate::Artwork(artwork) => {
                 self.artwork =
                     artwork.map(|image| Pixels::from_rgba(image.width, image.height, image.rgba));
@@ -992,8 +1027,7 @@ impl Tab {
                 self.playing_audio = false;
                 self.screen_wake_lock = false;
                 self.permissions_in_use = [false; PermissionKind::ALL.len()];
-                self.playback = None;
-                self.artwork = None;
+                self.set_playback(None);
                 self.crash = crash;
             }
             // The browser's swipe tracking takes these before they reach a tab.

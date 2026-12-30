@@ -10,13 +10,14 @@ use toml_edit::{DocumentMut, Item};
 
 use crate::address::{CustomSearchEngine, SearchEngine};
 use crate::appearance::{AccentColor, GlassStyle};
+use crate::extension_access::{ExtensionAccess, Grant};
 use crate::keybindings::{Chord, KeyBindings};
 use crate::permissions::{AutoplayPolicy, PermissionKind, PermissionState, PermissionStore};
 use crate::pinned_extensions::{PinnedExtension, PinnedExtensions};
 use crate::settings::{
     AddressBarPosition, BookmarksBar, BrowsingDataKind, CompactToolbarStyle, ContentBlockList,
-    DownloadDirectory, MAX_CUSTOM_CONTENT_BLOCKER_FILTERS_BYTES, NewTabPosition, PageStyle,
-    PeekClick, PinnedClose, ProfileSwitchMode, Settings, SidebarSide, SiteForceDark, StartupMode,
+    DownloadDirectory, MAX_CUSTOM_CONTENT_BLOCKER_FILTERS_BYTES, NewTabPosition, NewTabTarget,
+    PageStyle, PeekClick, PinnedClose, Settings, SidebarSide, SiteForceDark, StartupMode,
     TabLayout, Toolbar, ToolbarArea, ToolbarItem, WindowDecorations,
 };
 use crate::shared_settings::{SettingsGroup, SharedSettings};
@@ -30,6 +31,8 @@ pub struct ConfigLoad {
     pub settings: Settings,
     pub permissions: PermissionStore,
     pub issues: Vec<String>,
+    /// Consumed once by session storage, never applied as a setting.
+    pub legacy_default_profile: Option<crate::context::ProfileId>,
 }
 
 pub fn load_or_create(path: &Path) -> Result<ConfigLoad, String> {
@@ -131,17 +134,6 @@ fn read(document: &DocumentMut) -> ConfigLoad {
     if let Some(value) = bool_value(document, "general", "confirm_folder_delete", &mut issues) {
         settings.confirm_folder_delete = value;
     }
-    if let Some(value) = bool_value(document, "general", "ask_new_tab_profile", &mut issues) {
-        settings.ask_new_tab_profile = value;
-    }
-    if let Some(value) = bool_value(
-        document,
-        "general",
-        "profile_tabs_in_own_space",
-        &mut issues,
-    ) {
-        settings.profile_tabs_in_own_space = value;
-    }
     if let Some(value) = bool_value(document, "appearance", "show_space_name", &mut issues) {
         settings.show_space_name = value;
     }
@@ -186,14 +178,6 @@ fn read(document: &DocumentMut) -> ConfigLoad {
         &mut issues,
     ) {
         settings.show_tab_strip_when_empty = value;
-    }
-    if let Some(value) = bool_value(
-        document,
-        "appearance",
-        "horizontal_address_bar_full_width",
-        &mut issues,
-    ) {
-        settings.horizontal_address_bar_full_width = value;
     }
     if let Some(value) = bool_value(
         document,
@@ -252,6 +236,18 @@ fn read(document: &DocumentMut) -> ConfigLoad {
         } else {
             issues.push(format!(
                 "Invalid value for [appearance].new_tab_position: {value:?}; expected top, bottom, or none"
+            ));
+        }
+    }
+    if let Some(value) = string_value(document, "appearance", "new_tab_opens", &mut issues) {
+        if let Some(target) = NewTabTarget::ALL
+            .into_iter()
+            .find(|target| target.config_key() == value)
+        {
+            settings.new_tab_opens = target;
+        } else {
+            issues.push(format!(
+                "Invalid value for [appearance].new_tab_opens: {value:?}; expected command-bar or new-tab-page"
             ));
         }
     }
@@ -562,6 +558,14 @@ fn read(document: &DocumentMut) -> ConfigLoad {
             issues.push("[privacy].clear_on_quit must be a list of categories".to_owned());
         }
     }
+    if let Some(value) = bool_value(
+        document,
+        "extensions",
+        "install_warning_acknowledged",
+        &mut issues,
+    ) {
+        settings.extension_warning_acknowledged = value;
+    }
     if let Some(item) = scalar_item(document, "extensions", "pinned", &mut issues) {
         match item.as_array() {
             Some(pins) => {
@@ -587,6 +591,37 @@ fn read(document: &DocumentMut) -> ConfigLoad {
                 settings.pinned_extensions = PinnedExtensions::new(listed);
             }
             None => issues.push("[extensions].pinned must be a list of extensions".to_owned()),
+        }
+    }
+    if let Some(item) = scalar_item(document, "extensions", "works_in", &mut issues) {
+        match item.as_array() {
+            Some(grants) => {
+                let mut listed = Vec::new();
+                for (index, grant) in grants.iter().enumerate() {
+                    let table = grant.as_inline_table();
+                    let field = |key| table.and_then(|table| table.get(key));
+                    let number = |key| {
+                        field(key)
+                            .and_then(|value| value.as_integer())
+                            .and_then(|value| u64::try_from(value).ok())
+                    };
+                    let saved = field("id")
+                        .and_then(|value| value.as_str())
+                        .zip(number("profile"))
+                        .zip(number("container"))
+                        .and_then(|((id, profile), container)| {
+                            Grant::saved(id, profile, container)
+                        });
+                    match saved {
+                        Some(grant) => listed.push(grant),
+                        None => issues.push(format!(
+                            "Entry {} in [extensions].works_in needs an extension ID and a valid container.", index + 1
+                        )),
+                    }
+                }
+                settings.extension_access = ExtensionAccess::new(listed);
+            }
+            None => issues.push("[extensions].works_in must be a list of containers".to_owned()),
         }
     }
     // `keep_awake` is the older name for `never_hibernate`.
@@ -633,6 +668,27 @@ fn read(document: &DocumentMut) -> ConfigLoad {
     }
     if let Some(value) = bool_value(document, "content_blocking", "aggressive", &mut issues) {
         settings.content_blocking.aggressive = value;
+    }
+    if let Some(sources) = scalar_item(document, "content_blocking", "ad_sources", &mut issues) {
+        if let Some(sources) = sources.as_array() {
+            let mut selected = std::collections::BTreeSet::new();
+            for value in sources {
+                if let Some(source) = crate::settings::AdSource::ALL
+                    .into_iter()
+                    .find(|source| value.as_str() == Some(source.config_key()))
+                {
+                    selected.insert(source);
+                } else {
+                    issues
+                        .push("Ignored an unknown source in [content_blocking].ad_sources".into());
+                }
+            }
+            if sources.is_empty() || !selected.is_empty() {
+                settings.content_blocking.ad_sources = selected;
+            }
+        } else {
+            issues.push("[content_blocking].ad_sources must be an array of filter sources".into());
+        }
     }
     if let Some(sites) = document
         .get("content_blocking")
@@ -725,36 +781,19 @@ fn read(document: &DocumentMut) -> ConfigLoad {
             }
         };
     }
-    if let Some(value) = integer_value(document, "profiles", "default", &mut issues) {
-        settings.default_profile = u64::try_from(value)
-            .ok()
-            .and_then(crate::context::ProfileId::from_raw);
-        if settings.default_profile.is_none() {
-            issues.push("[profiles].default must be a positive profile ID".into());
-        }
-    }
-    if let Some(value) = bool_value(document, "profiles", "close_previous_window", &mut issues) {
-        settings.close_previous_window = value;
-    }
-    if let Some(value) = string_value(document, "profiles", "switch", &mut issues) {
-        if let Some(mode) = ProfileSwitchMode::ALL
-            .into_iter()
-            .find(|mode| mode.config_key() == value)
-        {
-            settings.profile_switch_mode = mode;
-        } else {
-            issues.push(format!(
-                "Invalid value for [profiles].switch: {value:?}; expected same-window or new-window"
-            ));
-        }
-    }
-
+    let legacy_default_profile = document
+        .get("profiles")
+        .and_then(|profiles| profiles.get("default"))
+        .and_then(Item::as_integer)
+        .and_then(|id| u64::try_from(id).ok())
+        .and_then(crate::context::ProfileId::from_raw);
     settings.keybindings = parse_keybindings(document, &mut issues);
     let permissions = parse_permissions(document, &mut issues);
     ConfigLoad {
         settings,
         permissions,
         issues,
+        legacy_default_profile,
     }
 }
 

@@ -120,6 +120,24 @@ pub(crate) fn section_frame(theme: &Theme) -> El {
         .pb(space::S1)
 }
 
+pub(crate) fn heading_row() -> El {
+    let height = theme::FIELD_HEIGHT + space::S1 / 2.0;
+    row()
+        .key("section-heading")
+        .w_full()
+        .min_h(height)
+        .px(theme::PAGE_GROUP_PADDING)
+        .py((height - theme::PAGE_SECTION_TITLE.line_height) / 2.0)
+        .gap(space::S2)
+        .center_y()
+}
+
+fn heading_icon(glyph: &'static Icon, theme: &Theme) -> El {
+    icon(glyph, theme::ICON + space::S1 / 2.0)
+        .color(theme.icon)
+        .a11y_hidden()
+}
+
 pub(crate) fn section_heading(glyph: &'static Icon, title: &str, hint: &str, theme: &Theme) -> El {
     let heading = if hint.is_empty() {
         text(title)
@@ -141,20 +159,72 @@ pub(crate) fn section_heading(glyph: &'static Icon, title: &str, hint: &str, the
         .label(title)
         .description(hint)
     };
-    row()
-        .key("section-heading")
-        .w_full()
-        .min_h(theme::FIELD_HEIGHT + space::S1 / 2.0)
-        .px(theme::PAGE_GROUP_PADDING)
-        .py(space::S1)
-        .gap(space::S2)
-        .center_y()
-        .child(
-            icon(glyph, theme::ICON + space::S1 / 2.0)
-                .color(theme.icon)
-                .a11y_hidden(),
-        )
+    heading_row()
+        .child(heading_icon(glyph, theme))
         .child(heading.wrap_anywhere().role("heading").w(0.0).grow(1.0))
+}
+
+/// [`section_heading`] with `action` at its end, or below a title it has no room beside.
+pub(crate) fn section_heading_with(
+    glyph: &'static Icon,
+    title: &str,
+    action: El,
+    theme: &Theme,
+) -> El {
+    let title = text(title)
+        .font(theme::PAGE_SECTION_TITLE)
+        .color(theme.text)
+        .wrap_anywhere()
+        .role("heading")
+        .shrink();
+    heading_row()
+        .py(space::S2)
+        .flex_wrap()
+        .justify_between()
+        .child(
+            row()
+                .shrink()
+                .gap(space::S2)
+                .center_y()
+                .child(heading_icon(glyph, theme))
+                .child(title),
+        )
+        .child(action)
+}
+
+/// [`section_heading`] with `caption` under it and `action` beside both, laid out as a
+/// [`setting_with`] row is. The title and caption sit where they do without an action.
+pub(crate) fn section_heading_captioned(
+    cx: &PageContext,
+    glyph: &'static Icon,
+    title: &str,
+    caption: El,
+    action: El,
+) -> El {
+    let copy = col()
+        .min_w(0.0)
+        .child(section_heading(glyph, title, "", cx.theme))
+        .child(caption.px(theme::PAGE_GROUP_PADDING));
+    if cx.compact {
+        col()
+            .w_full()
+            .pb(theme::PAGE_ROW_PADDING)
+            .gap(theme::PAGE_ROW_PADDING)
+            .child(copy.w_full())
+            .child(
+                row()
+                    .w_full()
+                    .px(theme::PAGE_GROUP_PADDING)
+                    .child(action.shrink()),
+            )
+    } else {
+        row()
+            .w_full()
+            .center_y()
+            .pr(theme::PAGE_GROUP_PADDING)
+            .child(copy.grow(1.0).pb(theme::PAGE_ROW_PADDING))
+            .child(action)
+    }
 }
 
 /// The rounded surface that groups a native page's rows.
@@ -217,7 +287,12 @@ pub(crate) fn separator(theme: &Theme) -> El {
 
 /// A labelled control: title and wrapping description, with the control trailing.
 pub(crate) fn setting(cx: &PageContext, title: &str, description: &str, control: El) -> El {
-    setting_with(cx, title, row_description(description, cx.theme), control)
+    let copy = if description.is_empty() {
+        row_title(title, cx.theme).grow(1.0).min_w(0.0).wrap()
+    } else {
+        setting_copy(cx, title, row_description(description, cx.theme))
+    };
+    setting_layout(cx, copy, control)
 }
 
 fn row_description(description: &str, theme: &Theme) -> El {
@@ -278,13 +353,17 @@ fn setting_copy(cx: &PageContext, title: &str, detail: El) -> El {
 ///
 /// In a compact pane the control drops under the copy, on the same leading edge.
 pub(crate) fn setting_with(cx: &PageContext, title: &str, detail: El, control: El) -> El {
-    let copy = setting_copy(cx, title, detail);
+    setting_layout(cx, setting_copy(cx, title, detail), control)
+}
+
+fn setting_layout(cx: &PageContext, copy: El, control: El) -> El {
     if cx.compact {
         col()
             .w_full()
             .gap(theme::PAGE_ROW_PADDING)
             .child(copy)
-            .child(row().w_full().child(control.shrink().min_w(0.0)))
+            // Shrinks no further than a control's own minimum, which fits its labels.
+            .child(row().w_full().child(control.shrink()))
     } else {
         inline_setting(cx, copy, control)
     }

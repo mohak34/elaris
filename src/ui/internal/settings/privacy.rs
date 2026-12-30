@@ -77,6 +77,7 @@ pub(super) const ENTRIES: &[&Entry] = &[
     &blocking::filter(ContentBlockList::EasyPrivacy),
     &blocking::filter(ContentBlockList::CookieNotices),
     &blocking::filter(ContentBlockList::Annoyances),
+    &blocking::AD_SOURCES,
     &blocking::filter(ContentBlockList::German),
     &blocking::filter(ContentBlockList::French),
     &blocking::filter(ContentBlockList::Spanish),
@@ -117,11 +118,11 @@ fn website_privacy(cx: &mut PageContext) -> El {
         described(
             cx,
             &GPC,
-            "Change Global Privacy Control in a regular window of the default profile, then restart Elaris.",
+            "Change Global Privacy Control in a regular window using the original container, then restart Elaris.",
             text(value).font(type_::BODY).color(cx.theme.text_muted),
         )
     };
-    section("Website privacy", "All profiles", cx.theme, [row])
+    section("Website privacy", "All Spaces", cx.theme, [row])
 }
 
 fn notice(cx: &mut PageContext) -> El {

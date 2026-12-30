@@ -4,6 +4,7 @@
 //! a token of [`Theme`], named for what it is for, with a light and a dark value here; sizes
 //! build on Rune's spacing and radius scales.
 
+mod font;
 mod menu;
 pub(crate) use menu::MenuStyle;
 mod mix;
@@ -35,6 +36,10 @@ const INTERNAL_PAGE_OPACITY_BOOST: f32 = 0.08;
 /// The most opaque the selected tab and the address field get over glass, at full blur.
 const GLASS_MAX_CHROME_ALPHA: f32 = 0.7;
 const GLASS_MAX_FIELD_ALPHA: f32 = 0.55;
+/// White highlights for the field, multi-selection and current tab over dark glass. They only
+/// lighten, so each control stays a lighter shade of the wallpaper. A darker backing would read
+/// better over a nearly white wallpaper but turns the controls grey over every other one.
+const GLASS_LIFTS: [f32; 3] = [0.05, 0.09, 0.12];
 const DARK_BELOW_LIGHTNESS: f32 = 0.62;
 /// With the system's Increase Contrast on, borders and hairlines are drawn in the text colour at
 /// these strengths, enough to meet 4.5:1 and 3:1 against every surface.
@@ -60,9 +65,9 @@ pub(super) fn follow_system(
     follow_system_contrast(cx.system_increased_contrast());
     let blur = cx.window_backdrop_supported(elaris_ui::WindowBackdrop::Blur);
     #[cfg(target_os = "linux")]
-    let blur = blur && !_state.blur.disabled();
+    let blur = blur && !_state.compositor.blur_disabled();
     #[cfg(target_os = "linux")]
-    SRGB_DESKTOP.set(_state.blur.srgb());
+    SRGB_DESKTOP.set(_state.compositor.srgb());
     follow_compositor_blur(blur);
     REDUCED_TRANSPARENCY.set(cx.system_reduced_transparency());
 }
@@ -82,6 +87,8 @@ pub(crate) fn follow_compositor_blur(supported: bool) {
 #[derive(Clone)]
 pub(crate) struct Theme {
     pub(crate) dark: bool,
+    /// See [`Theme::widen`].
+    font_stretch: f32,
     pub(crate) wash: Option<mix::Wash>,
     /// The window behind the sidebar and around the page.
     pub(crate) window: Color,
@@ -147,8 +154,79 @@ pub(crate) struct Theme {
 }
 
 impl Theme {
+    #[cfg(elaris_ui = "linux")]
+    pub(crate) fn window_button_colors(&self, close: bool) -> (Color, Color) {
+        let (rest, hover) = if self.dark {
+            (oklch(0.317, 0.008, 265.0), oklch(0.416, 0.011, 265.0))
+        } else {
+            (oklch(0.913, 0.010, 265.0), oklch(0.866, 0.015, 265.0))
+        };
+        (
+            rest,
+            if close {
+                oklch(0.57, 0.19, 22.0)
+            } else {
+                hover
+            },
+        )
+    }
+
     pub(crate) fn web_page(&self) -> Color {
         self.wash.map_or(self.page, |wash| wash.web_page)
+    }
+
+    /// Glass highlights need the backdrop. Opaque controls use solid colours.
+    pub(crate) fn opaque_field(&self) -> Color {
+        if self.lifts_glass() {
+            dark_field()
+        } else {
+            self.address_field.alpha(1.0)
+        }
+    }
+
+    /// The current tab's colour where the backdrop must not show, as [`Self::opaque_field`].
+    pub(crate) fn opaque_tab(&self) -> Color {
+        if self.lifts_glass() {
+            dark_tab()
+        } else {
+            self.tab_active.alpha(1.0)
+        }
+    }
+
+    /// A dragged card can cross a white page. The darker field grey leaves room for the
+    /// white pane fill behind muted split titles.
+    pub(crate) fn carried(&self, resting: Color) -> Color {
+        if self.lifts_glass() {
+            dark_field()
+        } else {
+            resting
+        }
+    }
+
+    fn lifts_glass(&self) -> bool {
+        let [field, ..] = GLASS_LIFTS;
+        self.dark && self.address_field == Color::WHITE.alpha(field)
+    }
+
+    /// Strengthen secondary labels on tinted controls, most over clear glass, without changing
+    /// unfilled rows or panels.
+    pub(super) fn control_muted(&self) -> Color {
+        if cfg!(elaris_ui = "linux") && self.lifts_glass() {
+            self.text_muted
+                .mix(self.text, (1.8 * (1.0 - self.window.a)).clamp(0.28, 0.95))
+        } else {
+            self.text_muted
+        }
+    }
+
+    pub(super) fn tab_text(&self, active: bool, filled: bool) -> Color {
+        if active {
+            self.text
+        } else if filled {
+            self.control_muted()
+        } else {
+            self.text_muted
+        }
     }
 
     pub(crate) fn syntax(&self) -> [Color; 3] {
@@ -170,6 +248,7 @@ impl Theme {
     pub(crate) fn digest(&self) -> u64 {
         let Self {
             dark,
+            font_stretch,
             wash,
             window,
             page,
@@ -211,7 +290,7 @@ impl Theme {
             disabled_opacity,
         } = self;
         let mut hasher = DefaultHasher::new();
-        (dark, disabled_opacity.to_bits()).hash(&mut hasher);
+        (dark, font_stretch.to_bits(), disabled_opacity.to_bits()).hash(&mut hasher);
         wash.hash(&mut hasher);
         window_control.hash(&mut hasher);
         [
@@ -325,20 +404,11 @@ impl Theme {
         kit.elevation = kit.elevation.with_input(input);
         kit.elevation.button_neutral.clear();
         kit.elevation.button_contrast.clear();
-        let mut sizes = elaris_ui_kit::SwitchMetrics::NS_SWITCH;
-        sizes.mini = sizes.small;
-        kit.metrics.switch = Some(sizes);
-        kit.metrics.switch_look = Some(elaris_ui_kit::SwitchLook::flat(&kit));
-        kit.elevation.switch_off.clear();
-        kit.elevation.switch_on.clear();
         let c = &mut kit.c;
         c.knob = Color::WHITE;
         c.knob_on = Color::WHITE;
         c.bg_accent = c.bg_accent.alpha(1.0);
-        c.layer_04 = c
-            .bg_base
-            .alpha(1.0)
-            .mix(c.text_base.alpha(1.0), if kit.dark { 0.14 } else { 0.13 });
+        c.layer_04 = oklch(if kit.dark { 0.57 } else { 0.69 }, 0.022, HUE);
         kit.metrics.dialog = Some(elaris_ui_kit::DialogMetrics {
             radius: DIALOG_RADIUS,
             padding: DIALOG_INSET,
@@ -360,6 +430,15 @@ impl Theme {
         } else {
             MENU_GLASS_LIGHT_ALPHA
         })
+    }
+
+    /// What a menu or panel is filled with in `state`'s window, for an arrow that joins one.
+    pub(crate) fn panel_fill(&self, state: &crate::app::AppState) -> Color {
+        if menu_panel_glass(state) {
+            self.menu_glass(self.overlay_panel)
+        } else {
+            self.overlay_panel
+        }
     }
 
     pub(crate) fn dialog_kit(&self) -> Kit {
@@ -397,12 +476,24 @@ pub(crate) fn palette(dark: bool, glass_enabled: bool, tint_opacity: u8) -> Them
 pub(crate) fn for_window(state: &crate::app::AppState, system_dark: bool) -> Theme {
     match state.color_mix() {
         Some(mix) => for_mix(&state.settings, mix, system_dark),
-        None => with_accent(&state.settings, state.accent(), system_dark),
+        None => over_wallpaper(&state.settings, state.accent(), system_dark),
     }
 }
 
 pub(crate) fn for_settings(settings: &Settings, system_dark: bool) -> Theme {
-    with_accent(settings, settings.accent(), system_dark)
+    over_wallpaper(settings, settings.accent(), system_dark)
+}
+
+/// [`with_accent`] for surfaces with the wallpaper behind them.
+fn over_wallpaper(settings: &Settings, accent: Accent, system_dark: bool) -> Theme {
+    let mut theme = with_accent(settings, accent, system_dark);
+    if theme.dark && glass(settings) && !INCREASED_CONTRAST.get() {
+        let [field, selected, tab] = GLASS_LIFTS;
+        theme.address_field = Color::WHITE.alpha(field);
+        theme.tab_drag = Color::WHITE.alpha(selected);
+        theme.tab_active = Color::WHITE.alpha(tab);
+    }
+    theme
 }
 
 fn with_accent(settings: &Settings, accent: Accent, system_dark: bool) -> Theme {
@@ -412,22 +503,9 @@ fn with_accent(settings: &Settings, accent: Accent, system_dark: bool) -> Theme 
         panel_glass(settings),
         accent,
     );
+    theme.font_stretch = font::stretch(&settings.font);
     if !glass(settings) {
         theme.window = theme.window.alpha(1.0);
-    }
-    #[cfg(target_os = "linux")]
-    if theme.window.a < 1.0 {
-        let over = over_desktop(theme.window, system_dark);
-        // The app may blend its own press in either space, so take the one with less contrast.
-        let pressed = if system_dark {
-            paint(theme.press, over)
-        } else {
-            srgb_over(theme.press, over)
-        };
-        // Sleeping tabs fade to 90%. On a light surface that costs more contrast.
-        let minimum = if system_dark { 5.0 } else { 7.5 };
-        theme.text_muted = ink_on(theme.text_muted, &[pressed], minimum);
-        theme.focus = ink_on(theme.focus, &[pressed], 3.0);
     }
     if INCREASED_CONTRAST.get() {
         theme.with_increased_contrast()
@@ -463,7 +541,9 @@ pub(crate) fn window_glass_requested(state: &crate::app::AppState) -> bool {
 }
 
 pub(super) fn window_panel_glass(state: &crate::app::AppState) -> bool {
-    if state.color_mix().is_some() {
+    if INCREASED_CONTRAST.get() {
+        false
+    } else if state.color_mix().is_some() {
         window_glass(state) && state.browser.fullscreen_tab().is_none()
     } else {
         panel_glass(&state.settings)
@@ -471,9 +551,11 @@ pub(super) fn window_panel_glass(state: &crate::app::AppState) -> bool {
 }
 
 /// Whether in-window menus and popovers frost over the window, honoring the user's glass setting
-/// on macOS as well as Linux.
+/// on macOS as well as Linux. Increase Contrast keeps them solid.
 pub(crate) fn menu_panel_glass(state: &crate::app::AppState) -> bool {
-    window_glass(state) && (state.color_mix().is_none() || state.browser.fullscreen_tab().is_none())
+    !INCREASED_CONTRAST.get()
+        && window_glass(state)
+        && (state.color_mix().is_none() || state.browser.fullscreen_tab().is_none())
 }
 
 pub(crate) fn panel_glass(look: &Settings) -> bool {
@@ -481,6 +563,21 @@ pub(crate) fn panel_glass(look: &Settings) -> bool {
 }
 
 impl Theme {
+    /// The dim behind the omnibox, in the theme's own scrim colour.
+    pub(super) fn omnibox_scrim(&self) -> Color {
+        self.overlay_scrim.alpha(if self.dark {
+            OMNIBOX_SCRIM_DARK
+        } else {
+            OMNIBOX_SCRIM_LIGHT
+        })
+    }
+
+    /// Whether raised panels take a lit top edge. Light panels are brighter than any rim, and
+    /// Increase Contrast needs its full border.
+    pub(super) fn top_lit(&self) -> bool {
+        self.dark && !INCREASED_CONTRAST.get()
+    }
+
     #[cfg(target_os = "macos")]
     pub(super) fn glass_scheme(&self) -> elaris_ui::ColorScheme {
         if self.dark {
@@ -520,23 +617,26 @@ pub(super) fn panel_alpha(look: &Settings, dark: bool) -> f32 {
         return 1.0;
     }
     let tint = f32::from(look.tint_opacity.min(100)) / 100.0;
-    if cfg!(target_os = "linux") {
-        let minimum = min_glass_alpha(dark);
-        minimum + (1.0 - minimum) * tint
-    } else if cfg!(elaris_ui = "linux") {
-        0.85 * tint * (2.0 - tint)
+    if cfg!(elaris_ui = "linux") {
+        if INCREASED_CONTRAST.get() {
+            let minimum = min_glass_alpha(dark);
+            minimum + (1.0 - minimum) * tint
+        } else {
+            0.85 * tint * (2.0 - tint)
+        }
     } else {
         tint * GLASS_MAX_TINT
     }
 }
 
-/// The least opaque a window tint gets over compositor blur. Blur does not dim the wallpaper, so
-/// this keeps tab titles readable over a white desktop in dark mode and a black one in light mode.
+/// The least opaque a window tint gets when worst-case backdrop legibility is enforced (under
+/// Increase Contrast on Linux, and on macOS space mixes whose mode differs from the system's).
+/// Blur does not dim the wallpaper, so this keeps tab titles readable over a white desktop in dark
+/// mode and a black one in light mode.
 fn min_glass_alpha(dark: bool) -> f32 {
     match (dark, SRGB_DESKTOP.get()) {
         (true, true) => 0.70,
         (true, false) => 0.92,
-        (false, _) if cfg!(target_os = "linux") => 0.67,
         (false, _) => 0.82,
     }
 }
@@ -566,6 +666,14 @@ fn page_color(dark: bool) -> Color {
     }
 }
 
+fn dark_field() -> Color {
+    oklch(0.262, 0.006, HUE)
+}
+
+fn dark_tab() -> Color {
+    oklch(0.36, 0.009, HUE)
+}
+
 fn tinted(dark: bool, alpha: f32, glass: bool, choice: Accent) -> Theme {
     let neutral = |lightness, chroma| oklch(lightness, chroma, HUE);
     let ink = neutral;
@@ -592,6 +700,7 @@ fn tinted(dark: bool, alpha: f32, glass: bool, choice: Accent) -> Theme {
     if dark {
         Theme {
             dark,
+            font_stretch: 1.0,
             wash: None,
             window: neutral(0.185, 0.004).alpha(alpha),
             page: page_color(dark),
@@ -610,14 +719,14 @@ fn tinted(dark: bool, alpha: f32, glass: bool, choice: Accent) -> Theme {
             build_badge_alpha_text: oklch(0.22, 0.06, 255.0),
             build_badge_edge: oklch(1.0, 0.0, 0.0).alpha(0.5),
             window_control: oklcha(1.0, 0.0, 0.0, 0.16),
-            address_field: neutral(0.262, 0.006).alpha(field_alpha),
+            address_field: dark_field().alpha(field_alpha),
             control_border: neutral(0.56, 0.015),
             focus: accent,
             danger: oklch(0.72, 0.16, 25.0),
             selection,
             hover: neutral(0.66, 0.008).alpha(0.08),
             press: neutral(0.66, 0.008).alpha(0.13),
-            tab_active: neutral(0.36, 0.009).alpha(chrome_alpha),
+            tab_active: dark_tab().alpha(chrome_alpha),
             tab_active_shadow: oklcha(0.0, 0.0, 0.0, 0.3),
             tab_drag: neutral(0.32, 0.009).alpha(chrome_alpha),
             tab_drop_indicator: accent,
@@ -636,6 +745,7 @@ fn tinted(dark: bool, alpha: f32, glass: bool, choice: Accent) -> Theme {
     } else {
         Theme {
             dark,
+            font_stretch: 1.0,
             wash: None,
             window: neutral(0.956, 0.007).alpha(alpha),
             page: page_color(dark),

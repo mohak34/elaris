@@ -97,7 +97,9 @@ fn profiles_get_separate_roots_and_renaming_never_moves_them() {
             .application_dir
             .starts_with(dir.path().join("profiles"))
     );
-    registry.rename(work, "Office").unwrap();
+    registry
+        .update_details(work, Some("Office"), None, None)
+        .unwrap();
     assert_eq!(registry.get(work).unwrap().name, "Office");
     assert_eq!(registry.paths(work), before);
     assert!(before.application_dir.is_dir());
@@ -402,6 +404,39 @@ fn a_replaced_root_cannot_be_opened_or_deleted() {
     assert!(registry.acquire(id).is_err());
     assert!(registry.delete(id).is_err());
     assert_eq!(fs::read(data).unwrap(), b"keep");
+}
+
+#[test]
+fn container_icons_round_trip_alongside_records_without_icons() {
+    use crate::appearance::AccentColor;
+    let dir = tempfile::tempdir().unwrap();
+    let registry = registry(dir.path());
+    let lease = registry.acquire(ProfileId::DEFAULT).unwrap();
+    let old = lease.create_container("Mail", "blue").unwrap();
+    let new = lease
+        .create_styled_container("Lab", "green", Some("flask"))
+        .unwrap();
+    let entries = lease.containers().unwrap();
+    assert_eq!(entries[0].icon, None);
+    assert_eq!(entries[1].icon.as_deref(), Some("flask"));
+    assert!(
+        lease
+            .update_container(old, " lab ", AccentColor::Pink, None)
+            .is_err()
+    );
+    lease
+        .update_container(old, "School", AccentColor::Orange, Some("graduation"))
+        .unwrap();
+    let edited = lease.in_container(old).unwrap();
+    let info = edited.container().unwrap();
+    assert_eq!(info.name, "School");
+    assert_eq!(info.icon.as_deref(), Some("graduation"));
+    assert_eq!(info.color, AccentColor::Orange);
+    assert!(
+        lease
+            .update_container(new, "Lab", AccentColor::Green, Some("../invalid"))
+            .is_err()
+    );
 }
 
 #[test]

@@ -498,6 +498,14 @@ fn row_menu(
                     state.open_bookmark(id, true, tx);
                 }),
         );
+        if let Some(url) = bookmark.url() {
+            menu = crate::ui::profiles::container_menu(
+                state,
+                menu,
+                crate::app::CopySource::Bookmark(id),
+                url,
+            );
+        }
         // Private windows keep no favourites.
         if !state.browser.private {
             menu = menu.item(MenuItem::new("Add to Favourites").on_select(
@@ -557,7 +565,7 @@ fn edit_dialog(state: &AppState, theme: &Theme, overlays: &mut Vec<El>) {
     let kit = theme.dialog_kit();
     let mut body_layer = Vec::new();
     let body = crate::ui::bookmarks::editor(state, theme, &mut body_layer);
-    Dialog::new("bookmarks-edit", "Edit Bookmark")
+    Dialog::new("bookmarks-edit", "Edit bookmark")
         .open(true)
         .fit()
         .width(theme::PAGE_DIALOG_WIDTH)

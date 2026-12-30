@@ -34,7 +34,6 @@ pub enum Shortcut {
     CustomizeToolbar,
     CustomizeAppearance,
     OpenClearData,
-    NewProfile,
     NewWindow,
     NewPrivateWindow,
     NewTab,
@@ -68,6 +67,7 @@ pub enum Shortcut {
     ResetZoom,
     PreviousTab,
     NextTab,
+    SearchTabs,
     CycleRecentTab,
     CycleRecentTabBack,
     PagePreviousTab,
@@ -195,6 +195,7 @@ pub(super) const DEFAULTS: &[Binding] = &[
     bind(ResetZoom, Chord::new('0', false, false)),
     bind(PreviousTab, Chord::new('[', true, false)),
     bind(NextTab, Chord::new(']', true, false)),
+    bind(SearchTabs, Chord::new('a', true, false)),
     bind(CycleRecentTab, Chord::control('\t', false, false)),
     bind(CycleRecentTabBack, Chord::control('\t', true, false)),
     bind(
@@ -255,6 +256,10 @@ pub(super) const RESERVED: &[(Chord, &str)] = &[
     (Chord::new('h', false, true), "Hide Others"),
     #[cfg(target_os = "macos")]
     (Chord::new('m', false, false), "Minimize"),
+    #[cfg(not(target_os = "macos"))]
+    (Chord::alt('\t', false), "switching windows"),
+    #[cfg(not(target_os = "macos"))]
+    (Chord::alt('\t', true), "switching windows"),
 ];
 
 /// An action, its name in `[keybindings]` and its title in Settings.
@@ -288,6 +293,7 @@ const GROUPS: &[(&str, &[Action])] = &[
             (TogglePin, "toggle_pin", "Pin or unpin tab"),
             (PreviousTab, "previous_tab", "Previous tab"),
             (NextTab, "next_tab", "Next tab"),
+            (SearchTabs, "search_tabs", "Search tabs"),
             (
                 CycleRecentTab,
                 "cycle_recent_tab",
@@ -488,7 +494,6 @@ const GROUPS: &[(&str, &[Action])] = &[
                 "open_clear_data",
                 "Clear browsing data dialog",
             ),
-            (NewProfile, "new_profile", "New profile"),
             (OpenTaskManager, "open_task_manager", "Task manager"),
             (
                 OpenShortcutCheatsheet,

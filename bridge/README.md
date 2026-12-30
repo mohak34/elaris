@@ -24,10 +24,11 @@ engine's default session and registry, regardless of their Space. Only the defau
 ordinary tabs can manage it: Elaris checks the manager tab's owner before showing cached
 extensions or sending commands, since a native page has no Ladybird view to check.
 `elaris_ladybird_create_default_private_view` allows extensions with an explicit private-window
-grant. Named containers, other profiles, their private windows and `elaris_ladybird_create_private_view` stay
-isolated. Native messaging uses Ladybird's permission and host manifest checks. Elaris reserves
+grant. Named containers and other profiles run only the extensions set with
+`elaris_ladybird_set_session_extensions`. Their private windows and `elaris_ladybird_create_private_view`
+run none. Native messaging uses Ladybird's permission and host manifest checks. Elaris reserves
 browser shortcuts before dispatching extension commands and uses new-tab overrides only for
-ordinary tabs of the default profile.
+ordinary tabs of a container the extension runs in.
 An extension sidebar has its own view alongside the active page. It stays open across tab
 switches and can be resized without adding a tab to the user's session.
 
@@ -39,16 +40,33 @@ the engine thread after the UI reports the changes. Extension popouts use mini w
 moving a live tab uses the same handoff as detaching a tab. The engine-features fixture
 queries the current window, pins a tab and opens, resizes and removes a popup.
 
-Extensions run only in the default profile, so a window takes part only while it uses that
-profile. Tabs of other profiles are reported as unnamed slots and never as the current tab,
-and requests cannot name them. New windows and popouts open in the default profile, whichever
-space is on screen. An extension cannot close a window that also holds another profile's tabs, or
-one a tab is moving to or from. Requests that name a window no longer taking part are refused, as
+A window is reported once to each container it takes part in: the ordinary one while it uses the
+default profile, and any other while it has a tab of that container and an extension is turned on
+there. Tabs of other containers are reported as unnamed slots and never as the current tab, and
+requests cannot name them. New windows and popouts open in the container of the extension that asked,
+whichever space is on screen. An extension cannot close a window that also holds another container's
+tabs, or one a tab is moving to or from. Requests that name a window no longer taking part are refused, as
 is an ordinary popout when only private windows take part.
 
 The build-tree `extension-registry` patch selects profile ownership in manual mode. The
 `extension-sessions` and `extension-resources` patches restrict the manager, content scripts,
 tab and navigation events, network observation and package access to the owning session.
+
+The `extension-copies` patches run an extension in another persistent session. Ladybird's own path
+for private windows shares one background page, one storage area and the default cookie jar with
+them, so reusing it would carry data between containers. Each session instead loads its own copy from
+the installed package, with its own background page, origin, storage, optional permissions, window
+model and window IDs. `BrowsingSession::extension_realm()` names the session a copy belongs to, and
+is zero for the default session and its private windows, which keep the installed instance. Only the
+installed instance is listed, updated and removed. Calls and events of a copy are answered from its
+own session. Copies cannot use browser-wide bookmarks, history, sessions, DNS, privacy or browser
+settings. The `extension-copies-rust` patch stages LibWebView's Rust crate in the build tree so a
+copy's load, permissions and unload cannot change which extension controls the browser's settings.
+It binds a copy to the original ID and approved package digest, releases each container's window model
+on close and uses Ladybird's installed-package parser to identify which copies to keep. Removal clears
+the copy under its session's directory now or when the session next opens. An unreadable or damaged
+package list skips cleanup. Drop these patches when Ladybird runs extensions per session.
+
 Ladybird now captures the hosted extension at navigation start and checks that it is still loaded.
 The extensions page is native (`elaris://extensions`) and drives the registry through
 `elaris_ladybird_manage_extensions`; installs and reviews are only raised by that call.
@@ -148,12 +166,27 @@ macOS. For the Performance Inspector, use Command-Option-Shift-I on macOS or
 Control-Alt-Shift-I on Linux. The dock belongs to the tab. Use
 the crosshair to pick an element. Click a CSS declaration to draft an inline
 override, or select an attribute to edit it. Press Enter or Apply to update
-the live document. The Console and
-Sources → Snippet run JavaScript in that page; only run code you trust.
+the live document. The Console and Sources → Snippet run JavaScript in that
+page; only run code you trust. In the Console, Up and Down recall expressions
+from the current log and return to your unfinished draft.
+
+The phone button next to the crosshair toggles **Responsive mode**. It resizes
+the live page in CSS pixels without reloading it. Start at 400 × 800, choose a
+preset, drag an edge or the corner, or enter dimensions from 100 to 2048. Use
+Up or Down in a dimension field for one-pixel steps, Shift for ten, and Escape
+to cancel an edit or drag. Rotate swaps width and height.
+
+The percentage menu sets preview zoom (Fit or a fixed scale) and device pixel
+ratio (automatic, 1× or 2×). Preview zoom alone doesn't change media queries.
+Responsive mode does not change the site's saved zoom, user agent or input
+devices. The camera captures the viewport; the presets menu also offers a
+full-page capture. Both appear in Downloads. Closing the dock restores the
+normal viewport.
 
 Network records while the dock is open, including while another panel is
 selected. Reload to capture the page load. Filter by URL, method, initiator
-or status, then select a request for headers, text payloads, response and
+or status. **Failed** limits results to network failures and HTTP errors
+(400 and above). Select a request for headers, text payloads, response and
 timing. Pause stops new recordings; in-flight requests can finish. The last
 256 requests stay in memory across navigation until cleared or closed.
 Text previews are limited to 32 KiB each. The bridge masks cookie,
@@ -170,8 +203,10 @@ the same callbacks and is only available when the dock is closed.
 The [invalidation patch](patches/devtools-invalidation.patch) lets Elements ask
 WebContent for one change notification without serializing the mutated subtree.
 The bridge rearms it when requesting the next snapshot, spacing automatic updates
-from 400 ms to 2 s based on tree size. Other panels stop the watch. Standard
-Ladybird mutation listeners still receive full records. Remove this patch when
+from 400 ms to 2 s based on tree size. Switching panels or tabs stops the watch
+until Elements is visible again. Console and Network still record in the
+background without redrawing the dock. Standard Ladybird mutation listeners
+still receive full records. Remove this patch when
 upstream provides a lightweight one-shot DOM watch.
 
 The [overlay patch](patches/devtools-overlay.patch) adds one opt-in layout query
@@ -180,6 +215,15 @@ the inspected node on hover. This replaces the built-in debug label and highligh
 for top-level elements. Remove it when Ladybird exposes an equivalent read-only query.
 After `./elaris engine build --tests`, use the Rust boundary environment below with
 `cargo test --locked --features ladybird-bridge --test ladybird_devtools`.
+Run `cargo test --locked --features ladybird-bridge --bin elaris live_responsive_viewport -- --ignored`
+to verify CSS layout, media queries, pixel density and PNG dimensions against a live local page.
+
+After a resize, Ladybird can still display an old frame or reuse a larger backing
+store. The [save-session patch](patches/save-session.patch) only saves a bitmap
+directly when both its frame and allocation match the viewport. Otherwise
+WebContent paints the capture. The [viewport-screenshot patch](patches/viewport-screenshot.patch)
+uses the viewport's device-pixel bounds for that paint, not the whole document.
+Drop these bounds checks when upstream handles both capture paths.
 
 ## Reader View
 
@@ -252,7 +296,8 @@ The `elaris_ladybird_engine_features` test checks that the bundled site compatib
 Elaris stages the pinned PDF.js distribution under `build/cpp-ladybird/elaris-pdfjs` before Ladybird
 collects its resources. [viewer.css](pdf/viewer.css) and [viewer.mjs](pdf/viewer.mjs) extend the
 upstream stylesheet and module in that build directory only. The viewer HTML, security policy,
-Ladybird transport, PDF worker and download path stay upstream. Run `./elaris build --ladybird`
+Ladybird transport, PDF worker and download path stay upstream. The transport drops the filename a
+site suggests in `Content-Disposition`, so `viewer.mjs` reads it from the same response. Run `./elaris build --ladybird`
 after editing the viewer and reopen the PDF in a new tab. On a PDF.js upgrade, check the toolbar
 IDs and editor events against the new distribution. Test page navigation, Fit to width, Find,
 Markup and Save with the sidebar both open and closed.

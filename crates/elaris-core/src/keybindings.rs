@@ -18,6 +18,8 @@ pub struct Chord {
     pub control: bool,
     /// An unmodified letter that only a menu may handle.
     pub menu: bool,
+    /// Alt with neither `mod` nor `ctrl`. Stored but inactive on macOS.
+    pub alt_only: bool,
 }
 
 impl Chord {
@@ -28,6 +30,7 @@ impl Chord {
             option,
             control: false,
             menu: false,
+            alt_only: false,
         }
     }
 
@@ -36,6 +39,14 @@ impl Chord {
         Self {
             menu: true,
             ..Self::new(key.to_ascii_lowercase(), false, false)
+        }
+    }
+
+    /// `key` with Alt and no Control.
+    pub const fn alt(key: char, shift: bool) -> Self {
+        Self {
+            alt_only: true,
+            ..Self::new(key, shift, true)
         }
     }
 
@@ -76,8 +87,8 @@ impl Chord {
         }
     }
 
-    /// Reads a chord such as `"mod+t"`, `"mod+shift+["` or `"mod+alt+b"`. Case and spaces around
-    /// `+` are ignored, and the `+` key itself is written as `plus`.
+    /// Reads a chord such as `"mod+t"`, `"mod+shift+["`, `"mod+alt+b"` or `"alt+1"`.
+    /// Case and spaces around `+` are ignored, and the `+` key itself is written as `plus`.
     pub fn parse(text: &str) -> Result<Self, String> {
         let mut parts: Vec<&str> = text.split('+').map(str::trim).collect();
         let key = parts.pop().unwrap_or_default().to_ascii_lowercase();
@@ -115,8 +126,11 @@ impl Chord {
         {
             return Ok(Self::function(n, shift));
         }
-        if primary == control {
-            return Err(format!("{text:?} must include either mod or ctrl"));
+        let alt_only = option && !primary && !control;
+        if primary == control && !alt_only {
+            return Err(format!(
+                "{text:?} must include either mod or ctrl, or alt alone"
+            ));
         }
         let key = match key.as_str() {
             "plus" => '=',
@@ -135,7 +149,9 @@ impl Chord {
                 }
             }
         };
-        Ok(if control {
+        Ok(if alt_only {
+            Self::alt(key, shift)
+        } else if control {
             Self::control(key, shift, option)
         } else {
             Self::new(key, shift, option)
@@ -151,6 +167,10 @@ impl fmt::Display for Chord {
         }
         if self.menu {
             return write!(f, "menu+{}", self.key);
+        }
+        if self.alt_only {
+            let shift = if self.shift { "+shift" } else { "" };
+            return write!(f, "alt{shift}+{}", self.key_name());
         }
         f.write_str(if self.control { "ctrl" } else { "mod" })?;
         if self.shift {
@@ -235,6 +255,27 @@ mod tests {
         }
         let error = Chord::parse("cmd+t").unwrap_err();
         assert!(error.contains("write mod"));
+    }
+
+    #[test]
+    fn alt_chords_round_trip_on_every_platform() {
+        for (text, chord) in [
+            ("alt+1", Chord::alt('1', false)),
+            ("alt+shift+ü", Chord::alt('ü', true)),
+            ("alt+pageup", Chord::alt(Chord::PAGE_UP, false)),
+        ] {
+            assert_eq!(Chord::parse(text), Ok(chord));
+            assert_eq!(chord.to_string(), text);
+        }
+        assert_eq!(
+            Chord::parse("Shift + Option + 1"),
+            Ok(Chord::alt('1', true))
+        );
+        // Control+Alt and Alt alone are different keys.
+        assert_ne!(Chord::parse("alt+1"), Chord::parse("mod+alt+1"));
+        for bad in ["alt+", "alt+ ", "alt+f4", "alt+left", "alt+alt+1"] {
+            assert!(Chord::parse(bad).is_err(), "{bad}");
+        }
     }
 
     #[test]

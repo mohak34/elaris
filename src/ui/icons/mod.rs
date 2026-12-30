@@ -57,7 +57,7 @@ icon_module!(lock, LOCK);
 #[cfg(elaris_ui = "linux")]
 mod maximize;
 #[cfg(elaris_ui = "linux")]
-pub(crate) use maximize::MAXIMIZE;
+pub(crate) use maximize::{MAXIMIZE, RESTORE, WINDOW_MAXIMIZE};
 icon_module!(microphone, MICROPHONE);
 icon_module!(minimize, MINIMIZE);
 icon_module!(more, MORE);
@@ -73,12 +73,14 @@ icon_module!(passkey, PASSKEY);
 icon_module!(pause, PAUSE);
 icon_module!(playback, PLAY, PAUSE_FILLED, PREVIOUS_TRACK, NEXT_TRACK);
 icon_module!(person, PERSON);
+icon_module!(phone, PHONE);
 icon_module!(plus, PLUS);
 icon_module!(plus_square, PLUS_SQUARE);
 icon_module!(power, POWER);
 icon_module!(reload, RELOAD);
 icon_module!(resume, RESUME);
 icon_module!(return_back, RETURN);
+icon_module!(rotate, ROTATE);
 icon_module!(search, SEARCH);
 icon_module!(security_key, SECURITY_KEY);
 icon_module!(sidebar, SIDEBAR);

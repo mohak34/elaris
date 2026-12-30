@@ -25,6 +25,7 @@ pub(crate) type Apply<S> = fn(&mut S, SiteControlEvent, &SiteControlPresentation
 
 /// Where the panel's controls send their edits, and the site they were drawn for.
 pub(super) struct Edit<'a, S> {
+    pub(super) switch_drag: &'a crate::ui::components::liquid_switch::SwitchDrag,
     apply: Apply<S>,
     site: &'a SiteControlPresentation,
 }
@@ -47,6 +48,7 @@ impl<S: 'static> Edit<'_, S> {
 
 /// What the panel draws.
 pub(crate) struct Panel<'a> {
+    pub(crate) switch_drag: &'a crate::ui::components::liquid_switch::SwitchDrag,
     pub(crate) site: &'a SiteControlPresentation,
     pub(crate) page: SiteControlsPage,
     /// The action showing its confirmation.
@@ -60,7 +62,7 @@ pub(crate) struct Panel<'a> {
 pub(crate) fn shell(theme: &Theme, reduced_motion: bool, child: El) -> El {
     let frame = crate::ui::components::widgets::block_pointer(col())
         .key("site-controls-popover")
-        .w(design::WIDTH)
+        .w(theme.widen(design::WIDTH))
         .padding(design::PADDING)
         .gap(0.0);
     crate::ui::components::surface::popover(frame, design::OUTER_RADIUS, theme.overlay_panel, theme)
@@ -76,15 +78,17 @@ pub(crate) fn shell(theme: &Theme, reduced_motion: bool, child: El) -> El {
 /// The page the panel is on. Its width is the popover's less its padding.
 pub(crate) fn content<S: 'static>(cx: &mut elaris_ui::Cx<S>, panel: &Panel, apply: Apply<S>) -> El {
     let apply = Edit {
+        switch_drag: panel.switch_drag,
         apply,
         site: panel.site,
     };
-    let Panel {
-        site,
-        ref page,
+    let theme = &panel.theme.for_panel();
+    let panel = &Panel {
+        page: panel.page.clone(),
         theme,
-        ..
-    } = *panel;
+        ..*panel
+    };
+    let Panel { site, ref page, .. } = *panel;
     let transition = if panel.reduced {
         Transition::none()
     } else {
@@ -222,7 +226,7 @@ fn site_footer<S: 'static>(
     let well = if presentation.https_scheme {
         theme.overlay_control
     } else {
-        theme.danger.alpha(0.14)
+        theme.danger.alpha(theme::BADGE_TINT)
     };
     let chip = row()
         .key("site-security-chip")
@@ -277,7 +281,6 @@ fn header_button(
     theme: &Theme,
 ) -> El {
     controls::icon_button_style(key, label, glyph, size, theme)
-        .hover(theme.overlay_control_hover)
         .role("button")
         .focusable(true)
 }
@@ -321,7 +324,7 @@ fn page_header<S: 'static>(theme: &Theme, title: &str, subtitle: &str, apply: Ed
             text(subtitle.to_owned())
                 .font(design::SUBTITLE)
                 .color(theme.text_muted)
-                .max_w(design::WIDTH - 2.0 * design::PADDING)
+                .max_w(theme.widen(design::WIDTH) - 2.0 * design::PADDING)
                 .help(subtitle.to_owned())
                 .single_line()
                 .truncate(),
@@ -376,7 +379,7 @@ fn security_page<S: 'static>(
                         .font(design::SUBTITLE.lh(16.0))
                         .color(theme.text_muted)
                         .wrap()
-                        .h(design::EXPLANATION_HEIGHT),
+                        .min_h(design::EXPLANATION_HEIGHT),
                 ),
         );
     subpage(theme, presentation, "Security", apply, body)
@@ -484,7 +487,7 @@ pub(crate) fn height(site: &SiteControlPresentation, page: SiteControlsPage) -> 
         count as f32 * row_height + count.saturating_sub(1) as f32 * design::ROW_GAP
     };
     let extensions = site.extensions.as_ref().map_or(0.0, |buttons| {
-        let count = buttons.len() + usize::from(!site.private);
+        let count = buttons.len() + usize::from(site.extension_controls);
         let rows = count.div_ceil(design::EXTENSION_COLUMNS);
         design::SECTION_GAP / 2.0
             + design::CAPTION_HEIGHT
@@ -646,7 +649,7 @@ pub(super) fn note(message: &str, theme: &Theme) -> El {
         .wrap()
         .px(design::INSET)
         .py(design::SECTION_GAP / 2.0)
-        .h(design::NOTE_HEIGHT)
+        .min_h(design::NOTE_HEIGHT)
 }
 
 fn origin_label(presentation: &SiteControlPresentation) -> &str {
@@ -710,13 +713,8 @@ fn action_tiles<S: 'static>(panel: &Panel, apply: Edit<'_, S>) -> El {
             .h(design::ACTION_HEIGHT)
             .center()
             .radius(design::INNER_RADIUS)
-            .fill(design::action_surface(theme))
+            .fill(theme.overlay_control)
             .border(1.0, theme.overlay_border)
-            .shadow(
-                theme::ACTIVE_SHADOW_Y,
-                theme::ACTIVE_SHADOW_BLUR,
-                theme.tab_active_shadow,
-            )
             .focus_ring(theme::FOCUS_WIDTH, 1.0, theme.focus)
             .label(label)
             .help(if confirmed {
@@ -797,8 +795,8 @@ fn cycle_row<S: 'static>(
 ) -> El {
     let (glyph_color, well) = match tone {
         Tone::Neutral => (theme.icon, theme.overlay_control),
-        Tone::Accent => (theme.accent, theme.accent.alpha(0.14)),
-        Tone::Danger => (theme.danger, theme.danger.alpha(0.14)),
+        Tone::Accent => (theme.accent, theme.accent.alpha(theme::BADGE_TINT)),
+        Tone::Danger => (theme.danger, theme.danger.alpha(theme::BADGE_TINT)),
     };
 
     let row = row()
@@ -980,7 +978,7 @@ fn confirm_extension_removal<S: 'static>(
         .extensions
         .iter()
         .flatten()
-        .find(|button| button.serial == serial && !site.private);
+        .find(|button| button.serial == serial && site.extension_controls);
     let name = target.map_or("Extension no longer available", |button| {
         button.name.as_str()
     });
@@ -1023,12 +1021,13 @@ fn extensions<S: 'static>(
     buttons: &[std::sync::Arc<crate::tab::TabExtensionButton>],
     apply: Edit<'_, S>,
 ) -> El {
+    let width = design::extension_width(theme.widen(design::WIDTH));
     let tile = |label: &str| {
-        el().size(design::EXTENSION_WIDTH, design::EXTENSION_HEIGHT)
+        el().size(width, design::EXTENSION_HEIGHT)
             .center()
             .radius(design::INNER_RADIUS)
-            .fill(theme.hover)
-            .hover(theme.press)
+            .fill(theme.overlay_control)
+            .hover(theme.hover)
             .press(theme.press)
             .focus_ring(theme::FOCUS_WIDTH, 1.0, theme.focus)
             .label(label)
@@ -1059,7 +1058,7 @@ fn extensions<S: 'static>(
             }
         };
         let item = tile(&button.name).key(key.clone()).child(glyph);
-        let item = if site.private {
+        let item = if !site.extension_controls {
             item
         } else {
             let page = if installed {
@@ -1083,13 +1082,13 @@ fn extensions<S: 'static>(
             item.opacity(theme.disabled_opacity)
         });
         if (index + 1).is_multiple_of(design::EXTENSION_COLUMNS)
-            && (!site.private || index + 1 < buttons.len())
+            && (site.extension_controls || index + 1 < buttons.len())
         {
             section = section.child(tiles);
             tiles = row().gap(design::ACTION_GAP).mt(design::ACTION_GAP);
         }
     }
-    if site.private {
+    if !site.extension_controls {
         return section.child(tiles);
     }
     let remaining = design::EXTENSION_COLUMNS - buttons.len() % design::EXTENSION_COLUMNS;
@@ -1104,10 +1103,7 @@ fn extensions<S: 'static>(
             "Manage"
         };
         manage = manage
-            .w(
-                remaining as f32 * (design::EXTENSION_WIDTH + design::ACTION_GAP)
-                    - design::ACTION_GAP,
-            )
+            .w(remaining as f32 * (width + design::ACTION_GAP) - design::ACTION_GAP)
             .child(
                 row()
                     .center()

@@ -8,8 +8,9 @@ use crate::shields::{Action, Job, Service, Site};
 use crate::tab::Tab;
 use elaris_core::context::{ContextKey, ProfileId};
 use elaris_core::permissions::PermissionStore;
-use elaris_core::settings::{ContentBlocking, SettingsChange};
+use elaris_core::settings::{AdSource, ContentBlocking, SettingsChange};
 use elaris_ui::Tx;
+use std::collections::BTreeSet;
 use std::time::{Duration, Instant};
 
 /// Gives the session `engine` reaches the policy of its profile, whose filter service is `shields`.
@@ -223,6 +224,7 @@ impl AppState {
     /// Changes whether Shields protect `host`, in the profile standing in for the window's.
     /// Whether anything changed.
     fn change_site_shields(&mut self, action: Action, host: String) -> bool {
+        self.sync_shared_settings();
         let private = self.browser.private;
         let sites = &mut self.settings.content_blocking.disabled_sites;
         match action {
@@ -257,7 +259,7 @@ impl AppState {
             let Some(space) = self.browser.last_space_of(profile) else {
                 self.toasts.show(
                     tx,
-                    "Create a space with this page’s profile to change its Shields",
+                    "Create a Space with this page’s containers to change its Shields",
                 );
                 return false;
             };
@@ -273,7 +275,11 @@ impl AppState {
     }
 
     pub(crate) fn set_aggressive_shields(&mut self, enabled: bool) {
-        if self.browser.private || enabled == self.settings.content_blocking.aggressive {
+        if self.browser.private {
+            return;
+        }
+        self.sync_shared_settings();
+        if enabled == self.settings.content_blocking.aggressive {
             return;
         }
         self.settings.content_blocking.aggressive = enabled;
@@ -281,8 +287,44 @@ impl AppState {
         self.sync_engine_content_blocking();
     }
 
+    pub(crate) fn set_ad_source(&mut self, source: AdSource, enabled: bool) {
+        self.edit_ad_sources(|sources| {
+            if enabled {
+                sources.insert(source);
+            } else {
+                sources.remove(&source);
+            }
+        });
+    }
+
+    pub(crate) fn restore_ad_sources(&mut self) {
+        self.edit_ad_sources(|sources| sources.extend(AdSource::ALL));
+    }
+
+    fn edit_ad_sources(&mut self, edit: impl FnOnce(&mut BTreeSet<AdSource>)) {
+        if self.browser.private {
+            return;
+        }
+        self.sync_shared_settings();
+        let mut sources = self.settings.content_blocking.ad_sources.clone();
+        edit(&mut sources);
+        if self.settings.content_blocking.ad_sources == sources {
+            return;
+        }
+        self.settings
+            .content_blocking
+            .ad_sources
+            .clone_from(&sources);
+        self.save_setting(SettingsChange::ShieldsAdSources(sources));
+        self.sync_engine_content_blocking();
+    }
+
     pub(crate) fn remove_shields_exception(&mut self, host: &str) {
-        if !self.browser.private && self.settings.content_blocking.disabled_sites.remove(host) {
+        if self.browser.private {
+            return;
+        }
+        self.sync_shared_settings();
+        if self.settings.content_blocking.disabled_sites.remove(host) {
             self.save_setting(SettingsChange::ShieldsExceptions(
                 self.settings.content_blocking.disabled_sites.clone(),
             ));

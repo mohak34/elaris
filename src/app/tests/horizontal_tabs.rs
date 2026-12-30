@@ -244,7 +244,7 @@ fn a_full_compact_toolbar_keeps_the_active_tab_and_a_pin_visible() {
         state.edit_toolbar(|toolbar| {
             toolbar.start = vec![Back, Forward, Reload];
             toolbar.end = vec![
-                Downloads, Bookmarks, Settings, History, Spaces, Profile, Menu,
+                Downloads, Bookmarks, Settings, History, Spaces, NewTab, Menu,
             ];
         });
         for i in 1..tabs {
@@ -278,7 +278,7 @@ fn a_full_compact_toolbar_keeps_the_active_tab_and_a_pin_visible() {
     }
 }
 
-/// Fill the compact toolbar, using spacers for the room left by absent window controls.
+/// Leave one button’s worth of gaps and make up for window controls missing on this platform.
 fn crowded_window(mut state: AppState) -> Runtime<AppState> {
     use elaris_core::settings::ToolbarItem::*;
     let tab = state.browser.active_tab().unwrap().id();
@@ -288,7 +288,7 @@ fn crowded_window(mut state: AppState) -> Runtime<AppState> {
     state.edit_toolbar(|toolbar| {
         toolbar.start = vec![Back, Forward, Reload];
         toolbar.end = vec![
-            Extensions, Downloads, Bookmarks, Settings, History, Spaces, Profile, Menu,
+            Extensions, Downloads, Bookmarks, Settings, History, Spaces, Menu,
         ];
     });
     for i in 1..12 {
@@ -301,23 +301,28 @@ fn crowded_window(mut state: AppState) -> Runtime<AppState> {
         .iter()
         .filter(|key| window.presented(key).is_none())
         .count();
-    if missing > 0 {
-        let mut space = missing as f32 * (theme::ICON_BUTTON + theme::NAV_GAP);
-        window.update(|state, _| {
-            state.edit_toolbar(|toolbar| {
-                for area in [&mut toolbar.start, &mut toolbar.end] {
-                    for at in (1..area.len()).rev() {
-                        if space <= 0.0 {
-                            return;
-                        }
-                        area.insert(at, Spacer);
-                        space -= theme::HEADER_GROUP_GAP;
-                    }
-                }
-            });
-        });
-        settle(&mut window);
+    let mut space = (missing + 1) as f32 * (theme::ICON_BUTTON + theme::NAV_GAP);
+    #[cfg(elaris_ui = "macos")]
+    {
+        let inset = theme::traffic_lights_origin().0 + theme::TrafficLights::current().width();
+        window.set_titlebar_inset(inset);
+        let gap = theme::HEADER_GROUP_GAP;
+        space = ((space - inset) / gap).round() * gap;
     }
+    window.update(|state, _| {
+        state.edit_toolbar(|toolbar| {
+            for area in [&mut toolbar.start, &mut toolbar.end] {
+                for at in (1..area.len()).rev() {
+                    if space <= 0.0 {
+                        return;
+                    }
+                    area.insert(at, Spacer);
+                    space -= theme::HEADER_GROUP_GAP;
+                }
+            }
+        });
+    });
+    settle(&mut window);
     window
 }
 
@@ -333,10 +338,10 @@ fn a_crowded_compact_address_field_keeps_its_url_and_controls_inside() {
     let mut window = crowded_window(state);
     let activity = ["Microphone in use", "Camera in use"];
     for (width, squeezed, used, roomy) in [
+        (1600.0, false, 0, true),
         (theme::WINDOW_MIN_SIZE.0, false, 0, false),
         (theme::WINDOW_MIN_SIZE.0, true, 0, false),
         (theme::WINDOW_MIN_SIZE.0, true, 2, false),
-        (1600.0, false, 0, true),
     ] {
         window.set_viewport((width, 640.0), 1.0);
         window.update(|state, _| {
@@ -366,7 +371,11 @@ fn a_crowded_compact_address_field_keeps_its_url_and_controls_inside() {
             assert!(x >= left + field && x + w <= width);
         }
         // The star leaves before the URL does.
-        assert_eq!(window.presented("bookmark-star").is_some(), !squeezed);
+        assert_eq!(
+            window.presented("bookmark-star").is_some(),
+            !squeezed,
+            "field {field} at {width} with {used} active permissions"
+        );
         let mut controls = vec!["site-controls"];
         if !squeezed {
             controls.push("bookmark-star");
@@ -431,10 +440,10 @@ fn a_crowded_container_field_keeps_the_url_and_activity_inside() {
     let profile = elaris_core::context::ProfileId::DEFAULT;
     let (engine, _fake) = crate::engine::Engine::fake();
     state.browser.connect(engine);
-    state.edit_container(profile);
-    state.profile_name = elaris_ui::TextEdit::new("Office");
+    state.edit_container(profile, None);
+    state.container_editor.as_mut().unwrap().name = elaris_ui::TextEdit::new("Office");
     let mut tx = Tx::default();
-    state.save_profile(&mut tx);
+    state.save_container(&mut tx);
     let id = state.containers_of(profile).unwrap()[0].id;
     state.open_in_container(profile, id, URL, &mut tx);
     let tab = state.browser.active_tab().unwrap().id();
@@ -472,7 +481,10 @@ fn a_crowded_container_field_keeps_the_url_and_activity_inside() {
         settle(&mut window);
         let [left, _, field, _] = rect(&window, "toolbar-address-bar");
         if width == 770.0 {
-            assert!(window.presented("new-tab").is_none());
+            assert!(
+                window.presented("new-tab").is_none(),
+                "field {field} at {width}"
+            );
             assert!(window.presented("toolbar-new-tab").is_some());
             assert!((field - theme::TOOLBAR_ADDRESS_MIN).abs() <= theme::NAV_GAP);
         } else if width == 900.0 {
@@ -509,9 +521,8 @@ fn a_crowded_container_field_keeps_the_url_and_activity_inside() {
         }
         for (key, shown) in [
             ("translate-button", roomy),
-            ("bookmark-star", roomy),
+            ("bookmark-star", roomy || used == 0),
             ("zoom-indicator", roomy || zoom_open),
-            ("address-container", roomy || used == 0),
         ] {
             assert_eq!(window.presented(key).is_some(), shown, "{key} at {width}");
             if shown {
@@ -522,7 +533,7 @@ fn a_crowded_container_field_keeps_the_url_and_activity_inside() {
         }
         assert_eq!(window.presented("page-zoom-out").is_some(), zoom_open);
         assert!(rect(&window, &horizontal_tabs::key(tab))[0] >= left + field);
-        // Extensions never run in a container, so their pins leave with it.
+        // This container has no extension grants.
         assert!(window.presented("toolbar-pinned-extension-a").is_none());
     }
 }
@@ -620,7 +631,7 @@ fn a_loading_tab_keeps_the_title_width_it_learned_while_overflowing() {
     });
     window.set_viewport((5200.0, 640.0), 1.0);
     settle(&mut window);
-    assert_eq!(rect(&window, &key)[2], theme::HORIZONTAL_TAB_MAX);
+    assert_eq!(rect(&window, &key)[2], theme::HORIZONTAL_TAB_ROOMY);
     window.update(|state, _| state.browser.tab_mut(first).unwrap().loading = false);
     settle(&mut window);
     assert_eq!(rect(&window, &key)[2], theme::HORIZONTAL_TAB_MIN);
@@ -856,6 +867,323 @@ fn tabs_compress_before_overflow_and_the_strip_does_not_scroll() {
     assert_eq!(window.state.tab_drag.scroll_live().get(), [0.0, 0.0]);
 }
 
+/// A horizontal window with a finished tab for each title, the first one active.
+fn titled_window(titles: &[&str], width: f32) -> (Runtime<AppState>, Vec<TabId>) {
+    let mut state = AppState::new(Some("first.example"));
+    state.set_tab_layout(TabLayout::Horizontal);
+    for index in 1..titles.len() {
+        state
+            .browser
+            .open_tab(&format!("tab-{index}.example"))
+            .unwrap();
+    }
+    let ids: Vec<_> = state.browser.tabs().iter().map(Tab::id).collect();
+    for (&id, &title) in ids.iter().zip(titles) {
+        let tab = state.browser.tab_mut(id).unwrap();
+        tab.title = title.into();
+        tab.loading = false;
+    }
+    state.activate(ids[0]);
+    let mut window = runtime(state, width);
+    settle(&mut window);
+    (window, ids)
+}
+
+fn tab_widths(window: &Runtime<AppState>) -> Vec<f32> {
+    let tabs = window.state.browser.tabs();
+    tabs.iter()
+        .map(|tab| rect(window, &horizontal_tabs::key(tab.id()))[2])
+        .collect()
+}
+
+const LONG_TITLE: &str = "How to repair a wooden garden bench at home, step by step - Example";
+
+#[test]
+fn long_titles_use_free_room_up_to_a_limit_and_leave_some_to_drag_the_window() {
+    let search = "garden benches - Example Search";
+    let (window, _) = titled_window(&["Me", search, LONG_TITLE], 1600.0);
+    let widths = tab_widths(&window);
+    assert_eq!(widths[0], theme::HORIZONTAL_TAB_MIN);
+    assert!(widths[1] > theme::HORIZONTAL_TAB_MAX, "{widths:?}");
+    assert_eq!(widths[2], theme::HORIZONTAL_TAB_ROOMY);
+
+    let mut last = theme::HORIZONTAL_TAB_ROOMY;
+    for count in 1..=30 {
+        let (window, _) = titled_window(&vec![LONG_TITLE; count], 1280.0);
+        let width = tab_widths(&window)[0];
+        assert!(width <= last, "{count} tabs: {width} after {last}");
+        last = width;
+        if width > theme::HORIZONTAL_TAB_MAX {
+            let empty = rect(&window, "horizontal-window-drag")[2];
+            assert!(
+                empty >= theme::HORIZONTAL_DRAG_ROOM - 0.5,
+                "{count} tabs leave {empty}"
+            );
+        }
+    }
+    assert!(last < theme::HORIZONTAL_TAB_MIN);
+}
+
+#[test]
+fn short_titles_stay_whole_while_long_ones_give_way() {
+    let mut titles = vec![LONG_TITLE; 8];
+    titles.insert(0, "Weather");
+    let (mut window, _) = titled_window(&titles, 5200.0);
+    let whole = tab_widths(&window)[0];
+    assert!(whole > theme::HORIZONTAL_TAB_MIN);
+    window.set_viewport((1500.0, 640.0), 1.0);
+    settle(&mut window);
+    let widths = tab_widths(&window);
+    assert_eq!(widths[0], whole);
+    assert!(widths[1] < theme::HORIZONTAL_TAB_MAX, "{widths:?}");
+}
+
+#[test]
+fn the_next_close_button_lands_under_the_pointer_until_it_leaves_the_strip() {
+    let titles = [
+        "News",
+        LONG_TITLE,
+        "garden benches - Example Search",
+        "Example Mail Inbox",
+        LONG_TITLE,
+        "Weather",
+        LONG_TITLE,
+    ];
+    for width in [900.0, 1300.0, 5200.0] {
+        let (mut window, ids) = titled_window(&titles, width);
+        let close = |id: TabId| format!("close-{}", id.raw());
+        let [x, y] = center(rect(&window, &close(ids[1])));
+        window.pointer_move(x, y);
+        settle(&mut window);
+        for &id in &ids[1..=4] {
+            let [left, _] = center(rect(&window, &close(id)));
+            assert!((left - x).abs() < 0.5, "{width}: {id:?} at {left}, {x}");
+            window.pointer_down(x, y);
+            window.pointer_up(x, y);
+            settle(&mut window);
+            assert!(window.state.browser.tab(id).is_none());
+        }
+        window.pointer_move(x, 400.0);
+        settle(&mut window);
+        let (fresh, _) = titled_window(&["News", "Weather", LONG_TITLE], width);
+        assert_eq!(tab_widths(&window), tab_widths(&fresh), "{width}");
+    }
+}
+
+#[test]
+fn closing_a_split_anchor_targets_the_tab_that_moves_into_its_place() {
+    for chip in [false, true] {
+        let titles = [LONG_TITLE, "Me", "Garden bench projects", "Go"];
+        let (mut window, ids) = titled_window(&titles, 1600.0);
+        window.update(|state, _| {
+            state.set_split_all_titles(true);
+            if chip {
+                state.browser.create_folder(&ids[1..2], "Home").unwrap();
+            }
+            state.place_split_tab(ids[3], 1);
+        });
+        settle(&mut window);
+        assert_eq!(tab_widths(&window), [320.0, 96.0, 222.0, 96.0]);
+        let close = |id: TabId| format!("close-{}", id.raw());
+        let [x, y] = center(rect(&window, &close(ids[0])));
+        assert!(rect(&window, &close(ids[3]))[0] < rect(&window, &close(ids[1]))[0]);
+        click(&mut window, &close(ids[0]));
+        assert!(window.state.browser.tab(ids[0]).is_none());
+        assert!(window.state.browser.splits().next().is_none());
+        if chip {
+            assert_eq!(tab_widths(&window), [96.0, 222.0, 96.0]);
+            continue;
+        }
+        assert_eq!(tab_widths(&window), [320.0, 222.0, 96.0]);
+        let [next_x, next_y] = center(rect(&window, &close(ids[1])));
+        assert!((next_x - x).abs() <= theme::SPLIT_INSET + 0.5);
+        assert_eq!(next_y, y);
+        window.pointer_down(x, y);
+        window.pointer_up(x, y);
+        settle(&mut window);
+        assert!(window.state.browser.tab(ids[1]).is_none());
+        assert!(window.state.browser.tab(ids[2]).is_some());
+        assert!(window.state.browser.tab(ids[3]).is_some());
+    }
+}
+
+#[test]
+fn closing_a_reversed_split_anchor_does_not_transfer_width_past_a_chip() {
+    let titles = [LONG_TITLE, "Me", "Go", "Garden benches - Example Search!"];
+    let (mut window, ids) = titled_window(&titles, 1600.0);
+    window.update(|state, _| {
+        state.set_split_all_titles(true);
+        state.browser.create_folder(&ids[1..2], LONG_TITLE).unwrap();
+        state.place_split_tab(ids[3], 0);
+    });
+    settle(&mut window);
+    assert_eq!(tab_widths(&window), [320.0, 96.0, 96.0, 298.0]);
+    let close = |id: TabId| format!("close-{}", id.raw());
+    let [x, y] = center(rect(&window, &close(ids[0])));
+    assert!(rect(&window, &close(ids[3]))[0] < x);
+    click(&mut window, &close(ids[0]));
+    assert!(window.state.browser.tab(ids[0]).is_none());
+    assert_eq!(tab_widths(&window), [96.0, 96.0, 298.0]);
+    window.pointer_down(x, y);
+    window.pointer_up(x, y);
+    settle(&mut window);
+    assert_eq!(window.state.browser.tabs().len(), 3);
+}
+
+#[test]
+fn closing_out_of_a_folder_targets_the_next_tab_unless_a_chip_intervenes() {
+    for chip in [false, true] {
+        let titles = ["News", LONG_TITLE, "Me", "Garden bench projects"];
+        let (mut window, ids) = titled_window(&titles, 1600.0);
+        window.update(|state, _| {
+            state.browser.create_folder(&ids[..2], "Work").unwrap();
+            if chip {
+                state.browser.create_folder(&ids[2..3], "Home").unwrap();
+            }
+        });
+        settle(&mut window);
+        assert_eq!(tab_widths(&window)[1..], [320.0, 96.0, 222.0]);
+        let close = |id: TabId| format!("close-{}", id.raw());
+        let [x, y] = center(rect(&window, &close(ids[1])));
+        click(&mut window, &close(ids[1]));
+        assert!(window.state.browser.tab(ids[1]).is_none());
+        if chip {
+            assert_eq!(tab_widths(&window)[1], theme::HORIZONTAL_TAB_MIN);
+            continue;
+        }
+        assert_eq!(center(rect(&window, &close(ids[2]))), [x, y]);
+        window.pointer_down(x, y);
+        window.pointer_up(x, y);
+        settle(&mut window);
+        assert!(window.state.browser.tab(ids[2]).is_none());
+        assert!(window.state.browser.tab(ids[3]).is_some());
+    }
+}
+
+#[test]
+fn held_widths_regrow_smoothly_or_at_once_under_reduced_motion() {
+    for reduced in [false, true] {
+        let (mut window, ids) = titled_window(&[LONG_TITLE; 8], 1300.0);
+        window.update(|state, _| state.set_reduce_motion(reduced));
+        let [x, y] = center(rect(&window, &format!("close-{}", ids[1].raw())));
+        window.pointer_move(x, y);
+        window.pointer_down(x, y);
+        window.pointer_up(x, y);
+        settle(&mut window);
+        let shown = |window: &Runtime<AppState>| {
+            let (rect, _) = window.presented(&horizontal_tabs::key(ids[0])).unwrap();
+            rect[2]
+        };
+        let held = shown(&window);
+        window.pointer_move(x, 400.0);
+        window.frame(1.0 / 120.0);
+        window.frame(1.0 / 120.0);
+        let early = shown(&window);
+        settle(&mut window);
+        let regrown = shown(&window);
+        assert!(regrown > held + 1.0, "{held} to {regrown}");
+        if reduced {
+            assert_eq!(early, regrown);
+        } else {
+            assert!(early < regrown - 1.0, "{held}, {early}, {regrown}");
+        }
+    }
+}
+
+#[test]
+fn a_last_tab_that_stays_open_when_closed_keeps_the_held_widths() {
+    let (mut window, ids) = titled_window(&[LONG_TITLE; 9], 1300.0);
+    window.update(|state, _| {
+        state
+            .browser
+            .move_tab_to(ids[8], TabSection::Pinned, 0)
+            .unwrap();
+    });
+    settle(&mut window);
+    let width = |window: &Runtime<AppState>| rect(window, &horizontal_tabs::key(ids[0]))[2];
+    let held = width(&window);
+    let [x, y] = center(rect(&window, &format!("close-{}", ids[1].raw())));
+    window.pointer_move(x, y);
+    window.pointer_down(x, y);
+    window.pointer_up(x, y);
+    settle(&mut window);
+    assert_eq!(width(&window), held);
+
+    let [x, y] = center(rect(&window, &horizontal_tabs::key(ids[8])));
+    window.pointer_move(x, y);
+    window.button_down(x, y, elaris_ui::PointerButton::Middle);
+    window.button_up(x, y, elaris_ui::PointerButton::Middle);
+    settle(&mut window);
+    assert!(window.state.browser.tab(ids[8]).is_some());
+    assert_eq!(width(&window), held);
+    window.pointer_move(x, 400.0);
+    settle(&mut window);
+    assert!(width(&window) > held);
+}
+
+#[test]
+fn held_wide_tabs_leave_room_to_drag_after_a_resize() {
+    let (mut window, ids) = titled_window(&[LONG_TITLE; 3], 1600.0);
+    click(&mut window, &format!("close-{}", ids[0].raw()));
+    assert_eq!(tab_widths(&window), [320.0; 2]);
+
+    // Leave 660px for the two tabs, accounting for platform window controls.
+    let drag = rect(&window, "horizontal-window-drag")[2];
+    let width = 1600.0 - drag + theme::ROW_PADDING + 20.0;
+    window.set_viewport((width, 640.0), 1.0);
+    settle(&mut window);
+    assert!(rect(&window, "horizontal-window-drag")[2] >= theme::HORIZONTAL_DRAG_ROOM - 0.5);
+    let (fresh, _) = titled_window(&[LONG_TITLE; 2], width);
+    assert_eq!(tab_widths(&window), tab_widths(&fresh));
+}
+
+#[test]
+fn resizing_through_overflow_releases_held_widths() {
+    let (mut window, ids) = titled_window(&[LONG_TITLE; 16], 1800.0);
+    let held = tab_widths(&window)[0];
+    click(&mut window, &format!("close-{}", ids[0].raw()));
+    assert_eq!(tab_widths(&window), [held; 15]);
+    window.set_viewport((480.0, 640.0), 1.0);
+    settle(&mut window);
+    assert!(window.presented("tab-overflow").is_some());
+    window.set_viewport((1800.0, 640.0), 1.0);
+    settle(&mut window);
+    assert!(tab_widths(&window)[0] > held);
+}
+
+#[test]
+fn a_new_tab_or_a_narrower_window_lets_go_of_held_widths() {
+    let close_second = || {
+        let (mut window, ids) = titled_window(&[LONG_TITLE; 8], 1300.0);
+        let [x, y] = center(rect(&window, &format!("close-{}", ids[1].raw())));
+        let before = tab_widths(&window)[0];
+        window.pointer_move(x, y);
+        window.pointer_down(x, y);
+        window.pointer_up(x, y);
+        settle(&mut window);
+        assert_eq!(tab_widths(&window), vec![before; 7]);
+        window
+    };
+    let mut window = close_second();
+    window.set_viewport((700.0, 640.0), 1.0);
+    settle(&mut window);
+    let (fresh, _) = titled_window(&[LONG_TITLE; 7], 700.0);
+    assert_eq!(tab_widths(&window), tab_widths(&fresh));
+
+    let mut window = close_second();
+    window.update(|state, _| {
+        let id = state.browser.open_tab("new.example").unwrap();
+        let tab = state.browser.tab_mut(id).unwrap();
+        tab.title = "New".into();
+        tab.loading = false;
+    });
+    settle(&mut window);
+    let mut titles = vec![LONG_TITLE; 7];
+    titles.push("New");
+    let (fresh, _) = titled_window(&titles, 1300.0);
+    assert_eq!(tab_widths(&window), tab_widths(&fresh));
+}
+
 #[test]
 fn url_bar_edits_in_place_and_anchors_results_below_the_toolbar() {
     let mut state = AppState::new(Some("one.example"));
@@ -1027,13 +1355,15 @@ fn new_tab_only_bookmarks_bar_follows_selection_and_navigation() {
     let mut window = runtime(state, 960.0);
     window.update(|_, tx| tx.scroll_into_view("setting-bookmarks-bar"));
     settle(&mut window);
-    click(&mut window, "settings-bookmarks-bar-field");
-    let choice = window
-        .elements()
-        .into_iter()
-        .find(|row| row.role == "menuitem" && row.label.as_deref() == Some("New Tab page only"))
-        .unwrap();
-    click(&mut window, &choice.key.unwrap());
+    let [x, y] = center(
+        window
+            .presented("setting-bookmarks-bar/segment1")
+            .unwrap()
+            .0,
+    );
+    window.pointer_down(x, y);
+    window.pointer_up(x, y);
+    settle(&mut window);
     assert_eq!(window.state.settings.bookmarks_bar, BookmarksBar::NewTab);
     assert!(window.presented("bookmarks-bar").is_none());
     let without_bar = rect(&window, "page-layout")[1];
@@ -1457,10 +1787,27 @@ fn empty_horizontal_header_does_not_double_the_bottom_padding() {
     settle(&mut window);
     let field = rect(&window, "toolbar-address-bar");
     let page = rect(&window, "page-layout");
+    assert!(field[2] > theme::COMPACT_ADDRESS_WIDTH);
     assert_eq!(page[1] - field[1] - field[3], field[1]);
     assert_eq!(page[1], theme::HORIZONTAL_STRIP_HEIGHT);
     assert_eq!(page[..2], crate::ui::viewport::page_origin(&window.state));
     assert_eq!(page[0], theme::HORIZONTAL_VIEWPORT_INSET);
+}
+
+#[test]
+fn compact_empty_windows_ignore_the_strip_preference_until_tabs_move_back() {
+    let mut state = AppState::new(Some("one.example"));
+    state.set_layout_preset(elaris_core::settings::LayoutPresetId::Horizontal);
+    state.set_compact_tabs(true);
+    let id = state.browser.active_tab().unwrap().id();
+    state.browser.close_tab(id);
+    let mut window = runtime(state, 960.0);
+    settle(&mut window);
+    assert!(window.presented("horizontal-tab-strip").is_none());
+    assert!(rect(&window, "toolbar-address-bar")[2] > theme::COMPACT_ADDRESS_WIDTH);
+    window.update(|state, _| state.set_compact_tabs(false));
+    settle(&mut window);
+    assert!(window.presented("horizontal-tab-strip").is_some());
 }
 
 #[test]
@@ -1885,24 +2232,19 @@ fn horizontal_spaces_switch_reorder_and_open_the_editor() {
             .editor
             .as_ref()
             .unwrap()
-            .confirm_delete
+            .confirm
+            .is_some()
     );
     assert_eq!(window.state.browser.spaces().len(), 2);
 }
 
 #[test]
 fn horizontal_spaces_fit_before_window_controls_even_with_a_long_name() {
-    for (compact, empty, full) in [
-        (false, false, false),
-        (true, false, false),
-        (false, true, false),
-        (false, true, true),
-    ] {
+    for (compact, empty) in [(false, false), (true, false), (false, true)] {
         let mut state = AppState::new(Some("one.example"));
         state.set_tab_layout(TabLayout::Horizontal);
         state.set_compact_tabs(compact);
         state.set_show_tab_strip_when_empty(false);
-        state.set_horizontal_address_bar_full_width(full);
         state
             .browser
             .rename_space(state.browser.active_space(), &"W".repeat(60));
@@ -1934,7 +2276,7 @@ fn horizontal_spaces_fit_before_window_controls_even_with_a_long_name() {
             let [mx, my, mw, _] = rect(&window, "toolbar-spaces-menu");
             assert!(
                 my >= y + h && mx >= 0.0 && mx + mw <= x + w + 0.5,
-                "{width}, compact={compact}, empty={empty}, full={full}: menu {mx}+{mw} at {my}, trigger {x}+{w} at {y}+{h}, controls {controls}"
+                "{width}, compact={compact}, empty={empty}: menu {mx}+{mw} at {my}, trigger {x}+{w} at {y}+{h}, controls {controls}"
             );
             click(&mut window, "toolbar-spaces-item0");
         }

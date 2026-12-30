@@ -17,13 +17,57 @@ use elaris_core::permissions::{AutoplayPolicy, PermissionKind, PermissionState, 
 use elaris_core::settings::WindowDecorations;
 use elaris_core::settings::{
     AddressBarPosition, BookmarksBar, CompactToolbarStyle, ContentBlockList, DownloadDirectory,
-    LAYOUT_PRESETS, LayoutPresetId, NewTabPosition, PageStyle, PeekClick, PinnedClose,
-    ProfileSwitchMode, Settings, SettingsChange, SidebarSide, SiteForceDark, StartupMode,
-    TabLayout, Toolbar,
+    LAYOUT_PRESETS, LayoutPresetId, NewTabPosition, NewTabTarget, PageStyle, PeekClick,
+    PinnedClose, Settings, SettingsChange, SidebarSide, SiteForceDark, StartupMode, TabLayout,
+    Toolbar,
 };
 use elaris_core::shared_settings::SettingsGroup;
 use elaris_session::internal::{InternalPage, InternalRoute};
-use elaris_session::spaces::SpaceTheme;
+use elaris_session::spaces::{SpaceId, SpaceTheme};
+
+/// A slider can receive its cancelled release after the window has switched spaces.
+#[derive(Clone, Copy)]
+pub(crate) enum GrainOwner {
+    Space(SpaceId),
+    Profile(ProfileId),
+}
+
+impl GrainOwner {
+    pub(crate) fn get(self, state: &super::AppState) -> (bool, u8) {
+        match self {
+            Self::Space(id) => state
+                .browser
+                .spaces()
+                .get(id)
+                .and_then(|space| space.theme)
+                .map_or((false, 0), |mix| (mix.noise > 0, mix.noise)),
+            Self::Profile(id) => {
+                let settings = state.settings_of(id);
+                (settings.grain_enabled, settings.grain)
+            }
+        }
+    }
+
+    pub(crate) fn set(self, state: &mut super::AppState, grain: u8) {
+        match self {
+            Self::Profile(id) => {
+                let _ = state.as_profile(id, |state| state.set_grain(grain));
+            }
+            Self::Space(id) => {
+                let theme = state.browser.spaces().get(id).and_then(|space| space.theme);
+                let Some(mut mix) = theme else {
+                    return;
+                };
+                // Customize edits a copy of this theme, which would put the old grain back.
+                if state.customize.is_some_and(|open| open.space == id) {
+                    state.close_customize();
+                }
+                mix.noise = grain.min(100);
+                state.browser.set_space_theme(id, Some(mix));
+            }
+        }
+    }
+}
 
 impl super::AppState {
     pub(crate) fn global_privacy_control(&self) -> bool {
@@ -61,22 +105,6 @@ impl super::AppState {
         if self.settings.confirm_quit != enabled {
             self.settings.confirm_quit = enabled;
             self.save_setting(SettingsChange::ConfirmQuit(enabled));
-        }
-    }
-
-    pub(crate) fn set_ask_new_tab_profile(&mut self, enabled: bool) {
-        if self.app_setting(|settings| settings.ask_new_tab_profile) != enabled {
-            self.save_app_setting(SettingsChange::AskNewTabProfile(enabled), |settings| {
-                settings.ask_new_tab_profile = enabled;
-            });
-        }
-    }
-
-    pub(crate) fn set_profile_tabs_in_own_space(&mut self, enabled: bool) {
-        if self.app_setting(|settings| settings.profile_tabs_in_own_space) != enabled {
-            self.save_app_setting(SettingsChange::ProfileTabsInOwnSpace(enabled), |settings| {
-                settings.profile_tabs_in_own_space = enabled;
-            });
         }
     }
 
@@ -131,18 +159,21 @@ impl super::AppState {
             .iter()
             .find(|preset| {
                 self.settings.tab_layout == preset.tab_layout
-                    && self.settings.address_bar == preset.address_bar
-                    && (preset.tab_layout == TabLayout::Vertical
-                        || (self.settings.compact_tabs == preset.compact_tabs
-                            && self.settings.show_tab_strip_when_empty
-                                == preset.show_tab_strip_when_empty
-                            && self.settings.horizontal_address_bar_full_width
-                                == preset.horizontal_address_bar_full_width))
+                    && match preset.tab_layout {
+                        TabLayout::Vertical => self.settings.address_bar == preset.address_bar,
+                        TabLayout::Horizontal => {
+                            self.settings.compact_tabs == preset.compact_tabs
+                                && (preset.compact_tabs
+                                    || self.settings.show_tab_strip_when_empty
+                                        == preset.show_tab_strip_when_empty)
+                        }
+                    }
             })
             .map(|preset| preset.id)
     }
 
     pub(crate) fn set_layout_preset(&mut self, id: LayoutPresetId) {
+        self.sync_shared_settings();
         let preset = id.preset();
         self.set_tab_layout(preset.tab_layout);
         self.set_address_bar(preset.address_bar);
@@ -151,7 +182,6 @@ impl super::AppState {
         }
         self.set_compact_tabs(preset.compact_tabs);
         self.set_show_tab_strip_when_empty(preset.show_tab_strip_when_empty);
-        self.set_horizontal_address_bar_full_width(preset.horizontal_address_bar_full_width);
         self.ensure_horizontal_start_tab();
     }
 
@@ -295,14 +325,6 @@ impl super::AppState {
         }
     }
 
-    pub(crate) fn set_horizontal_address_bar_full_width(&mut self, full_width: bool) {
-        if self.settings.horizontal_address_bar_full_width != full_width {
-            self.reset_chrome();
-            self.settings.horizontal_address_bar_full_width = full_width;
-            self.save_setting(SettingsChange::HorizontalAddressBarFullWidth(full_width));
-        }
-    }
-
     pub(crate) fn connected_tabs(&self) -> bool {
         self.horizontal_tabs() && !self.compact_tabs() && self.settings.horizontal_connected_tabs
     }
@@ -355,7 +377,10 @@ impl super::AppState {
             BookmarksBar::NewTab => self.browser.active_tab().is_some_and(|tab| {
                 tab.internal.as_ref().is_some_and(InternalRoute::is_new_tab)
                     || (tab.url.starts_with("moz-extension://")
-                        && self.browser.extension_new_tab_of(tab.profile()).as_deref()
+                        && self
+                            .browser
+                            .extension_new_tab_in(tab.profile(), tab.container_id())
+                            .as_deref()
                             == Some(tab.url.as_str()))
             }),
         }
@@ -453,6 +478,19 @@ impl super::AppState {
             self.settings.new_tab_position = position;
             self.save_setting(SettingsChange::NewTabPosition(position));
         }
+    }
+
+    pub(crate) fn set_new_tab_opens(&mut self, target: NewTabTarget) {
+        if self.settings.new_tab_opens != target {
+            self.settings.new_tab_opens = target;
+            self.save_setting(SettingsChange::NewTabOpens(target));
+        }
+    }
+
+    pub(crate) fn defers_new_tab(&self) -> bool {
+        !self.horizontal_tabs()
+            && self.settings.new_tab_opens == NewTabTarget::CommandBar
+            && self.browser.extension_new_tab().is_none()
     }
 
     /// Opens Customize Toolbar, showing a hidden sidebar so its bottom row can take buttons. The
@@ -590,7 +628,6 @@ impl super::AppState {
                 settings.address_bar,
                 settings.compact_tabs,
                 settings.collapsed_toolbar,
-                settings.horizontal_address_bar_full_width,
                 settings.horizontal_full_pinned_tabs,
                 settings.pinned_tabs_grid,
             )
@@ -698,6 +735,47 @@ impl super::AppState {
             .set_space_theme(self.browser.active_space(), theme);
     }
 
+    /// The theme saved on the active space, or `None` while webpages choose the theme.
+    pub(crate) fn own_space_theme(&self) -> Option<SpaceTheme> {
+        self.space_theme().filter(|_| !self.settings.webpage_themes)
+    }
+
+    pub(crate) fn grain_owner(&self) -> GrainOwner {
+        if self.own_space_theme().is_some() {
+            GrainOwner::Space(self.browser.active_space())
+        } else {
+            GrainOwner::Profile(self.window_profile())
+        }
+    }
+
+    /// Whether grain is on, and its strength, for the active space: its own, else the profile's.
+    pub(crate) fn space_grain(&self) -> (bool, u8) {
+        self.grain_owner().get(self)
+    }
+
+    /// Turns grain on or off where [`Self::space_grain`] reads it.
+    pub(crate) fn set_space_grain_enabled(&mut self, enabled: bool) {
+        let Some(mix) = self.own_space_theme() else {
+            self.set_grain_enabled(enabled);
+            return;
+        };
+        if enabled == (mix.noise > 0) {
+            return;
+        }
+        let space = self.browser.active_space();
+        let grain = if enabled {
+            self.space_grain
+                .get(&space)
+                .copied()
+                .or(Some(self.settings.grain).filter(|grain| *grain > 0))
+                .unwrap_or(SpaceTheme::default().noise)
+        } else {
+            self.space_grain.insert(space, mix.noise);
+            0
+        };
+        GrainOwner::Space(space).set(self, grain);
+    }
+
     /// The accent the user gave the space on screen, if it is one Elaris knows.
     fn space_accent(&self) -> Option<AccentColor> {
         if self.settings.webpage_themes {
@@ -751,6 +829,9 @@ impl super::AppState {
     }
 
     pub(crate) fn set_search_engine(&mut self, search_engine: SearchEngine) {
+        let Some(search_engine) = self.current_search_engine(search_engine) else {
+            return;
+        };
         if self.settings.search_engine == search_engine {
             return;
         }
@@ -840,21 +921,6 @@ impl super::AppState {
             self.save_app_setting(SettingsChange::Startup(startup), |settings| {
                 settings.set_startup(startup);
             });
-        }
-    }
-
-    pub(crate) fn set_profile_switch_mode(&mut self, mode: ProfileSwitchMode) {
-        if self.settings.profile_switch_mode == mode {
-            return;
-        }
-        self.settings.profile_switch_mode = mode;
-        self.save_setting(SettingsChange::ProfileSwitchMode(mode));
-    }
-
-    pub(crate) fn set_close_previous_window(&mut self, enabled: bool) {
-        if self.settings.close_previous_window != enabled {
-            self.settings.close_previous_window = enabled;
-            self.save_setting(SettingsChange::ClosePreviousWindow(enabled));
         }
     }
 
@@ -1157,7 +1223,11 @@ impl super::AppState {
 
     /// Turns content blocking on or off, and sends the engine its state.
     pub(crate) fn set_content_blocking(&mut self, enabled: bool) {
-        if self.browser.private || self.settings.content_blocking.enabled == enabled {
+        if self.browser.private {
+            return;
+        }
+        self.sync_shared_settings();
+        if self.settings.content_blocking.enabled == enabled {
             return;
         }
         if enabled && let Some(error) = self.shared.shields.failure() {
@@ -1177,6 +1247,7 @@ impl super::AppState {
         if self.browser.private {
             return;
         }
+        self.sync_shared_settings();
         let lists = &mut self.settings.content_blocking.lists;
         if lists.contains(&list) == enabled {
             return;
@@ -1235,9 +1306,12 @@ impl super::AppState {
     }
 
     pub(super) fn save_setting(&mut self, change: SettingsChange) {
-        let saved = self
-            .shared
-            .save_setting(&self.settings, change, self.storage.as_deref());
+        let saved = self.shared.save_setting(
+            &self.settings,
+            self.shared_settings_revision,
+            change,
+            self.storage.as_deref(),
+        );
         if let Err(error) = saved {
             self.configuration_issue = Some(error);
         }

@@ -1,9 +1,17 @@
 # Elaris Shields
 
 Open **Settings → Privacy & security → Elaris Shields** in a regular window.
-Standard enables Ads and Trackers. Ads combines EasyList with uBlock Origin,
-Brave and URLhaus filters. Trackers combines EasyPrivacy with uBlock Origin
-and Peter Lowe’s list. Both groups share uBlock Quick Fixes and Unbreak.
+Standard enables Ads and Trackers by default. With **Ads** on under **What to
+block**, choose EasyList, uBlock Origin, Brave or URLhaus under **Ad filter
+sources**. These are filter lists, not different blocking engines. The switches
+show your choices; the counts show lists loaded from saved copies. Turning Ads
+off or updating the lists keeps your choices. **Restore Combined** selects all
+four sources again.
+
+Trackers combines EasyPrivacy with uBlock Origin and Peter Lowe’s list.
+It still uses uBlock Privacy, Quick Fixes and Unbreak if you turn off uBlock
+Origin for Ads. When both groups need Quick Fixes and Unbreak, Shields loads
+each list once.
 Cookie Notices and Annoyances pair their Fanboy lists with the corresponding
 uBlock Origin filters. You can also add EasyList Germany, Liste FR or EasyList Spanish as
 needed. Aggressive keeps your selections and adds Fanboy Social and AdGuard
@@ -34,12 +42,12 @@ fingerprinting service, you may still need to pause Shields for that site.
 Open the Site Control Center, then **Elaris Shields**. A permanent exception
 applies to the exact host, not its subdomains. Remove it here or in Settings.
 Pausing reloads the page and only changes this session; resume without editing
-the permanent exceptions. Private windows inherit the profile's filters but
+the permanent exceptions. Private windows inherit the filters of the Space they opened from and
 cannot edit them. Their pauses are separate and temporary.
 
-When a space shows a page of another profile, these controls act on the page's
-own profile. **Settings and rules** and a picked element open in a space of that
-profile, so picking needs one in the window.
+Shields follows the tab when you move it. **Settings and rules** and the element
+picker need a Space that shares the page's history. If none exists, choose
+**Make a Space** under [Containers](browsing-contexts.md#manage-spaces).
 
 - When Shields blocked something on a page that loaded, the Site Control Center
   shows **Page not working? Try disabling Shields**. It pauses Shields for the
@@ -70,8 +78,8 @@ profile, so picking needs one in the window.
 Use an HTTP(S) subscription, a local UTF-8 file (copied, not watched), or the
 manual rule editor. Prefer HTTPS and trusted publishers: a list can change
 which resources a site loads. Publishers receive ordinary download requests,
-not your browser cookies or the pages you visit. Subscription URLs are stored
-in the profile; do not put secrets in them. Credentials, HTTPS downgrades and
+not your browser cookies or the pages you visit. Elaris saves subscription URLs on disk.
+Keep secrets out of them. Credentials, HTTPS downgrades and
 non-web schemes are rejected. **Remove** deletes a custom source.
 
 Local imports and manual saves report the first unsupported line. Downloaded

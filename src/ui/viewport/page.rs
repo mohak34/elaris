@@ -15,12 +15,15 @@ use crate::ui::theme::{self, Theme};
 use crate::ui::{icons, site_control_style as design};
 use elaris::engine_api::{FileDragStage, MouseKind};
 use elaris_ui::{El, Phase, PointerButton, Spring, Transition, col, el, icon, row, text};
-use elaris_ui_kit::{Button, ButtonVariant, Switch};
+use elaris_ui_kit::{Button, ButtonVariant};
 
 pub(in crate::ui) fn page_hover(page: El, tab: &crate::tab::Tab, theme: &Theme) -> El {
     use elaris_ui::tok::{radius, space, type_};
 
-    let page = page.cursor(tab.page_cursor).help(tab.tooltip.as_str());
+    let page = page
+        .cursor(tab.page_cursor)
+        .help(tab.tooltip.as_str())
+        .help_at_pointer();
     if tab.hovered_link.is_empty() {
         return page;
     }
@@ -189,10 +192,7 @@ fn element_picker(state: &AppState, theme: &Theme) -> El {
             .checked(on)
             .label(label)
             .child(
-                Switch::new(on)
-                    .label(label)
-                    .hide_label()
-                    .build(&kit)
+                crate::ui::components::liquid_switch::indicator(&kit, on)
                     .focusable(false)
                     .inert()
                     .a11y_hidden(),
@@ -321,7 +321,10 @@ pub(super) fn page(
             return page.w_full().h_full().inert().a11y_hidden();
         }
         if focused && let Some(tools) = tab.devtools.as_deref() {
-            let zoom = f32::from(state.browser.page_zoom(tab)) / 100.0;
+            let zoom = tab.responsive().map_or_else(
+                || f32::from(state.browser.page_zoom(tab)) / 100.0,
+                |r| r.local_scale(state.browser.scale()),
+            );
             page = page.children(crate::ui::devtools::highlight(tools, zoom, theme));
             if tools.picking {
                 return crate::ui::devtools::picker(page, tab.id(), side, tools, zoom, theme);
@@ -497,7 +500,7 @@ pub(super) fn page(
                     mouse_kind(drag.phase, drag.cancelled()),
                     [drag.x, drag.y],
                     tx.button(),
-                    tx.mods(),
+                    drag.mods,
                     drag.clicks,
                 );
             }
@@ -525,7 +528,7 @@ pub(super) fn page(
                 return;
             }
             let press = state.browser.press_page_menu(id, [p.x, p.y], tx.mods());
-            state.page_menu.anchor = Some((id, p.window(), press));
+            state.page_menu.pending = Some((id, super::menu::Opener::Pointer(p.window(), press)));
             state.page_menu.point_in_page = [p.x, p.y];
         })
         .on_pointer_move_local(move |state: &mut AppState, pointer, tx| {
@@ -596,6 +599,7 @@ pub(super) fn page(
                 );
             }
         })
+        .on_focus_lost(AppState::cancel_pending_key_menu)
         .on_key(move |state: &mut AppState, key, tx| {
             if state.browser.focused_side() == side {
                 page_key(state, key, tx)
@@ -681,7 +685,7 @@ fn ui_only_badge(theme: &Theme) -> El {
         .fill(theme.overlay_panel)
         .border(theme::OMNIBOX_BORDER_WIDTH, theme.overlay_border)
         .child(
-            text("UI Only Mode")
+            text("UI-only mode")
                 .font(type_::LABEL)
                 .color(theme.text_muted),
         )

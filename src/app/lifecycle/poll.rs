@@ -11,9 +11,6 @@ mod window;
 
 /// Rune's per-frame hook: forwards UI changes to the browser and shows what it reported.
 pub(crate) fn poll(state: &mut AppState, clock: f64, tx: &mut Tx) -> bool {
-    if state.poll_profile_switch(tx) {
-        return true;
-    }
     #[cfg(any(target_os = "linux", target_os = "macos"))]
     if super::super::termination::take_request() {
         // A SIGTERM quits as the Quit command does, so the session is saved first.
@@ -22,7 +19,7 @@ pub(crate) fn poll(state: &mut AppState, clock: f64, tx: &mut Tx) -> bool {
     state.follow_space_profile();
     state.report_incomplete_quit_cleanup(tx);
     state.offer_session_recovery(tx);
-    let mut changed = state.poll_profile_deletion(tx);
+    let mut changed = state.poll_site_erase(tx);
     let startup_data_changed = state.poll_startup_data();
     changed |= startup_data_changed;
     changed |= state.poll_filter_file_import(tx);
@@ -52,9 +49,22 @@ pub(crate) fn poll(state: &mut AppState, clock: f64, tx: &mut Tx) -> bool {
     let tab_count = state.browser.tabs().len();
     let previous_fullscreen = state.browser.fullscreen_tab().is_some();
     state.browser.expire_fullscreen_resize(clock);
+    state.browser.expire_sidebar_resize(clock);
     let mut polled = poll_browser(state, tx);
+    let (players_changed, next_player) =
+        state.browser.poll_players(std::time::Instant::now(), clock);
+    changed |= players_changed;
+    if let Some(wait) = next_player {
+        tx.wake_after(wait);
+    }
     if !state.reduced_motion() {
-        state.swipe_motion.tick(state.browser.swipe(), clock, tx);
+        state
+            .swipe_motion
+            .tick(state.browser.swipe().map(|s| s.armed), clock, tx);
+        let space = state
+            .new_space_pull()
+            .map(|pull| pull >= crate::app::space_swipe::NEW_FILL);
+        state.space_swipe_motion.tick(space, clock, tx);
     }
     changed |= state.poll_content_blocker_results(&polled, tx);
     changed |= super::super::mini::poll(state, tx);
@@ -80,6 +90,7 @@ pub(crate) fn poll(state: &mut AppState, clock: f64, tx: &mut Tx) -> bool {
     let showing_privacy_settings = shows_privacy_settings(state);
     changed |= update_browsing_data_size(state, clock, tx, showing_privacy_settings);
     changed |= state.sync_shared_settings();
+    changed |= state.sync_extension_access();
     // Another window may have changed them, and a click can come before the next poll.
     apply_link_settings(state);
     changed |= state.sync_separate_favourites();
@@ -320,7 +331,7 @@ fn poll_services(state: &mut AppState, clock: f64, tx: &mut Tx, polled: &mut Pol
     changed |= state.poll_omnibox_history();
     super::super::memory_saver::note_tab_memory(polled);
     changed |= state.poll_task_manager(polled, tx);
-    changed |= state.poll_extensions(polled);
+    changed |= state.poll_extensions(polled, tx);
     state.poll_memory_saver(tx);
     changed |= state.poll_bookmarks();
     changed |= state.poll_bookmark_edit(tx);
@@ -729,7 +740,7 @@ fn apply_page_updates(state: &mut AppState, polled: &mut Polled, tx: &mut Tx) {
     }
     copy_ready_image(state, tx);
     for (id, menu) in std::mem::take(&mut polled.menus) {
-        if !state.omnibox.open && state.page_menu.receive(id, menu) {
+        if !state.omnibox.open && state.receive_page_menu(id, menu, tx) {
             if state.page_menu.has_page_actions() {
                 state.browser.check_reader(id);
                 if crate::ui::components::menu::native_menus()

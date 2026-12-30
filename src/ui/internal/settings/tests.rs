@@ -8,7 +8,6 @@ use elaris_ui::{Env, Runtime};
 use super::search::search;
 use super::{CATEGORIES, KEYBOARD_CATEGORY, SCROLL};
 use crate::app::AppState;
-use crate::ui::components::menu::open_submenu;
 
 fn runtime(state: AppState) -> Runtime<AppState> {
     runtime_sized(state, (1280.0, 860.0))
@@ -29,26 +28,36 @@ fn settings_state(category: &'static str) -> AppState {
 }
 
 #[test]
-fn spacing_between_layout_previews_stays_even_when_selection_changes() {
-    for width in [640.0, 1001.0, 1280.0] {
-        let mut ui = runtime_sized(settings_state("settings-layout"), (width, 1200.0));
-        let keys = NewTabPosition::ALL.map(|p| format!("new-tab-button-{}", p.config_key()));
-        for key in &keys {
-            click(&mut ui, key);
-            let tiles = keys.each_ref().map(|key| rect(&ui, key).unwrap());
-            for pair in tiles.windows(2) {
-                let [x, y, w, h] = pair[0];
-                let [nx, ny, nw, nh] = pair[1];
-                assert!(
-                    w > 0.0 && (w - nw).abs() <= 1.0 && y == ny && h == nh,
-                    "{pair:?}"
-                );
-                assert!(
-                    (nx - x - w - crate::ui::theme::SETTINGS_OPTION_GAP).abs() <= 1.0,
-                    "{pair:?}"
-                );
-            }
+fn layout_preview_sits_above_the_rows_and_leaves_room_to_scroll() {
+    for (width, height) in [(640.0, 860.0), (1500.0, 1000.0), (720.0, 360.0)] {
+        let mut ui = runtime_sized(settings_state("settings-layout"), (width, height));
+        let preview = rect(&ui, "layout-preview").unwrap();
+        let [x, y, w, _] = rect(&ui, "settings-section-Layout").unwrap();
+        assert!((preview[0] - x).abs() < 1.0 && (preview[2] - w).abs() < 1.0);
+        assert!(preview[1] + preview[3] <= y);
+        ui.update(|_, tx| tx.scroll_into_view("setting-website-rules"));
+        for _ in 0..60 {
+            ui.frame(0.016);
         }
+        let [_, top, _, h] = rect(&ui, SCROLL).unwrap();
+        let [_, button, _, bh] = rect(&ui, "route-add").unwrap();
+        assert!(
+            button >= top && button + bh <= top + h + 1.0,
+            "{width}: {button} outside {top}+{h}"
+        );
+        if width == 1500.0 {
+            assert_eq!(rect(&ui, "layout-preview").unwrap()[1], preview[1]);
+        }
+    }
+}
+
+#[test]
+fn narrow_layout_choices_fit_their_row_even_in_an_overflow_pane() {
+    for width in [520.0, 570.0] {
+        let ui = runtime_sized(settings_state("settings-layout"), (width, 860.0));
+        let [x, _, w, _] = ui.presented("setting-address-bar").unwrap().0;
+        let [sx, _, sw, _] = ui.presented("setting-address-bar/segment2").unwrap().0;
+        assert!(sx + sw <= x + w + 1.0, "{width}: {} > {}", sx + sw, x + w);
     }
 }
 
@@ -88,7 +97,10 @@ fn settings_switch_fallback_tracks_live_state_and_keeps_the_native_frame() {
 
 #[test]
 fn spacing_aligns_switches_and_dialog_actions() {
-    use crate::ui::theme::ACTION_HEIGHT;
+    let dir = tempfile::tempdir().unwrap();
+    let _host =
+        crate::profiles::host(elaris_core::paths::Paths::for_profile_root(dir.path())).unwrap();
+    use crate::ui::theme;
     use elaris_ui::tok::space;
 
     for width in [640.0, 1280.0] {
@@ -115,15 +127,15 @@ fn spacing_aligns_switches_and_dialog_actions() {
             assert!((sy + sh / 2.0 - y - h / 2.0).abs() <= 1.0, "{key}");
             assert!((sx - *trailing.get_or_insert(sx)).abs() <= 1.0, "{key}");
         }
-        ui.update(|state, _| state.edit_profile(None));
+        ui.update(|state, _| state.edit_container(state.window_profile(), None));
         for _ in 0..30 {
             ui.frame(0.016);
         }
-        let [x, y, w, h] = rect(&ui, "profile-cancel").unwrap();
-        let [sx, sy, sw, sh] = rect(&ui, "profile-save").unwrap();
-        let [left, _, width, _] = rect(&ui, "profile-editor").unwrap();
+        let [x, y, w, h] = rect(&ui, "container-cancel").unwrap();
+        let [sx, sy, sw, sh] = rect(&ui, "container-save").unwrap();
+        let [left, _, width, _] = rect(&ui, "container-editor").unwrap();
         assert!(x >= left && sx + sw <= left + width + 1.0);
-        assert_eq!((y, h, sh), (sy, ACTION_HEIGHT, ACTION_HEIGHT));
+        assert_eq!((y, h, sh), (sy, theme::FIELD_HEIGHT, theme::FIELD_HEIGHT));
         assert!((sx - x - w - space::S2).abs() <= 1.0);
     }
 }
@@ -214,6 +226,17 @@ fn every_visible_entry_has_its_row_and_every_row_its_entry() {
         check("default", |_| {});
         check("private window", |state| state.browser.private = true);
         match category.nav.key {
+            "settings-layout" => {
+                check("compact toolbar", |s| {
+                    s.set_address_bar(AddressBarPosition::CompactToolbar)
+                });
+                check("top tabs", |s| {
+                    s.set_layout_preset(LayoutPresetId::Horizontal)
+                });
+                check("compact tabs", |s| {
+                    s.set_layout_preset(LayoutPresetId::Compact)
+                });
+            }
             "settings-appearance" => check("grain on, glass off", |state| {
                 state.settings.grain_enabled = true;
                 state.settings.glass_enabled = false;
@@ -229,7 +252,6 @@ fn every_visible_entry_has_its_row_and_every_row_its_entry() {
 #[test]
 fn settings_search_entries_follow_reading_order() {
     let mut state = settings_state("settings-general");
-    state.settings.profile_switch_mode = elaris_core::settings::ProfileSwitchMode::NewWindow;
     state.settings.grain_enabled = true;
     state
         .settings
@@ -345,6 +367,77 @@ fn global_privacy_control_is_searchable_independent_of_shields_and_read_only_in_
 }
 
 #[test]
+fn shields_ad_sources_are_individually_selectable_in_settings() {
+    use elaris_core::context::ProfileId;
+    use elaris_core::paths::Paths;
+    use elaris_core::settings::{AdSource, ContentBlockList};
+    use std::collections::BTreeSet;
+
+    let home = tempfile::tempdir().unwrap();
+    let host = crate::profiles::host(Paths::for_profile_root(home.path())).unwrap();
+    let services = host.services(ProfileId::DEFAULT).unwrap();
+    let mut ui = runtime(settings_state("settings-privacy"));
+    let press = |ui: &mut Runtime<AppState>, key: &str| {
+        ui.update(|_, tx| tx.scroll_center_in_instant(SCROLL, key));
+        ui.frame(0.016);
+        click(ui, key);
+    };
+    let sources = "setting-ad-sources";
+    assert_eq!(search("ublock", &ui.state, CATEGORIES)[0].target, sources);
+    assert!(rect(&ui, "jump-settings-section-What to block").is_some());
+    assert!(rect(&ui, "jump-settings-section-Ad filter sources").is_none());
+    let count = |ui: &Runtime<AppState>, status: &str| {
+        ui.elements()
+            .iter()
+            .filter(|e| !e.exiting && e.text.as_deref() == Some(status))
+            .count()
+    };
+    assert_eq!(count(&ui, "Selected · Not loaded"), 4);
+    ui.update(|state, _| {
+        state.shields.loaded_ads.insert(AdSource::Brave, 5);
+    });
+    for source in ["easylist", "ublock", "urlhaus"] {
+        press(&mut ui, &format!("page-switch-0-ad-{source}"));
+    }
+    let brave = BTreeSet::from([AdSource::Brave]);
+    assert_eq!(ui.state.settings.content_blocking.ad_sources, brave);
+    assert_eq!(count(&ui, "5 lists loaded"), 1);
+    assert_eq!(count(&ui, "Off for Ads"), 3);
+    let ads = "page-switch-0-easyList";
+    press(&mut ui, ads);
+    assert!(rect(&ui, sources).is_none());
+    press(&mut ui, ads);
+    assert!(rect(&ui, sources).is_some());
+    services.storage().flush_on_close().unwrap();
+    let saved = elaris_core::config::load_or_create(&services.paths().config_file).unwrap();
+    let saved = saved.settings.content_blocking;
+    assert_eq!(saved.ad_sources, brave);
+    assert!(saved.lists.contains(&ContentBlockList::EasyPrivacy));
+    crate::app::unregister_window(ui.state.window_id);
+    drop((ui, services, host));
+
+    let _restart = crate::profiles::host(Paths::for_profile_root(home.path())).unwrap();
+    let mut ui = runtime(settings_state("settings-privacy"));
+    assert_eq!(ui.state.settings.content_blocking.ad_sources, brave);
+    let mut private = AppState::new_private_window_with_url("elaris://settings/privacy");
+    private.restore_ad_sources();
+    private.set_ad_source(AdSource::Brave, false);
+    assert_eq!(private.settings.content_blocking.ad_sources, brave);
+    assert!(search("ublock", &private, CATEGORIES).is_empty());
+    let private = runtime(private);
+    assert!(rect(&private, sources).is_none());
+    press(&mut ui, "page-switch-0-ad-brave");
+    assert!(ui.state.settings.content_blocking.ad_sources.is_empty());
+    press(&mut ui, "restore-ad-sources");
+    assert_eq!(
+        ui.state.settings.content_blocking.ad_sources,
+        AdSource::ALL.into()
+    );
+    crate::app::unregister_window(private.state.window_id);
+    crate::app::unregister_window(ui.state.window_id);
+}
+
+#[test]
 fn privacy_exposes_filter_matches_and_only_clears_on_quit_by_choice() {
     let mut ui = runtime(settings_state("settings-privacy"));
     let saved = ui.state.settings.clear_on_quit.clone();
@@ -439,6 +532,7 @@ fn settings_search_distinguishes_actions_from_related_preferences() {
         ("filter updates", "filter-updates"),
         ("default web browser", "default-browser"),
         ("startup", "startup"),
+        ("start in", "start-in"),
         ("restore session", "startup"),
         ("restore tabs", "startup"),
         ("downloads", "download-location"),
@@ -447,10 +541,7 @@ fn settings_search_distinguishes_actions_from_related_preferences() {
         ("tab", "browser-layout"),
         ("tabs", "browser-layout"),
         ("new tab button", "new-tab-button"),
-        (
-            "ask which profile to use for each new tab",
-            "ask-new-tab-profile",
-        ),
+        ("dynamic", "browser-layout"),
         ("address bar", "address-bar"),
         ("write your own rules", "custom-filter-rules"),
         ("privacy notice", "privacy-notice"),
@@ -460,10 +551,6 @@ fn settings_search_distinguishes_actions_from_related_preferences() {
         ("clear on quit", "clear-on-quit"),
         ("reset all settings", "reset-settings"),
         ("reset settings", "reset-settings"),
-        (
-            "open tabs of another profile in that profile's space",
-            "profile-tabs-in-own-space",
-        ),
     ] {
         let hit = search(query, &state, CATEGORIES)
             .into_iter()
@@ -747,43 +834,84 @@ fn each_layout_keeps_pinned_tab_appearance_with_its_behaviour() {
             "{}",
             preset.label
         );
-        assert_eq!(
-            search("pinned tabs", &ui.state, CATEGORIES)[0].target,
-            layout
-        );
+        for query in ["pinned tabs", "layout for pinned tabs"] {
+            assert_eq!(search(query, &ui.state, CATEGORIES)[0].target, layout);
+        }
     }
 }
 
 #[test]
-fn the_layout_selector_applies_a_preset_and_marks_a_custom_arrangement() {
-    // Tall enough that the address bar row is on screen.
-    let mut runtime = runtime_sized(settings_state("settings-layout"), (1280.0, 2400.0));
-    assert_eq!(
-        runtime.state.layout_preset(),
-        Some(LayoutPresetId::Vertical)
-    );
-    click(&mut runtime, "browser-layout-compact-toolbar");
-    assert_eq!(
-        runtime.state.layout_preset(),
-        Some(LayoutPresetId::CompactToolbar)
-    );
-    assert!(runtime.state.compact_toolbar());
+fn the_vertical_new_tab_choice_survives_layout_changes_and_a_restart() {
+    use elaris_core::context::ProfileId;
+    use elaris_core::settings::NewTabTarget;
 
-    // A hand-made combination matches no preset, so none is marked.
-    click(&mut runtime, "address-bar-toolbar");
-    assert_eq!(runtime.state.layout_preset(), None);
-    assert!(rect(&runtime, "setting-browser-layout").is_some());
+    let dir = tempfile::tempdir().unwrap();
+    let paths = elaris_core::paths::Paths::for_profile_root(dir.path());
+    let host = crate::profiles::host(paths.clone()).unwrap();
+    let mut ui = runtime(settings_state("settings-layout"));
+    let field = "setting-new-tab-opens";
+    assert_eq!(ui.state.settings.new_tab_opens, NewTabTarget::CommandBar);
+    assert_eq!(
+        search("new tab page", &ui.state, CATEGORIES)[0].target,
+        field
+    );
+    choose_segment(&mut ui, "new-tab-opens", 1);
+    assert_eq!(ui.state.settings.new_tab_opens, NewTabTarget::Page);
+    press_key(&mut ui, elaris_ui::Key::Left);
+    assert_eq!(ui.state.settings.new_tab_opens, NewTabTarget::CommandBar);
+    press_key(&mut ui, elaris_ui::Key::Right);
+    assert_eq!(ui.state.settings.new_tab_opens, NewTabTarget::Page);
+    choose_segment(&mut ui, "browser-layout", 1);
+    assert!(rect(&ui, field).is_none());
+    assert!(
+        search("new tab page", &ui.state, CATEGORIES)
+            .iter()
+            .all(|hit| hit.target != field)
+    );
+    choose_segment(&mut ui, "browser-layout", 0);
+    assert!(rect(&ui, field).is_some());
+    assert_eq!(ui.state.settings.new_tab_opens, NewTabTarget::Page);
+    host.services(ProfileId::DEFAULT)
+        .unwrap()
+        .storage()
+        .flush_on_close()
+        .unwrap();
+    crate::app::unregister_window(ui.state.window_id);
+    drop((ui, host));
+
+    let _host = crate::profiles::host(paths).unwrap();
+    let restored = AppState::new(None);
+    assert_eq!(restored.settings.new_tab_opens, NewTabTarget::Page);
+    crate::app::unregister_window(restored.window_id);
 }
 
 #[test]
-fn horizontal_tab_style_previews_switch_the_active_tab_connection() {
-    let mut state = settings_state("settings-layout");
-    state.set_layout_preset(LayoutPresetId::Horizontal);
-    let mut runtime = runtime_sized(state, (1280.0, 860.0));
-    click(&mut runtime, "horizontal-connected-tabs-connected");
-    assert!(runtime.state.connected_tabs());
-    click(&mut runtime, "horizontal-connected-tabs-separate");
-    assert!(!runtime.state.connected_tabs());
+fn changing_tab_position_preserves_each_layout_preference() {
+    let mut ui = runtime_sized(settings_state("settings-layout"), (1500.0, 1400.0));
+    choose_segment(&mut ui, "address-bar", 2);
+    assert!(ui.state.compact_toolbar());
+    assert!(rect(&ui, "setting-compact-toolbar-style").is_some());
+    choose_segment(&mut ui, "sidebar-position", 1);
+    assert_eq!(ui.state.settings.sidebar_side, SidebarSide::Right);
+    choose_segment(&mut ui, "browser-layout", 1);
+    assert!(ui.state.horizontal_tabs());
+    assert!(rect(&ui, "setting-compact-toolbar-style").is_none());
+    assert!(rect(&ui, "setting-sidebar-position").is_none());
+    assert_eq!(ui.state.layout_preset(), Some(LayoutPresetId::Dynamic));
+    click(&mut ui, "page-switch-0-show-tab-strip-when-empty");
+    assert_eq!(ui.state.layout_preset(), Some(LayoutPresetId::Horizontal));
+    click(&mut ui, "page-switch-0-horizontal-connected-tabs");
+    assert!(ui.state.connected_tabs());
+    choose_segment(&mut ui, "address-bar", 1);
+    assert_eq!(ui.state.layout_preset(), Some(LayoutPresetId::Compact));
+    assert!(rect(&ui, "setting-horizontal-connected-tabs").is_none());
+    assert!(rect(&ui, "setting-show-tab-strip-when-empty").is_none());
+    choose_segment(&mut ui, "browser-layout", 0);
+    assert!(ui.state.compact_toolbar());
+    assert_eq!(ui.state.settings.sidebar_side, SidebarSide::Right);
+    assert!(ui.state.settings.compact_tabs);
+    assert!(ui.state.settings.horizontal_connected_tabs);
+    assert!(ui.state.settings.show_tab_strip_when_empty);
 }
 
 #[test]
@@ -795,106 +923,81 @@ fn appearance_keeps_the_page_style_and_leaves_the_layout_to_tabs_and_sidebar() {
     let hit = search("compact", &runtime.state, CATEGORIES)
         .into_iter()
         .next()
-        .expect("the layout presets");
+        .expect("the compact address bar");
     assert_eq!(
         (hit.category, hit.target.as_str()),
-        ("settings-layout", "setting-browser-layout")
+        ("settings-layout", "setting-address-bar")
     );
 }
 
-/// Presses a picture's drawing rather than its label: the whole picture picks the option.
-fn press_sketch(runtime: &mut Runtime<AppState>, option: &str) {
-    runtime.update(|_, tx| tx.scroll_center_in_instant(SCROLL, option));
-    runtime.frame(0.0);
-    let [ox, oy, ow, oh] = rect(runtime, option).unwrap_or_else(|| panic!("no {option}"));
-    let [x, y, width, height] = runtime
-        .elements()
-        .into_iter()
-        .filter(|element| element.key.as_deref() == Some("sketch") && !element.exiting)
-        .map(|element| element.rect)
-        .find(|[x, y, _, _]| *x >= ox && *x < ox + ow && *y >= oy && *y < oy + oh)
-        .unwrap_or_else(|| panic!("no drawing in {option}"));
-    let (x, y) = (x + width / 2.0, y + height / 2.0);
-    runtime.pointer_move(x, y);
-    runtime.pointer_down(x, y);
-    runtime.pointer_up(x, y);
-    for _ in 0..10 {
-        runtime.frame(0.016);
+fn choose_segment(ui: &mut Runtime<AppState>, row: &str, index: usize) {
+    let key = format!("setting-{row}");
+    ui.update(|_, tx| tx.scroll_center_in_instant(SCROLL, key.clone()));
+    ui.frame(0.0);
+    let [x, y, w, h] = ui.presented(&format!("{key}/segment{index}")).unwrap().0;
+    let (x, y) = (x + w / 2.0, y + h / 2.0);
+    ui.pointer_move(x, y);
+    ui.pointer_down(x, y);
+    ui.pointer_up(x, y);
+    for _ in 0..30 {
+        ui.frame(0.016);
     }
 }
 
 #[test]
-fn pressing_a_tabs_and_sidebar_drawing_picks_its_option() {
+fn keyboard_and_pointer_preview_the_affected_part_without_changing_settings() {
     let mut state = settings_state("settings-layout");
-    state.settings.split_all_titles = true;
-    let mut runtime = runtime(state);
-
-    press_sketch(&mut runtime, "new-tab-button-bottom");
-    assert_eq!(
-        runtime.state.settings.new_tab_position,
-        NewTabPosition::Bottom
-    );
-    press_sketch(&mut runtime, "sidebar-position-right");
-    assert_eq!(runtime.state.settings.sidebar_side, SidebarSide::Right);
-    press_sketch(&mut runtime, "split-all-titles-focused-title-only");
-    assert!(!runtime.state.settings.split_all_titles);
+    state.settings.reduce_motion = true;
+    state.settings.collapsed_toolbar = false;
+    let mut ui = runtime_sized(state, (1500.0, 1400.0));
+    let [x, y, _, h] = rect(&ui, "setting-hidden-sidebar").unwrap();
+    ui.pointer_move(x + 4.0, y + h / 2.0);
+    ui.frame(0.016);
+    assert!(rect(&ui, "preview-sidebar").is_none());
+    assert!(rect(&ui, "preview-address").is_none());
+    click(&mut ui, "page-switch-0-hidden-sidebar");
+    assert!(ui.state.settings.collapsed_toolbar);
+    assert!(rect(&ui, "preview-address").is_some());
+    ui.pointer_move(0.0, 0.0);
+    ui.frame(0.016);
+    assert!(rect(&ui, "preview-sidebar").is_some());
+    ui.update(|_, tx| tx.focus("page-switch-0-split-all-titles", true));
+    for _ in 0..30 {
+        ui.frame(0.016);
+    }
+    assert!(rect(&ui, "preview-second-pane").is_some());
+    let [x, y, _, h] = rect(&ui, "setting-hidden-sidebar").unwrap();
+    ui.pointer_move(x + 4.0, y + h / 2.0);
+    ui.frame(0.016);
+    assert!(rect(&ui, "preview-sidebar").is_none());
+    ui.pointer_move(0.0, 0.0);
+    ui.frame(0.016);
+    assert!(rect(&ui, "preview-second-pane").is_some());
+    press_key(&mut ui, elaris_ui::Key::Tab);
+    assert!(rect(&ui, "preview-second-pane").is_none());
+    assert_eq!(ui.state.settings.address_bar, AddressBarPosition::Sidebar);
 }
 
 #[test]
-fn arrow_keys_pick_the_next_picture() {
-    let mut runtime = runtime_sized(settings_state("settings-layout"), (1280.0, 2400.0));
-    click(&mut runtime, "new-tab-button-top");
-    let focused = runtime
-        .elements()
-        .into_iter()
-        .find(|element| element.focused)
-        .and_then(|element| element.key);
-    assert_eq!(focused.as_deref(), Some("new-tab-button-top"));
-    runtime.key(elaris_ui::KeyEvent {
-        key: elaris_ui::Key::Right,
-        mods: elaris_ui::Mods::default(),
-    });
-    runtime.frame(0.016);
-    assert_eq!(
-        runtime.state.settings.new_tab_position,
-        NewTabPosition::Bottom
-    );
-}
-
-#[test]
-fn split_limit_switch_and_address_choices_stay_separate() {
-    let mut runtime = runtime_sized(settings_state("settings-layout"), (1280.0, 2400.0));
-
-    // The limit is a 2, 3, 4 switch, not a picture.
-    let [rx, ry, rw, rh] = rect(&runtime, "setting-split-view-limit").expect("limit row");
-    let [x, y, width, height] = runtime
-        .elements()
-        .into_iter()
-        .filter(|element| element.key.as_deref() == Some("segment1") && !element.exiting)
-        .map(|element| element.rect)
-        .find(|[x, y, _, _]| *x >= rx && *x < rx + rw && *y >= ry && *y < ry + rh)
-        .expect("the 3 segment");
-    let (x, y) = (x + width / 2.0, y + height / 2.0);
-    runtime.pointer_down(x, y);
-    runtime.pointer_up(x, y);
-    runtime.frame(0.016);
-    assert_eq!(runtime.state.settings.split_view_limit, 3);
-
-    // Where the address bar sits and what a hidden sidebar leaves are two choices.
-    let kept = runtime.state.settings.collapsed_toolbar;
-    click(&mut runtime, "address-bar-toolbar");
-    assert_eq!(
-        runtime.state.settings.address_bar,
-        AddressBarPosition::Toolbar
-    );
-    assert_eq!(runtime.state.settings.collapsed_toolbar, kept);
-    click(&mut runtime, "address-bar-sidebar");
-    click(&mut runtime, "hidden-sidebar-fill-window");
-    assert!(!runtime.state.settings.collapsed_toolbar);
-    assert_eq!(
-        runtime.state.settings.address_bar,
-        AddressBarPosition::Sidebar
-    );
+fn arrow_keys_move_the_new_tab_button_and_split_choices_are_independent() {
+    let mut ui = runtime_sized(settings_state("settings-layout"), (1280.0, 1600.0));
+    choose_segment(&mut ui, "new-tab-button", 0);
+    press_key(&mut ui, elaris_ui::Key::Right);
+    assert_eq!(ui.state.settings.new_tab_position, NewTabPosition::Bottom);
+    assert!(rect(&ui, "preview-new-tab").unwrap()[1] > rect(&ui, "preview-tabs").unwrap()[1]);
+    choose_segment(&mut ui, "split-view-limit", 1);
+    assert_eq!(ui.state.settings.split_view_limit, 3);
+    ui.pointer_move(0.0, 0.0);
+    ui.frame(0.016);
+    assert!(rect(&ui, "preview-second-pane").is_none());
+    press_key(&mut ui, elaris_ui::Key::Right);
+    assert_eq!(ui.state.settings.split_view_limit, 4);
+    assert!(rect(&ui, "preview-second-pane").is_some());
+    let kept = ui.state.settings.collapsed_toolbar;
+    choose_segment(&mut ui, "address-bar", 1);
+    assert_eq!(ui.state.settings.address_bar, AddressBarPosition::Toolbar);
+    assert_eq!(ui.state.settings.collapsed_toolbar, kept);
+    assert!(rect(&ui, "setting-hidden-sidebar").is_none());
 }
 
 #[test]
@@ -1063,22 +1166,223 @@ fn current_sidebar_section_follows_clicks_and_scrolling() {
         }
         assert_eq!(selected(&ui), [title]);
     }
-    click(&mut ui, "jump-settings-section-Profiles");
-    assert_eq!(selected(&ui), ["Profiles"]);
+    click(&mut ui, "jump-settings-section-Spaces");
+    assert_eq!(selected(&ui), ["Spaces"]);
     click(&mut ui, "settings-bookmarks-nav");
     assert_eq!(selected(&ui), ["Import options"]);
 }
 
 #[test]
 fn jumping_to_a_section_taller_than_the_pane_reveals_its_heading() {
-    let mut ui = runtime_sized(settings_state("settings-layout"), (1280.0, 540.0));
+    let mut state = settings_state("settings-layout");
+    state.settings.link_routes = (0..10)
+        .map(|i| (format!("site{i}.example"), String::new()))
+        .collect();
+    let mut ui = runtime_sized(state, (1280.0, 540.0));
     let [_, top, _, height] = rect(&ui, SCROLL).unwrap();
-    let target = "settings-section-Sidebar";
+    let target = "settings-section-Links";
     let [_, start, _, h] = rect(&ui, target).unwrap();
     assert!(h > height && start > top + height);
-    click(&mut ui, "jump-settings-section-Sidebar");
+    click(&mut ui, "jump-settings-section-Links");
     let y = rect(&ui, target).unwrap()[1];
     assert!((top..top + height).contains(&y), "{y}");
+}
+
+#[test]
+fn jumping_to_tall_spaces_reveals_the_new_space_button() {
+    let mut state = settings_state("settings-general");
+    let profile = state.browser.active_profile();
+    for name in ["Work", "Reading", "Travel", "Study", "Projects", "News"] {
+        state
+            .browser
+            .create_space(name, None, None, profile)
+            .unwrap();
+    }
+    let mut ui = runtime_sized(state, (1280.0, 480.0));
+    let [_, top, _, height] = rect(&ui, SCROLL).unwrap();
+    let [_, start, _, h] = rect(&ui, "settings-section-Spaces").unwrap();
+    assert!(h > height && start > top + height);
+
+    click(&mut ui, "jump-settings-section-Spaces");
+    let [_, y, _, button_height] = rect(&ui, "space-create").unwrap();
+    assert!(y >= top && y + button_height <= top + height);
+}
+
+#[test]
+fn switching_tabs_preserves_the_settings_scroll_position() {
+    let mut state = settings_state(KEYBOARD_CATEGORY);
+    let settings = state.browser.active_tab().unwrap().id();
+    let other = state.browser.open_tab("elaris://history").unwrap();
+    let mut ui = runtime(state);
+    let [x, y, w, h] = rect(&ui, SCROLL).unwrap();
+    ui.wheel(x + w / 2.0, y + h / 2.0, -640.0);
+    for _ in 0..40 {
+        ui.frame(0.016);
+    }
+    let scrolled = rect(&ui, KEYBOARD_CATEGORY).unwrap()[1];
+    assert!(scrolled < y);
+    click(&mut ui, &format!("tab-{}", other.raw()));
+    assert!(rect(&ui, SCROLL).is_none());
+    click(&mut ui, &format!("tab-{}", settings.raw()));
+    assert_eq!(rect(&ui, KEYBOARD_CATEGORY).unwrap()[1], scrolled);
+
+    click(&mut ui, "settings-general-nav");
+    assert!(rect(&ui, "settings-general").unwrap()[1] >= y);
+}
+
+fn show_tab(ui: &mut Runtime<AppState>, tab: crate::tab::TabId) {
+    ui.update(|state, _| state.activate(tab));
+    ui.frame(0.016);
+}
+
+fn scroll_settings(ui: &mut Runtime<AppState>, key: &str) {
+    ui.update(|_, tx| tx.scroll_to_instant(SCROLL, 0.0, 280.0));
+    ui.frame(0.016);
+    assert!(rect(ui, key).unwrap()[1] < rect(ui, SCROLL).unwrap()[1]);
+}
+
+#[test]
+fn layout_scroll_survives_tab_switches_with_a_pinned_or_inline_preview() {
+    let pixel_positions = |ui: &Runtime<AppState>| {
+        ["settings-layout", "layout-preview"].map(|key| rect(ui, key).unwrap()[1].round())
+    };
+    for size in [(1500.0, 1000.0), (720.0, 360.0)] {
+        let mut state = settings_state("settings-layout");
+        let settings = state.browser.active_tab().unwrap().id();
+        let other = state.browser.open_tab("elaris://history").unwrap();
+        let mut ui = runtime_sized(state, size);
+        scroll_settings(&mut ui, "settings-layout");
+        let scrolled = pixel_positions(&ui);
+        show_tab(&mut ui, other);
+        show_tab(&mut ui, settings);
+        assert_eq!(pixel_positions(&ui), scrolled);
+    }
+}
+
+#[test]
+fn switching_tabs_keeps_the_same_search_but_does_not_undo_clearing_it() {
+    let mut state = settings_state(KEYBOARD_CATEGORY);
+    let settings = state.browser.active_tab().unwrap().id();
+    let other = state.browser.open_tab("elaris://history").unwrap();
+    state.settings_search.replace_text("tab");
+    let mut ui = runtime_sized(state, (700.0, 640.0));
+    let top = rect(&ui, SCROLL).unwrap()[1];
+    let results = "settings-search-results";
+    scroll_settings(&mut ui, results);
+    let scrolled = rect(&ui, results).unwrap()[1];
+    show_tab(&mut ui, other);
+    show_tab(&mut ui, settings);
+    assert!((rect(&ui, results).unwrap()[1] - scrolled).abs() < 0.5);
+    click(&mut ui, "settings-clear-search");
+    show_tab(&mut ui, other);
+    show_tab(&mut ui, settings);
+    assert!(rect(&ui, KEYBOARD_CATEGORY).unwrap()[1] >= top);
+}
+
+#[test]
+fn an_enter_tap_in_one_frame_reveals_the_selected_setting() {
+    let mut ui = runtime_sized(settings_state(KEYBOARD_CATEGORY), (1280.0, 480.0));
+    ui.update(|_, tx| tx.focus(super::shell::SEARCH_FIELD, false));
+    ui.frame(0.016);
+    ui.ime(elaris_ui::Ime::Commit(
+        "show the send feedback button".into(),
+    ));
+    ui.frame(0.016);
+    assert!(rect(&ui, "result-setting-feedback-button").is_some());
+    let enter = elaris_ui::KeyEvent {
+        key: elaris_ui::Key::Enter,
+        mods: Default::default(),
+    };
+    ui.key(enter.clone());
+    ui.key_up(enter);
+    ui.frame(0.016);
+    assert_eq!(
+        ui.state.settings_highlight.as_ref().unwrap().0,
+        "setting-feedback-button"
+    );
+    let [_, top, _, height] = rect(&ui, SCROLL).unwrap();
+    let [_, y, _, h] = rect(&ui, "setting-highlight").unwrap();
+    assert!(
+        y >= top && y + h <= top + height,
+        "highlight {y}+{h} in {top}+{height}"
+    );
+}
+
+#[test]
+fn settings_history_does_not_carry_the_previous_category_scroll() {
+    let mut state = settings_state("settings-layout");
+    state.show_settings_category(KEYBOARD_CATEGORY);
+    let settings = state.browser.active_tab().unwrap().id();
+    let other = state.browser.open_tab("elaris://history").unwrap();
+    let mut ui = runtime_sized(state, (1280.0, 480.0));
+    for (from, to) in [
+        (KEYBOARD_CATEGORY, "settings-layout"),
+        ("settings-layout", KEYBOARD_CATEGORY),
+    ] {
+        scroll_settings(&mut ui, from);
+        ui.update(|state, _| {
+            if from == KEYBOARD_CATEGORY {
+                state.browser.go_back(settings);
+            } else {
+                state.browser.go_forward(settings);
+            }
+        });
+        ui.frame(0.016);
+        let y = rect(&ui, to).unwrap()[1];
+        let top = rect(&ui, SCROLL).unwrap()[1];
+        assert!(y >= top, "{from} -> {to}: {y} < {top}");
+        show_tab(&mut ui, other);
+        show_tab(&mut ui, settings);
+        assert!(rect(&ui, to).unwrap()[1] >= top);
+    }
+}
+
+#[test]
+fn settings_scroll_does_not_cross_searches_in_other_spaces_or_windows() {
+    let mut state = settings_state(KEYBOARD_CATEGORY);
+    let home = state.browser.active_space();
+    let settings = state.browser.active_tab().unwrap().id();
+    let work = state
+        .browser
+        .create_space("Work", None, None, state.browser.active_profile())
+        .unwrap();
+    assert!(state.browser.focus_space(work));
+    let other = state
+        .browser
+        .open_tab("elaris://settings/keyboard")
+        .unwrap();
+    assert_ne!(settings, other);
+    state.activate(settings);
+    let mut ui = runtime(state);
+    let top = rect(&ui, SCROLL).unwrap()[1];
+    scroll_settings(&mut ui, KEYBOARD_CATEGORY);
+    show_tab(&mut ui, other);
+    assert_eq!(ui.state.browser.active_space(), work);
+    assert!(rect(&ui, KEYBOARD_CATEGORY).unwrap()[1] >= top);
+    ui.update(|_, tx| tx.focus(super::shell::SEARCH_FIELD, false));
+    ui.frame(0.016);
+    ui.ime(elaris_ui::Ime::Commit("tab".into()));
+    ui.frame(0.016);
+    show_tab(&mut ui, settings);
+    assert_eq!(ui.state.browser.active_space(), home);
+    assert!(rect(&ui, "settings-search-results").unwrap()[1] >= top);
+
+    scroll_settings(&mut ui, "settings-search-results");
+    let mut destination = AppState::new(None);
+    destination.settings_search.replace_text("ta");
+    ui.state
+        .browser
+        .transfer_tab(
+            &mut destination.browser,
+            settings,
+            crate::tab::TabSection::Regular,
+            0,
+        )
+        .unwrap();
+    let moved = runtime(destination);
+    assert!(
+        rect(&moved, "settings-search-results").unwrap()[1] >= rect(&moved, SCROLL).unwrap()[1]
+    );
 }
 
 #[test]
@@ -1127,7 +1431,7 @@ fn startup_explanation_follows_the_selected_mode() {
     for (mode, detail) in [
         (
             elaris_core::settings::StartupMode::BlankWindow,
-            "Pinned tabs stay available.",
+            "Only favourites and pinned tabs come back.",
         ),
         (
             elaris_core::settings::StartupMode::RestoreSession,
@@ -1254,27 +1558,20 @@ fn every_category_has_a_route_section_and_back() {
 }
 
 #[test]
-fn close_previous_window_is_only_offered_for_new_windows() {
-    use elaris_core::settings::ProfileSwitchMode;
-    let mut ui = runtime(settings_state("settings-general"));
-    let key = "setting-close-previous-window".to_owned();
-    assert!(!keys(&ui).contains(&key));
-    ui.update(|state, _| state.set_profile_switch_mode(ProfileSwitchMode::NewWindow));
-    ui.frame(0.1);
-    assert!(keys(&ui).contains(&key));
-    assert!(!ui.state.settings.close_previous_window);
-}
-
-#[test]
-fn profile_controls_and_their_search_hit_are_always_present() {
-    let runtime = runtime(settings_state("settings-general"));
-    assert!(keys(&runtime).contains(&"setting-profiles".to_owned()));
+fn spaces_are_found_by_the_previous_terms() {
     let state = settings_state("settings-general");
-    assert!(
-        search("profiles", &state, CATEGORIES)
-            .iter()
-            .any(|hit| hit.title == "Profiles")
-    );
+    for query in ["profile", "container"] {
+        assert!(
+            search(query, &state, CATEGORIES)
+                .iter()
+                .any(|hit| hit.title == "Spaces"),
+            "{query}"
+        );
+    }
+    let visible = keys(&runtime(state));
+    for key in ["setting-spaces", "setting-start-in", "space-create"] {
+        assert!(visible.iter().any(|entry| entry == key), "{key}");
+    }
 }
 
 /// The profiles a registry holds, as a window reads them: the default and one more.
@@ -1290,244 +1587,90 @@ fn two_profiles() -> (tempfile::TempDir, Vec<elaris_core::profiles::ProfileInfo>
 }
 
 #[test]
-fn opening_the_editor_reveals_only_the_selected_profiles_choices() {
+fn other_containers_offer_a_space_and_require_confirmation_to_erase() {
     let (_dir, listed) = two_profiles();
     let other = listed[1].id.raw();
     let mut state = settings_state("settings-general");
     state.profile_directory = listed;
-    state.edit_profile(Some(state.profile_directory[1].clone()));
-    let open = keys(&runtime(state));
-    assert!(open.contains(&format!("profile-{other}")));
-    assert!(!open.contains(&format!("profile-{other}-colour-green")));
-    assert!(open.contains(&format!("profile-{other}-icon-star")));
-    assert!(!open.contains(&"profile-1-icon-star".to_owned()));
-    assert!(
-        !open.contains(&"profile-delete-confirm".to_owned()),
-        "nothing is asked until Delete is pressed"
-    );
-}
-
-#[test]
-fn profile_switching_is_in_the_sidebar_context_menu() {
-    use elaris_core::settings::ProfileSwitchMode::{NewWindow, SameWindow};
-    let (_dir, listed) = two_profiles();
-    for (mode, label) in [(SameWindow, "Set Profile"), (NewWindow, "Switch Profile")] {
-        let mut state = settings_state("settings-general");
-        state.profile_directory.clone_from(&listed);
-        state.settings.profile_switch_mode = mode;
-        state.open_context_menu(None, elaris_ui::PointerPress { x: 32.0, y: 120.0 });
-        let mut ui = runtime(state);
-        assert!(!keys(&ui).contains(&"profile-switcher".to_owned()));
-        let rows = open_submenu(&mut ui, "sidebar-context-menu", label);
+    let mut ui = runtime(state);
+    let row = format!("container-{other}-1");
+    let open = keys(&ui);
+    assert!(open.contains(&format!("{row}-make-space")));
+    assert!(!open.contains(&"container-delete-confirm".to_owned()));
+    assert!(!open.contains(&"setting-share-settings".to_owned()));
+    let delete = format!("{row}-delete");
+    ui.update(|_, tx| tx.scroll_into_view(delete.clone()));
+    for _ in 0..30 {
         ui.frame(0.016);
-        for title in ["Default", "Work", "New Profile…"] {
-            menu_row(&ui, &rows, title);
-        }
     }
+    click(&mut ui, &delete);
+    assert!(rect(&ui, "container-delete-confirm").is_some());
+    assert_eq!(ui.state.container_delete.unwrap().0.raw(), other);
 }
 
 #[test]
 #[ignore = "binds the process-wide profile host, run alone"]
-fn profile_editor_round_trip() {
-    let dir = tempfile::tempdir().unwrap();
-    let host =
-        crate::profiles::host(elaris_core::paths::Paths::for_profile_root(dir.path())).unwrap();
+fn space_editor_round_trip_from_settings() {
     for dark in [false, true] {
-        let mut state = settings_state("settings-general");
-        state.sync_profile_directory();
+        let dir = tempfile::tempdir().unwrap();
+        let host =
+            crate::profiles::host(elaris_core::paths::Paths::for_profile_root(dir.path())).unwrap();
+        let state = settings_state("settings-general");
         let mut ui = Runtime::new(state, crate::ui::view, (1280.0, 860.0), Env::new(dark, 1.0));
+        ui.frame(0.016);
+        ui.update(|_, tx| tx.scroll_into_view("space-create"));
         for _ in 0..30 {
             ui.frame(0.016);
         }
-        if dark {
-            ui.update(|state, _| {
-                state.open_context_menu(None, elaris_ui::PointerPress { x: 32.0, y: 120.0 });
-            });
-            ui.frame(0.016);
-            let rows = open_submenu(&mut ui, "sidebar-context-menu", "Set Profile");
-            for _ in 0..30 {
-                ui.frame(0.016);
-            }
-            let new_profile = menu_row(&ui, &rows, "New Profile…");
-            click(&mut ui, &new_profile);
-        } else {
-            click(&mut ui, "profile-create");
-        }
-        assert!(
-            ui.elements()
-                .iter()
-                .any(|e| !e.exiting && e.label.as_deref() == Some("Create a new profile")),
-            "dark={dark}"
-        );
-        assert!(ui.state.container_editor.is_none(), "dark={dark}");
-        click(&mut ui, "profile-save");
-        assert!(
-            ui.state.profile_error.is_some(),
-            "dark={dark}, anchor={:?}",
-            ui.state.profile_editor
-        );
-        click(&mut ui, "profile-name");
+        click(&mut ui, "space-create");
+        click(&mut ui, "space-name");
         ui.paste("Work");
-        click(&mut ui, "profile-badge-picker");
-        click(&mut ui, "profile-1-icon-star");
-        click(&mut ui, "profile-save");
+        click(&mut ui, "space-profile-field");
+        click(&mut ui, "space-profile-item2");
+        assert_eq!(host.list().unwrap().len(), 1);
+        click(&mut ui, "space-save");
         let work = host.list().unwrap().pop().unwrap();
         assert_eq!(work.name, "Work");
-        assert_eq!(work.icon.as_deref(), Some("star"));
-        assert!(work.color.is_none());
-        let id = work.id.raw();
-        let actions = format!("profile-actions-{id}");
-        click(&mut ui, &actions);
-        click(&mut ui, &format!("{actions}-menu-item0"));
-        assert_eq!(ui.state.profile_name.text, "Work");
-        ui.key(elaris_ui::KeyEvent {
-            key: elaris_ui::Key::Command('a'),
-            mods: elaris_ui::Mods {
-                cmd: true,
-                ctrl: !cfg!(target_os = "macos"),
-                ..Default::default()
-            },
-        });
-        ui.frame(0.016);
-        ui.paste("Studio");
-        ui.frame(0.016);
-        assert_eq!(ui.state.profile_name.text, "Studio");
-        click(&mut ui, &format!("profile-{id}-icon-camera"));
-        click(&mut ui, "profile-save");
-        let edited = host.list().unwrap().pop().unwrap();
-        assert_eq!(edited.name, "Studio");
-        assert_eq!(edited.icon.as_deref(), Some("camera"));
-        click(&mut ui, &actions);
-        click(&mut ui, &format!("{actions}-menu-item3"));
-        assert_eq!(host.list().unwrap().len(), 2);
-        click(&mut ui, "profile-delete");
-        assert_eq!(host.list().unwrap().len(), 1);
+        assert_eq!(ui.state.browser.active_profile(), work.id);
+        assert!(ui.state.spaces_ui.editor.is_none());
+        crate::app::unregister_window(ui.state.window_id);
     }
 }
 
-/// Set Profile in the sidebar's own menu, for a profile made in Settings after the space was.
 #[test]
-fn a_profile_made_in_settings_is_set_on_the_space_on_screen() {
-    use elaris_core::context::ProfileId;
-    use elaris_session::internal::InternalPage;
-
-    fn settle(ui: &mut Runtime<AppState>) {
-        for _ in 0..60 {
-            ui.frame(0.016);
-        }
-    }
-
-    for settings_only in [true, false] {
-        let case = format!("settings_only={settings_only}");
-        let dir = tempfile::tempdir().unwrap();
-        let paths = elaris_core::paths::Paths::for_profile_root(dir.path());
-        let host = crate::profiles::host(paths.clone()).unwrap();
-        let mut ui = Runtime::new(
-            AppState::new(None),
-            crate::ui::view,
-            (1280.0, 860.0),
-            Env::new(false, 1.0),
-        );
-        ui.poll = Some(crate::app::poll);
-        settle(&mut ui);
-        let home = ui.state.browser.active_space();
-
-        ui.update(|state, tx| state.open_space_editor(None, tx));
-        settle(&mut ui);
-        click(&mut ui, "space-separate-profile");
-        click(&mut ui, "space-name");
-        ui.paste("Reading");
+fn start_in_can_pin_the_untouched_first_space_without_showing_sharing() {
+    let mut state = settings_state("settings-general");
+    state.profile_directory = two_profiles().1;
+    state.profile_directory.truncate(1);
+    let first = state.browser.active_space();
+    let mut ui = runtime(state);
+    assert!(rect(&ui, "setting-share-settings").is_none());
+    assert_eq!(ui.state.start_space(), None);
+    ui.update(|_, tx| tx.scroll_into_view("setting-start-in"));
+    for _ in 0..30 {
         ui.frame(0.016);
-        click(&mut ui, "space-save");
-        settle(&mut ui);
-        let made = ui.state.browser.active_space();
-        assert_ne!(made, home, "{case}");
-        assert_eq!(ui.state.browser.space_profile(made), ProfileId::DEFAULT);
-
-        // The other space holds Settings when this one is to stay empty.
-        if !settings_only {
-            ui.update(|state, tx| state.switch_space(home, tx));
-            settle(&mut ui);
-        }
-        ui.update(|state, tx| {
-            crate::app::open_settings(state, tx);
-            state.show_settings_category("settings-general");
-        });
-        settle(&mut ui);
-        click(&mut ui, "profile-create");
-        click(&mut ui, "profile-name");
-        ui.paste("Work");
-        ui.frame(0.016);
-        click(&mut ui, "profile-save");
-        assert_eq!(ui.state.profile_error, None, "{case}");
-        let work = host.list().unwrap().pop().unwrap();
-        assert_eq!(work.name, "Work", "{case}");
-        let work = work.id;
-
-        for space in [home, made] {
-            ui.update(|state, tx| state.switch_space(space, tx));
-            settle(&mut ui);
-        }
-        let tabs = usize::from(settings_only);
-        assert_eq!(ui.state.browser.space_tab_count(made), tabs, "{case}");
-
-        let [x, y, width, height] = rect(&ui, "tabs-scroll").unwrap();
-        let (x, y) = (x + width / 2.0, y + height - 12.0);
-        ui.pointer_move(x, y);
-        ui.secondary_down(x, y);
-        ui.secondary_up(x, y);
-        settle(&mut ui);
-        let rows = open_submenu(&mut ui, "sidebar-context-menu", "Set Profile");
-        settle(&mut ui);
-        let row = menu_row(&ui, &rows, "Work");
-        click(&mut ui, &row);
-        settle(&mut ui);
-
-        assert!(ui.state.spaces_ui.editor.is_none(), "{case}");
-        assert!(rect(&ui, "space-creator").is_none(), "{case}");
-        assert_eq!(ui.state.profile_error, None, "{case}");
-
-        let check = |state: &AppState, when: &str| {
-            let browser = &state.browser;
-            assert_eq!(browser.spaces().len(), 2, "{case}, {when}");
-            assert_eq!(browser.active_space(), made, "{case}, {when}");
-            assert_eq!(browser.space_profile(made), work, "{case}, {when}");
-            assert_eq!(
-                browser.space_profile(home),
-                ProfileId::DEFAULT,
-                "{case}, {when}"
-            );
-            assert_eq!(browser.space_tab_count(made), tabs, "{case}, {when}");
-            assert_eq!(
-                browser
-                    .internal_tab_of(InternalPage::Settings, work)
-                    .is_some(),
-                settings_only,
-                "{case}, {when}"
-            );
-        };
-        check(&ui.state, "after Set Profile");
-
-        ui.state.persist_session_if_changed();
-        host.services(ProfileId::DEFAULT)
-            .unwrap()
-            .storage()
-            .flush_on_close()
-            .unwrap();
-        let window = ui.state.window_id;
-        drop((ui, host));
-        crate::app::unregister_window(window);
-
-        let _host = crate::profiles::host(paths).unwrap();
-        let restored = AppState::new(None);
-        check(&restored, "after a relaunch");
-        crate::app::unregister_window(restored.window_id);
     }
+    click(&mut ui, "settings-start-in-field");
+    let choice = menu_row(&ui, "settings-start-in", "Space 1");
+    click(&mut ui, &choice);
+    assert_eq!(ui.state.start_space(), Some(first));
+    click(&mut ui, "settings-start-in-field");
+    let choice = menu_row(&ui, "settings-start-in", "Last used");
+    click(&mut ui, &choice);
+    assert_eq!(ui.state.start_space(), None);
 }
 
 fn sharing_page(size: (f32, f32)) -> Runtime<AppState> {
     crate::profiles::ProfileShared::reset_test_windows();
-    let mut ui = runtime_sized(settings_state("settings-general"), size);
+    let mut state = settings_state("settings-general");
+    state.profile_directory = two_profiles().1;
+    let other = state.profile_directory[1].id;
+    state.browser.add_profile(other, None);
+    state
+        .browser
+        .create_space("Office", None, None, other)
+        .unwrap();
+    let mut ui = runtime_sized(state, size);
     ui.update(|_, tx| tx.scroll_into_view("setting-share-settings"));
     for _ in 0..30 {
         ui.frame(0.016);
@@ -1561,7 +1704,7 @@ fn the_shared_settings_dialog_changes_nothing_until_it_is_saved() {
         let switch = ui
             .elements()
             .into_iter()
-            .find(|element| element.label.as_deref() == Some("Share settings across profiles"))
+            .find(|element| element.label.as_deref() == Some("Share settings"))
             .expect("the switch");
         let [x, y, width, height] = switch.rect;
         let turn_on = |ui: &mut Runtime<AppState>| {
@@ -1660,16 +1803,8 @@ fn settings_entries_use_curly_apostrophes_and_keep_search_aliases() {
     assert_target("Archive tabs you haven't used", "setting-auto-archive");
     assert_target("Archive tabs you haven’t used", "setting-auto-archive");
     assert_target(
-        "Ask which profile to use for each new tab",
-        "setting-ask-new-tab-profile",
-    );
-    assert_target(
-        "Open tabs of another profile in that profile's space",
-        "setting-profile-tabs-in-own-space",
-    );
-    assert_target(
-        "Open tabs of another profile in that profile’s space",
-        "setting-profile-tabs-in-own-space",
+        "Hide the Downloads button at startup",
+        "setting-hide-idle-downloads",
     );
     assert_target(
         "Ask websites not to sell or share my personal information",

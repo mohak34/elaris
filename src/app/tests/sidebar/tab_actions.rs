@@ -157,12 +157,16 @@ fn sidebar_player_previews_a_drag_and_seeks_once_on_release() {
     let (engine, fake) = Engine::fake();
     state.browser.connect(engine);
     let source = state.browser.active_tab().unwrap().id();
-    state.browser.tab_mut(source).unwrap().playback = Some(Playback {
-        playing: true,
-        elapsed: Some(118.0),
-        duration: Some(120.0),
-        ..Default::default()
-    });
+    state
+        .browser
+        .tab_mut(source)
+        .unwrap()
+        .set_playback(Some(Playback {
+            playing: true,
+            elapsed: Some(118.0),
+            duration: Some(120.0),
+            ..Default::default()
+        }));
     let active = state.browser.open_tab("notes.example").unwrap();
     state.activate(active);
     let mut ui = Runtime::new(state, crate::ui::view, (960.0, 640.0), Env::default());
@@ -220,12 +224,16 @@ fn multiple_sidebar_players_stack_until_hovered() {
     let first = state.browser.open_tab("music.example").unwrap();
     let second = state.browser.open_tab("radio.example").unwrap();
     for id in [first, second] {
-        state.browser.tab_mut(id).unwrap().playback = Some(Playback {
-            playing: true,
-            elapsed: Some(5.0),
-            duration: Some(120.0),
-            ..Default::default()
-        });
+        state
+            .browser
+            .tab_mut(id)
+            .unwrap()
+            .set_playback(Some(Playback {
+                playing: true,
+                elapsed: Some(5.0),
+                duration: Some(120.0),
+                ..Default::default()
+            }));
     }
     state.activate(active);
     let mut runtime = Runtime::new(state, crate::ui::view, (960.0, 640.0), Env::default());
@@ -290,7 +298,14 @@ fn a_large_player_stack_scrolls_without_pushing_the_footer_away() {
     let mut ids = Vec::new();
     for _ in 0..10 {
         let id = state.browser.open_tab("music.example").unwrap();
-        state.browser.tab_mut(id).unwrap().playback = Some(Playback::default());
+        state
+            .browser
+            .tab_mut(id)
+            .unwrap()
+            .set_playback(Some(Playback {
+                artist: "Someone".into(),
+                ..Default::default()
+            }));
         ids.push(id);
     }
     let mut ui = Runtime::new(state, crate::ui::view, (720.0, 360.0), Env::default());
@@ -453,6 +468,149 @@ fn new_tab_button_can_be_hidden_from_the_vertical_sidebar() {
             .is_some_and(|key| key.starts_with("tab-"))),
         "the tab remains visible"
     );
+}
+
+fn new_tab_window(state: AppState) -> elaris_ui::Runtime<AppState> {
+    use elaris_ui::{Env, Runtime};
+
+    let mut window = Runtime::new(state, crate::ui::view, (960.0, 640.0), Env::new(false, 1.0));
+    window.poll = Some(crate::app::poll);
+    window.on_key = Some(crate::shortcuts::on_key);
+    settle(&mut window);
+    window
+}
+
+#[test]
+fn vertical_new_tab_page_opens_and_takes_input_on_the_first_click() {
+    let profile = crate::profiles::ProfileShared::detached();
+    let config =
+        elaris_core::config::parse("[appearance]\nnew_tab_opens = 'new-tab-page'").unwrap();
+    profile.publish_settings(&config.settings);
+    let state = AppState::new_in(&profile, Some("elaris://settings"));
+    let original = state.browser.active_tab().unwrap().id();
+    let mut window = new_tab_window(state);
+    click(&mut window, "new-tab");
+    assert_eq!(window.state.browser.tabs().len(), 2);
+    let opened = window.state.browser.active_tab().unwrap().id();
+    assert_ne!(opened, original);
+    assert_eq!(active_url(&window.state), "elaris://newtab");
+    assert!(window.presented(&format!("tab-{}", opened.raw())).is_some());
+    assert!(window.presented("new-tab-page").is_some());
+    window.update(|_, tx| assert_eq!(tx.focused(), Some("omnibox-input")));
+    window.key(KeyEvent {
+        key: Key::Text("two.example".into()),
+        mods: Mods::default(),
+    });
+    window.key(KeyEvent {
+        key: Key::Enter,
+        mods: Mods::default(),
+    });
+    settle(&mut window);
+    assert_eq!(window.state.browser.tabs().len(), 2);
+    assert_eq!(window.state.browser.active_tab().unwrap().id(), opened);
+    assert_eq!(active_url(&window.state), "https://two.example");
+    assert_eq!(
+        window.state.browser.tab(original).unwrap().url,
+        "elaris://settings"
+    );
+}
+
+fn shortcut(letter: char) -> KeyEvent {
+    KeyEvent {
+        key: Key::Command(letter),
+        mods: super::super::page_undo::primary(false),
+    }
+}
+
+#[test]
+fn new_tab_shortcuts_from_a_blank_window_follow_the_layout_and_choice() {
+    use elaris_core::settings::{NewTabTarget, Settings, TabLayout};
+
+    for (layout, target, initial, opens_tab) in [
+        (TabLayout::Vertical, NewTabTarget::CommandBar, 0, false),
+        (TabLayout::Vertical, NewTabTarget::Page, 0, true),
+        (TabLayout::Horizontal, NewTabTarget::CommandBar, 1, true),
+        (TabLayout::Horizontal, NewTabTarget::Page, 1, true),
+    ] {
+        let profile = crate::profiles::ProfileShared::detached();
+        profile.publish_settings(&Settings {
+            tab_layout: layout,
+            new_tab_opens: target,
+            startup: StartupMode::BlankWindow,
+            ..Settings::default()
+        });
+        let state = AppState::new_in(&profile, None);
+        assert_eq!(state.browser.tabs().len(), initial);
+        let mut window = new_tab_window(state);
+        for press in 1..=3 {
+            let previous = window.state.browser.active_tab().map(Tab::id);
+            window.key(shortcut('t'));
+            window.frame(0.016);
+            window.repeat_key(shortcut('t'));
+            window.frame(0.016);
+            if opens_tab {
+                assert_eq!(window.state.browser.tabs().len(), initial + press);
+                assert_ne!(window.state.browser.active_tab().map(Tab::id), previous);
+                assert_eq!(active_url(&window.state), "elaris://newtab");
+                window.update(|_, tx| assert_eq!(tx.focused(), Some("omnibox-input")));
+            } else {
+                assert!(window.state.browser.tabs().is_empty());
+                assert_eq!(window.state.omnibox.open, press % 2 == 1);
+            }
+        }
+    }
+}
+
+#[test]
+fn close_shortcut_closes_the_vertical_new_tab_page_but_dismisses_explicit_overlays() {
+    use crate::shortcuts::{Shortcut, dispatch};
+    use elaris_core::settings::NewTabTarget;
+
+    let mut state = AppState::new(Some("one.example"));
+    state.set_new_tab_opens(NewTabTarget::Page);
+    let original = state.browser.active_tab().unwrap().id();
+    let mut window = new_tab_window(state);
+    window.key(shortcut('t'));
+    window.frame(0.016);
+    assert_eq!(active_url(&window.state), "elaris://newtab");
+    window.key(shortcut('w'));
+    window.frame(0.016);
+    assert!(!window.state.omnibox.open);
+    assert_eq!(window.state.browser.tabs().len(), 1);
+    assert_eq!(window.state.browser.active_tab().unwrap().id(), original);
+
+    for key in ['t', 't', 'w'] {
+        window.key(shortcut(key));
+        window.frame(0.016);
+    }
+    assert_eq!(window.state.browser.tabs().len(), 2);
+    window.update(|_, tx| assert_eq!(tx.focused(), Some("omnibox-input")));
+    for overlay in [
+        Shortcut::FocusOmnibox,
+        Shortcut::CommandPalette,
+        Shortcut::SearchBookmarks,
+    ] {
+        window.update(|state, tx| dispatch(state, overlay, tx));
+        window.frame(0.016);
+        assert!(window.state.omnibox.open);
+        window.key(shortcut('w'));
+        window.frame(0.016);
+        assert!(!window.state.omnibox.open);
+        assert_eq!(window.state.browser.tabs().len(), 2);
+    }
+}
+
+#[test]
+fn new_tab_page_does_not_add_tabs_to_mini_windows() {
+    use crate::shortcuts::{Shortcut, dispatch};
+
+    let mut state = AppState::new(Some("one.example"));
+    state.make_mini();
+    state.settings.new_tab_opens = elaris_core::settings::NewTabTarget::Page;
+    dispatch(&mut state, Shortcut::NewTab, &mut Tx::default());
+    assert_eq!(state.browser.tabs().len(), 1);
+    assert!(!state.omnibox.open);
+    crate::app::unregister_window(state.window_id);
 }
 
 #[test]

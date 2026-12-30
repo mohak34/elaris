@@ -96,15 +96,9 @@ pub(crate) fn view(state: &AppState, cx: &mut Cx<AppState>) -> El {
         show_panels,
         &mut overlays,
     );
-    if show_panels
-        && let Some(panel) = hosted_panel(
-            state,
-            cx,
-            &theme,
-            overlays.is_empty() && onboarding.is_none(),
-        )
-    {
-        window = window.child(panel);
+    if show_panels {
+        let frontmost = overlays.is_empty() && onboarding.is_none();
+        window = window.children(hosted_panels(state, cx, &theme, frontmost));
     }
     overlays.extend(onboarding);
     // With focus in the toolbar, or nowhere, the page keys are the page's, as they are in the page
@@ -310,40 +304,48 @@ fn collect_overlays(
     page_dialog::view(state, theme, overlays);
     folder_style::view(state, cx, theme, overlays);
     folder_close::view(state, theme, overlays);
-    profiles::editor(state, theme, overlays);
-    overlays.extend(spaces::editor(state, theme));
+    if state.container_editor.is_some() {
+        profiles::editor(state, theme, overlays);
+    } else {
+        overlays.extend(spaces::editor(state, theme));
+    }
     feedback::view(state, theme, overlays);
     quit_dialog::view(state, theme, overlays);
 }
 
 // AppKit draws hosted glass above the entire Metal layer. A menu or prompt
 // must win, so decide whether glass can be frontmost after collecting overlays.
-fn hosted_panel(
+fn hosted_panels(
     state: &AppState,
     cx: &mut Cx<AppState>,
     theme: &theme::Theme,
     frontmost: bool,
-) -> Option<El> {
-    if !state.inline_omnibox()
-        && let Some(panel) = omnibox::view(state, cx, theme, frontmost)
-    {
-        return Some(panel);
+) -> Vec<El> {
+    let floating = !state.inline_omnibox();
+    let mut panels = Vec::new();
+    if floating {
+        panels.push(omnibox::view(state, cx, theme, frontmost));
     }
-    shortcuts_panel::view(state, cx, theme, frontmost)
-        .or_else(|| downloads::view(state, cx, theme, frontmost))
+    if !(floating && state.omnibox.open) {
+        panels.extend(
+            shortcuts_panel::view(state, cx, theme, frontmost)
+                .or_else(|| downloads::view(state, cx, theme, frontmost)),
+        );
+    }
+    panels
 }
 
 /// The window's background, glass included.
 pub(super) fn surface(state: &AppState, theme: &theme::Theme, scale: f32) -> El {
-    let mut window = row().key("window").w_full().h_full();
-    #[cfg(target_os = "linux")]
-    {
+    let mut window = row()
+        .key("window")
+        .w_full()
+        .h_full()
         // Window bounds change before the child page reports its final layout.
-        window = window.on_layout_tx(|state: &mut AppState, rect, tx| {
+        .on_layout_tx(|state: &mut AppState, rect, tx| {
             state.browser.window_resized([rect[2], rect[3]]);
             tx.live_only();
         });
-    }
     let look = &state.settings;
     let mix = state.color_mix();
     let glass_enabled = theme::window_glass(state);
@@ -351,14 +353,9 @@ pub(super) fn surface(state: &AppState, theme: &theme::Theme, scale: f32) -> El 
         return window.fill(theme.web_page());
     }
 
-    let variable_tint = look.webpage_themes
-        || state
-            .browser
-            .spaces()
-            .all()
-            .iter()
-            .any(|space| space.theme.is_some_and(|mix| !mix.noise_only));
+    let variable_tint = look.webpage_themes || has_space_tint(state);
     let base = theme.window.alpha(1.0);
+    let space = state.browser.active_space().raw();
     // macOS glass replaces the fill, while compositor blur keeps it as a tint. The tint layers
     // already tint the glass, so only the fallback fill stays here.
     let base_fill = |layer: El| state.webpage_tint.base(layer.fill(base));
@@ -391,6 +388,7 @@ pub(super) fn surface(state: &AppState, theme: &theme::Theme, scale: f32) -> El 
     if cfg!(elaris_ui = "macos") {
         let frost = elaris_ui::el()
             .key("window-frost")
+            .animate_paint_on(space)
             .absolute(0.0, 0.0)
             .w_full()
             .h_full()
@@ -411,16 +409,7 @@ pub(super) fn surface(state: &AppState, theme: &theme::Theme, scale: f32) -> El 
         let layer = tint_layer("window-tint", base, true).opacity(theme.window.a);
         state.webpage_tint.window(layer)
     } else if variable_tint {
-        let angle = if state.horizontal_tabs() {
-            98.0_f32
-        } else {
-            175.0
-        };
-        let [start, middle, end] = theme.wash.map_or([theme.window; 3], |wash| wash.colors);
-        tint_layer("window-tint", elaris_ui::Color::TRANSPARENT, true).linear_gradient(
-            angle.to_radians(),
-            [(0.0, start), (0.5, middle), (1.0, end)],
-        )
+        space_tint(state, theme, "window-tint")
     } else {
         tint_layer("window-tint", theme.window, glass_enabled)
     };
@@ -434,19 +423,47 @@ pub(super) fn surface(state: &AppState, theme: &theme::Theme, scale: f32) -> El 
             components::grain::layer(enabled, intensity, scale)
         }
     };
-    window.child(tint).child(grain)
+    window
+        .child(tint.animate_paint_on(space))
+        .child(grain.animate_paint_on(space))
 }
 
-fn tint_layer(key: impl Into<String>, color: elaris_ui::Color, shown: bool) -> El {
-    let layer = elaris_ui::el()
-        .key(key.into())
+pub(super) fn has_space_tint(state: &AppState) -> bool {
+    state
+        .browser
+        .spaces()
+        .all()
+        .iter()
+        .any(|space| space.theme.is_some_and(|mix| !mix.noise_only))
+}
+
+pub(super) fn space_tint(state: &AppState, theme: &theme::Theme, key: &'static str) -> El {
+    let angle = if state.horizontal_tabs() {
+        98.0_f32
+    } else {
+        175.0
+    };
+    let [start, middle, end] = theme.wash.map_or([theme.window; 3], |wash| wash.colors);
+    backdrop_layer(key).linear_gradient(
+        angle.to_radians(),
+        [(0.0, start), (0.5, middle), (1.0, end)],
+    )
+}
+
+pub(super) fn backdrop_layer(key: &'static str) -> El {
+    elaris_ui::el()
+        .key(key)
         .absolute(0.0, 0.0)
         .w_full()
         .h_full()
-        .opacity(if shown { 1.0 } else { 0.0 })
         .inert()
-        .a11y_hidden();
-    layer.fill(color)
+        .a11y_hidden()
+}
+
+fn tint_layer(key: &'static str, color: elaris_ui::Color, shown: bool) -> El {
+    backdrop_layer(key)
+        .opacity(if shown { 1.0 } else { 0.0 })
+        .fill(color)
 }
 
 fn glass_material(style: GlassStyle) -> SystemMaterial {
@@ -469,6 +486,8 @@ mod tests {
             state.settings.glass_enabled = true;
             state.settings.glass_style = GlassStyle::Frosted;
             state.settings.tint_opacity = 10;
+            state.settings.grain_enabled = true;
+            state.settings.grain = 100;
             let first = state.browser.active_space();
             let second = state
                 .browser
@@ -479,6 +498,7 @@ mod tests {
                 Some(SpaceTheme {
                     count,
                     intensity: 60,
+                    noise: 0,
                     ..Default::default()
                 }),
             );
@@ -487,7 +507,9 @@ mod tests {
                 state,
                 |state, cx| {
                     theme::follow_system(state, cx);
-                    surface(state, &theme::for_window(state, cx.system_dark()), 1.0)
+                    let theme = theme::for_window(state, cx.system_dark());
+                    surface(state, &theme, 1.0)
+                        .children(sidebar::spaces::dock(state, &theme, 120.0, None))
                 },
                 (120.0, 80.0),
                 Env::new(true, 1.0),
@@ -498,31 +520,63 @@ mod tests {
             let tint = |ui: &mut Runtime<AppState>| {
                 ui.capture_subtree_pixels("window-tint").unwrap().rgba()[3]
             };
-            let switch = |ui: &mut Runtime<AppState>, id| {
-                ui.update(|state, tx| state.switch_space(id, tx));
-                ui.frame(0.03);
-                if cfg!(elaris_ui = "macos") {
-                    let frost = ui
-                        .system_materials()
-                        .iter()
-                        .find(|draw| draw.material == SystemMaterial::Popover)
-                        .unwrap();
-                    assert!(0.6 < frost.opacity && frost.opacity < 1.0, "{frost:?}");
-                }
-                let alpha = tint(ui);
-                ui.frame(1.0);
-                alpha
+            let sample = |ui: &mut Runtime<AppState>| {
+                let frost = ui
+                    .system_materials()
+                    .iter()
+                    .find(|draw| draw.material == SystemMaterial::Popover)
+                    .map(|draw| draw.opacity);
+                let pill = ui
+                    .elements()
+                    .into_iter()
+                    .find(|node| node.key.as_deref() == Some("space-pill"))
+                    .unwrap()
+                    .fill;
+                let grain = ui
+                    .capture_subtree_pixels("window-grain")
+                    .map_or(0, |pixels| pixels.rgba()[3]);
+                (tint(ui), frost, pill, grain)
             };
-            let plain = tint(&mut ui);
-            let forward = switch(&mut ui, second);
-            let mixed = tint(&mut ui);
-            let back = switch(&mut ui, first);
-            assert_eq!(tint(&mut ui), plain);
-            for alpha in [forward, back] {
+            let switch = |ui: &mut Runtime<AppState>, id, interrupt| {
+                if interrupt {
+                    ui.update(AppState::history_search_changed);
+                }
+                ui.update(|state, tx| state.switch_space(id, tx));
+                let mut frames = Vec::new();
+                for frame in 0..32 {
+                    if interrupt && frame > 0 {
+                        ui.update(|_, tx| tx.instant());
+                    }
+                    ui.frame(0.015);
+                    frames.push(sample(ui));
+                }
+                ui.frame(1.0);
+                assert_eq!(frames.last(), Some(&sample(ui)));
+                frames
+            };
+            let plain = sample(&mut ui);
+            let forward = switch(&mut ui, second, false);
+            let mixed = sample(&mut ui);
+            let back = switch(&mut ui, first, false);
+            assert_eq!(sample(&mut ui), plain);
+            for (id, expected) in [(second, forward), (first, back)] {
+                let (alpha, frost, pill, grain) = expected[1];
+                if cfg!(elaris_ui = "macos") {
+                    assert!(frost.is_some_and(|f| 0.6 < f && f < 1.0), "{frost:?}");
+                }
+                assert_ne!(pill, plain.2);
+                assert_ne!(pill, mixed.2);
+                assert!(mixed.3 < grain && grain < plain.3, "{grain}");
                 assert!(
-                    plain < alpha && alpha < mixed,
-                    "{plain} < {alpha} < {mixed}"
+                    plain.0 < alpha && alpha < mixed.0,
+                    "{} < {alpha} < {}",
+                    plain.0,
+                    mixed.0
                 );
+                let actual = switch(&mut ui, id, true);
+                for (i, frame) in expected.iter().enumerate() {
+                    assert_eq!(&actual[i], frame, "frame {i} switching to {id:?}");
+                }
             }
         }
     }

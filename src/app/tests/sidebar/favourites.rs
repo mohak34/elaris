@@ -370,7 +370,7 @@ fn a_tab_favourites_cannot_take_says_why() {
     assert!(state.tab_drag.visual().is_none());
     assert_eq!(
         state.toasts.shown[0].toast.message,
-        "Favourites need a space with this tab's profile"
+        "To favourite this tab, create a Space with its container"
     );
 }
 
@@ -464,7 +464,7 @@ fn only_the_favourite_on_screen_takes_a_border_from_its_favicon() {
     for (tab, has_border) in [
         (badge, true),
         (purple, true),
-        (grey, false),
+        (grey, true),
         (missing, false),
         (pinned, false),
         (regular, false),
@@ -480,7 +480,7 @@ fn only_the_favourite_on_screen_takes_a_border_from_its_favicon() {
         }
     }
 
-    // Asleep, a favourite keeps its colours. A new favicon brings its own.
+    // Asleep, a favourite keeps its colours. A transparent favicon clears the border.
     runtime.update(|state, _| {
         state.activate(badge);
         state.browser.tab_mut(badge).unwrap().asleep = true;
@@ -493,7 +493,7 @@ fn only_the_favourite_on_screen_takes_a_border_from_its_favicon() {
             elaris::engine_api::Favicon {
                 width: 1,
                 height: 1,
-                rgba: vec![90, 90, 92, 255],
+                rgba: vec![0, 0, 0, 0],
             },
         )));
     });
@@ -570,7 +570,7 @@ fn a_favourite_dragged_over_another_window_keeps_its_border() {
         let mut visual = visual;
         (visual.section, visual.horizontal) = (section, horizontal);
         let mut other = elaris_ui::Runtime::new(
-            (DragAppearance::of(&runtime.state.browser, tabs), visual),
+            (DragAppearance::of(&runtime.state, tabs), visual),
             |(appearance, visual), _| {
                 let theme = crate::ui::theme::for_settings(&Default::default(), true);
                 crate::ui::floating_drag_preview(appearance, *visual, &theme, true)

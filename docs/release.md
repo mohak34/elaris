@@ -6,7 +6,8 @@ The [Release workflow](../.github/workflows/release.yml) builds macOS (Apple Sil
 | --- | --- | --- |
 | Manual `test` (default) | No credentials; verifies the signing plan | Unsigned test artifact; no release |
 | Manual `release` on `main` with `allow_public_signed_artifact` | Developer ID, notarization and stapling | Signed test artifact; no release |
-| Version tag from `main` | Developer ID, notarization and stapling | Draft pre-release; publish after review |
+| Push `v0.5.0` from `main` | Developer ID, notarization and stapling | Create `release/0.5.0` if missing, then build a draft |
+| Other version tags at the tip of `release/X.Y.Z` | Developer ID, notarization and stapling | Draft release; publish after review |
 | Trusted canary on `main` | Developer ID, notarization and stapling | Rolling canary pre-release |
 
 Signed-in readers of this public repo can download Actions artifacts until expiration, even if
@@ -14,23 +15,36 @@ there is no published release. Use a private delivery path for invited testers o
 
 ## Cut a release
 
-Before tagging, confirm the [Warm release Ladybird](../.github/workflows/warm-release-engine.yml) run for
-the version commit finished on all three targets. A tag build can read `main`'s engine cache but cannot save
-one, so without a warm cache each release recompiles Ladybird (about an hour on macOS).
+For `v0.5.0`, prepare and test on `main`. Pushing the tag creates `release/0.5.0` at the tagged
+commit if it belongs to `main` and the workspace version is `0.5.0`. An existing branch must already
+point at the tag; the workflow never moves it. Other tags still require a pre-existing `release/X.Y.Z`.
+
+**Merging, tagging and publishing are separate steps.** A merge into `main` does not cut a release.
+Creating a local tag does nothing on GitHub until the release owner pushes it. The branch records
+the tagged commit, not whatever happens to be latest when Actions runs. Later merges into `main`
+do not update it. If a build fails after branch creation, keep the branch and rerun the workflow
+for the same tag once the failure is resolved. If the branch and tag disagree, stop and check both
+commits with the release owner rather than moving either ref.
+
+For a rehearsal, run **Release** in manual `test` mode on the candidate commit's branch. A tag build can read `main`'s
+[warm engine cache](../.github/workflows/warm-release-engine.yml) but cannot save one. Changed native inputs
+or a cold cache mean a fresh Ladybird build on that target.
 
 1. Edit only `version` under `[workspace.package]` in the root `Cargo.toml`. Run
    `./elaris check` and commit the refreshed `Cargo.lock` with the manifest. The application,
    packaging tools, Sparkle build number and both update fixtures read this version.
    Fixtures use adjacent builds on the same channel. Review the [release notes](release-notes/)
-   and merge to `main` with CI green.
-2. Push the matching tag (`v` followed by the workspace version). A mismatch fails the release.
+   and merge the version change before tagging. Verify each affected OS and resolve known regressions.
+2. Once approved to release, tag the exact tested commit (`v0.5.0` for workspace version `0.5.0`).
+   Push only that tag. The workflow checks the tag against the manifest and branch tip, then builds the tagged
+   commit. Keep the branch for [update publication](update-publication.md), which checks tag ancestry.
 3. Wait for the `Release` workflow. `verify` runs formatting, Clippy and tests, then the platform jobs build,
    smoke-test and package macOS, Linux x86_64, and Linux ARM64. The macOS signing job needs the protected `apple-signing` environment
    and fails if any Apple credential is missing or invalid.
 4. Download each artifact's `.sha256` file and check it. Also validate the macOS DMG's stapled ticket, then run the
    browser from its archive on a clean machine; see [macOS code signing and notarization](macos-signing.md).
    [Check the installed helpers](#check-the-installed-helpers) on each native target before publication.
-5. Publish the draft on GitHub, with release notes listing the limitations of the tested builds.
+5. Publish the reviewed draft on GitHub with release notes listing limitations. Confirm the fixes shipped before closing linked issues.
 
 ## Check the installed helpers
 
@@ -128,14 +142,14 @@ under `tools/pgo/<full-pin>/` as `macos-arm64.zip`, `linux-x86_64.zip` and
 GitHub's artifact digests and save that output as `SHA256SUMS`. Replace the
 previous pin's directory. A missing profile stops a cold release build.
 
-Keep using **Release** or pushing a version tag. Release calls [Build release Ladybird](../.github/workflows/release-engine.yml)
-once per target (macOS arm64, Linux x86-64 and Linux arm64). Each Elaris job links against its own runtime and
+Keep using **Release** or pushing a version tag. The [Ladybird action](../.github/actions/release-engine/action.yml)
+prepares each runtime in the macOS bundle job or a dedicated Linux engine job. Each Elaris job links against its own runtime and
 embeds the libraries, helpers and resources in the package. There is no first-launch download.
 
 [Warm release Ladybird](../.github/workflows/warm-release-engine.yml) runs on changes to native inputs on
 `main`. To prime all three targets without building, signing or publishing Elaris, run **Actions → Warm release
 Ladybird → Run workflow** on `main`. Tags can read these caches but cannot share caches written by other tags.
-An expired cache or a changed input triggers a native build in the Ladybird workflow, not in the Elaris job.
+An expired cache or a changed input triggers a native build for that target.
 
 On `main`, the warmer also creates [development runtimes](../SETUP.md#work-on-the-ui-with-real-web-pages).
 It uses the existing release packagers with a small C link probe, checks relocation and launches the probe.
@@ -161,10 +175,12 @@ Each architecture has two exact caches:
   bytes, executable mode, architecture and checksum. The commit is embedded in the binary, so even a docs-only commit
   needs a new Elaris executable, but should still reuse Ladybird when its inputs match.
 
-The native workflow receives no signing secrets. It validates cache hits before use, builds missing or rejected
-outputs from source and runs the macOS native smoke tests on cold builds. It passes a short-lived tarball to the
-Elaris job by artifact ID within the same run. That job checks the SHA-256, recomputes the key using the same
-preload bytes, validates the manifest, and refuses a mismatched handoff instead of silently recompiling Ladybird.
+The engine action receives no signing secrets. It validates cache hits before use, builds missing or rejected
+outputs from source and runs the macOS C++ smoke tests on cold builds. Linux transfers a short-lived tarball by
+artifact ID within the same run and checks its SHA-256. macOS installs the exported runtime on the same runner.
+Both recompute the key using the same preload bytes and reject a mismatched manifest. On macOS, even a cache
+hit must pass `ladybird_forms` against the installed runtime and the packaged-browser smoke test before the
+separate signing job can start. Tag and canary publication both require successful signing.
 Only `main` writes the shared engine cache. The warmer saves after the relocated link probe passes; a release
 build saves only after smoke-testing the packaged browser and, on Linux, checking the glibc baseline. These
 are separate checks: a successful warm build does not prove that Elaris will launch. If a warmed engine fails

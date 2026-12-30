@@ -2,7 +2,7 @@
 
 //! Window-level key routing, menu refresh and browser command execution.
 
-use elaris_core::keybindings::{Chord, KeyBindings};
+use elaris_core::keybindings::{Chord, KeyBindings, lowercase};
 use elaris_ui::{FileDialogOptions, Key, KeyEvent, Tx};
 
 use crate::app::{self, AppState};
@@ -10,39 +10,47 @@ use crate::browser::Browser;
 use crate::tab::{Tab, TabId, TabSection};
 use crate::ui;
 pub(crate) use elaris_commands::{
-    Conflict, Shortcut, chord_keycaps, chord_label, command_list, conflicts, owner, reserved_by,
+    Conflict, Shortcut, chord_keycaps, chord_label, command_list, conflicts, reserved_by,
     settings_list, title,
 };
 
-pub(crate) fn chord_of(event: &KeyEvent) -> Option<Chord> {
+pub(crate) fn chord_of(event: &KeyEvent, base: Option<char>) -> Option<Chord> {
     let mods = event.mods;
     if cfg!(target_os = "macos") && mods.ctrl && (mods.cmd || mods.logo)
         || !cfg!(target_os = "macos") && mods.logo
     {
         return None;
     }
+    // Off macOS, Alt types nothing of its own: AltGr, which does, never reports as Alt.
+    let alt_only = !cfg!(target_os = "macos") && mods.alt && !mods.cmd && !mods.ctrl;
     let key = match &event.key {
         Key::Function(n @ 1..=19) if !mods.cmd && !mods.ctrl && !mods.alt && !mods.logo => {
             return Some(Chord::function(*n, mods.shift));
         }
         Key::Command(c) => *c,
-        _ if !mods.cmd && !mods.ctrl => return None,
+        _ if !mods.cmd && !mods.ctrl && !alt_only => return None,
         Key::Tab => '\t',
         Key::PageUp => Chord::PAGE_UP,
         Key::PageDown => Chord::PAGE_DOWN,
-        Key::Text(text) if mods.ctrl && text.chars().count() == 1 => text
+        Key::Text(text) if (mods.ctrl || alt_only) && text.chars().count() == 1 => text
             .chars()
             .next()
             .filter(|c| !c.is_control() && !c.is_whitespace())?,
         _ => return None,
     };
+    if alt_only {
+        // A layout base is already unshifted. Only infer punctuation when it's missing.
+        let key = match base {
+            Some(c) if c.is_control() || c.is_whitespace() => return None,
+            Some('+') => '=',
+            Some(c) => lowercase(c),
+            None => elaris_commands::typed_chord(key, mods.shift, false).key,
+        };
+        return Some(Chord::alt(key, mods.shift));
+    }
     let mut chord = elaris_commands::typed_chord(key, mods.shift, mods.alt);
     chord.control = cfg!(target_os = "macos") && mods.ctrl;
     Some(chord)
-}
-
-pub(crate) fn shortcut(event: &KeyEvent) -> Option<Shortcut> {
-    resolve(chord_of(event)?)
 }
 
 pub(crate) fn menu_letter(event: &KeyEvent) -> Option<Chord> {
@@ -57,18 +65,19 @@ pub(crate) fn menu_letter(event: &KeyEvent) -> Option<Chord> {
     }
 }
 
-fn resolve(chord: Chord) -> Option<Shortcut> {
+pub(crate) fn shortcut(event: &KeyEvent, tx: &Tx) -> Option<Shortcut> {
+    owner(chord_of(event, tx.key_base())?)
+}
+
+pub(crate) fn owner(chord: Chord) -> Option<Shortcut> {
     #[cfg(test)]
-    if !installed().is_empty() {
-        return installed_override(chord).or_else(|| {
-            elaris_commands::shortcut(chord).filter(|action| {
-                !action
-                    .name()
-                    .is_some_and(|name| installed().contains_key(name))
-            })
-        });
+    {
+        let overrides = installed();
+        if !overrides.is_empty() {
+            return elaris_commands::shortcut_with_overrides(&overrides, chord);
+        }
     }
-    elaris_commands::shortcut(chord)
+    elaris_commands::owner(chord)
 }
 
 /// The keymap of the process, and the window whose shortcuts it holds.
@@ -91,30 +100,19 @@ pub(crate) fn installed() -> KeyBindings {
     INSTALLED.with_borrow(|installed| installed.overrides.clone())
 }
 
-#[cfg(test)]
-fn installed_override(chord: Chord) -> Option<Shortcut> {
-    let installed = installed();
-    let (name, _) = installed
-        .iter()
-        .find(|(_, chords)| chords.contains(&chord))?;
-    let mut actions = settings_list().iter().map(|(_, shortcut, _)| *shortcut);
-    actions.find(|shortcut| shortcut.name() == Some(name))
-}
-
 pub(crate) fn extension_shortcut(browser: &Browser, event: &KeyEvent, tx: &Tx) -> bool {
-    if shortcut(event).is_some() {
+    if shortcut(event, tx).is_some() {
         return false;
     }
     let Some((id, page)) = browser
         .input_page()
         .and_then(|id| Some((id, browser.page(id)?)))
-        .filter(|(_, page)| page.engine.opened && page.default_context())
+        .filter(|(_, page)| page.engine.opened && browser.extensions_run_in(page))
     else {
         return false;
     };
-    let Some(engine) = browser
-        .engines
-        .get(&page.profile())
+    let Some(engine) = page
+        .handle(&browser.engines)
         .filter(|_| browser.engine_error().is_none())
     else {
         return false;
@@ -216,7 +214,7 @@ pub(crate) fn capture(state: &mut AppState, event: &KeyEvent, tx: &mut Tx) -> bo
     state.cancel_pending_bookmark_focus();
     if state.shortcut_recorder.recording.is_none()
         && event.mods.cmd
-        && chord_of(event) == Some(Chord::new('q', false, false))
+        && chord_of(event, tx.key_base()) == Some(Chord::new('q', false, false))
     {
         if !tx.key_repeat() {
             state.quit_shortcut(tx);
@@ -230,8 +228,8 @@ pub(crate) fn capture(state: &mut AppState, event: &KeyEvent, tx: &mut Tx) -> bo
         && state.open_menu_submenu.is_none()
     {
         state.claim_keybindings();
-        if menu_letter(event).and_then(resolve) == Some(Shortcut::SleepTabMenu)
-            || shortcut(event) == Some(Shortcut::SleepTab)
+        if menu_letter(event).and_then(owner) == Some(Shortcut::SleepTabMenu)
+            || shortcut(event, tx) == Some(Shortcut::SleepTab)
         {
             dispatch(state, Shortcut::SleepTabMenu, tx);
             return true;
@@ -333,7 +331,7 @@ pub(crate) fn on_key(state: &mut AppState, event: &KeyEvent, tx: &mut Tx) -> boo
         tx.focus(ui::viewport::focus_key(&state.browser), false);
         return true;
     }
-    let Some(shortcut) = shortcut(event) else {
+    let Some(shortcut) = shortcut(event, tx) else {
         return extension_shortcut(&state.browser, event, tx);
     };
     dispatch(state, shortcut, tx);
@@ -388,7 +386,9 @@ pub(crate) fn dispatch_with_repeat(
     {
         return;
     }
-    crate::ui::tab_switcher::finish(state, None, tx);
+    if shortcut != Shortcut::SearchTabs {
+        ui::tab_switcher::finish(state, None, tx);
+    }
     let active = state.browser.active_tab().map(Tab::id);
     match shortcut {
         Shortcut::PeekToTab | Shortcut::PeekToSplit | Shortcut::ClosePeek
@@ -419,11 +419,9 @@ pub(crate) fn dispatch_with_repeat(
             app::open_history(state, tx);
             state.open_clear_data();
         }
-        Shortcut::CustomizeToolbar | Shortcut::CustomizeAppearance | Shortcut::NewProfile
-            if state.is_mini() => {}
+        Shortcut::CustomizeToolbar | Shortcut::CustomizeAppearance if state.is_mini() => {}
         Shortcut::CustomizeToolbar => state.open_toolbar_customize(tx),
         Shortcut::CustomizeAppearance => state.open_customize(),
-        Shortcut::NewProfile => state.edit_profile(None),
         Shortcut::DuplicateTab
         | Shortcut::CloseOtherTabs
         | Shortcut::ExitSplit
@@ -505,7 +503,9 @@ pub(crate) fn dispatch_with_repeat(
             }
         }
         Shortcut::Close | Shortcut::ClosePinnedTab => {
-            if state.omnibox.open && !state.horizontal_tabs() {
+            let tab_owns_search = state.horizontal_tabs()
+                || (shortcut == Shortcut::Close && new_tab_owns_search(state));
+            if state.omnibox.open && !tab_owns_search {
                 state.omnibox.close();
                 tx.focus(ui::viewport::focus_key(&state.browser), false);
             } else if let Some(tab) = state.browser.active_tab().map(Tab::id) {
@@ -515,10 +515,10 @@ pub(crate) fn dispatch_with_repeat(
                 } else if state.confirm_close(tab, key_repeat, tx) {
                     state.close(tab);
                 }
-                if state.horizontal_tabs() {
+                if tab_owns_search {
                     state.sync_omnibox_tab();
                 }
-                if state.horizontal_tabs() && state.omnibox.open {
+                if tab_owns_search && state.omnibox.open {
                     tx.focus("omnibox-input", false);
                 } else if state.browser.active_tab().is_some() {
                     tx.focus(ui::viewport::focus_key(&state.browser), false);
@@ -587,6 +587,7 @@ pub(crate) fn dispatch_with_repeat(
                 ui::viewport::paste(id, true, tx);
             }
         }
+        Shortcut::SearchTabs => ui::tab_switcher::search(state, tx),
         Shortcut::CycleRecentTab | Shortcut::CycleRecentTabBack => {
             ui::tab_switcher::cycle(state, shortcut == Shortcut::CycleRecentTabBack, false, tx);
             ui::tab_switcher::commit(state, tx);
@@ -702,10 +703,25 @@ fn target(browser: &Browser, shortcut: Shortcut) -> Option<TabId> {
     }
 }
 
-/// Cmd+T toggles only the vertical layout's native omnibox.
+fn new_tab_owns_search(state: &AppState) -> bool {
+    state.settings.new_tab_opens == elaris_core::settings::NewTabTarget::Page
+        && state.omnibox.open
+        && state.omnibox.mode == crate::omnibox::Mode::New
+        && state.omnibox.scope == crate::omnibox::Scope::All
+        && state.browser.active_tab().is_some_and(|tab| {
+            tab.section() == TabSection::Regular
+                && tab
+                    .internal
+                    .as_ref()
+                    .is_some_and(|route| route.is_new_tab())
+        })
+}
+
+/// Cmd+T toggles the omnibox only when it stands in for a new tab.
 fn toggle_new_tab_omnibox(state: &mut AppState, tx: &mut Tx) {
-    if !state.horizontal_tabs() && state.omnibox.open && state.browser.extension_new_tab().is_none()
-    {
+    // A menu command isn't input to the window, and would otherwise apply without motion.
+    tx.animated();
+    if state.omnibox.open && state.defers_new_tab() {
         state.omnibox.close();
         tx.focus(ui::viewport::focus_key(&state.browser), false);
     } else {
@@ -715,6 +731,7 @@ fn toggle_new_tab_omnibox(state: &mut AppState, tx: &mut Tx) {
 
 /// Opens the omnibox over the active page, whether or not the sidebar is shown.
 fn focus_omnibox(state: &mut AppState, tx: &mut Tx) {
+    tx.animated();
     state.open_omnibox(crate::omnibox::Mode::Current);
     tx.focus("omnibox-input", false);
 }
@@ -747,8 +764,8 @@ mod tests {
             key: Key::Text("t".into()),
             mods: Mods::default(),
         };
-        assert_eq!(shortcut(&typed), None);
-        assert_eq!(chord_of(&typed), None);
+        assert_eq!(shortcut(&typed, &Tx::default()), None);
+        assert_eq!(chord_of(&typed, Some('t')), None);
     }
 
     #[test]

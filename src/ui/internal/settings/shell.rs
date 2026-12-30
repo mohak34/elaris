@@ -37,12 +37,36 @@ pub(super) fn shell(cx: &mut PageContext, current: &'static Category) -> El {
     });
     let (index, follow) = section_index(cx, current.nav.key, &mut sections, selected).unzip();
     let nav = nav(CATEGORIES, current.nav.key, index, cx);
+    let mut pinned = None;
     let body = if query.is_empty() {
-        page(cx, current, sections)
+        let mut header = heading(cx, current.nav.title)
+            .description(current.summary)
+            .pb(if cx.compact { 0.0 } else { space::S2 });
+        if current.nav.key == super::layout::CATEGORY {
+            let (preview, pin) = super::preview::view(cx);
+            header = col()
+                .w_full()
+                .gap(theme::PAGE_GROUP_GAP)
+                .child(header)
+                .child(preview);
+            if pin {
+                pinned = Some(header);
+            } else {
+                sections.insert(0, header);
+            }
+        } else {
+            sections.insert(0, header);
+        }
+        col()
+            .key(current.nav.key)
+            .w_full()
+            .gap(theme::PAGE_GROUP_GAP)
+            .children(sections)
     } else {
         results(cx, query)
     };
-    let mut content = content(body, inset(cx), follow, selected.is_some());
+    let mut content = content(cx, body, pinned, follow, selected.is_some())
+        .key(format!("{}-content", current.nav.key));
     if cx.side_nav {
         let sidebar = col()
             .key("settings-sidebar")
@@ -82,27 +106,40 @@ pub(super) fn shell(cx: &mut PageContext, current: &'static Category) -> El {
 
 /// The scrolling column, its content centred and capped in width.
 fn content(
+    cx: &PageContext,
     body: El,
-    inset: f32,
+    pinned: Option<El>,
     follow: Option<impl Fn(ScrollPos, f32) + 'static>,
     clicked: bool,
 ) -> El {
+    let inset = inset(cx);
     let mut scroll = col()
         .key(SCROLL)
         .scroll(ScrollSpec::default())
         .scroll_margin(theme::PAGE_ROW_PADDING);
-    let mut column = col()
-        .w_full()
-        .max_w(theme::PAGE_CONTENT_WIDTH)
-        .px(inset)
-        .pt(inset)
+    if let Some(tab) = cx.state.browser.tab(cx.tab) {
+        let offset = tab.settings_scroll(cx.state.settings_search.text.trim());
+        let resume = offset.get();
+        scroll = scroll
+            .on_mount(move |_: &mut AppState, tx| {
+                if resume > 0.0 {
+                    tx.scroll_from(SCROLL, resume);
+                }
+                tx.live_only();
+            })
+            .on_scroll_offset(move |pos| offset.set(pos.offset[1]));
+    }
+    let column = || col().w_full().max_w(theme::PAGE_CONTENT_WIDTH).px(inset);
+    let center = |child| row().w_full().justify_center().child(child);
+    let mut body = column()
+        .pt(if pinned.is_some() { 0.0 } else { inset })
         .pb(theme::PAGE_CATEGORY_GAP)
         .child(body);
     if let Some(follow) = follow {
         let viewport = scroll.track_layout();
         let moved = Rc::new(Cell::new(false));
         let manual = moved.clone();
-        scroll = scroll.on_scroll_offset(move |pos| {
+        scroll = scroll.chain_scroll_offset(move |pos| {
             if matches!(pos.source, ScrollSource::Direct | ScrollSource::Momentum) {
                 manual.set(true);
             }
@@ -111,7 +148,7 @@ fn content(
             }
         });
         if clicked {
-            column = column.on_layout_tx(move |state: &mut AppState, _, tx| {
+            body = body.on_layout_tx(move |state: &mut AppState, _, tx| {
                 if moved.get() && state.selected_settings_section().is_some() {
                     state.settings_highlight = None;
                 } else {
@@ -120,26 +157,19 @@ fn content(
             });
         }
     }
-    scroll.child(row().w_full().justify_center().child(column))
+    let scroll = scroll.child(center(body));
+    let header =
+        pinned.map(|header| center(column().pt(inset).pb(theme::PAGE_GROUP_GAP).child(header)));
+    col()
+        .min_h(0.0)
+        .children(header)
+        .child(scroll.w_full().grow(1.0).min_h(0.0))
 }
 
 pub(super) fn control_width(cx: &PageContext) -> f32 {
-    theme::PAGE_CONTROL_WIDTH
+    cx.theme
+        .widen(theme::PAGE_CONTROL_WIDTH)
         .min(cx.width - 2.0 * (inset(cx) + theme::PAGE_GROUP_PADDING + space::S1))
-}
-
-/// A page's heading above its sections.
-fn page(cx: &PageContext, current: &Category, sections: Vec<El>) -> El {
-    col()
-        .key(current.nav.key)
-        .w_full()
-        .gap(theme::PAGE_GROUP_GAP)
-        .child(
-            heading(cx, current.nav.title)
-                .description(current.summary)
-                .pb(if cx.compact { 0.0 } else { space::S2 }),
-        )
-        .children(sections)
 }
 
 pub(super) fn heading(cx: &PageContext, title: &str) -> El {
