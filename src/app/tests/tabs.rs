@@ -1455,6 +1455,52 @@ fn answer_hibernate(
     state.poll_tab_close(&polled, &mut Tx::default());
 }
 
+fn right_click_tab(ui: &mut elaris_ui::Runtime<AppState>, tab: TabId) {
+    let [x, y, w, h] = ui.presented(&format!("tab-{}", tab.raw())).unwrap().0;
+    ui.secondary_down(x + w / 2., y + h / 2.);
+    ui.secondary_up(x + w / 2., y + h / 2.);
+    ui.frame(0.1);
+    assert_eq!(ui.state.context_menu().unwrap().0, Some(tab));
+}
+
+#[test]
+fn hibernate_menu_key_reaches_the_focused_editor() {
+    for (key, field) in [('l', "omnibox-input"), ('f', crate::ui::HISTORY_SEARCH)] {
+        let mut state = AppState::new(Some("elaris://history"));
+        let tab = state.browser.open_tab("two.example").unwrap();
+        let (engine, _fake) = crate::engine::Engine::fake();
+        state.browser.connect(engine);
+        state.browser.tab_mut(tab).unwrap().engine.pending_load = None;
+        let mut ui = sidebar_window(state);
+        ui.set_on_key_capture(Some(crate::shortcuts::capture));
+        ui.on_key = Some(crate::shortcuts::on_key);
+        right_click_tab(&mut ui, tab);
+        ui.key(KeyEvent {
+            key: Key::Command(key),
+            mods: command(),
+        });
+        settle(&mut ui);
+        assert!(ui.state.context_menu().is_none());
+        if key == 'f' {
+            // A pointer menu can also open while the History search field has focus.
+            right_click_tab(&mut ui, tab);
+        }
+        ui.update(|_, tx| assert_eq!(tx.focused(), Some(field)));
+        ui.key(KeyEvent {
+            key: Key::Text("z".into()),
+            mods: Mods::default(),
+        });
+        ui.frame(0.1);
+        let input = if key == 'l' {
+            &ui.state.omnibox.input
+        } else {
+            &ui.state.history_page.input
+        };
+        assert_eq!(input.text, "z");
+        assert!(ui.state.closing_tabs.is_empty());
+    }
+}
+
 #[test]
 fn hibernate_menu_key_targets_the_right_clicked_tab_or_its_selection() {
     use elaris_ui::Key;
@@ -1471,19 +1517,12 @@ fn hibernate_menu_key_targets_the_right_clicked_tab_or_its_selection() {
         key: Key::Text("z".into()),
         mods: Mods::default(),
     };
-    let open = |ui: &mut elaris_ui::Runtime<AppState>, tab: TabId| {
-        let [x, y, w, h] = ui.presented(&format!("tab-{}", tab.raw())).unwrap().0;
-        ui.secondary_down(x + w / 2., y + h / 2.);
-        ui.secondary_up(x + w / 2., y + h / 2.);
-        ui.frame(0.1);
-        assert_eq!(ui.state.context_menu().unwrap().0, Some(tab));
-    };
 
     click_tab(&mut ui, tabs[1], command());
     click_tab(&mut ui, tabs[2], command());
     click_tab(&mut ui, tabs[0], command());
     assert_eq!(selected(&ui.state), tabs[1..3]);
-    open(&mut ui, tabs[3]);
+    right_click_tab(&mut ui, tabs[3]);
     ui.key(KeyEvent {
         key: Key::Escape,
         mods: Mods::default(),
@@ -1494,13 +1533,13 @@ fn hibernate_menu_key_targets_the_right_clicked_tab_or_its_selection() {
     ui.frame(0.1);
     assert!(ui.state.closing_tabs.is_empty());
 
-    open(&mut ui, tabs[3]);
+    right_click_tab(&mut ui, tabs[3]);
     ui.key(z.clone());
     ui.frame(0.1);
     assert!(ui.state.context_menu().is_none());
     answer_hibernate(&mut ui.state, &fake, tabs[3], true);
     assert_eq!(selected(&ui.state), tabs[1..3]);
-    open(&mut ui, tabs[1]);
+    right_click_tab(&mut ui, tabs[1]);
     assert!(
         ui.elements()
             .iter()

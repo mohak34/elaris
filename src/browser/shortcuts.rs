@@ -221,9 +221,10 @@ pub(crate) fn capture(state: &mut AppState, event: &KeyEvent, tx: &mut Tx) -> bo
         }
         return true;
     }
-    // A pointer menu leaves focus on the page. Give the menu its letter before the
-    // page, but leave a submenu's search field in charge of typing.
+    // A pointer menu can leave focus on the page. Give it the letter before the
+    // page, while keeping typing in focused editors.
     if state.shortcut_recorder.recording.is_none()
+        && !tx.text_focused()
         && matches!(state.context_menu(), Some((Some(_), _)))
         && state.open_menu_submenu.is_none()
     {
