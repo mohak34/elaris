@@ -172,20 +172,25 @@ pub(in crate::ui) fn view(state: &AppState, theme: &Theme) -> Option<El> {
         .transition(theme::overlay_reveal(state.reduced_motion()))
         .child(body.px(theme::DIALOG_ACTION_INSET))
         .child(actions);
+    let closed_height = editor.closed_height.filter(|_| editor.confirm.is_none());
     let layer = col()
         .key("space-editor-layer")
         .role("dialog")
         .label(title)
-        .modal(false, AppState::dismiss_space_editor)
+        .modal_tx(false, move |state: &mut AppState, tx| {
+            if closed_height.is_some() && state.open_dropdown.is_none() {
+                icon_picker::close(state, tx);
+            } else {
+                state.dismiss_space_editor();
+            }
+        })
         .absolute(0.0, 0.0)
         .w_full()
         .h_full()
         .padding(space::S3)
         .center();
     // Grow down from the closed panel's top and let the body scroll when it reaches the footer.
-    let layer = if icon_picker::showing(state)
-        && let Some(height) = editor.closed_height
-    {
+    let layer = if let Some(height) = closed_height {
         let top = (crate::ui::window::size(state)[1] - height) / 2.0;
         layer.justify_start().pt(top.max(space::S3))
     } else {

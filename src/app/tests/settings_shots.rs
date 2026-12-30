@@ -660,6 +660,12 @@ pub(super) fn stage(
     for _ in 0..90 {
         runtime.frame(0.016);
     }
+    if key == "spaces-new-icons" {
+        let (x, y) = runtime.find("space-icon-button").unwrap();
+        runtime.pointer_down(x, y);
+        runtime.pointer_up(x, y);
+        super::settle(&mut runtime);
+    }
     if key.starts_with("folders-") {
         open_folder_panel(&mut runtime, key);
     }
@@ -1753,9 +1759,6 @@ pub(super) fn fixture(key: &'static str) -> AppState {
                     state.open_space_editor(None, tx);
                     if key != "spaces-new-shared" {
                         state.toggle_separate_profile();
-                    }
-                    if key == "spaces-new-icons" {
-                        state.open_keyed_dropdown(AppState::SPACE_ICON_PICKER);
                     }
                 }
                 "spaces-edit" => state.open_space_editor(Some(work), tx),

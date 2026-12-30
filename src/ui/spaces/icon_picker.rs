@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
-use elaris_ui::{AnimExt, Color, El, Spring, Transition, Tx, col, el, icon, row, tok::space};
+use elaris_ui::{Color, El, Spring, Transition, Tx, col, el, icon, row, tok::space};
 
 use crate::app::{AppState, space_actions::SpaceEditor};
 use crate::ui::components::controls::icon_button_frame;
@@ -13,7 +13,6 @@ const CELL: f32 = 37.0;
 const HEIGHT: f32 = 34.0;
 const FLIGHT: Spring = Spring::new(0.245, 0.0);
 const DROP: Spring = Spring::new(0.32, 0.0);
-const SPREAD: Spring = Spring::new(0.32, 0.14);
 const GAP: f32 = 2.0;
 pub(crate) const INSET: f32 = space::S2;
 const COUNT: usize = super::SYMBOLS.len() + 1;
@@ -27,19 +26,10 @@ pub(crate) fn size() -> (f32, f32) {
     )
 }
 
-pub(super) fn showing(state: &AppState) -> bool {
-    #[cfg(elaris_ui = "macos")]
-    if crate::platform::macos::space_icons::installed() {
-        return false;
-    }
-    state.open_dropdown == Some(AppState::SPACE_ICON_PICKER)
-}
-
 pub(crate) fn key(token: Option<&str>) -> String {
     format!("space-icon-{}", token.unwrap_or("none"))
 }
 
-// Start folding at the spring's perceptual duration, while the circle is still pulsing.
 pub(crate) fn settle(state: &mut AppState, clock: f64, tx: &mut Tx) -> bool {
     let Some(landing) = state
         .spaces_ui
@@ -49,9 +39,6 @@ pub(crate) fn settle(state: &mut AppState, clock: f64, tx: &mut Tx) -> bool {
     else {
         return false;
     };
-    if !showing(state) {
-        return false;
-    }
     if clock < landing && !state.reduced_motion() {
         tx.wake_at(landing);
         return false;
@@ -60,12 +47,9 @@ pub(crate) fn settle(state: &mut AppState, clock: f64, tx: &mut Tx) -> bool {
     true
 }
 
-fn close(state: &mut AppState, tx: &mut Tx) {
-    if state.open_dropdown != Some(AppState::SPACE_ICON_PICKER) {
-        return;
-    }
-    state.open_dropdown = None;
+pub(super) fn close(state: &mut AppState, tx: &mut Tx) {
     if let Some(editor) = &mut state.spaces_ui.editor {
+        editor.closed_height = None;
         editor.icon_lands_at = None;
     }
     motion(state, tx);
@@ -107,13 +91,13 @@ fn motion(state: &AppState, tx: &mut Tx) {
 
 pub(super) fn header(state: &AppState, editor: &SpaceEditor, theme: &Theme, compact: bool) -> El {
     let size = if compact { 40.0 } else { 56.0 };
-    let open = showing(state);
+    let gap = if compact { space::S1 } else { space::S3 };
+    let open = editor.closed_height.is_some();
     let grid = open.then(|| {
         let kind = if state.reduced_motion() {
             Grid::Still
         } else {
             Grid::Drawer {
-                size,
                 flying: editor.icon_lands_at.is_some(),
             }
         };
@@ -140,8 +124,11 @@ pub(super) fn header(state: &AppState, editor: &SpaceEditor, theme: &Theme, comp
         .padding(INSET)
         .radius(20.0)
         .fill(theme.dialog_well())
-        .modal_tx(true, close)
-        .focus_return(BUTTON)
+        .absolute(0.0, gap)
+        .h(GRID_HEIGHT)
+        .mount_together()
+        .transition(Transition::identity())
+        .transition_motion(DROP, DROP)
     });
     let mut header = row().key("space-order").w_full().center();
     let editing = editor.target.is_some();
@@ -184,8 +171,7 @@ pub(super) fn header(state: &AppState, editor: &SpaceEditor, theme: &Theme, comp
     let drawer = el()
         .key("space-icon-drawer")
         .w_full()
-        .mt(if open { space::S3 } else { 0.0 })
-        .h(if open { GRID_HEIGHT } else { 0.0 })
+        .h(if open { gap + GRID_HEIGHT } else { 0.0 })
         .clip_rounded(20.0)
         .children(grid);
     col()
@@ -265,7 +251,7 @@ fn order_side(
 
 fn button(state: &AppState, editor: &SpaceEditor, theme: &Theme, size: f32) -> El {
     let picker = AppState::SPACE_ICON_PICKER;
-    let open = state.open_dropdown == Some(picker);
+    let open = editor.closed_height.is_some() || state.open_dropdown == Some(picker);
     let selected = editor.icon.as_deref();
     let focus = key(selected);
     let panel_key = super::editor::panel_key(editor.target.is_none());
@@ -332,22 +318,20 @@ fn button(state: &AppState, editor: &SpaceEditor, theme: &Theme, size: f32) -> E
         .radius(size / 2.0)
         .hover(theme.hover)
         .press(theme.press)
-        .scale(if flying { 1.08 } else { 1.0 })
-        .scale_motion(Spring::new(0.12, 0.0).delay(if flying { 0.16 } else { 0.0 }))
         .on_press_tx(move |state: &mut AppState, tx| {
-            if state.open_dropdown == Some(picker) {
-                close(state, tx);
+            if open {
+                if state.open_dropdown == Some(picker) {
+                    state.open_dropdown = None;
+                } else {
+                    close(state, tx);
+                }
                 return;
             }
-            let _generation = state.open_keyed_dropdown(picker);
             #[cfg(elaris_ui = "macos")]
-            if crate::platform::macos::space_icons::installed()
-                && crate::platform::macos::space_icons::claim(state.window_id, _generation)
-            {
+            if crate::platform::macos::space_icons::installed() {
+                let generation = state.open_keyed_dropdown(picker);
+                crate::platform::macos::space_icons::claim(state.window_id, generation);
                 return;
-            }
-            if let Some(editor) = &mut state.spaces_ui.editor {
-                editor.icon_lands_at = None;
             }
             tx.read_layout(panel_key, |state: &mut AppState, rect, _| {
                 if let Some(editor) = &mut state.spaces_ui.editor {
@@ -369,7 +353,7 @@ fn button(state: &AppState, editor: &SpaceEditor, theme: &Theme, size: f32) -> E
 #[derive(Clone, Copy)]
 pub(crate) enum Grid {
     Still,
-    Drawer { size: f32, flying: bool },
+    Drawer { flying: bool },
     Container(Color),
 }
 
@@ -407,14 +391,14 @@ pub(crate) fn panel<S: 'static>(
             |glyph| icon(glyph, theme::ICON).color(ink),
         );
         let mark = match kind {
-            Grid::Drawer { flying: true, .. } if active => mark,
+            Grid::Drawer { flying: true } if active => mark,
             Grid::Drawer { .. } => mark
                 .key(format!("space-option-{index}"))
                 .matched(key(token))
                 .matched_motion(elaris_ui::Anim::INSTANT),
             _ => mark,
         };
-        let mut cell = el()
+        let cell = el()
             .key(key(token))
             .role("radio")
             .label(label)
@@ -432,21 +416,6 @@ pub(crate) fn panel<S: 'static>(
             .center()
             .child(mark.inert().a11y_hidden())
             .on_press_tx(move |state, tx| choose(state, token, tx));
-        if let Grid::Drawer { size, .. } = kind {
-            let col = index % COLUMNS;
-            let row = index / COLUMNS;
-            let dx = (3.0 - col as f32) * (CELL + GAP);
-            let dy = -(size / 2.0 + space::S3 + INSET + HEIGHT / 2.0 + row as f32 * (HEIGHT + GAP));
-            cell = cell
-                .transition(
-                    Transition::offset(dx, dy)
-                        .combined(Transition::scale(0.3))
-                        .combined(Transition::opacity())
-                        .allow_small_scale(),
-                )
-                .transition_motion(SPREAD, theme::SPACE_SETTLE)
-                .enter_delay(row as f32 * 0.04 + col.abs_diff(3) as f32 * 0.02);
-        }
         if active {
             cell.fill(tint.map_or_else(
                 || theme.dialog_well().mix(theme.text, 0.07),

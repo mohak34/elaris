@@ -1145,7 +1145,7 @@ fn icon_drawer() -> Runtime<AppState> {
 }
 
 #[test]
-fn space_icon_drawer_folds_during_the_landing_pulse() {
+fn space_icon_drawer_folds_when_the_icon_lands() {
     let mut window = icon_drawer();
     let width = window.presented("space-icon-button").unwrap().0[2];
     let height = window.presented("space-icon-drawer").unwrap().0[3];
@@ -1158,9 +1158,9 @@ fn space_icon_drawer_folds_during_the_landing_pulse() {
     for _ in 0..5 {
         window.frame(0.02);
         if window.presented("space-icon-drawer").unwrap().0[3] < height - 0.5 {
-            assert!(window.presented("space-icon-button").unwrap().0[2] > width);
+            assert_eq!(window.presented("space-icon-button").unwrap().0[2], width);
             settle(&mut window);
-            assert!(window.state.open_dropdown.is_none());
+            assert!(window.presented("space-icons").is_none());
             window.update(|_, tx| assert_eq!(tx.focused(), Some("space-icon-button")));
             return;
         }
@@ -1177,10 +1177,7 @@ fn space_icon_drawer_retarget_and_reopen_cancel_the_previous_landing() {
     press_editor(&mut window, "space-icon-camera");
     window.frame(0.0);
     window.frame(0.15);
-    assert_eq!(
-        window.state.open_dropdown,
-        Some(AppState::SPACE_ICON_PICKER)
-    );
+    assert!(window.presented("space-icons").is_some());
     assert_eq!(
         window
             .state
@@ -1194,13 +1191,19 @@ fn space_icon_drawer_retarget_and_reopen_cancel_the_previous_landing() {
     );
     press_editor(&mut window, "space-icon-button");
     window.frame(0.04);
-    assert!(window.state.open_dropdown.is_none());
+    assert!(
+        window
+            .state
+            .spaces_ui
+            .editor
+            .as_ref()
+            .unwrap()
+            .icon_lands_at
+            .is_none()
+    );
     press_editor(&mut window, "space-icon-button");
     settle(&mut window);
-    assert_eq!(
-        window.state.open_dropdown,
-        Some(AppState::SPACE_ICON_PICKER)
-    );
+    assert!(window.presented("space-icons").is_some());
     window.update(|_, tx| assert_eq!(tx.focused(), Some("space-icon-camera")));
 }
 
@@ -1214,13 +1217,10 @@ fn space_icon_drawer_reverses_mid_motion_and_returns_focus() {
     let name = window.presented("space-name").unwrap().0;
     press_editor(&mut window, "space-icon-button");
     window.frame(0.08);
-    assert_eq!(
-        window.state.open_dropdown,
-        Some(AppState::SPACE_ICON_PICKER)
-    );
+    assert!(window.presented("space-icons").is_some());
     press_editor(&mut window, "space-icon-button");
     settle(&mut window);
-    assert!(window.state.open_dropdown.is_none());
+    assert!(window.presented("space-icons").is_none());
     assert_eq!(window.presented("space-name").unwrap().0, name);
     window.update(|_, tx| assert_eq!(tx.focused(), Some("space-icon-button")));
     press_editor(&mut window, "space-icon-button");
@@ -1243,7 +1243,7 @@ fn space_icon_drawer_reverses_mid_motion_and_returns_focus() {
         mods: Default::default(),
     });
     settle(&mut window);
-    assert!(window.state.open_dropdown.is_none());
+    assert!(window.presented("space-icons").is_none());
     assert_eq!(
         window
             .state
@@ -1263,7 +1263,7 @@ fn space_icon_drawer_reverses_mid_motion_and_returns_focus() {
     assert_eq!(window.presented("space-icons").unwrap().0[3], height);
     press_editor(&mut window, "space-icon-flask");
     window.frame(0.0);
-    assert!(window.state.open_dropdown.is_none());
+    assert!(window.presented("space-icons").is_none());
     assert_eq!(window.presented("space-name").unwrap().0, name);
 }
 
@@ -1345,26 +1345,33 @@ fn space_icons_can_be_chosen_discarded_and_cleared() {
         settle(window);
     };
     window.update(|state, tx| state.open_space_editor(None, tx));
-    window.state.spaces_ui.editor.as_mut().unwrap().name = elaris_ui::TextEdit::new("Lab");
+
     click(&mut window, "space-icon-button");
-    assert!(window.presented("space-icon-grid").is_some());
+    assert!(window.presented("space-icon-folder").is_some());
+    click(&mut window, "space-name");
     window.key(elaris_ui::KeyEvent {
-        key: elaris_ui::Key::Escape,
+        key: elaris_ui::Key::Text("Lab".into()),
         mods: Default::default(),
     });
-    window.frame(1.0);
-    assert!(window.state.open_dropdown.is_none());
-    assert!(window.state.making_space());
-    click(&mut window, "space-icon-button");
-    window.pointer_move(20.0, 100.0);
-    window.pointer_down(20.0, 100.0);
-    window.pointer_up(20.0, 100.0);
-    window.frame(1.0);
-    assert!(window.state.open_dropdown.is_none());
+    settle(&mut window);
+    window.update(|state, tx| {
+        assert_eq!(tx.focused(), Some("space-name"));
+        assert_eq!(state.spaces_ui.editor.as_ref().unwrap().name.text, "Lab");
+    });
+    assert!(window.presented("space-icons").is_some());
+    let escape = |window: &mut Runtime<AppState>| {
+        window.key(elaris_ui::KeyEvent {
+            key: elaris_ui::Key::Escape,
+            mods: Default::default(),
+        });
+        settle(window);
+    };
+    escape(&mut window);
+    assert!(window.presented("space-icons").is_none());
     assert!(window.state.making_space());
     click(&mut window, "space-icon-button");
     click(&mut window, "space-icon-flask");
-    assert!(window.state.open_dropdown.is_none());
+    assert!(window.presented("space-icons").is_none());
     click(&mut window, "space-save");
     let id = window.state.browser.active_space();
     let mark = format!("space-mark-{}", id.raw());
@@ -1375,7 +1382,11 @@ fn space_icons_can_be_chosen_discarded_and_cleared() {
     window.update(|state, tx| state.open_space_editor(Some(id), tx));
     click(&mut window, "space-icon-button");
     click(&mut window, "space-icon-planet");
-    click(&mut window, "space-cancel");
+    click(&mut window, "space-icon-button");
+    escape(&mut window);
+    assert!(window.state.spaces_ui.editor.is_some());
+    escape(&mut window);
+    assert!(window.state.spaces_ui.editor.is_none());
     assert_eq!(icon(&window).as_deref(), Some("flask"));
     window.update(|state, tx| state.open_space_editor(Some(id), tx));
     click(&mut window, "space-icon-button");
