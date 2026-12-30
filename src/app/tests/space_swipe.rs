@@ -1133,9 +1133,81 @@ fn press_editor(window: &mut Runtime<AppState>, key: &str) {
     window.pointer_up(x, y);
 }
 
+fn icon_drawer() -> Runtime<AppState> {
+    let mut window = window();
+    window.poll = Some(crate::app::poll);
+    let id = window.state.browser.active_space();
+    window.update(|state, tx| state.open_space_editor(Some(id), tx));
+    settle(&mut window);
+    press_editor(&mut window, "space-icon-button");
+    settle(&mut window);
+    window
+}
+
+#[test]
+fn space_icon_drawer_folds_during_the_landing_pulse() {
+    let mut window = icon_drawer();
+    let width = window.presented("space-icon-button").unwrap().0[2];
+    let height = window.presented("space-icon-drawer").unwrap().0[3];
+    press_editor(&mut window, "space-icon-moon");
+    window.frame(0.0);
+    for _ in 0..9 {
+        window.frame(0.02);
+    }
+    assert_eq!(window.presented("space-icon-drawer").unwrap().0[3], height);
+    for _ in 0..5 {
+        window.frame(0.02);
+        if window.presented("space-icon-drawer").unwrap().0[3] < height - 0.5 {
+            assert!(window.presented("space-icon-button").unwrap().0[2] > width);
+            settle(&mut window);
+            assert!(window.state.open_dropdown.is_none());
+            window.update(|_, tx| assert_eq!(tx.focused(), Some("space-icon-button")));
+            return;
+        }
+    }
+    panic!("the drawer was still open 280 ms after choosing an icon");
+}
+
+#[test]
+fn space_icon_drawer_retarget_and_reopen_cancel_the_previous_landing() {
+    let mut window = icon_drawer();
+    press_editor(&mut window, "space-icon-moon");
+    window.frame(0.0);
+    window.frame(0.12);
+    press_editor(&mut window, "space-icon-camera");
+    window.frame(0.0);
+    window.frame(0.15);
+    assert_eq!(
+        window.state.open_dropdown,
+        Some(AppState::SPACE_ICON_PICKER)
+    );
+    assert_eq!(
+        window
+            .state
+            .spaces_ui
+            .editor
+            .as_ref()
+            .unwrap()
+            .icon
+            .as_deref(),
+        Some("camera")
+    );
+    press_editor(&mut window, "space-icon-button");
+    window.frame(0.04);
+    assert!(window.state.open_dropdown.is_none());
+    press_editor(&mut window, "space-icon-button");
+    settle(&mut window);
+    assert_eq!(
+        window.state.open_dropdown,
+        Some(AppState::SPACE_ICON_PICKER)
+    );
+    window.update(|_, tx| assert_eq!(tx.focused(), Some("space-icon-camera")));
+}
+
 #[test]
 fn space_icon_drawer_reverses_mid_motion_and_returns_focus() {
     let mut window = window();
+    window.poll = Some(crate::app::poll);
     window.update(|state, tx| state.open_space_editor(None, tx));
     settle(&mut window);
     let circle = window.presented("space-icon-button").unwrap().0;
@@ -1161,7 +1233,7 @@ fn space_icon_drawer_reverses_mid_motion_and_returns_focus() {
     press_editor(&mut window, "space-icon-camera");
     window.frame(0.0);
     window.frame(0.04);
-    let flight = window.presented("space-icon-flight").unwrap().0;
+    let flight = window.presented("space-icon-camera-glyph").unwrap().0;
     assert!(
         flight[1] > circle[1] + circle[3] / 2.0 && flight[1] < cell[1],
         "{flight:?}"
@@ -1207,6 +1279,7 @@ fn compact_space_drawer_keeps_the_grid_above_the_footer() {
     window.update(|state, tx| state.open_space_editor(None, tx));
     settle(&mut window);
     let circle = window.presented("space-icon-button").unwrap().0;
+    window.poll = Some(crate::app::poll);
     press_editor(&mut window, "space-icon-button");
     settle(&mut window);
     assert_eq!(window.presented("space-icon-button").unwrap().0, circle);
@@ -1218,7 +1291,7 @@ fn compact_space_drawer_keeps_the_grid_above_the_footer() {
     window.update(|state, _| state.close_space_editor());
     settle(&mut window);
     assert!(window.state.spaces_ui.editor.is_none() && window.state.open_dropdown.is_none());
-    assert!(window.presented("space-icon-flight").is_none());
+    assert!(window.presented("space-icon-grid-glyph").is_none());
 }
 
 #[test]
@@ -1265,6 +1338,7 @@ fn editing_a_space_with_its_own_profile_keeps_container_and_search() {
 #[test]
 fn space_icons_can_be_chosen_discarded_and_cleared() {
     let mut window = window();
+    window.poll = Some(crate::app::poll);
     let click = |window: &mut Runtime<AppState>, key: &str| {
         settle(window);
         press_editor(window, key);

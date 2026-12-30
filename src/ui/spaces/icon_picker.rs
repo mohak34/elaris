@@ -11,6 +11,7 @@ const BUTTON: &str = "space-icon-button";
 const COLUMNS: usize = 7;
 const CELL: f32 = 37.0;
 const HEIGHT: f32 = 34.0;
+const FLIGHT: Spring = Spring::new(0.245, 0.0);
 const DROP: Spring = Spring::new(0.32, 0.0);
 const SPREAD: Spring = Spring::new(0.32, 0.14);
 const GAP: f32 = 2.0;
@@ -38,13 +39,34 @@ pub(crate) fn key(token: Option<&str>) -> String {
     format!("space-icon-{}", token.unwrap_or("none"))
 }
 
+// Start folding at the spring's perceptual duration, while the circle is still pulsing.
+pub(crate) fn settle(state: &mut AppState, clock: f64, tx: &mut Tx) -> bool {
+    let Some(landing) = state
+        .spaces_ui
+        .editor
+        .as_ref()
+        .and_then(|e| e.icon_lands_at)
+    else {
+        return false;
+    };
+    if !showing(state) {
+        return false;
+    }
+    if clock < landing && !state.reduced_motion() {
+        tx.wake_at(landing);
+        return false;
+    }
+    close(state, tx);
+    true
+}
+
 fn close(state: &mut AppState, tx: &mut Tx) {
     if state.open_dropdown != Some(AppState::SPACE_ICON_PICKER) {
         return;
     }
     state.open_dropdown = None;
     if let Some(editor) = &mut state.spaces_ui.editor {
-        editor.icon_in_flight = false;
+        editor.icon_lands_at = None;
     }
     motion(state, tx);
     tx.focus_when_shown(BUTTON, tx.focus_visible());
@@ -92,7 +114,7 @@ pub(super) fn header(state: &AppState, editor: &SpaceEditor, theme: &Theme, comp
         } else {
             Grid::Drawer {
                 size,
-                flying: editor.icon_in_flight,
+                flying: editor.icon_lands_at.is_some(),
             }
         };
         panel(
@@ -100,14 +122,17 @@ pub(super) fn header(state: &AppState, editor: &SpaceEditor, theme: &Theme, comp
             theme,
             kind,
             |state: &mut AppState, choice, tx| {
-                let fly = !state.reduced_motion() && choice.is_some();
-                state.pick_space_icon(choice);
-                if fly && let Some(editor) = &mut state.spaces_ui.editor {
-                    editor.icon_in_flight = true;
+                if choice.is_some()
+                    && !state.reduced_motion()
+                    && let Some(editor) = &mut state.spaces_ui.editor
+                    && editor.icon.as_deref() != choice
+                {
+                    editor.icon_lands_at = Some(tx.clock() + f64::from(FLIGHT.duration));
                     motion(state, tx);
                 } else {
                     close(state, tx);
                 }
+                state.pick_space_icon(choice);
             },
         )
         .w_full()
@@ -140,6 +165,7 @@ pub(super) fn header(state: &AppState, editor: &SpaceEditor, theme: &Theme, comp
             .map(|id| order_side(state, theme, id, step, open))
     };
     let row = row()
+        .key("space-order-icons")
         .w_full()
         .center()
         .gap(10.0)
@@ -243,24 +269,22 @@ fn button(state: &AppState, editor: &SpaceEditor, theme: &Theme, size: f32) -> E
     let selected = editor.icon.as_deref();
     let focus = key(selected);
     let panel_key = super::editor::panel_key(editor.target.is_none());
-    let flying = open && editor.icon_in_flight;
+    let flying = open && editor.icon_lands_at.is_some();
     let mark = super::symbol(selected).unwrap_or(&icons::IMAGES);
     let ink = theme.text_muted;
-    let mut glyph = icon(mark, size * 0.46).color(ink).inert().a11y_hidden();
-    if flying {
-        glyph = glyph
-            .key("space-icon-flight")
-            .matched(key(selected))
-            .matched_motion(Spring::new(0.245, 0.0))
-            .on_motion_settled_tx(0, |state: &mut AppState, _, tx| close(state, tx));
+    let glyph = icon(mark, size * 0.46)
+        .key(format!("{focus}-glyph"))
+        .color(ink)
+        .inert()
+        .a11y_hidden();
+    let glyph = if flying {
+        glyph.matched(focus.clone()).matched_motion(FLIGHT)
     } else {
-        glyph = glyph
-            .key("space-current-icon")
-            .transition(Transition::asymmetric(
-                Transition::identity(),
-                Transition::opacity(),
-            ));
-    }
+        glyph.transition(Transition::asymmetric(
+            Transition::identity(),
+            Transition::opacity(),
+        ))
+    };
     let diameter = size * 0.5;
     let badge = el()
         .key("space-icon-badge")
@@ -318,10 +342,12 @@ fn button(state: &AppState, editor: &SpaceEditor, theme: &Theme, size: f32) -> E
             {
                 return;
             }
+            if let Some(editor) = &mut state.spaces_ui.editor {
+                editor.icon_lands_at = None;
+            }
             tx.read_layout(panel_key, |state: &mut AppState, rect, _| {
                 if let Some(editor) = &mut state.spaces_ui.editor {
                     editor.closed_height = rect.map(|r| r[3]);
-                    editor.icon_in_flight = false;
                 }
             });
             motion(state, tx);
@@ -379,7 +405,8 @@ pub(crate) fn panel<S: 'static>(
             Grid::Drawer { flying: true, .. } if active => mark,
             Grid::Drawer { .. } => mark
                 .key(format!("space-option-{index}"))
-                .matched(key(token)),
+                .matched(key(token))
+                .matched_motion(elaris_ui::Anim::INSTANT),
             _ => mark,
         };
         let mut cell = el()
