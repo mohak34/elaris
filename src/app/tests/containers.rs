@@ -9,7 +9,7 @@ use elaris_core::paths::Paths;
 const MAIL: &str = "https://mail.example.test/";
 
 #[test]
-fn containers_group_spaces_by_site_and_keep_the_earliest_name_before_extras() {
+fn containers_group_spaces_by_site_and_use_profile_names_for_defaults() {
     let root = tempfile::tempdir().unwrap();
     let host = crate::profiles::host(Paths::for_profile_root(root.path())).unwrap();
     let home = ProfileId::DEFAULT;
@@ -45,7 +45,12 @@ fn containers_group_spaces_by_site_and_keep_the_earliest_name_before_extras() {
     let list = state.containers();
     assert_eq!(
         list.iter().map(|s| s.label).collect::<Vec<_>>(),
-        ["Home", "Work", "Client", "Old Gmail"]
+        [
+            host.list().unwrap()[0].name.as_str(),
+            "Work",
+            "Client",
+            "Old Gmail"
+        ]
     );
     assert_eq!(list[0].space, Some(first));
     assert_eq!((list[1].profile, list[1].container), (home, work));

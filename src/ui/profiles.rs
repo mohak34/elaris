@@ -64,6 +64,7 @@ pub(super) fn container_menu(state: &AppState, menu: Menu, source: CopySource, u
         .and_then(|tab| state.browser.tab(tab))
         .map(|tab| (tab.profile(), tab.container_id()))
         .or_else(|| state.browser.space_container_key(active));
+    let profile = current.map_or(state.browser.active_profile(), |key| key.0);
     let can_create = state
         .browser
         .profile_lease(state.browser.active_profile())
@@ -78,7 +79,7 @@ pub(super) fn container_menu(state: &AppState, menu: Menu, source: CopySource, u
     const NEW: &str = "New Container…";
     let width = containers
         .iter()
-        .map(|s| s.label)
+        .map(|s| s.menu_label(profile))
         .chain(can_create.then_some(NEW))
         .map(|label| elaris_ui::text::advance(label, type_::BODY))
         .fold(0.0, f32::max)
@@ -89,6 +90,7 @@ pub(super) fn container_menu(state: &AppState, menu: Menu, source: CopySource, u
     let mut choices = Submenu::new(if new_tab { "New Tab in" } else { "Open in" });
     let mut listed = false;
     for info in containers.into_iter().filter(|s| Some(s.key()) != current) {
+        let label = info.menu_label(profile);
         let (profile, container) = info.key();
         let url = url.to_owned();
         let symbol = container_glyph(info.icon);
@@ -96,8 +98,12 @@ pub(super) fn container_menu(state: &AppState, menu: Menu, source: CopySource, u
             .color(theme::accent_color(info.color))
             .a11y_hidden();
         choices = choices.item(
-            item(info.label)
-                .description("Use this container in the current Space")
+            item(label)
+                .description(if container == elaris_core::context::ContainerId::DEFAULT {
+                    "Use this profile in the current Space"
+                } else {
+                    "Use this container in the current Space"
+                })
                 .icon(symbol)
                 .lead(glyph)
                 .on_select_tx(move |state: &mut AppState, tx| {

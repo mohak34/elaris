@@ -179,8 +179,8 @@ fn site_containers_name_their_tabs_editor_settings_and_menus() {
             &[("menu-item", trigger), ("menu-item", "New Container…")],
         );
         let tree = runtime.accessibility_json();
-        let current = if on_tab { "Work" } else { "Space 1" };
-        for name in ["Space 1", "Personal", "Work"] {
+        let current = if on_tab { "Work" } else { "No Container" };
+        for name in ["No Container", "Personal", "Work"] {
             let mut found = false;
             walk(&tree, &mut |node| {
                 found |= node["name"] == name

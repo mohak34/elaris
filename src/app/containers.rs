@@ -22,7 +22,23 @@ pub(crate) struct Container<'a> {
     pub(crate) color: AccentColor,
 }
 
-impl Container<'_> {
+impl<'a> Container<'a> {
+    pub(crate) fn menu_label(self, current: ProfileId) -> &'a str {
+        if self.container == ContainerId::DEFAULT && self.profile == current {
+            "No Container"
+        } else {
+            self.label
+        }
+    }
+
+    pub(crate) fn kind(self) -> &'static str {
+        if self.container == ContainerId::DEFAULT {
+            "profile"
+        } else {
+            "container"
+        }
+    }
+
     pub(crate) fn key(&self) -> (ProfileId, ContainerId) {
         (self.profile, self.container)
     }
@@ -46,7 +62,7 @@ pub(super) struct Directory {
 }
 
 impl AppState {
-    /// Space order determines menu order. Unstyled profile defaults use the oldest Space’s name.
+    /// Space order determines menu order.
     pub(crate) fn containers(&self) -> Vec<Container<'_>> {
         let mut seen = std::collections::HashSet::new();
         let spaces = self
@@ -89,11 +105,7 @@ impl AppState {
             .iter()
             .filter(|s| self.browser.space_container_key(s.id) == Some((profile, container)))
             .min_by_key(|s| (s.catalog_id.unwrap_or(u64::MAX), s.id.raw()));
-        let label = match named {
-            Some(info) => &info.name,
-            None if owner.icon.is_some() || owner.color.is_some() => &owner.name,
-            None => space.map_or(&owner.name, |s| &s.name),
-        };
+        let label = named.map_or(&owner.name, |c| &c.name);
         let icon = named.map_or(owner.icon.as_deref(), |c| c.icon.as_deref());
         let color = named
             .map(|c| c.color)

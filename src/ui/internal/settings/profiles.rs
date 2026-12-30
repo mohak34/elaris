@@ -181,7 +181,7 @@ fn space_row(cx: &mut PageContext, space: &Space) -> El {
         .browser
         .space_container_key(id)
         .and_then(|(profile, container)| cx.state.container_info(profile, container))
-        .map(|info| format!("{} container", info.label));
+        .map(|info| format!("{} {}", info.label, info.kind()));
     let key = format!("space-row-{}-actions", id.raw());
     let trigger = controls::icon_button(
         &key,
@@ -295,7 +295,7 @@ fn container_row(cx: &PageContext, info: Container) -> El {
             .on_press(move |state: &mut AppState| state.edit_existing_container(profile, container))
             .build(&cx.kit)
             .key(format!("{id}-edit"))
-            .label(format!("Edit {} container", info.label)),
+            .label(format!("Edit {} {}", info.label, info.kind())),
     );
     if info.space.is_some() {
         return line.child(actions);
@@ -311,7 +311,7 @@ fn container_row(cx: &PageContext, info: Container) -> El {
             })
             .build(&cx.kit)
             .key(format!("{id}-delete"))
-            .label(format!("Delete {} container", info.label))
+            .label(format!("Delete {} {}", info.label, info.kind()))
     });
     line.child(
         actions
@@ -351,11 +351,15 @@ fn delete_confirmation(cx: &PageContext, info: Container) -> El {
         )
         .child(
             actions([
-                Button::new("Erase Container")
-                    .variant(ButtonVariant::Danger)
-                    .on_press_tx(AppState::delete_container)
-                    .build(&cx.kit)
-                    .key("container-delete-confirm"),
+                Button::new(if info.container == ContainerId::DEFAULT {
+                    "Erase Profile"
+                } else {
+                    "Erase Container"
+                })
+                .variant(ButtonVariant::Danger)
+                .on_press_tx(AppState::delete_container)
+                .build(&cx.kit)
+                .key("container-delete-confirm"),
                 Button::new("Cancel")
                     .variant(ButtonVariant::Neutral)
                     .on_press(|state: &mut AppState| state.container_delete = None)

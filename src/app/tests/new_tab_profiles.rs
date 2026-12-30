@@ -166,7 +166,7 @@ fn new_tab_in_lists_each_container_once_and_keeps_the_current_space() {
     let choices: Vec<_> = runtime
         .elements()
         .into_iter()
-        .filter(|e| e.label.as_deref() == Some("Office"))
+        .filter(|e| e.label.as_deref() == Some("Work"))
         .filter_map(|e| e.key.filter(|key| key.starts_with(&rows)))
         .collect();
     assert_eq!(choices.len(), 1);
@@ -259,7 +259,7 @@ fn container_icons_in(
             .find(|element| element.key.as_deref() == Some(key.as_str()))
             .and_then(|element| element.label.clone())
     };
-    assert_eq!(label(foreign).as_deref(), Some("Work page, Work container"));
+    assert_eq!(label(foreign).as_deref(), Some("Work page, Work profile"));
     assert_eq!(label(own).as_deref(), Some("Own"));
 }
 
@@ -327,7 +327,7 @@ fn folded_and_pinned_tabs_keep_the_container_in_their_spoken_name() {
         }
         let label = shown(&mut runtime, crate::ui::horizontal_tabs::key(alone))
             .and_then(|element| element.label);
-        assert_eq!(label.as_deref(), Some("Page, Work container"));
+        assert_eq!(label.as_deref(), Some("Page, Work profile"));
     }
 }
 
@@ -364,7 +364,7 @@ fn the_hidden_tabs_menu_names_the_profile_of_a_tab_of_another() {
             .key
             .as_deref()
             .is_some_and(|key| key.starts_with("tab-overflow-item"))
-            && element.label.as_deref() == Some("Work page, Work container")
+            && element.label.as_deref() == Some("Work page, Work profile")
     }));
 }
 
@@ -459,7 +459,7 @@ fn open_in_copies_the_address_and_leaves_the_tab_and_its_split() {
                 && element.label.as_deref() == Some(name)
         };
         let elements = runtime.elements();
-        let own = elements.iter().find(|element| row(element, "Personal"));
+        let own = elements.iter().find(|element| row(element, "No Container"));
         assert!(own.is_none());
         let (x, y) = centre(&mut runtime, |element| row(element, "Work"));
         runtime.pointer_down(x, y);

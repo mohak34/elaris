@@ -638,7 +638,7 @@ impl<'a> TabLook<'a> {
 
 fn spoken<'a>(owner: Option<Container>, tab: &'a Tab) -> Cow<'a, str> {
     match owner {
-        Some(owner) => format!("{}, {} container", tab.label(), owner.label).into(),
+        Some(owner) => format!("{}, {} {}", tab.label(), owner.label, owner.kind()).into(),
         None => tab.label().into(),
     }
 }
