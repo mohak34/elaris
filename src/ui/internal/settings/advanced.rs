@@ -233,7 +233,7 @@ fn reset_dialog(cx: &mut PageContext) {
         .child(dialog_message(
             cx.theme,
             format!(
-                "This resets settings and keyboard shortcuts for this Space and others that share its history.{shared} Site permissions, custom search engines and custom filters are kept."
+                "This resets settings and keyboard shortcuts for this Space and others that share its history. It also removes link rules, Shields exceptions, sites kept awake, and zoom and dark mode choices for individual sites.{shared} Site permissions, custom search engines and custom filters are kept."
             ),
         ))
         .child(dialog_actions(&kit, [keep, confirm]))

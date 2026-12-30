@@ -299,13 +299,11 @@ impl Profiles {
         (used, failures)
     }
 
-    #[allow(dead_code)]
     pub(crate) fn registry(&self) -> &ProfileRegistry {
         &self.registry
     }
 
     /// Every profile, the default first.
-    #[allow(dead_code)]
     pub(crate) fn list(&self) -> io::Result<Vec<ProfileInfo>> {
         self.registry.list()
     }
@@ -325,14 +323,6 @@ impl Profiles {
         self.share_by_default();
         directory_changed();
         Ok(id)
-    }
-
-    /// Renames a profile. The default one may be renamed like any other.
-    #[allow(dead_code)]
-    pub(crate) fn rename(&self, id: ProfileId, name: &str) -> io::Result<()> {
-        let renamed = self.registry.rename(id, name);
-        directory_changed();
-        renamed
     }
 
     pub(crate) fn update_default_container(
@@ -355,7 +345,6 @@ impl Profiles {
 
     /// Deletes a profile once no window, session or job holds it. The registry refuses the default
     /// profile and one that is still leased. One still [`Self::saving`] is `WouldBlock`.
-    #[allow(dead_code)]
     pub(crate) fn delete(&self, id: ProfileId) -> io::Result<()> {
         if id == ProfileId::DEFAULT {
             return Err(io::Error::new(

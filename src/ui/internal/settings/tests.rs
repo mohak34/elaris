@@ -1121,7 +1121,7 @@ fn startup_explanation_follows_the_selected_mode() {
     for (mode, detail) in [
         (
             elaris_core::settings::StartupMode::BlankWindow,
-            "Pinned tabs stay available.",
+            "Only favourites and pinned tabs come back.",
         ),
         (
             elaris_core::settings::StartupMode::RestoreSession,
@@ -1491,6 +1491,10 @@ fn settings_entries_use_curly_apostrophes_and_keep_search_aliases() {
     assert_target("Open pinned pages on launch", "setting-pinned-restore-home");
     assert_target("Archive tabs you haven't used", "setting-auto-archive");
     assert_target("Archive tabs you haven’t used", "setting-auto-archive");
+    assert_target(
+        "Hide the Downloads button at startup",
+        "setting-hide-idle-downloads",
+    );
     assert_target(
         "Ask websites not to sell or share my personal information",
         "setting-global-privacy-control",

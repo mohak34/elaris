@@ -27,13 +27,20 @@ set(ELARIS_RUST_DIR "${CMAKE_BINARY_DIR}/elaris-rust-dependencies")
 if(IS_SYMLINK "${ELARIS_RUST_DIR}/compiled/Libraries")
     file(REMOVE "${ELARIS_RUST_DIR}/compiled/Libraries")
 endif()
-file(GLOB_RECURSE rust_sources CONFIGURE_DEPENDS RELATIVE "${CMAKE_SOURCE_DIR}"
-    "${CMAKE_SOURCE_DIR}/Libraries/LibWebView/Rust/*"
-    "${CMAKE_SOURCE_DIR}/Services/Compositor/Rust/*.rs"
-    "${CMAKE_SOURCE_DIR}/Services/Compositor/Rust/*.toml")
-list(APPEND rust_sources Libraries/RustPanic.rs Libraries/RustDemangle.rs)
+set(compositor_root "${CMAKE_SOURCE_DIR}/Services/Compositor")
+file(GLOB_RECURSE compositor_entries LIST_DIRECTORIES true "${compositor_root}/Rust/*")
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${compositor_root}" "${compositor_root}/Rust")
+foreach(entry IN LISTS compositor_entries)
+    if(IS_DIRECTORY "${entry}")
+        set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${entry}")
+    endif()
+endforeach()
+file(GLOB_RECURSE compositor_sources RELATIVE "${CMAKE_SOURCE_DIR}"
+    "${compositor_root}/Rust/*.rs" "${compositor_root}/Rust/*.toml" "${compositor_root}/*.ipc")
+file(GLOB_RECURSE webview_sources RELATIVE "${CMAKE_SOURCE_DIR}" "${CMAKE_SOURCE_DIR}/Libraries/LibWebView/Rust/*")
+list(APPEND webview_sources Libraries/RustPanic.rs Libraries/RustDemangle.rs)
 elaris_stage_ladybird("${ELARIS_RUST_DIR}"
-    "Cargo.lock;Cargo.toml;Meta/CMake/rust_crate.cmake;Meta/CMake/licenses.cmake;${rust_sources}"
+    "Cargo.lock;Cargo.toml;Meta/CMake/rust_crate.cmake;Meta/CMake/licenses.cmake;${compositor_sources};${webview_sources}"
     rust-dependencies compact-tile-surfaces live-content-frame-size ctrl-wheel-compositor peek-compositor extension-copies-rust)
 file(GLOB rust_peers RELATIVE "${CMAKE_SOURCE_DIR}"
     "${CMAKE_SOURCE_DIR}/Libraries/*" "${CMAKE_SOURCE_DIR}/Services/*" "${CMAKE_SOURCE_DIR}/Meta/*")
