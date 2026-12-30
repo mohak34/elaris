@@ -68,7 +68,7 @@ impl PageMenuState {
 
     #[cfg(test)]
     pub(crate) fn show_for_capture(&mut self, tab: TabId, point: PointerPress, menu: PageMenu) {
-        self.anchor = Some((tab, point, menu.press));
+        self.pending = Some((tab, Opener::Pointer(point, menu.press)));
         assert!(self.receive(tab, menu));
     }
 
