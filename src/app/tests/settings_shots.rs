@@ -70,7 +70,7 @@ fn modal_actions_follow_the_panel_corners_and_stay_clear_of_content() {
             "space-editor",
             "space-cancel",
             "space-save",
-            "space-delete",
+            "space-profile-options",
         ),
     ] {
         for (_, size) in SIZES {
@@ -98,7 +98,14 @@ fn modal_actions_follow_the_panel_corners_and_stay_clear_of_content() {
             let [left, top, width, height] = surface.rect;
             let [x, y, w, h] = find(cancel).rect;
             let [sx, sy, sw, sh] = find(submit).rect;
-            let inset = x - left;
+            let inset = if fixture_key == "spaces-edit" {
+                let [dx, dy, dw, dh] = find("space-delete").rect;
+                assert_eq!([dy, dw, dh], [y, h, h]);
+                assert_eq!(x - dx - dw, elaris_ui::tok::space::S2);
+                dx - left
+            } else {
+                x - left
+            };
             let close = |a: f32, b: f32| {
                 assert!(
                     (a - b).abs() <= 0.5,

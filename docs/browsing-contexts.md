@@ -23,8 +23,9 @@ the current Space's profile and container.
 stay shared. Separate containers do not hide network activity. You can
 [choose where extensions work](configuration.md#extensions-and-containers).
 
-**Edit Space** shows whether the profile is separate. You can change the default
-container within that profile. If the change affects open tabs, choose **Leave
+In **Edit Space**, use the arrows to reorder Spaces. **Share Profile with…**
+appears only when another Space uses the same profile. You can change the search
+engine and default container. If the change affects open tabs, choose **Leave
 them** to keep their current logins or **Reload open tabs** to reopen eligible
 regular and pinned tabs in the new container. Save unfinished work first.
 Reloading loses form contents and Back and Forward history. Staying on a page

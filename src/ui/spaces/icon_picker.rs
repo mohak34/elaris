@@ -3,6 +3,7 @@
 use elaris_ui::{AnimExt, Color, El, Spring, Transition, Tx, col, el, icon, row, tok::space};
 
 use crate::app::{AppState, space_actions::SpaceEditor};
+use crate::ui::components::controls::icon_button_frame;
 use crate::ui::icons;
 use crate::ui::theme::{self, Theme};
 
@@ -117,10 +118,43 @@ pub(super) fn header(state: &AppState, editor: &SpaceEditor, theme: &Theme, comp
         .modal_tx(true, close)
         .focus_return(BUTTON)
     });
-    let header = row()
+    let mut header = row().key("space-order").w_full().center();
+    let editing = editor.target.is_some();
+    if editing && state.can_add_space() && !open {
+        header = header.child(
+            icon_button_frame("space-new", "New Space", theme::ACTION_HEIGHT, theme)
+                .radius(theme::ACTION_HEIGHT / 2.0)
+                .fill(theme.dialog_well())
+                .role("button")
+                .press_on_return()
+                .pin(None, Some(0.0), Some(0.0), None)
+                .transition(Transition::opacity().combined(Transition::scale(0.7)))
+                .child(icon(&icons::PLUS, theme::ICON).color(theme.icon))
+                .on_press_tx(|state: &mut AppState, tx| state.open_space_editor(None, tx)),
+        );
+    }
+    let neighbour = |step| {
+        editor
+            .target
+            .filter(|_| state.browser.spaces().len() > 1)
+            .map(|id| order_side(state, theme, id, step, open))
+    };
+    let row = row()
         .w_full()
         .center()
-        .child(button(state, editor, theme, size));
+        .gap(10.0)
+        .mt(if editing {
+            if compact {
+                space::S3
+            } else {
+                theme::ACTION_HEIGHT
+            }
+        } else {
+            0.0
+        })
+        .children(neighbour(-1))
+        .child(button(state, editor, theme, size))
+        .children(neighbour(1));
     let drawer = el()
         .key("space-icon-drawer")
         .w_full()
@@ -131,8 +165,76 @@ pub(super) fn header(state: &AppState, editor: &SpaceEditor, theme: &Theme, comp
     col()
         .key("space-icon-picker")
         .w_full()
-        .child(header)
+        .child(header.child(row))
         .child(drawer)
+}
+
+fn order_side(
+    state: &AppState,
+    theme: &Theme,
+    id: elaris_session::spaces::SpaceId,
+    step: isize,
+    open: bool,
+) -> El {
+    let spaces = state.browser.spaces();
+    let neighbour = spaces.neighbour(id, step).and_then(|n| spaces.get(n));
+    let earlier = step < 0;
+    let arrow = icon_button_frame(
+        &format!("space-move-{step}"),
+        if earlier {
+            "Move earlier"
+        } else {
+            "Move later"
+        },
+        theme::ACTION_HEIGHT,
+        theme,
+    )
+    .role("button")
+    .press_on_return()
+    .radius(theme::ACTION_HEIGHT / 2.0)
+    .child(
+        icon(&icons::CHEVRON_RIGHT, theme::ICON)
+            .rotate(if earlier { std::f32::consts::PI } else { 0.0 })
+            .color(theme.text_muted),
+    );
+    let arrow = if neighbour.is_some() {
+        arrow.on_press_tx(move |state: &mut AppState, tx| state.move_space(id, step, tx))
+    } else {
+        arrow.disabled(true).opacity(theme.disabled_opacity)
+    };
+    let picture = el()
+        .size(36.0, 36.0)
+        .center()
+        .inert()
+        .a11y_hidden()
+        .children(neighbour.map(|space| {
+            el().key(format!("space-neighbour-{}", space.id.raw()))
+                .size(36.0, 36.0)
+                .center()
+                .fill(theme.dialog_well())
+                .radius(18.0)
+                .transition(
+                    Transition::opacity().combined(Transition::offset(12.0 * step as f32, 0.0)),
+                )
+                .child(super::mark(space.icon.as_deref(), theme.text_muted))
+        }));
+    let side = row()
+        .center_y()
+        .gap(10.0)
+        .key(format!("space-side-{step}"))
+        .offset(if open { 26.0 * step as f32 } else { 0.0 }, 0.0)
+        .opacity(if open { 0.0 } else { 1.0 })
+        .opacity_motion(theme::SPACE_SETTLE);
+    let side = if earlier {
+        side.child(arrow).child(picture)
+    } else {
+        side.child(picture).child(arrow)
+    };
+    if open {
+        side.inert().a11y_hidden()
+    } else {
+        side
+    }
 }
 
 fn button(state: &AppState, editor: &SpaceEditor, theme: &Theme, size: f32) -> El {

@@ -49,7 +49,6 @@ pub(crate) fn engine_options(state: &AppState) -> Vec<(Option<String>, String)> 
 pub(super) fn engine_picker(
     state: &AppState,
     theme: &Theme,
-    width: f32,
     platform_popup: bool,
     overlays: &mut Vec<El>,
 ) -> El {
@@ -58,29 +57,24 @@ pub(super) fn engine_picker(
         .editor
         .as_ref()
         .and_then(|editor| editor.engine.clone());
-    let picker = Dropdown::new(AppState::SPACE_SEARCH_ENGINE_PICKER, "Search engine")
-        .pill(super::editor::field_height(state))
-        .width(width)
+    let control = Dropdown::new(AppState::SPACE_SEARCH_ENGINE_PICKER, "Search engine")
+        .width(164.0)
         .options(engine_options(state))
         .current(current)
         .on_choose(AppState::pick_space_engine);
-    if platform_popup {
-        picker.build_platform_popup(state, theme)
-    } else {
-        picker.build(state, theme, overlays)
-    }
+    picker(control, state, theme, platform_popup, overlays)
 }
 
 fn picker<T: Clone + PartialEq + 'static>(
     control: Dropdown<T>,
     state: &AppState,
     theme: &Theme,
+    platform_popup: bool,
     overlays: &mut Vec<El>,
 ) -> El {
-    let control = control
-        .width(136.0)
-        .pill(super::editor::field_height(state) - 2.0 * elaris_ui::tok::space::S1);
-    if crate::ui::components::menu::native_menus() {
+    let control =
+        control.pill(super::editor::field_height(state) - 2.0 * elaris_ui::tok::space::S1);
+    if platform_popup {
         control.build_platform_popup(state, theme)
     } else {
         control.build(state, theme, overlays)
@@ -99,6 +93,7 @@ pub(super) fn shared_space_picker(
         .find(|(id, _)| state.browser.space_profile(*id) == editor.profile)
         .map_or(editor.source, |(id, _)| *id);
     let control = Dropdown::new(AppState::SHARED_SPACE_PICKER, "Share Profile with…")
+        .width(136.0)
         .options(options)
         .current(source)
         .lead(|state, theme, id| {
@@ -106,7 +101,13 @@ pub(super) fn shared_space_picker(
             Some(super::mark(space.icon.as_deref(), theme.icon).a11y_hidden())
         })
         .on_choose(AppState::pick_shared_space);
-    picker(control, state, theme, overlays)
+    picker(
+        control,
+        state,
+        theme,
+        crate::ui::components::menu::native_menus(),
+        overlays,
+    )
 }
 
 pub(super) fn container_picker(
@@ -132,6 +133,7 @@ pub(super) fn container_picker(
         options.push((None, "New Container…"));
     }
     let control = Dropdown::new(AppState::CONTAINER_PICKER, "Container")
+        .width(136.0)
         .options(options)
         .current(Some(editor.container))
         .lead(|state, theme, id| {
@@ -140,7 +142,13 @@ pub(super) fn container_picker(
             Some(crate::ui::profiles::container_icon(info, theme))
         })
         .on_choose(AppState::pick_space_container);
-    picker(control, state, theme, overlays)
+    picker(
+        control,
+        state,
+        theme,
+        crate::ui::components::menu::native_menus(),
+        overlays,
+    )
 }
 
 #[cfg(test)]
@@ -156,7 +164,6 @@ mod tests {
         engine_picker(
             state,
             &theme::for_settings(&state.settings, false),
-            250.0,
             true,
             &mut Vec::new(),
         )

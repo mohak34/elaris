@@ -1,17 +1,18 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
-use elaris_session::spaces::Space;
 use elaris_ui::tok::{space, type_};
-use elaris_ui::{Align, El, ScrollSpec, TextStyle, col, el, row, text};
-use elaris_ui_kit::{Button, ButtonVariant, IconButton, Kit};
+use elaris_ui::{Align, El, ScrollSpec, TextStyle, col, el, icon, row, text};
+use elaris_ui_kit::{Button, ButtonVariant, Kit};
 
 use super::{fields, icon_picker};
 use crate::app::{AppState, space_actions::SpaceConfirm};
 use crate::ui::theme::{self, Theme};
-use crate::ui::{components::widgets, icons};
+use crate::ui::{
+    components::{controls::icon_button_frame, widgets},
+    icons,
+};
 
 pub(in crate::ui) const EDITOR_WIDTH: f32 = 320.0;
-const PICKER_WIDTH: f32 = EDITOR_WIDTH - 2.0 * theme::DIALOG_ACTION_INSET - 124.0;
 
 pub(super) fn panel_key(creating: bool) -> &'static str {
     if creating {
@@ -71,37 +72,35 @@ pub(in crate::ui) fn view(state: &AppState, theme: &Theme) -> Option<El> {
         .min_h(0.0)
         .scroll(ScrollSpec::default())
         .gap(if compact { space::S1 } else { space::S3 })
-        .pt(if compact { 0.0 } else { space::S2 });
-    if editor.confirm.is_none() {
+        .pt(if creating && !compact { space::S2 } else { 0.0 });
+    if let Some(confirm) = &editor.confirm {
+        let (key, message) = match confirm {
+            SpaceConfirm::Delete(delete) => ("space-delete-message", delete.message()),
+            SpaceConfirm::Reload => ("space-reload-question", "Reload the tabs in this Space with its new container, or leave them signed in as they are.".into()),
+        };
         body = body
-            .child(icon_picker::header(state, editor, theme, compact))
-            .child(name_row);
-    }
-    if let Some(id) = editor.target {
-        if editor.confirm.is_some() {
-            body = body.child(
+            .child(
                 text(title)
                     .role("heading")
                     .font(theme::DIALOG_TITLE)
                     .align(Align::Center)
                     .color(theme.text)
                     .w_full(),
+            )
+            .child(
+                text(message)
+                    .key(key)
+                    .font(type_::BODY)
+                    .color(theme.text)
+                    .wrap()
+                    .w_full()
+                    .px(14.0),
             );
-        }
-        if matches!(editor.confirm, Some(SpaceConfirm::Reload)) {
-            body = body.child(text("Reload the tabs in this Space with its new container, or leave them signed in as they are.")
-                .key("space-reload-question").font(type_::BODY).color(theme.text).wrap().w_full().px(space::S3));
-        } else {
-            body = body.child(edit_options(
-                state,
-                theme,
-                spaces.get(id)?,
-                &kit,
-                &mut menus,
-            ));
-        }
     } else {
-        body = body.child(profile_options(state, theme, &kit, &mut menus));
+        body = body
+            .child(icon_picker::header(state, editor, theme, compact))
+            .child(name_row)
+            .child(profile_options(state, theme, &kit, &mut menus));
     }
     body = body.children(editor.error.as_ref().map(|error| {
         text(error.clone())
@@ -143,8 +142,22 @@ pub(in crate::ui) fn view(state: &AppState, theme: &Theme) -> Option<El> {
             "space-save",
         ),
     };
-    let actions =
-        widgets::dialog_actions(&kit, [action(cancel, "space-cancel"), action(submit, key)]);
+    let delete = (!creating && editor.confirm.is_none() && spaces.len() > 1).then(|| {
+        icon_button_frame("space-delete", "Delete Space", action_height, theme)
+            .role("button")
+            .press_on_return()
+            .radius(action_height / 2.0)
+            .fill(well)
+            .child(icon(&icons::TRASH, theme::ICON).color(theme.danger))
+            .on_press_tx(AppState::ask_delete_space)
+    });
+    let actions = row()
+        .w_full()
+        .padding(theme::DIALOG_ACTION_INSET)
+        .gap(space::S2)
+        .children(delete)
+        .child(action(cancel, "space-cancel").w(0.0).grow(1.0))
+        .child(action(submit, key).w(0.0).grow(1.0));
     let panel = widgets::block_pointer(col())
         .key(panel_key(creating))
         .w_full()
@@ -212,145 +225,44 @@ fn profile_options(state: &AppState, theme: &Theme, kit: &Kit, menus: &mut Vec<E
                     .a11y_hidden(),
             )
     };
-    let switch = elaris_ui_kit::Switch::new(editor.separate)
-        .label("Separate Profile")
-        .hide_label()
-        .control_size(elaris_ui_kit::ControlSize::Regular)
-        .disabled(editor.target.is_some())
-        .on_toggle(AppState::toggle_separate_profile)
-        .build(kit)
-        .key("space-separate-profile")
-        .mr(6.0);
-    let mut well = col()
-        .key("space-profile-options")
-        .w_full()
-        .radius(height / 2.0)
-        .continuous_corners()
-        .fill(theme.dialog_well())
-        .child(setting("Separate Profile").child(switch));
-    let divider = || el().w_full().h(0.5).fill(theme.separator);
+    let mut rows = Vec::new();
+    if editor.target.is_none() {
+        let switch = elaris_ui_kit::Switch::new(editor.separate)
+            .label("Separate Profile")
+            .hide_label()
+            .control_size(elaris_ui_kit::ControlSize::Regular)
+            .on_toggle(AppState::toggle_separate_profile)
+            .build(kit)
+            .key("space-separate-profile")
+            .mr(6.0);
+        rows.push(setting("Separate Profile").child(switch));
+    }
     if !editor.separate {
-        well = well.child(divider()).child(
+        rows.push(
             setting("Share Profile with…")
                 .child(fields::shared_space_picker(state, theme, editor, menus)),
         );
     }
     if !editor.separate || editor.target.is_some() {
-        well = well.child(divider()).child(
+        rows.push(
             setting("Container").child(fields::container_picker(state, theme, editor, menus)),
         );
     }
-    well
-}
-
-fn field_row(label: &'static str, field: El, theme: &Theme) -> El {
-    row()
-        .w_full()
-        .center_y()
-        .justify_between()
-        .pl(space::S2)
-        .child(
-            text(label)
-                .font(type_::BODY)
-                .color(theme.text)
-                .a11y_hidden(),
-        )
-        .child(field)
-}
-
-fn pickers(state: &AppState, theme: &Theme, kit: &Kit, menus: &mut Vec<El>) -> El {
-    let native = crate::ui::components::menu::native_menus();
-    let options = col()
-        .w_full()
-        .gap(if field_height(state) == theme::ACTION_HEIGHT {
-            space::S1
-        } else {
-            space::S2
-        })
-        .child(profile_options(state, theme, kit, menus));
-    options.child(field_row(
-        "Search",
-        fields::engine_picker(state, theme, PICKER_WIDTH, native, menus),
-        theme,
-    ))
-}
-
-fn edit_options(
-    state: &AppState,
-    theme: &Theme,
-    space: &Space,
-    kit: &Kit,
-    menus: &mut Vec<El>,
-) -> El {
-    let spaces = state.browser.spaces();
-    if let Some(SpaceConfirm::Delete(delete)) = state
-        .spaces_ui
-        .editor
-        .as_ref()
-        .and_then(|editor| editor.confirm.as_ref())
-    {
-        return col().w_full().px(14.0).child(
-            text(delete.message())
-                .key("space-delete-message")
-                .font(type_::BODY)
-                .color(theme.text)
-                .wrap()
-                .w_full(),
-        );
+    if editor.target.is_some() {
+        let native = crate::ui::components::menu::native_menus();
+        rows.push(setting("Search").child(fields::engine_picker(state, theme, native, menus)));
     }
-    let mut options = pickers(state, theme, kit, menus);
-    let mut manage = row().w_full().center_y().gap(space::S2);
-    if state.can_add_space() {
-        manage = manage.child(
-            Button::new("New Space…")
-                .on_press_tx(|state: &mut AppState, tx| state.open_space_editor(None, tx))
-                .build(kit)
-                .key("space-new")
-                .w(0.0)
-                .grow(1.0),
-        );
-    }
-    if spaces.len() > 1 {
-        let id = space.id;
-        let compact = field_height(state) == theme::ACTION_HEIGHT;
-        let mover = |label: &'static str, step, glyph| {
-            let disabled = spaces.neighbour(id, step).is_none();
-            let move_space =
-                move |state: &mut AppState, tx: &mut elaris_ui::Tx| state.move_space(id, step, tx);
-            let button = if compact {
-                IconButton::new(glyph)
-                    .help(label)
-                    .disabled(disabled)
-                    .on_press_tx(move_space)
-                    .build(kit)
-            } else {
-                Button::new(label)
-                    .disabled(disabled)
-                    .on_press_tx(move_space)
-                    .build(kit)
-                    .w(0.0)
-                    .grow(1.0)
-            };
-            button.key(format!("space-move-{step}"))
-        };
-        let moves = row()
-            .gap(space::S2)
-            .child(mover("Move earlier", -1, &icons::BACK))
-            .child(mover("Move later", 1, &icons::FORWARD));
-        if compact {
-            manage = manage.child(moves);
-        } else {
-            options = options.child(moves.w_full());
+    let mut well = col()
+        .key("space-profile-options")
+        .w_full()
+        .radius(height / 2.0)
+        .continuous_corners()
+        .fill(theme.dialog_well());
+    for (i, row) in rows.into_iter().enumerate() {
+        if i > 0 {
+            well = well.child(el().w_full().h(0.5).fill(theme.separator));
         }
-        manage = manage.child(
-            Button::new("Delete")
-                .variant(ButtonVariant::Danger)
-                .on_press_tx(AppState::ask_delete_space)
-                .build(kit)
-                .key("space-delete")
-                .w(0.0)
-                .grow(1.0),
-        );
+        well = well.child(row);
     }
-    options.child(manage)
+    well
 }

@@ -1222,6 +1222,47 @@ fn compact_space_drawer_keeps_the_grid_above_the_footer() {
 }
 
 #[test]
+fn edit_space_moves_to_both_ends_without_wrapping() {
+    let mut window = window();
+    let id = window.state.browser.active_space();
+    window.update(|state, tx| state.open_space_editor(Some(id), tx));
+    settle(&mut window);
+    assert!(window.presented("space-separate-profile").is_none());
+    for (step, index) in [(-1, 0), (1, 1), (1, 1), (-1, 0)] {
+        press_editor(&mut window, &format!("space-move-{step}"));
+        settle(&mut window);
+        assert_eq!(window.state.browser.spaces().index_of(id), Some(index));
+    }
+}
+
+#[test]
+fn editing_a_space_with_its_own_profile_keeps_container_and_search() {
+    let state = AppState::new(Some("elaris://newtab"));
+    let mut window = Runtime::new(state, crate::ui::view, (1080.0, 720.0), Env::default());
+    let id = window.state.browser.active_space();
+    for single in [true, false] {
+        if !single {
+            let other = crate::profiles::other_profile_id();
+            window.state.browser.add_profile(other, None);
+            window
+                .state
+                .browser
+                .create_space("Work", None, None, other)
+                .unwrap();
+        }
+        window.update(|state, tx| state.open_space_editor(Some(id), tx));
+        settle(&mut window);
+        for key in ["space-move--1", "space-move-1", "space-delete"] {
+            assert_eq!(window.presented(key).is_none(), single, "{key}");
+        }
+        assert!(window.presented("space-separate-profile").is_none());
+        assert!(window.presented("shared-space-field").is_none());
+        assert!(window.presented("space-container-field").is_some());
+        assert!(window.presented("space-search-engine-field").is_some());
+    }
+}
+
+#[test]
 fn space_icons_can_be_chosen_discarded_and_cleared() {
     let mut window = window();
     let click = |window: &mut Runtime<AppState>, key: &str| {
