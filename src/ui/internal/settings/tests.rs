@@ -1076,18 +1076,22 @@ fn jumping_to_a_section_taller_than_the_pane_reveals_its_heading() {
 }
 
 #[test]
-fn jumping_to_tall_profiles_reveals_the_new_profile_button() {
-    let (_dir, listed) = two_profiles();
+fn jumping_to_tall_spaces_reveals_the_new_space_button() {
     let mut state = settings_state("settings-general");
-    state.profile_directory = listed;
-    state.settings.profile_switch_mode = elaris_core::settings::ProfileSwitchMode::NewWindow;
+    let profile = state.browser.active_profile();
+    for name in ["Work", "Reading", "Travel", "Study", "Projects", "News"] {
+        state
+            .browser
+            .create_space(name, None, None, profile)
+            .unwrap();
+    }
     let mut ui = runtime_sized(state, (1280.0, 480.0));
     let [_, top, _, height] = rect(&ui, SCROLL).unwrap();
-    let [_, start, _, h] = rect(&ui, "settings-section-Profiles").unwrap();
+    let [_, start, _, h] = rect(&ui, "settings-section-Spaces").unwrap();
     assert!(h > height && start > top + height);
 
-    click(&mut ui, "jump-settings-section-Profiles");
-    let [_, y, _, button_height] = rect(&ui, "profile-create").unwrap();
+    click(&mut ui, "jump-settings-section-Spaces");
+    let [_, y, _, button_height] = rect(&ui, "space-create").unwrap();
     assert!(y >= top && y + button_height <= top + height);
 }
 
