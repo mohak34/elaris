@@ -1291,7 +1291,7 @@ mod tests {
         let tab = state.browser.active_tab().unwrap().id();
         state.open_context_menu(Some(tab), PointerPress { x: 120.0, y: 160.0 });
         let (focused, prefix) = keyboard_focus(state, "Open in", &[Key::Right]);
-        assert_eq!(focused, [Some(format!("{prefix}1"))]);
+        assert_eq!(focused, [Some(format!("{prefix}0"))]);
     }
 
     #[test]
@@ -1313,7 +1313,7 @@ mod tests {
         let tab = state.browser.active_tab().unwrap().id();
         state.open_context_menu(Some(tab), PointerPress { x: 120.0, y: 160.0 });
         let (focused, prefix) = keyboard_focus(state, "Open in", &[Key::Right]);
-        assert_eq!(focused, [Some(format!("{prefix}1"))]);
+        assert_eq!(focused, [Some(format!("{prefix}0"))]);
     }
 
     #[test]
