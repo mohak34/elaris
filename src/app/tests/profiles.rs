@@ -2222,7 +2222,7 @@ fn a_failed_space_creation_keeps_the_name_for_retry() {
     let mut state = AppState::new_in(&ProfileShared::detached(), None);
     let tx = &mut Tx::default();
     state.open_space_editor(None, tx);
-    state.choose_space_data(crate::app::space_actions::SpaceData::Everything);
+    state.toggle_separate_profile();
     state.spaces_ui.editor.as_mut().unwrap().name.text = "Work".into();
     state.save_space_editor(tx);
     let editor = state.spaces_ui.editor.as_ref().unwrap();

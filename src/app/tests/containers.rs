@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 use super::*;
-use crate::app::space_actions::SpaceData;
 use crate::engine::{Command, Engine, SessionCommand, ViewCommand};
 use crate::tab::TabSection;
 use elaris_core::context::{ContainerId, ContextKey, ProfileId};
@@ -46,12 +45,55 @@ fn containers_group_spaces_by_site_and_keep_the_earliest_name_before_extras() {
     let list = state.containers();
     assert_eq!(
         list.iter().map(|s| s.label).collect::<Vec<_>>(),
-        ["Home", "University", "Client", "Old Gmail"]
+        ["Home", "Work", "Client", "Old Gmail"]
     );
     assert_eq!(list[0].space, Some(first));
     assert_eq!((list[1].profile, list[1].container), (home, work));
     assert_eq!(list[1].color, elaris_core::appearance::AccentColor::Green);
     assert!(list[2..].iter().all(|s| s.space.is_none()));
+    crate::app::unregister_window(state.window_id);
+}
+
+#[test]
+fn sharing_groups_spaces_by_profile_and_resets_the_container_on_change() {
+    let root = tempfile::tempdir().unwrap();
+    let host = crate::profiles::host(Paths::for_profile_root(root.path())).unwrap();
+    let home = ProfileId::DEFAULT;
+    let other = host.create("School").unwrap();
+    let campus = host
+        .services(other)
+        .unwrap()
+        .lease()
+        .create_container("Lab", "purple")
+        .unwrap();
+    let mut state = AppState::new(Some(MAIL));
+    let first = state.browser.active_space();
+    state.browser.rename_space(first, "Personal");
+    state
+        .browser
+        .create_space("Work", None, None, home)
+        .unwrap();
+    state.represent_profile(other.raw()).unwrap();
+    let school = state
+        .browser
+        .create_space("School", None, None, other)
+        .unwrap();
+    state
+        .browser
+        .set_space_container(school, Some(campus.raw()));
+    state.open_space_editor(None, &mut Tx::default());
+    assert_eq!(
+        state.shared_profiles(),
+        [(first, "Personal, Work".into()), (school, "School".into())]
+    );
+    state.pick_shared_space(school);
+    let draft = state.spaces_ui.editor.as_ref().unwrap();
+    assert_eq!((draft.profile, draft.container), (other, campus));
+    state.pick_shared_space(first);
+    assert_eq!(
+        state.spaces_ui.editor.as_ref().unwrap().container,
+        ContainerId::DEFAULT
+    );
     crate::app::unregister_window(state.window_id);
 }
 
@@ -97,35 +139,48 @@ fn new_spaces_share_separate_or_isolate_data_and_editing_preserves_the_choice() 
     let mut tx = Tx::default();
     let first = state.browser.active_space();
     state.browser.rename_space(first, "Personal");
-    for (name, data) in [
-        ("Reading", SpaceData::Share),
-        ("University", SpaceData::Containers),
-        ("Client", SpaceData::Everything),
-    ] {
+    for name in ["Reading", "University", "Client"] {
         state.switch_space(first, &mut tx);
         state.open_space_editor(None, &mut tx);
         let editor = state.spaces_ui.editor.as_mut().unwrap();
-        assert_eq!((editor.data, editor.source), (SpaceData::Share, first));
+        assert!(!editor.separate);
+        assert_eq!(editor.source, first);
         editor.name = elaris_ui::TextEdit::new(name);
-        state.choose_space_data(data);
+        editor.icon = Some("planet".into());
+        if name == "Client" {
+            state.toggle_separate_profile();
+        } else if name == "University" {
+            state.pick_space_container(None);
+            let draft = state.container_editor.as_mut().unwrap();
+            draft.name = elaris_ui::TextEdit::new("School");
+            draft.icon = Some("graduation".into());
+            state.save_container(&mut tx);
+            let editor = state.spaces_ui.editor.as_ref().unwrap();
+            assert_eq!(editor.name.text, name);
+            assert_eq!(editor.icon.as_deref(), Some("planet"));
+            assert_eq!(editor.container, lease.containers().unwrap()[0].id);
+        }
         state.save_space_editor(&mut tx);
         let id = state.browser.active_space();
         let key = state.browser.space_container_key(id).unwrap();
-        match data {
-            SpaceData::Share => assert_eq!(key, (home, ContainerId::DEFAULT)),
-            SpaceData::Containers => {
+        match name {
+            "Reading" => assert_eq!(key, (home, ContainerId::DEFAULT)),
+            "University" => {
                 let entries = lease.containers().unwrap();
-                assert_eq!(entries[0].name, name);
+                assert_eq!(entries[0].name, "School");
                 assert_eq!(key, (home, entries[0].id));
             }
-            SpaceData::Everything => {
+            _ => {
                 assert_ne!(key.0, home);
                 assert_eq!(key.1, ContainerId::DEFAULT);
             }
         }
         let page = state.browser.open_tab(MAIL).unwrap();
         state.open_space_editor(Some(id), &mut tx);
-        assert_eq!(state.spaces_ui.editor.as_ref().unwrap().data, data);
+        state.toggle_separate_profile();
+        let editor = state.spaces_ui.editor.as_ref().unwrap();
+        assert_eq!(editor.separate, name == "Client");
+        assert_eq!(editor.container, key.1);
         state.save_space_editor(&mut tx);
         assert!(state.spaces_ui.editor.is_none());
         assert_eq!(state.browser.tab(page).unwrap().site().key(), key);
@@ -178,12 +233,20 @@ fn failed_container_creation_leaves_no_partial_space_or_storage() {
     let lease = host.services(ProfileId::DEFAULT).unwrap().lease();
     let mut state = AppState::new(Some(MAIL));
     let mut tx = Tx::default();
-    for data in [SpaceData::Containers, SpaceData::Everything] {
+    for separate in [false, true] {
         state.open_space_editor(None, &mut tx);
-        state.choose_space_data(data);
-        state.spaces_ui.editor.as_mut().unwrap().name = elaris_ui::TextEdit::new("bad\nname");
-        state.save_space_editor(&mut tx);
-        assert!(state.spaces_ui.editor.as_ref().unwrap().error.is_some());
+        if separate {
+            state.toggle_separate_profile();
+            state.spaces_ui.editor.as_mut().unwrap().name = elaris_ui::TextEdit::new("bad\nname");
+            state.save_space_editor(&mut tx);
+            assert!(state.spaces_ui.editor.as_ref().unwrap().error.is_some());
+        } else {
+            state.pick_space_container(None);
+            state.container_editor.as_mut().unwrap().name = elaris_ui::TextEdit::new("bad\nname");
+            state.save_container(&mut tx);
+            assert!(state.profile_error.is_some());
+            state.close_container_editor();
+        }
         assert_eq!(state.browser.spaces().len(), 1);
         assert!(lease.containers().unwrap().is_empty());
         assert_eq!(host.list().unwrap().len(), 1);
@@ -244,7 +307,7 @@ fn a_space_default_applies_to_new_tabs_only_and_survives_a_restart() {
 }
 
 #[test]
-fn separate_containers_are_created_once_on_save_and_reload_only_on_request() {
+fn creating_a_container_returns_to_the_space_and_reloads_only_on_request() {
     let root = tempfile::tempdir().unwrap();
     let host = crate::profiles::host(Paths::for_profile_root(root.path())).unwrap();
     let home = ProfileId::DEFAULT;
@@ -275,11 +338,37 @@ fn separate_containers_are_created_once_on_save_and_reload_only_on_request() {
         window.pointer_up(x, y);
         window.frame(1.0);
     };
-    click(&mut window, "space-containers");
+    click(&mut window, "space-container-field");
+    click(&mut window, "space-container-item1");
+    window.state.container_editor.as_mut().unwrap().name = elaris_ui::TextEdit::new("Work");
+    click(&mut window, "space-icon-button");
+    window.key(elaris_ui::KeyEvent {
+        key: elaris_ui::Key::Escape,
+        mods: Default::default(),
+    });
+    window.frame(1.0);
+    assert!(window.state.container_editor.is_some());
+    window.update(|_, tx| assert_eq!(tx.focused(), Some("space-icon-button")));
+    click(&mut window, "space-icon-button");
+    for key in [elaris_ui::Key::Right, elaris_ui::Key::Enter] {
+        window.key(elaris_ui::KeyEvent {
+            key,
+            mods: Default::default(),
+        });
+        super::settle(&mut window);
+    }
+    assert!(window.state.open_dropdown.is_none());
+    window.update(|_, tx| assert_eq!(tx.focused(), Some("space-icon-button")));
     assert!(lease.containers().unwrap().is_empty());
+    click(&mut window, "container-save");
+    assert_eq!(
+        lease.containers().unwrap()[0].icon.as_deref(),
+        Some("location")
+    );
+    assert_eq!(lease.containers().unwrap().len(), 1);
     click(&mut window, "space-save");
     assert!(window.presented("space-reload-question").is_some());
-    assert!(lease.containers().unwrap().is_empty());
+    assert_eq!(lease.containers().unwrap().len(), 1);
     click(&mut window, "space-reload");
     let work = lease.containers().unwrap()[0].id;
     let page = window.state.browser.active_tab().unwrap();
@@ -553,7 +642,7 @@ fn moving_a_tab_only_changes_its_mark_and_reload_as_replaces_just_that_tab() {
     };
     assert_eq!(marked(&state), None);
     assert!(state.browser.move_tab_to_space(page, home));
-    assert_eq!(marked(&state).as_deref(), Some("University"));
+    assert_eq!(marked(&state).as_deref(), Some("Campus"));
     assert!(state.browser.move_tab_to_space(page, campus));
     assert_eq!(marked(&state), None);
     assert_eq!(state.browser.tab(page).unwrap().container_id(), university);
@@ -583,6 +672,39 @@ fn moving_a_tab_only_changes_its_mark_and_reload_as_replaces_just_that_tab() {
     assert_eq!(copy.container_id(), ContainerId::DEFAULT);
     assert!(state.tab_container(copy).is_none());
     crate::app::unregister_window(state.window_id);
+}
+
+#[test]
+fn editing_containers_keeps_their_identity_and_updates_open_windows() {
+    use elaris_core::appearance::AccentColor;
+    let root = tempfile::tempdir().unwrap();
+    let host = crate::profiles::host(Paths::for_profile_root(root.path())).unwrap();
+    let profile = ProfileId::DEFAULT;
+    let lease = host.services(profile).unwrap().lease();
+    let named = lease.create_container("Old name", "blue").unwrap();
+    let mut state = AppState::new(Some(MAIL));
+    let mut other = AppState::new(Some(MAIL));
+    state.sync_profile_directory();
+    for (id, name) in [(ContainerId::DEFAULT, "Personal"), (named, "School")] {
+        state.edit_existing_container(profile, id);
+        let draft = state.container_editor.as_mut().unwrap();
+        assert_eq!(draft.icon.as_deref(), Some("person"));
+        draft.name = elaris_ui::TextEdit::new(name);
+        draft.icon = Some("graduation".into());
+        draft.color = AccentColor::Orange;
+        state.save_container(&mut Tx::default());
+        assert!(state.profile_error.is_none(), "{:?}", state.profile_error);
+        other.sync_profile_directory();
+        let info = other.container_info(profile, id).unwrap();
+        assert_eq!(
+            (info.label, info.icon, info.color),
+            (name, Some("graduation"), AccentColor::Orange)
+        );
+    }
+    assert_eq!(lease.containers().unwrap().len(), 1);
+    for window in [state, other] {
+        crate::app::unregister_window(window.window_id);
+    }
 }
 
 #[test]
@@ -617,7 +739,11 @@ fn container_tabs_keep_their_owner_through_navigation_popups_and_transfer() {
     state.container_editor.as_mut().unwrap().name = elaris_ui::TextEdit::new("Office");
     let mut tx = Tx::default();
     state.save_container(&mut tx);
-    assert!(state.container_editor.is_none(), "{:?}", state.profile_error);
+    assert!(
+        state.container_editor.is_none(),
+        "{:?}",
+        state.profile_error
+    );
     let id = state.containers_of(profile).unwrap()[0].id;
     let key = ContextKey::Persistent(profile, id);
     state.open_in_container(profile, id, MAIL, &mut tx);
@@ -1652,7 +1778,7 @@ fn pending_space_container_changes_guard_deletion_before_the_next_save() {
     let mut tx = Tx::default();
     let space = one.browser.active_space();
     one.open_space_editor(Some(space), &mut tx);
-    one.choose_space_data(SpaceData::Containers);
+    one.pick_space_container(Some(lease.create_container("Work", "blue").unwrap()));
     one.save_space_editor(&mut tx);
     one.answer_space_reload(false, &mut tx);
     let work = lease.containers().unwrap()[0].id;

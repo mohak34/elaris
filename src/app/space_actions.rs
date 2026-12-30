@@ -21,13 +21,6 @@ use crate::ui::theme;
 
 const CANNOT_OPEN: &str = "This container is unavailable. Choose another Space.";
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum SpaceData {
-    Share,
-    Containers,
-    Everything,
-}
-
 /// What the Space editor asks before it acts.
 pub(crate) enum SpaceConfirm {
     /// Whether the open tabs take the new containers too.
@@ -46,7 +39,10 @@ pub(crate) struct SpaceEditor {
     /// The profile to use for the space's tabs.
     pub(crate) profile: ProfileId,
     pub(crate) source: SpaceId,
-    pub(crate) data: SpaceData,
+    pub(crate) separate: bool,
+    pub(crate) container: ContainerId,
+    /// Check the source's original default even when a different container was picked.
+    source_default: ContainerId,
     /// The question in place of the fields, if any.
     pub(crate) confirm: Option<SpaceConfirm>,
     /// `profile`'s settings when it is not the window's own, for its search providers.
@@ -289,6 +285,8 @@ impl AppState {
 
     pub(crate) const SPACE_SEARCH_ENGINE_PICKER: &str = "space-search-engine";
     pub(crate) const SHARED_SPACE_PICKER: &str = "shared-space";
+    pub(crate) const CONTAINER_PICKER: &str = "space-container";
+    pub(crate) const CONTAINER_ICON_PICKER: &str = "container-icon-picker";
     pub(crate) const SPACE_ICON_PICKER: &str = "space-icon-picker";
 
     fn dismiss_space_picker(&mut self) -> bool {
@@ -297,6 +295,7 @@ impl AppState {
                 [
                     Self::SPACE_SEARCH_ENGINE_PICKER,
                     Self::SHARED_SPACE_PICKER,
+                    Self::CONTAINER_PICKER,
                     Self::SPACE_ICON_PICKER,
                 ]
                 .contains(key)
@@ -318,17 +317,26 @@ impl AppState {
         }
         self.dismiss_space_picker();
         self.sync_profile_directory();
-        let (data, source) = existing
-            .as_ref()
-            .map_or((SpaceData::Share, self.browser.active_space()), |space| {
-                self.space_data(space.id)
-            });
-        let profile = self.browser.space_profile(target.unwrap_or(source));
+        let source = target.unwrap_or(self.browser.active_space());
+        let profile = self.browser.space_profile(source);
+        let container = self
+            .browser
+            .space_container_key(source)
+            .map_or(ContainerId::DEFAULT, |key| key.1);
+        let separate = !creating
+            && !self
+                .browser
+                .spaces()
+                .all()
+                .iter()
+                .any(|s| s.id != source && s.profile == profile.raw());
         self.spaces_ui.editor = Some(SpaceEditor {
             settings: self.draft_settings(profile),
             profile,
-            data,
+            separate,
+            container,
             source,
+            source_default: container,
             confirm: None,
             target: existing.as_ref().map(|space| space.id),
             name: TextEdit::new(existing.as_ref().map_or("", |space| space.name.as_str())),
@@ -348,81 +356,73 @@ impl AppState {
         }
     }
 
-    /// How `id` keeps its data, and the Space it shares it with or would share it with.
-    pub(crate) fn space_data(&self, id: SpaceId) -> (SpaceData, SpaceId) {
-        let active = self.browser.active_space();
-        let others = self.browser.spaces().all().iter().filter(|s| s.id != id);
-        let same = self.browser.space_container_key(id);
-        let containers = self.containers();
-        let owner = containers
-            .iter()
-            .find(|s| Some((s.profile, s.container)) == same)
-            .and_then(|s| s.space);
-        if let Some(space) = others
-            .clone()
-            .filter(|s| self.browser.space_container_key(s.id) == same)
-            .min_by_key(|s| Some(s.id) != owner)
+    pub(crate) fn toggle_separate_profile(&mut self) {
+        if let Some(editor) = self.spaces_ui.editor.as_mut()
+            && editor.target.is_none()
         {
-            return (SpaceData::Share, space.id);
+            editor.separate = !editor.separate;
+            editor.error = None;
+            self.dismiss_space_picker();
         }
-        if let Some(space) = others
-            .clone()
-            .find(|s| self.browser.space_profile(s.id) == self.browser.space_profile(id))
-        {
-            return (SpaceData::Containers, space.id);
-        }
-        (
-            SpaceData::Everything,
-            others.min_by_key(|s| s.id != active).map_or(id, |s| s.id),
-        )
     }
 
-    pub(crate) fn choose_space_data(&mut self, data: SpaceData) {
-        let Some(editor) = self.spaces_ui.editor.as_ref() else {
-            return;
-        };
-        let profile = if data == SpaceData::Everything {
-            self.browser
-                .space_profile(editor.target.unwrap_or(self.browser.active_space()))
-        } else {
-            self.browser.space_profile(editor.source)
-        };
-        let settings = self.draft_settings(profile);
-        let editor = self.spaces_ui.editor.as_mut().unwrap();
-        editor.engine = offered_engine(
-            editor.engine.take(),
-            settings.as_deref().unwrap_or(&self.settings),
-        );
-        editor.settings = settings;
-        editor.profile = profile;
-        editor.data = data;
-        editor.error = None;
-        self.dismiss_space_picker();
+    pub(crate) fn shared_profiles(&self) -> Vec<(SpaceId, String)> {
+        let mut groups = Vec::<(SpaceId, String)>::new();
+        let mut seen = std::collections::HashMap::new();
+        for space in self.browser.spaces().all() {
+            if self
+                .spaces_ui
+                .editor
+                .as_ref()
+                .is_some_and(|e| e.target == Some(space.id))
+            {
+                continue;
+            }
+            let index = *seen.entry(space.profile).or_insert_with(|| {
+                groups.push((space.id, String::new()));
+                groups.len() - 1
+            });
+            let name = &mut groups[index].1;
+            if !name.is_empty() {
+                name.push_str(", ");
+            }
+            name.push_str(&space.name);
+        }
+        groups
     }
 
     pub(crate) fn pick_shared_space(&mut self, source: SpaceId) {
+        let Some((profile, container)) = self.browser.space_container_key(source) else {
+            return;
+        };
+        let settings = self.draft_settings(profile);
         if let Some(editor) = self.spaces_ui.editor.as_mut()
             && editor.target != Some(source)
-            && self.browser.spaces().contains(source)
         {
             editor.source = source;
-            self.choose_space_data(SpaceData::Share);
+            editor.profile = profile;
+            editor.source_default = container;
+            editor.container = container;
+            editor.engine = offered_engine(
+                editor.engine.take(),
+                settings.as_deref().unwrap_or(&self.settings),
+            );
+            editor.settings = settings;
+            editor.error = None;
+            self.dismiss_space_picker();
         }
     }
 
-    pub(crate) fn space_lacks_extensions(&self, editor: &SpaceEditor) -> bool {
-        match editor.data {
-            SpaceData::Share => false,
-            SpaceData::Containers | SpaceData::Everything => !editor.target.is_some_and(|id| {
-                self.space_data(id).0 == editor.data
-                    && self
-                        .browser
-                        .space_container_key(id)
-                        .is_some_and(|(profile, container)| {
-                            self.browser.extension_access.any(profile, container)
-                        })
-                    && self.browser.space_profile(id) == editor.profile
-            }),
+    pub(crate) fn pick_space_container(&mut self, choice: Option<ContainerId>) {
+        let Some(editor) = &mut self.spaces_ui.editor else {
+            return;
+        };
+        if let Some(id) = choice {
+            editor.container = id;
+            editor.error = None;
+        } else {
+            let profile = editor.profile;
+            self.edit_container(profile, None);
         }
     }
 
@@ -505,31 +505,38 @@ impl AppState {
         let icon = editor.icon.clone();
         let engine = editor.engine.clone();
         let existing = editor.target.and_then(|id| self.browser.spaces().get(id));
-        let target = match editor.data {
-            SpaceData::Share => {
-                SpaceTarget::Existing(self.browser.space_site(editor.source).ok_or(CANNOT_OPEN)?)
+        if let Some(id) = editor.target
+            && let Some(error) = self.space_edit_refusal(id)
+        {
+            return Err(error);
+        }
+        let target = if editor.separate && editor.target.is_none() {
+            SpaceTarget::NewProfile
+        } else {
+            if self.browser.space_container_key(editor.source)
+                != Some((editor.profile, editor.source_default))
+            {
+                return Err(
+                    "The chosen Space changed in another window. Reopen the editor.".into(),
+                );
             }
-            SpaceData::Containers => SpaceTarget::Containers(editor.profile),
-            SpaceData::Everything => SpaceTarget::Everything,
+            SpaceTarget::Existing(
+                self.browser
+                    .site(editor.profile, editor.container)
+                    .ok_or(CANNOT_OPEN)?,
+            )
         };
         let source = self
             .browser
             .spaces()
             .get(editor.source)
-            .and_then(|s| s.catalog_id);
+            .and_then(|s| s.catalog_id)
+            .map(|key| (key, editor.source_default));
         self.check_space_source(source, &target)?;
         if let Some(id) = editor.target {
-            if let Some(error) = self.space_edit_refusal(id) {
-                return Err(error);
-            }
             let space = existing.ok_or("This Space is unavailable.")?;
-            let unchanged = match &target {
-                SpaceTarget::Existing(site) => self.browser.space_container_key(id) == Some(site.key()),
-                _ => {
-                    editor.data == self.space_data(id).0
-                        && editor.profile == self.browser.space_profile(id)
-                }
-            };
+            let unchanged =
+                self.browser.space_container_key(id) == Some((editor.profile, editor.container));
             let mut edit = Space {
                 name,
                 icon,
@@ -591,7 +598,7 @@ impl AppState {
         let (profile, container) = site.key();
         let Some(id) = self.browser.create_space(name, None, engine, profile) else {
             drop(site);
-            self.rollback_space_site(target, profile, container)?;
+            self.rollback_space_site(target, profile)?;
             return Err("Could not create this Space.".into());
         };
         self.browser.set_space_icon(id, icon);
@@ -636,22 +643,7 @@ impl AppState {
     ) -> Result<crate::tab::Site, String> {
         match target {
             SpaceTarget::Existing(site) => Ok(site.clone()),
-            SpaceTarget::Containers(profile) => {
-                let lease = self.browser.profile_lease(*profile).ok_or(CANNOT_OPEN)?;
-                let colors = elaris_core::appearance::AccentColor::ALL;
-                let color =
-                    colors[lease.containers().map_err(|e| e.to_string())?.len() % colors.len()];
-                let id = lease
-                    .create_container(name, color.config_key())
-                    .map_err(|e| e.to_string())?;
-                let Some(site) = self.browser.site(*profile, id) else {
-                    lease.delete_container(id).map_err(|e| e.to_string())?;
-                    return Err(CANNOT_OPEN.into());
-                };
-                self.containers_changed();
-                Ok(site)
-            }
-            SpaceTarget::Everything => {
+            SpaceTarget::NewProfile => {
                 let host = crate::profiles::opened().ok_or(CANNOT_OPEN)?;
                 let profile = host.create(name).map_err(|error| error.to_string())?;
                 if self.represent_profile(profile.raw()).is_none() {
@@ -670,19 +662,10 @@ impl AppState {
         &mut self,
         target: SpaceTarget,
         profile: ProfileId,
-        container: ContainerId,
     ) -> Result<(), String> {
         match target {
             SpaceTarget::Existing(_) => (),
-            SpaceTarget::Containers(_) => {
-                self.browser
-                    .profile_lease(profile)
-                    .ok_or(CANNOT_OPEN)?
-                    .delete_container(container)
-                    .map_err(|e| e.to_string())?;
-                self.containers_changed();
-            }
-            SpaceTarget::Everything => {
+            SpaceTarget::NewProfile => {
                 self.retire_unused_profiles();
                 crate::profiles::opened()
                     .ok_or(CANNOT_OPEN)?
@@ -705,8 +688,12 @@ impl AppState {
     }
 
     /// The editor keeps its local copy while other windows can change or delete the source.
-    fn check_space_source(&self, source: Option<u64>, target: &SpaceTarget) -> Result<(), String> {
-        let Some(key) = source else {
+    fn check_space_source(
+        &self,
+        source: Option<(u64, ContainerId)>,
+        target: &SpaceTarget,
+    ) -> Result<(), String> {
+        let Some((key, original)) = source else {
             return Ok(());
         };
         let shared = self.session_shared();
@@ -721,12 +708,9 @@ impl AppState {
                 let container = entry
                     .default_container
                     .unwrap_or(ContainerId::DEFAULT.raw());
-                entry.profile == site.profile.raw() && container == site.container_id().raw()
+                entry.profile == site.profile.raw() && container == original.raw()
             }),
-            SpaceTarget::Containers(profile) => {
-                current.is_some_and(|entry| entry.profile == profile.raw())
-            }
-            SpaceTarget::Everything => true,
+            SpaceTarget::NewProfile => true,
         };
         if valid {
             Ok(())
@@ -739,7 +723,7 @@ impl AppState {
         &mut self,
         edit: Space,
         target: SpaceTarget,
-        source: Option<u64>,
+        source: Option<(u64, ContainerId)>,
         approved: &[crate::tab::TabId],
     ) {
         if let Err(error) = self
@@ -774,7 +758,7 @@ impl AppState {
         let (profile, container) = site.key();
         if let Some(approved) = approved {
             let Some(copies) = self.browser.reopen_space_tabs(edit.id, site, approved) else {
-                self.rollback_space_site(target, profile, container)?;
+                self.rollback_space_site(target, profile)?;
                 return Err("Could not reload the tabs in this Space.".into());
             };
             self.rebind_reloaded_tabs(&copies);

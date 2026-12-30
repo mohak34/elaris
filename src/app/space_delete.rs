@@ -155,7 +155,7 @@ impl DeleteSpace {
                 };
                 let kept = extra.as_ref().map_or_else(
                     || "Nothing is erased.".to_owned(),
-                    |label| format!("“{label}” stays in Other Containers because it’s still in use."),
+                    |label| format!("“{label}” stays in Containers because it’s still in use."),
                 );
                 format!("{tabs} {kept}")
             }
@@ -450,7 +450,7 @@ impl AppState {
                     n => format!("{n} tabs moved to “{destination}”"),
                 };
                 if let Some(label) = extra {
-                    moved.push_str(&format!(". “{label}” stays in Other Containers."));
+                    moved.push_str(&format!(". “{label}” stays in Containers."));
                 }
                 self.toasts.show(tx, moved);
             }
@@ -466,7 +466,7 @@ impl AppState {
                         } else if state.finishes_erasing_later(delete.site) {
                             finishes_later(&label)
                         } else {
-                            format!("Could not erase “{label}”. It stays in Other Containers.")
+                            format!("Could not erase “{label}”. It stays in Containers.")
                         };
                         state.toasts.show(tx, message);
                     },

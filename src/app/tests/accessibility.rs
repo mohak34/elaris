@@ -131,7 +131,10 @@ fn site_containers_name_their_tabs_editor_settings_and_menus() {
     let work_tab = ("tab", "Inbox (12) – Mail, Work container");
     for (key, expected) in [
         ("containers-tabs", &[work_tab][..]),
-        ("containers-horizontal", &[work_tab]),
+        (
+            "containers-horizontal",
+            &[("tab", "Pull requests, Work container")],
+        ),
         (
             "containers-editor",
             &[
@@ -139,7 +142,7 @@ fn site_containers_name_their_tabs_editor_settings_and_menus() {
                 ("text-input", "Container name"),
                 ("radio-group", "Container colour"),
                 ("radio-button", "Blue"),
-                ("button", "Save"),
+                ("button", "Create"),
             ],
         ),
         (
@@ -191,24 +194,15 @@ fn site_containers_name_their_tabs_editor_settings_and_menus() {
 }
 
 #[test]
-fn new_tab_button_names_matching_containers_and_spaces_without_another_menu() {
+fn new_tab_button_offers_containers_without_space_destinations() {
     let mut state = super::settings_shots::fixture("containers-new-tab-menu");
     state.open_new_tab_menu(elaris_ui::PointerPress { x: 100.0, y: 120.0 });
     let runtime = scene(state, (1280.0, 800.0));
     assert_named("New Tab destinations", &runtime);
     let tree = runtime.accessibility_json();
-    let descriptions: Vec<_> = nodes(&tree, "menu-item")
-        .into_iter()
-        .filter(|node| node["name"] == "University")
-        .filter_map(|node| node["description"].as_str())
-        .collect();
-    assert_eq!(
-        descriptions,
-        [
-            "Use this container in the current Space",
-            "Open in this Space"
-        ]
-    );
+    let items = nodes(&tree, "menu-item");
+    assert!(items.iter().any(|node| node["name"] == "Work"));
+    assert!(!items.iter().any(|node| node["name"] == "University"));
 }
 
 #[test]

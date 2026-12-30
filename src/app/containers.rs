@@ -17,6 +17,7 @@ pub(crate) struct Container<'a> {
     pub(crate) profile: ProfileId,
     pub(crate) container: ContainerId,
     pub(crate) space: Option<SpaceId>,
+    pub(crate) icon: Option<&'a str>,
     pub(crate) label: &'a str,
     pub(crate) color: AccentColor,
 }
@@ -27,9 +28,11 @@ impl Container<'_> {
     }
 }
 
-/// The New Container dialog.
+/// The draft shared by New Container and Edit Container.
 pub(crate) struct ContainerEditor {
     pub(crate) profile: ProfileId,
+    pub(crate) id: Option<ContainerId>,
+    pub(crate) icon: Option<String>,
     /// The page to load once the container is made.
     pub(crate) url: Option<String>,
     pub(crate) name: elaris_ui::TextEdit,
@@ -43,7 +46,7 @@ pub(super) struct Directory {
 }
 
 impl AppState {
-    /// Space order determines menu order. A shared container keeps the oldest Space's name.
+    /// Space order determines menu order. Unstyled profile defaults use the oldest Space’s name.
     pub(crate) fn containers(&self) -> Vec<Container<'_>> {
         let mut seen = std::collections::HashSet::new();
         let spaces = self
@@ -86,16 +89,19 @@ impl AppState {
             .iter()
             .filter(|s| self.browser.space_container_key(s.id) == Some((profile, container)))
             .min_by_key(|s| (s.catalog_id.unwrap_or(u64::MAX), s.id.raw()));
-        let label = space
-            .map(|s| &s.name)
-            .or_else(|| named.map(|c| &c.name))
-            .unwrap_or(&owner.name);
+        let label = match named {
+            Some(info) => &info.name,
+            None if owner.icon.is_some() || owner.color.is_some() => &owner.name,
+            None => space.map_or(&owner.name, |s| &s.name),
+        };
+        let icon = named.map_or(owner.icon.as_deref(), |c| c.icon.as_deref());
         let color = named
             .map(|c| c.color)
             .or_else(|| {
-                space
-                    .and_then(|s| s.color.as_deref())
-                    .or(owner.color.as_deref())
+                owner
+                    .color
+                    .as_deref()
+                    .or_else(|| space.and_then(|s| s.color.as_deref()))
                     .and_then(AccentColor::from_config_key)
             })
             .unwrap_or_default();
@@ -104,6 +110,7 @@ impl AppState {
             container,
             space: space.map(|s| s.id),
             label,
+            icon,
             color,
         })
     }
@@ -164,13 +171,36 @@ impl AppState {
             self.container_editor = Some(ContainerEditor {
                 profile,
                 url,
+                id: None,
+                icon: Some("person".into()),
                 name: elaris_ui::TextEdit::default(),
                 color: AccentColor::Blue,
             });
         }
     }
 
+    pub(crate) fn edit_existing_container(&mut self, profile: ProfileId, id: ContainerId) {
+        if self.browser.private {
+            return;
+        }
+        let Some(info) = self.container_info(profile, id) else {
+            return;
+        };
+        self.container_editor = Some(ContainerEditor {
+            profile,
+            id: Some(id),
+            icon: Some(info.icon.unwrap_or("person").to_owned()),
+            name: elaris_ui::TextEdit::new(info.label),
+            color: info.color,
+            url: None,
+        });
+        self.profile_error = None;
+        self.container_delete = None;
+    }
+
     pub(crate) fn close_container_editor(&mut self) {
+        self.open_dropdown
+            .take_if(|key| *key == Self::CONTAINER_ICON_PICKER);
         self.container_editor = None;
         self.profile_error = None;
     }
@@ -185,21 +215,36 @@ impl AppState {
             return;
         };
         let profile = editor.profile;
-        let Some(lease) = self
-            .browser
-            .profile_lease(profile)
-            .filter(|_| !self.browser.private)
-        else {
+        let Some(host) = crate::profiles::opened().filter(|_| !self.browser.private) else {
             self.profile_error = Some("This container is unavailable.".into());
             return;
         };
-        match lease.create_container(&editor.name.text, editor.color.config_key()) {
+        let name = &editor.name.text;
+        let color = editor.color;
+        let icon = editor.icon.as_deref();
+        let result = match editor.id {
+            Some(ContainerId::DEFAULT) => host
+                .update_default_container(profile, name, color, icon)
+                .map(|()| ContainerId::DEFAULT),
+            id => host.registry().acquire(profile).and_then(|lease| match id {
+                Some(id) => lease.update_container(id, name, color, icon).map(|()| id),
+                None => lease.create_styled_container(name, color.config_key(), icon),
+            }),
+        };
+        match result {
             Ok(id) => {
-                let url = self.container_editor.take().and_then(|editor| editor.url);
+                let editor = self.container_editor.take().unwrap();
                 self.close_container_editor();
                 self.containers_changed();
-                if let Some(url) = url {
+                if let Some(url) = editor.url {
                     self.open_in_container(profile, id, &url, tx);
+                } else if editor.id.is_none()
+                    && let Some(space) = &mut self.spaces_ui.editor
+                    && space.profile == profile
+                {
+                    space.container = id;
+                    space.error = None;
+                    tx.focus_when_shown("space-container-field", false);
                 }
             }
             Err(error) => self.profile_error = Some(error.to_string()),
@@ -213,7 +258,7 @@ impl AppState {
         };
         self.profile_error = None;
         let site = SiteId { profile, container };
-        let label = self.container_name(site, "These containers");
+        let label = self.container_name(site, "This container");
         self.erase_unused_site(profile, container, tx, move |state, tx, result| {
             let Err(refusal) = result else {
                 state.profile_error = None;

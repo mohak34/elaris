@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
-//! The switch that shares settings with Spaces that use Separate everything, and the dialog that
+//! The switch that shares settings with Spaces with separate profiles, and the dialog that
 //! picks which.
 
 use elaris_core::shared_settings::SettingsGroup;
@@ -37,7 +37,7 @@ pub(super) fn row(cx: &mut PageContext) -> El {
     let description = if on {
         let labels: Vec<_> = shared.into_iter().map(SettingsGroup::label).collect();
         format!(
-            "Spaces that use Separate everything also share {}. Turn off sharing to restore their own settings.",
+            "Spaces with separate profiles also share {}. Turn off sharing to restore their own settings.",
             labels.join(", ")
         )
     } else {
@@ -82,9 +82,9 @@ fn dialog(cx: &mut PageContext) {
             .w_full()
     };
     let start = if cx.state.shared_groups().is_empty() {
-        "Start with this Space’s settings. Changes apply to all Spaces, including those that use Separate everything."
+        "Start with this Space’s settings. Changes apply to all Spaces, including those with separate profiles."
     } else {
-        "New selections use this Space’s settings. Changes apply to all Spaces, including those that use Separate everything."
+        "New selections use this Space’s settings. Changes apply to all Spaces, including those with separate profiles."
     };
     let choices = SettingsGroup::ALL
         .into_iter()

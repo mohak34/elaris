@@ -3,17 +3,14 @@
 use elaris_session::spaces::Space;
 use elaris_ui::tok::{space, type_};
 use elaris_ui::{Align, El, ScrollSpec, TextStyle, col, el, row, text};
-use elaris_ui_kit::{Button, ButtonVariant, Kit};
+use elaris_ui_kit::{Button, ButtonVariant, IconButton, Kit};
 
 use super::{fields, icon_picker};
-use crate::app::{
-    AppState,
-    space_actions::{SpaceConfirm, SpaceData},
-};
-use crate::ui::components::widgets;
+use crate::app::{AppState, space_actions::SpaceConfirm};
 use crate::ui::theme::{self, Theme};
+use crate::ui::{components::widgets, icons};
 
-const EDITOR_WIDTH: f32 = 376.0;
+pub(in crate::ui) const EDITOR_WIDTH: f32 = 320.0;
 const PICKER_WIDTH: f32 = EDITOR_WIDTH - 2.0 * theme::DIALOG_ACTION_INSET - 124.0;
 
 pub(super) fn field_height(state: &AppState) -> f32 {
@@ -65,54 +62,31 @@ pub(in crate::ui) fn view(state: &AppState, theme: &Theme) -> Option<El> {
         .shrink()
         .min_h(0.0)
         .scroll(ScrollSpec::default())
-        .gap(if compact { space::S2 } else { space::S3 })
-        .pt(if compact {
-            0.0
-        } else if creating {
-            20.0
-        } else {
-            space::S2
-        });
-    let icon = |size, menus| {
-        row().w_full().center().child(icon_picker::button(
-            state,
-            theme,
-            editor.icon.as_deref(),
-            size,
-            menus,
-        ))
-    };
-    if compact {
-        name_row = row()
-            .w_full()
-            .gap(space::S2)
-            .center_y()
-            .child(icon_picker::button(
+        .gap(if compact { space::S1 } else { space::S3 })
+        .pt(if compact { 0.0 } else { space::S2 });
+    if editor.confirm.is_none() {
+        body = body
+            .child(row().w_full().center().child(icon_picker::button(
                 state,
                 theme,
                 editor.icon.as_deref(),
-                height,
-                &mut menus,
-            ))
-            .child(name_row.w(0.0).grow(1.0));
+                None,
+            )))
+            .child(name_row);
     }
     if let Some(id) = editor.target {
-        body = body.child(
-            text(title)
-                .role("heading")
-                .font(theme::DIALOG_TITLE)
-                .align(Align::Center)
-                .color(theme.text)
-                .w_full(),
-        );
-        if editor.confirm.is_none() {
-            body = body.child(name_row);
-            if !compact {
-                body = body.child(icon(theme::ICON_BUTTON, &mut menus));
-            }
+        if editor.confirm.is_some() {
+            body = body.child(
+                text(title)
+                    .role("heading")
+                    .font(theme::DIALOG_TITLE)
+                    .align(Align::Center)
+                    .color(theme.text)
+                    .w_full(),
+            );
         }
         if matches!(editor.confirm, Some(SpaceConfirm::Reload)) {
-            body = body.child(text("Reload the tabs in this Space with its new containers, or leave them signed in as they are.")
+            body = body.child(text("Reload the tabs in this Space with its new container, or leave them signed in as they are.")
                 .key("space-reload-question").font(type_::BODY).color(theme.text).wrap().w_full().px(space::S3));
         } else {
             body = body.child(edit_options(
@@ -124,12 +98,7 @@ pub(in crate::ui) fn view(state: &AppState, theme: &Theme) -> Option<El> {
             ));
         }
     } else {
-        if !compact {
-            body = body.child(icon(56.0, &mut menus));
-        }
-        body = body
-            .child(name_row)
-            .child(data_options(state, theme, &mut menus));
+        body = body.child(profile_options(state, theme, &kit, &mut menus));
     }
     body = body.children(editor.error.as_ref().map(|error| {
         text(error.clone())
@@ -216,121 +185,53 @@ pub(in crate::ui) fn view(state: &AppState, theme: &Theme) -> Option<El> {
     )
 }
 
-fn data_options(state: &AppState, theme: &Theme, menus: &mut Vec<El>) -> El {
+fn profile_options(state: &AppState, theme: &Theme, kit: &Kit, menus: &mut Vec<El>) -> El {
     let editor = state.spaces_ui.editor.as_ref().unwrap();
-    let source = state
-        .browser
-        .spaces()
-        .get(editor.source)
-        .map_or("this Space", |s| &s.name);
-    let mut choices = col()
-        .w_full()
-        .gap(space::S1)
-        .role("radiogroup")
-        .focus_group()
-        .label("Containers and data")
-        .child(
-            text("Containers and data")
-                .font(type_::LABEL)
-                .color(theme.text_muted)
-                .pl(space::S3),
-        );
-    for (index, (data, key, label, description)) in [
-        (
-            SpaceData::Share,
-            "space-share",
-            "Share with a Space",
-            "Same containers, history and bookmarks.".to_owned(),
-        ),
-        (
-            SpaceData::Containers,
-            "space-containers",
-            "Separate containers",
-            format!("Starts signed out. History and bookmarks stay shared with {source}."),
-        ),
-        (
-            SpaceData::Everything,
-            "space-everything",
-            "Separate everything",
-            "Own containers, history, bookmarks and downloads list. Passkeys stay shared.".to_owned(),
-        ),
-    ]
-    .into_iter()
-    .enumerate()
-    {
-        let selected = editor.data == data;
-        let tick = el()
-            .size(16.0, 16.0)
-            .radius(8.0)
-            .border(
-                if selected { 5.0 } else { 1.0 },
-                if selected {
-                    theme.accent
-                } else {
-                    theme.text_muted
-                },
-            )
-            .a11y_hidden();
-        let field = row()
+    let height = field_height(state);
+    let setting = |label| {
+        row()
+            .h(height)
+            .w_full()
+            .pl(14.0)
+            .pr(space::S1)
             .center_y()
-            .gap(space::S2)
-            .grow(1.0)
-            .min_w(0.0)
-            .h(field_height(state))
-            .key(key)
-            .role("radio")
-            .label(label)
-            .description(description.clone())
-            .checked(selected)
-            .position_in_set(index + 1, 3)
-            .focusable(true)
-            .focus_selected(selected)
-            .focus_ring(theme::FOCUS_WIDTH, 1.0, theme.focus)
-            .on_press(move |state: &mut AppState| state.choose_space_data(data))
-            .child(tick)
+            .justify_between()
             .child(
                 text(label)
                     .font(TextStyle::new(13.0, 500.0))
                     .color(theme.text)
-                    .single_line()
-                    .truncate()
-                    .min_w(0.0),
-            );
-        let mut line = row().w_full().center_y().child(field);
-        if selected && data == SpaceData::Share {
-            line = line.child(fields::shared_space_picker(state, theme, editor, menus));
-        }
-        let mut choice = col()
-            .w_full()
-            .radius(theme::FIELD_RADIUS)
-            .fill(theme.dialog_well())
-            .px(space::S3)
-            .py(if field_height(state) == theme::ACTION_HEIGHT {
-                0.0
-            } else {
-                space::S1
-            })
-            .child(line);
-        if selected {
-            let description = if state.space_lacks_extensions(editor) {
-                format!("{description} Choose which extensions run here in Extensions.")
-            } else {
-                description
-            };
-            choice = choice.child(
-                text(description)
-                    .key("space-data-description")
-                    .w_full()
-                    .pl(space::S6)
-                    .pb(space::S2)
-                    .font(TextStyle::new(12.0, 400.0).lh(16.0))
-                    .color(theme.text_muted)
-                    .wrap(),
-            );
-        }
-        choices = choices.child(choice);
+                    .a11y_hidden(),
+            )
+    };
+    let switch = elaris_ui_kit::Switch::new(editor.separate)
+        .label("Separate Profile")
+        .hide_label()
+        .control_size(elaris_ui_kit::ControlSize::Regular)
+        .disabled(editor.target.is_some())
+        .on_toggle(AppState::toggle_separate_profile)
+        .build(kit)
+        .key("space-separate-profile")
+        .mr(6.0);
+    let mut well = col()
+        .key("space-profile-options")
+        .w_full()
+        .radius(height / 2.0)
+        .continuous_corners()
+        .fill(theme.dialog_well())
+        .child(setting("Separate Profile").child(switch));
+    let divider = || el().w_full().h(0.5).fill(theme.separator);
+    if !editor.separate {
+        well = well.child(divider()).child(
+            setting("Share Profile with…")
+                .child(fields::shared_space_picker(state, theme, editor, menus)),
+        );
     }
-    choices
+    if !editor.separate || editor.target.is_some() {
+        well = well.child(divider()).child(
+            setting("Container").child(fields::container_picker(state, theme, editor, menus)),
+        );
+    }
+    well
 }
 
 fn field_row(label: &'static str, field: El, theme: &Theme) -> El {
@@ -348,12 +249,16 @@ fn field_row(label: &'static str, field: El, theme: &Theme) -> El {
         .child(field)
 }
 
-fn pickers(state: &AppState, theme: &Theme, menus: &mut Vec<El>) -> El {
+fn pickers(state: &AppState, theme: &Theme, kit: &Kit, menus: &mut Vec<El>) -> El {
     let native = crate::ui::components::menu::native_menus();
-    let mut options = col().w_full().gap(space::S2);
-    if state.browser.spaces().len() > 1 {
-        options = options.child(data_options(state, theme, menus));
-    }
+    let options = col()
+        .w_full()
+        .gap(if field_height(state) == theme::ACTION_HEIGHT {
+            space::S1
+        } else {
+            space::S2
+        })
+        .child(profile_options(state, theme, kit, menus));
     options.child(field_row(
         "Search",
         fields::engine_picker(state, theme, PICKER_WIDTH, native, menus),
@@ -384,8 +289,8 @@ fn edit_options(
                 .w_full(),
         );
     }
-    let mut options = pickers(state, theme, menus);
-    let mut manage = row().w_full().gap(space::S2);
+    let mut options = pickers(state, theme, kit, menus);
+    let mut manage = row().w_full().center_y().gap(space::S2);
     if state.can_add_space() {
         manage = manage.child(
             Button::new("New Space…")
@@ -398,22 +303,36 @@ fn edit_options(
     }
     if spaces.len() > 1 {
         let id = space.id;
-        let mover = |label, step| {
-            Button::new(label)
-                .disabled(spaces.neighbour(id, step).is_none())
-                .on_press_tx(move |state: &mut AppState, tx| state.move_space(id, step, tx))
-                .build(kit)
-                .key(format!("space-move-{step}"))
-                .w(0.0)
-                .grow(1.0)
+        let compact = field_height(state) == theme::ACTION_HEIGHT;
+        let mover = |label: &'static str, step, glyph| {
+            let disabled = spaces.neighbour(id, step).is_none();
+            let move_space =
+                move |state: &mut AppState, tx: &mut elaris_ui::Tx| state.move_space(id, step, tx);
+            let button = if compact {
+                IconButton::new(glyph)
+                    .help(label)
+                    .disabled(disabled)
+                    .on_press_tx(move_space)
+                    .build(kit)
+            } else {
+                Button::new(label)
+                    .disabled(disabled)
+                    .on_press_tx(move_space)
+                    .build(kit)
+                    .w(0.0)
+                    .grow(1.0)
+            };
+            button.key(format!("space-move-{step}"))
         };
-        options = options.child(
-            row()
-                .w_full()
-                .gap(space::S2)
-                .child(mover("Move earlier", -1))
-                .child(mover("Move later", 1)),
-        );
+        let moves = row()
+            .gap(space::S2)
+            .child(mover("Move earlier", -1, &icons::BACK))
+            .child(mover("Move later", 1, &icons::FORWARD));
+        if compact {
+            manage = manage.child(moves);
+        } else {
+            options = options.child(moves.w_full());
+        }
         manage = manage.child(
             Button::new("Delete")
                 .variant(ButtonVariant::Danger)

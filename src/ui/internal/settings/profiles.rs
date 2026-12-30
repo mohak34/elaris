@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
-//! The Spaces section of General: every Space, where Elaris starts, and the containers no Space uses.
+//! The Spaces section of General: every Space, where Elaris starts, and their containers.
 
 use elaris_core::context::{ContainerId, ProfileId};
 use elaris_session::spaces::Space;
@@ -8,7 +8,6 @@ use elaris_ui::tok::{space, type_};
 use elaris_ui::{El, col, row, text};
 use elaris_ui_kit::{Button, ButtonVariant};
 
-use crate::app::space_actions::SpaceData;
 use crate::app::{AppState, Container};
 use crate::ui::components::widgets::actions;
 use crate::ui::components::{
@@ -24,7 +23,7 @@ use super::entry::Entry;
 pub(super) static SPACES: Entry = Entry::new(
     "spaces",
     "Spaces",
-    "Keep tabs for different parts of your life apart. Each Space can share containers with another Space or have its own.",
+    "A profile holds history, bookmarks, extensions and containers. Each Space chooses a container for new tabs.",
 )
 .keywords(&[
     "accounts",
@@ -54,7 +53,7 @@ pub(super) static START_IN: Entry = Entry::new(
 pub(super) static SHARE_SETTINGS: Entry = Entry::new(
     "share-settings",
     "Share settings",
-    "Choose which settings to share with Spaces that use Separate everything.",
+    "Choose which settings to share across profiles.",
 )
 .keywords(&[
     "sync",
@@ -75,10 +74,10 @@ pub(super) static SHARE_SETTINGS: Entry = Entry::new(
             .any(|space| space.profile != ProfileId::DEFAULT.raw())
 });
 
-pub(super) static OTHER_CONTAINERS: Entry = Entry::new(
-    "other-containers",
-    "Other Containers",
-    "Containers that no Space uses for new tabs.",
+pub(super) static CONTAINERS: Entry = Entry::new(
+    "containers",
+    "Containers",
+    "Each container keeps its own logins and site data.",
 )
 .keywords(&[
     "accounts",
@@ -89,7 +88,7 @@ pub(super) static OTHER_CONTAINERS: Entry = Entry::new(
     "make a space",
     "delete",
 ])
-.when(|state| state.has_spaces() && state.containers().iter().any(|s| s.space.is_none()));
+.when(|state| state.has_spaces() && !state.containers().is_empty());
 
 pub(super) fn section(cx: &mut PageContext) -> El {
     let create = Button::new("New Space")
@@ -130,29 +129,28 @@ pub(super) fn section(cx: &mut PageContext) -> El {
     if (SHARE_SETTINGS.visible)(cx.state) {
         rows.push(super::sharing::row(cx));
     }
-    let extras: Vec<_> = cx
-        .state
-        .containers()
-        .into_iter()
-        .filter(|container| container.space.is_none())
-        .collect();
-    if !extras.is_empty() {
+    let containers = cx.state.containers();
+    if !containers.is_empty() {
         let heading = col()
             .w_full()
             .child(
-                text(OTHER_CONTAINERS.title)
+                text(CONTAINERS.title)
                     .role("heading")
                     .font(type_::TITLE)
                     .color(cx.theme.text),
             )
             .child(
-                text(OTHER_CONTAINERS.description)
+                text(CONTAINERS.description)
                     .font(type_::BODY)
                     .color(cx.theme.text_muted)
                     .wrap(),
             );
-        rows.push(super::row::marked(cx, OTHER_CONTAINERS.key(), heading));
-        rows.extend(extras.into_iter().map(|container| container_row(cx, container)));
+        rows.push(super::row::marked(cx, CONTAINERS.key(), heading));
+        rows.extend(
+            containers
+                .into_iter()
+                .map(|container| container_row(cx, container)),
+        );
     }
     captioned_section(cx, SPACES.title, &SPACES, None, Some(create), rows)
 }
@@ -178,14 +176,12 @@ fn space_row(cx: &mut PageContext, space: &Space) -> El {
     let id = space.id;
     let spaces = cx.state.browser.spaces();
     let only = spaces.len() == 1;
-    let sharing = (!only).then(|| match cx.state.space_data(id) {
-        (SpaceData::Share, with) => format!(
-            "Shares containers with {}",
-            spaces.get(with).map_or("another Space", |s| &s.name)
-        ),
-        (SpaceData::Containers, _) => "Separate containers".into(),
-        (SpaceData::Everything, _) => "Separate everything".into(),
-    });
+    let sharing = cx
+        .state
+        .browser
+        .space_container_key(id)
+        .and_then(|(profile, container)| cx.state.container_info(profile, container))
+        .map(|info| format!("{} container", info.label));
     let key = format!("space-row-{}-actions", id.raw());
     let trigger = controls::icon_button(
         &key,
@@ -265,13 +261,19 @@ fn container_row(cx: &PageContext, info: Container) -> El {
         profile, container, ..
     } = info;
     let id = format!("container-{}-{}", profile.raw(), container.raw());
+    let title = row()
+        .center_y()
+        .gap(space::S2)
+        .min_w(110.0)
+        .grow(1.0)
+        .child(profiles::container_icon(info, cx.theme))
+        .child(name(cx, info.label).help(info.label.to_owned()).grow(1.0));
     let line = row()
         .w_full()
         .center_y()
         .gap(space::S2)
         .flex_wrap()
-        .child(profiles::container_dot(info.color))
-        .child(name(cx, info.label).grow(1.0));
+        .child(title);
     if cx.state.container_delete == Some((profile, container)) {
         return col()
             .key(id)
@@ -279,6 +281,17 @@ fn container_row(cx: &PageContext, info: Container) -> El {
             .gap(space::S2)
             .child(line)
             .child(delete_confirmation(cx, info));
+    }
+    let line = line.key(id.clone());
+    let actions = row().gap(space::S2).flex_wrap().child(
+        Button::new("Edit…")
+            .on_press(move |state: &mut AppState| state.edit_existing_container(profile, container))
+            .build(&cx.kit)
+            .key(format!("{id}-edit"))
+            .label(format!("Edit {} container", info.label)),
+    );
+    if info.space.is_some() {
+        return line.child(actions);
     }
     let original = (profile, container) == (ProfileId::DEFAULT, ContainerId::DEFAULT);
     let delete = (!original).then(|| {
@@ -293,19 +306,21 @@ fn container_row(cx: &PageContext, info: Container) -> El {
             .key(format!("{id}-delete"))
             .label(format!("Delete {} container", info.label))
     });
-    line.key(id.clone())
-        .child(
-            Button::new("Make a Space")
-                .variant(ButtonVariant::Neutral)
-                .disabled(!cx.state.can_add_space())
-                .on_press_tx(move |state: &mut AppState, tx| {
-                    state.make_space(profile, container, tx)
-                })
-                .build(&cx.kit)
-                .key(format!("{id}-make-space"))
-                .label(format!("Make a Space from {}", info.label)),
-        )
-        .children(delete)
+    line.child(
+        actions
+            .child(
+                Button::new("Make a Space")
+                    .variant(ButtonVariant::Neutral)
+                    .disabled(!cx.state.can_add_space())
+                    .on_press_tx(move |state: &mut AppState, tx| {
+                        state.make_space(profile, container, tx)
+                    })
+                    .build(&cx.kit)
+                    .key(format!("{id}-make-space"))
+                    .label(format!("Make a Space from {}", info.label)),
+            )
+            .children(delete),
+    )
 }
 
 /// Says what deleting removes, and what it does not, before it can happen.

@@ -49,14 +49,14 @@ fn modal_actions_follow_the_panel_corners_and_stay_clear_of_content() {
             "space-creator",
             "space-cancel",
             "space-save",
-            "space-data-description",
+            "space-profile-options",
         ),
         (
             "spaces-new-shared",
             "space-creator",
             "space-cancel",
             "space-save",
-            "space-data-description",
+            "space-profile-options",
         ),
         (
             "spaces-delete-named",
@@ -292,8 +292,10 @@ fn settings_screenshots() {
                 "profiles-delete",
                 "containers-tabs",
                 "containers-marked",
+                "containers-grain",
                 "containers-horizontal",
                 "containers-editor",
+                "containers-editor-icons",
                 "containers-space",
                 "containers-new-space",
                 "containers-new-empty",
@@ -409,7 +411,7 @@ fn settings_screenshots() {
                     });
                 }
                 let preview = match key {
-                    "containers-settings" => Some("container-1-3-make-space"),
+                    "containers-settings" => Some("container-1-5-make-space"),
                     "page-extensions-works-in" => Some("extension-works-in-bitwarden@example.com"),
                     "settings-preview-pinned" => Some("setting-empty-window-address-bar"),
                     "settings-preview-sidebar" => Some("setting-hidden-sidebar"),
@@ -807,12 +809,73 @@ pub(super) fn fixture(key: &'static str) -> AppState {
             state.set_extension_works_in("bitwarden@example.com", (profile, university), true);
             return state;
         }
-        let extra =
-            if key.ends_with("-menu") || matches!(key, "containers-marked" | "containers-reload") {
-                "Old Gmail"
-            } else {
-                "Personal"
-            };
+        if matches!(
+            key,
+            "containers-marked"
+                | "containers-grain"
+                | "containers-horizontal"
+                | "containers-tab-menu"
+                | "containers-settings"
+        ) {
+            use crate::tab::TabSection;
+            state
+                .browser
+                .rename_space(state.browser.active_space(), "Personal");
+            for (name, color, glyph, title) in [
+                ("Personal Mail", "blue", "person", "Calendar"),
+                ("Work", "purple", "flask", "Pull requests"),
+                ("Old Gmail", "green", "star", "Old account"),
+                ("School", "orange", "graduation", "University Mail"),
+            ] {
+                let id = lease
+                    .create_styled_container(name, color, Some(glyph))
+                    .unwrap();
+                if name == "Work" && key != "containers-horizontal" {
+                    for i in 0..3 {
+                        state.open_in_container(
+                            profile,
+                            if i == 1 {
+                                id
+                            } else {
+                                elaris_core::context::ContainerId::DEFAULT
+                            },
+                            "https://example.org/",
+                            &mut tx,
+                        );
+                        let tab = state.browser.active_tab().unwrap().id();
+                        state
+                            .browser
+                            .move_tab_to(tab, TabSection::Favourite, i)
+                            .unwrap();
+                    }
+                }
+                state.open_in_container(profile, id, "https://mail.example/", &mut tx);
+                let tab = state.browser.active_tab().unwrap().id();
+                state.browser.tab_mut(tab).unwrap().title = title.into();
+            }
+            if key == "containers-grain" {
+                state.set_space_theme(Some(elaris_session::spaces::SpaceTheme {
+                    noise: 100,
+                    ..Default::default()
+                }));
+            }
+            if key == "containers-horizontal" {
+                state.set_tab_layout(elaris_core::settings::TabLayout::Horizontal);
+            }
+            if key == "containers-settings" {
+                state
+                    .open_tab_in_front_as("elaris://settings", profile)
+                    .unwrap();
+                state.show_settings_category("settings-general");
+            }
+            state.containers_changed();
+            return state;
+        }
+        let extra = if key.ends_with("-menu") || key == "containers-reload" {
+            "Old Gmail"
+        } else {
+            "Personal"
+        };
         for (name, color) in [(extra, "green"), ("Work", "blue")] {
             let id = lease.create_container(name, color).unwrap();
             if key == "profiles-delete" && name == extra {
@@ -824,11 +887,7 @@ pub(super) fn fixture(key: &'static str) -> AppState {
         }
         state.containers_changed();
         match key {
-            "containers-marked"
-            | "containers-tab-menu"
-            | "containers-link-menu"
-            | "containers-sidebar-menu"
-            | "containers-new-tab-menu" => {
+            "containers-link-menu" | "containers-sidebar-menu" | "containers-new-tab-menu" => {
                 state
                     .browser
                     .rename_space(state.browser.active_space(), "Personal");
@@ -845,20 +904,27 @@ pub(super) fn fixture(key: &'static str) -> AppState {
                     .find(|t| t.container().is_none())
                     .unwrap()
                     .id();
-                if key != "containers-marked" {
-                    state.browser.activate_tab(home);
+                state.browser.activate_tab(home);
+            }
+            "containers-editor" | "containers-editor-icons" => {
+                state.edit_container(profile, None);
+                let editor = state.container_editor.as_mut().unwrap();
+                editor.name = elaris_ui::TextEdit::new("School");
+                editor.color = elaris_core::appearance::AccentColor::Orange;
+                editor.icon = Some("graduation".into());
+                if key == "containers-editor-icons" {
+                    state.open_keyed_dropdown(AppState::CONTAINER_ICON_PICKER);
                 }
             }
-            "containers-editor" => state.edit_container(profile, None),
             "containers-space"
             | "containers-new-space"
             | "containers-new-empty"
             | "containers-new-separate"
             | "containers-new-everything"
             | "containers-reload" => {
-                use crate::app::space_actions::SpaceData;
                 let space = state.browser.active_space();
                 state.browser.rename_space(space, "Personal");
+                state.browser.set_space_icon(space, Some("planet".into()));
                 let creating = key.starts_with("containers-new-");
                 if !creating {
                     state
@@ -867,32 +933,25 @@ pub(super) fn fixture(key: &'static str) -> AppState {
                         .unwrap();
                 }
                 state.open_space_editor((!creating).then_some(space), &mut tx);
-                let (data, name) = match key {
-                    "containers-new-empty" => (SpaceData::Containers, ""),
+                match key {
+                    "containers-new-everything" => state.toggle_separate_profile(),
                     "containers-new-separate" | "containers-reload" => {
-                        (SpaceData::Containers, "University")
+                        state.pick_space_container(Some(lease.containers().unwrap()[1].id))
                     }
-                    "containers-new-everything" => (SpaceData::Everything, "Client"),
-                    "containers-new-space" => (SpaceData::Share, "Reading"),
-                    _ => (SpaceData::Share, "Personal"),
-                };
-                state.choose_space_data(data);
-                state.spaces_ui.editor.as_mut().unwrap().name = elaris_ui::TextEdit::new(name);
+                    _ => {}
+                }
+                let editor = state.spaces_ui.editor.as_mut().unwrap();
+                if key != "containers-new-empty" {
+                    editor.name =
+                        elaris_ui::TextEdit::new(if creating { "School" } else { "Personal" });
+                    editor.icon = Some("graduation".into());
+                }
                 if key == "containers-reload" {
                     state.save_space_editor(&mut tx);
                 }
             }
-            "containers-horizontal" => {
-                state.set_tab_layout(elaris_core::settings::TabLayout::Horizontal)
-            }
-            "containers-settings"
-            | "profiles-start-in"
-            | "profiles"
-            | "profiles-actions"
-            | "profiles-error"
-            | "profiles-edit"
-            | "profiles-new"
-            | "profiles-delete" => {
+            "profiles-start-in" | "profiles" | "profiles-actions" | "profiles-error"
+            | "profiles-edit" | "profiles-new" | "profiles-delete" => {
                 if key == "profiles-start-in" {
                     let office = host.create("Office").unwrap();
                     state.represent_profile(office.raw()).unwrap();
@@ -1569,7 +1628,7 @@ pub(super) fn fixture(key: &'static str) -> AppState {
                 "spaces-new" | "spaces-new-shared" | "spaces-new-icons" => {
                     state.open_space_editor(None, tx);
                     if key != "spaces-new-shared" {
-                        state.choose_space_data(crate::app::space_actions::SpaceData::Everything);
+                        state.toggle_separate_profile();
                     }
                     if key == "spaces-new-icons" {
                         state.open_keyed_dropdown(AppState::SPACE_ICON_PICKER);

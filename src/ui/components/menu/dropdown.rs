@@ -7,6 +7,8 @@ use super::{Menu, MenuItem};
 use crate::app::AppState;
 use crate::ui::theme::{self, Theme};
 
+type Lead<T> = fn(&AppState, &Theme, &T) -> Option<El>;
+
 enum FieldStyle {
     Outlined,
     Filled,
@@ -25,6 +27,7 @@ pub(crate) struct Dropdown<T> {
     on_open: Option<fn(&mut AppState, &mut elaris_ui::Tx)>,
     choose: Option<fn(&mut AppState, T)>,
     search: Option<El>,
+    lead: Option<Lead<T>>,
 }
 
 impl<T: Clone + PartialEq + 'static> Dropdown<T> {
@@ -39,6 +42,7 @@ impl<T: Clone + PartialEq + 'static> Dropdown<T> {
             on_open: None,
             choose: None,
             search: None,
+            lead: None,
         }
     }
 
@@ -56,6 +60,11 @@ impl<T: Clone + PartialEq + 'static> Dropdown<T> {
     /// How wide the closed control is, where a page's usual width does not fit.
     pub(crate) fn width(mut self, width: f32) -> Self {
         self.width = width;
+        self
+    }
+
+    pub(crate) fn lead(mut self, lead: Lead<T>) -> Self {
+        self.lead = Some(lead);
         self
     }
 
@@ -99,11 +108,11 @@ impl<T: Clone + PartialEq + 'static> Dropdown<T> {
             .find(|(value, _)| Some(value) == self.current.as_ref())
             .map_or("", |(_, label)| label.as_str());
         let field = match self.style {
-            FieldStyle::Pill(height) => row()
-                .h(height)
-                .px(14.0)
-                .radius(height / 2.0)
-                .fill(theme.dialog_well()),
+            FieldStyle::Pill(height) => row().h(height).px(10.0).radius(height / 2.0).fill(
+                theme
+                    .dialog_well()
+                    .mix(theme.text, if theme.dark { 0.02 } else { 0.07 }),
+            ),
             FieldStyle::Filled => row()
                 .h(theme::ACTION_HEIGHT)
                 .px(theme::FIELD_PADDING)
@@ -131,6 +140,10 @@ impl<T: Clone + PartialEq + 'static> Dropdown<T> {
             .expanded(open)
             .a11y_value(shown)
             .label(self.label.clone())
+            .children(
+                self.lead
+                    .and_then(|lead| lead(state, theme, self.current.as_ref()?)),
+            )
             .child(
                 text(shown)
                     .font(type_::BODY)
@@ -230,6 +243,9 @@ impl<T: Clone + PartialEq + 'static> Dropdown<T> {
         }
         for (value, label) in self.options {
             let mut item = MenuItem::new(label).selected(Some(&value) == self.current.as_ref());
+            if let Some(lead) = self.lead.and_then(|lead| lead(state, theme, &value)) {
+                item = item.lead(lead);
+            }
             if let Some(choose) = self.choose {
                 item = item.on_select(move |state: &mut AppState| {
                     state.open_dropdown = None;

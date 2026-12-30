@@ -227,11 +227,9 @@ fn a_separate_space_erases_its_profile_after_teardown() {
     state.follow_space_profile();
     let page = state.browser.open_tab(MAIL).unwrap();
     let message = ask(state, space);
-    assert!(
-        message.contains(
-            "Its tab closes and its logins, site data, history, bookmarks and settings are erased."
-        )
-    );
+    assert!(message.contains(
+        "Its tab closes and its logins, site data, history, bookmarks and settings are erased."
+    ));
     assert!(message.contains("Downloaded files and passkeys stay."));
     let tx = &mut Tx::default();
     state.delete_space_confirmed(tx);
@@ -309,11 +307,11 @@ fn another_windows_tab_keeps_the_container() {
     let mut other = AppState::new_window();
     other.open_in_container(HOME, desk.id, MAIL, &mut Tx::default());
     other.persist_session();
-    assert!(desk.ask().contains("“Campus” stays in Other Containers"));
+    assert!(desk.ask().contains("“Campus” stays in Containers"));
     desk.confirm();
     assert!(desk.exists());
     assert!(desk.state.browser.tab(tab).is_some());
-    assert!(toast(&desk.state).contains("Other Containers"));
+    assert!(toast(&desk.state).contains("Containers"));
     assert_eq!(
         erase(&mut desk.state, HOME, desk.id),
         Err(EraseRefusal::Window)
@@ -349,7 +347,7 @@ fn a_favourite_keeps_the_container() {
         .browser
         .move_tab_to(favourite, TabSection::Favourite, 0)
         .unwrap();
-    assert!(desk.ask().contains("Other Containers"));
+    assert!(desk.ask().contains("Containers"));
     desk.confirm();
     assert!(desk.exists());
     assert_eq!(
@@ -375,7 +373,7 @@ fn a_download_keeps_the_container() {
     );
     download.container = desk.id;
     desk.state.browser.seed_download(download);
-    assert!(desk.ask().contains("Other Containers"));
+    assert!(desk.ask().contains("Containers"));
     desk.confirm();
     assert_eq!(
         erase(&mut desk.state, HOME, desk.id),
@@ -493,7 +491,7 @@ fn a_new_user_during_teardown_blocks_the_retry() {
     desk.state.poll_site_erase(&mut Tx::default());
     assert!(desk.exists());
     assert!(desk.state.spaces_ui.erasing.is_none());
-    assert!(toast(&desk.state).contains("Other Containers"));
+    assert!(toast(&desk.state).contains("Containers"));
 }
 
 #[test]
@@ -530,7 +528,12 @@ fn a_fenced_container_is_hidden_even_when_removing_its_files_fails() {
         "Elaris will finish erasing “Campus” next time it starts."
     );
     assert!(!desk.exists());
-    assert!(desk.state.containers().iter().all(|s| s.container != desk.id));
+    assert!(
+        desk.state
+            .containers()
+            .iter()
+            .all(|s| s.container != desk.id)
+    );
     std::fs::write(&marker, owner).unwrap();
     assert!(
         desk.host
@@ -546,13 +549,13 @@ fn a_fenced_container_is_hidden_even_when_removing_its_files_fails() {
 
 #[test]
 fn a_late_delete_answer_cannot_replace_a_reload_question() {
-    use crate::app::space_actions::{SpaceConfirm, SpaceData};
+    use crate::app::space_actions::SpaceConfirm;
     let mut desk = Desk::new();
     desk.tab();
     let state = &mut desk.state;
     let tx = &mut Tx::default();
     state.open_space_editor(Some(desk.space), tx);
-    state.choose_space_data(SpaceData::Everything);
+    state.pick_space_container(Some(ContainerId::DEFAULT));
     state.save_space_editor(tx);
     state.ask_delete_space(tx);
     state.delete_space_confirmed(tx);
@@ -703,7 +706,7 @@ fn separate_data_is_kept_when_another_container_shares_its_directory() {
         .browser
         .create_space("Clients", None, None, work)
         .unwrap();
-    assert!(ask(state, space).contains("Other Containers"));
+    assert!(ask(state, space).contains("Containers"));
     state.delete_space_confirmed(&mut Tx::default());
     assert_eq!(
         erase(state, work, ContainerId::DEFAULT),

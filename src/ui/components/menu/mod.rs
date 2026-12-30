@@ -610,6 +610,8 @@ pub(crate) fn escape(state: &mut AppState) -> bool {
         }
     } else if state.bookmarks.editor.is_some() {
         state.close_bookmark_editor();
+    } else if state.open_dropdown == Some(AppState::CONTAINER_ICON_PICKER) {
+        state.open_dropdown = None;
     } else if state.container_editor.is_some() {
         state.close_container_editor();
     } else if state.space_actions_menu.is_some() {

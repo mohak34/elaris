@@ -25,8 +25,7 @@ pub(crate) fn opens_in_containers(url: &str) -> bool {
 
 pub(crate) enum SpaceTarget {
     Existing(Site),
-    Containers(ProfileId),
-    Everything,
+    NewProfile,
 }
 
 impl SpaceTarget {
@@ -37,9 +36,8 @@ impl SpaceTarget {
             return false;
         }
         let plain = match self {
-            Self::Everything => true,
+            Self::NewProfile => true,
             Self::Existing(site) => site.container.is_none() && site.profile != tab.profile(),
-            Self::Containers(_) => false,
         };
         (plain && tab.container().is_none())
             || (opens_in_containers(&tab.url)
@@ -503,7 +501,7 @@ impl Browser {
         }
     }
 
-    /// Prefer another Space with the same containers, including when another window deleted it.
+    /// Prefer another Space with the same container, including when another window deleted it.
     pub(crate) fn space_successor(&self, id: SpaceId) -> Option<SpaceId> {
         let space = self.spaces.get(id)?;
         self.spaces

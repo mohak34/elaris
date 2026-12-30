@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
-use elaris_ui::{El, el};
+use elaris_ui::{El, el, icon};
 
 mod editor;
 pub(super) use editor::view as editor;
@@ -13,6 +13,17 @@ use elaris_ui::{
     row, text,
     tok::{space, type_},
 };
+
+pub(super) fn container_glyph(token: Option<&str>) -> &'static elaris_ui::Icon {
+    super::spaces::symbol(token).unwrap_or_else(|| super::spaces::symbol(Some("person")).unwrap())
+}
+
+pub(super) fn container_icon(info: crate::app::Container, theme: &Theme) -> El {
+    icon(container_glyph(info.icon), 14.0)
+        .color(theme.text_muted.mix(theme::accent_color(info.color), 0.45))
+        .inert()
+        .a11y_hidden()
+}
 
 const CHIP_HEIGHT: f32 = 20.0;
 const CHIP_PADDING: f32 = 6.0;
@@ -65,10 +76,8 @@ pub(super) fn container_menu(state: &AppState, menu: Menu, source: CopySource, u
         .profile_lease(state.browser.active_profile())
         .is_some();
     let containers = state.containers();
-    let spaces = state.browser.spaces();
-    let destinations = spaces.all().iter().filter(|s| s.id != active);
     let has_containers = can_create || containers.iter().any(|s| Some(s.key()) != current);
-    if !has_containers && spaces.len() <= 1 {
+    if !has_containers {
         return menu;
     }
 
@@ -77,7 +86,6 @@ pub(super) fn container_menu(state: &AppState, menu: Menu, source: CopySource, u
     let width = containers
         .iter()
         .map(|s| s.label)
-        .chain(destinations.clone().map(|s| s.name.as_str()))
         .chain(can_create.then_some(NEW))
         .map(|label| elaris_ui::text::advance(label, type_::BODY))
         .fold(0.0, f32::max)
@@ -86,49 +94,35 @@ pub(super) fn container_menu(state: &AppState, menu: Menu, source: CopySource, u
     let item = |name: &str| MenuItem::new(name).label_width(width);
     let new_tab = matches!(source, CopySource::NewTab);
     let mut choices = Submenu::new(if new_tab { "New Tab in" } else { "Open in" });
-    if has_containers {
-        choices = choices.group_label("Containers");
-        for info in containers.into_iter().filter(|s| Some(s.key()) != current) {
-            let (profile, container) = info.key();
-            let url = url.to_owned();
-            choices = choices.item(
-                item(info.label)
-                    .description("Use this container in the current Space")
-                    .lead(container_dot(info.color))
-                    .on_select_tx(move |state: &mut AppState, tx| {
-                        state.copy_address(source, &url, tx, |state, tx| {
-                            state.open_in_container(profile, container, &url, tx);
-                        })
-                    }),
-            );
-        }
-        if can_create {
-            let url = url.to_owned();
-            choices = choices.item(item(NEW).icon(&super::icons::PLUS).on_select_tx(
-                move |state: &mut AppState, tx| {
-                    state.copy_address(source, &url, tx, |state, _| state.new_container(&url));
-                },
-            ));
-        }
+    let mut listed = false;
+    for info in containers.into_iter().filter(|s| Some(s.key()) != current) {
+        let (profile, container) = info.key();
+        let url = url.to_owned();
+        let symbol = container_glyph(info.icon);
+        let glyph = icon(symbol, 14.0)
+            .color(theme::accent_color(info.color))
+            .a11y_hidden();
+        choices = choices.item(
+            item(info.label)
+                .description("Use this container in the current Space")
+                .icon(symbol)
+                .lead(glyph)
+                .on_select_tx(move |state: &mut AppState, tx| {
+                    state.copy_address(source, &url, tx, |state, tx| {
+                        state.open_in_container(profile, container, &url, tx);
+                    })
+                }),
+        );
+        listed = true;
     }
-    if spaces.len() > 1 {
-        if has_containers {
+    if can_create {
+        if listed {
             choices = choices.separator();
         }
-        choices = choices.group_label("Spaces");
-        for space in destinations {
-            let id = space.id;
-            let url = url.to_owned();
-            choices = choices.item(
-                item(&space.name)
-                    .description("Open in this Space")
-                    .on_select_tx(move |state: &mut AppState, tx| {
-                        state.copy_address(source, &url, tx, |state, tx| {
-                            state.open_in_space(id, &url, tx)
-                        });
-                    }),
-            );
-        }
+        let url = url.to_owned();
+        choices = choices.item(item(NEW).on_select_tx(move |state: &mut AppState, tx| {
+            state.copy_address(source, &url, tx, |state, _| state.new_container(&url));
+        }));
     }
     if new_tab && state.new_tab_menu_open() {
         menu.inline(choices)

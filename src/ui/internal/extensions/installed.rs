@@ -401,7 +401,7 @@ fn works_in(cx: &mut PageContext, item: &InstalledExtension) -> El {
              the extension there at once, but pages it already changed stay that way until you \
              reload them."
         } else {
-            "Other Containers you add appear here."
+            "Containers you add appear here."
         },
     ))
 }

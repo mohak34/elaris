@@ -1,62 +1,69 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 use crate::app::AppState;
-use crate::ui::components::{controls, widgets};
-use crate::ui::theme::{self, Theme};
+use crate::ui::components::widgets;
+use crate::ui::{
+    icons, spaces,
+    theme::{self, Theme},
+};
 use elaris_ui::{
-    El, col, el, row, text,
+    Align, Color, El, TextStyle, col, el, icon, row, text,
     tok::{space, type_},
 };
+use elaris_ui_kit::{Button, ButtonVariant};
 
-/// The New Container dialog.
 pub(in crate::ui) fn view(state: &AppState, theme: &Theme, overlays: &mut Vec<El>) {
     let Some(editor) = &state.container_editor else {
         return;
     };
     let kit = theme.dialog_kit();
-    let title = "New Container";
-    let field_label = "Container name";
-    let field = widgets::search_editor(theme, &editor.name, "container-name", field_label, |state| {
-        &mut state.container_editor.as_mut().unwrap().name
-    })
+    let editing = editor.id.is_some();
+    let title = if editing {
+        "Edit Container"
+    } else {
+        "New Container"
+    };
+    let height = theme::FIELD_HEIGHT + space::S1;
+    let field = widgets::search_editor(
+        theme,
+        &editor.name,
+        "container-name",
+        "Container name",
+        |state| &mut state.container_editor.as_mut().unwrap().name,
+    )
     .on_input_change(|state: &mut AppState, _| state.profile_error = None)
     .on_submit(AppState::save_container)
-    .autofocus();
-    let field = widgets::field_frame(theme, field);
-    let body = col()
-        .w_full()
-        .gap(theme::DIALOG_INSET)
-        .px(theme::DIALOG_INSET)
-        .pt(theme::DIALOG_INSET)
-        .pb(space::S1)
-        .shrink()
-        .min_h(0.0)
-        .scroll(elaris_ui::ScrollSpec::default());
-    let intro = col()
-        .w_full()
-        .gap(space::S3)
-        .child(
-            text(title)
-                .role("heading")
-                .font(theme::DIALOG_TITLE)
-                .color(theme.text),
-        )
-        .child(
-            text("Start signed out and keep sharing this Space’s bookmarks, history and settings.")
-                .font(type_::BODY)
-                .color(theme.text_muted)
-                .wrap()
-                .w_full(),
-        );
+    .autofocus()
+    .placeholder("Container Name…", theme.text_muted.alpha(0.65))
+    .font(TextStyle::new(15.0, 400.0))
+    .align(Align::Center)
+    .align_y(Align::Center)
+    .caret(theme.accent, theme.selection)
+    .h(height)
+    .px(space::S3)
+    .radius(height / 2.0)
+    .fill(theme.dialog_well());
     let mut colors = row()
+        .w_full()
+        .h(height)
+        .center_y()
+        .justify_between()
+        .px(space::S1)
+        .radius(height / 2.0)
+        .fill(theme.dialog_well())
         .role("radiogroup")
         .label("Container colour")
-        .focus_group()
-        .gap(space::S1)
-        .flex_wrap();
+        .focus_group();
     for color in elaris_core::appearance::AccentColor::ALL {
         let selected = editor.color == color;
-        let mut swatch = el()
+        let dot = el()
+            .size(20.0, 20.0)
+            .radius(10.0)
+            .center()
+            .fill(theme::accent_color(color))
+            .a11y_hidden()
+            .children(selected.then(|| icon(&icons::CHECK, 12.0).color(Color::WHITE)));
+        let swatch = el()
             .key(format!("container-{}", color.config_key()))
             .role("radio")
             .label(color.label())
@@ -64,10 +71,10 @@ pub(in crate::ui) fn view(state: &AppState, theme: &Theme, overlays: &mut Vec<El
             .focusable(true)
             .checked(selected)
             .focus_selected(selected)
-            .size(theme::ICON_BUTTON, theme::ICON_BUTTON)
+            .size(height, height)
             .center()
-            .radius(theme::ICON_BUTTON / 2.0)
-            .focus_ring(theme::FOCUS_WIDTH, space::S1, theme.focus)
+            .radius(height / 2.0)
+            .focus_ring(theme::FOCUS_WIDTH, 0.0, theme.focus)
             .hover(theme.hover)
             .press(theme.press)
             .on_press(move |state: &mut AppState| {
@@ -75,60 +82,70 @@ pub(in crate::ui) fn view(state: &AppState, theme: &Theme, overlays: &mut Vec<El
                     editor.color = color;
                 }
             })
-            .child(
-                el().size(theme::ICON, theme::ICON)
-                    .radius(theme::ICON / 2.0)
-                    .fill(theme::accent_color(color))
-                    .a11y_hidden(),
-            );
-        if selected {
-            swatch = swatch.border(2.0, theme.text);
-        }
+            .child(dot);
         colors = colors.child(swatch);
     }
-    let mut form = col()
+    let symbol = spaces::icon_picker::button(
+        state,
+        theme,
+        editor.icon.as_deref(),
+        Some(theme::accent_color(editor.color)),
+    );
+    let body = col()
         .w_full()
-        .gap(space::S2)
-        .child(text(field_label).font(type_::TITLE).color(theme.text))
-        .child(field)
-        .child(text("Colour").font(type_::TITLE).color(theme.text))
-        .child(colors);
-    if let Some(error) = &state.profile_error {
-        form = form.child(
+        .gap(space::S3)
+        .px(theme::DIALOG_ACTION_INSET)
+        .pt(theme::DIALOG_ACTION_INSET + space::S2)
+        .shrink()
+        .min_h(0.0)
+        .scroll(elaris_ui::ScrollSpec::default())
+        .child(row().w_full().center().child(symbol))
+        .child(row().w_full().child(field))
+        .child(colors)
+        .children(state.profile_error.as_ref().map(|error| {
             text(error.clone())
                 .role("alert")
                 .font(type_::LABEL)
                 .color(theme.danger)
-                .wrap(),
-        );
-    }
+                .wrap()
+                .w_full()
+        }));
+    let action = |button: Button, key| {
+        button
+            .build(&kit)
+            .key(key)
+            .h(theme::FIELD_HEIGHT)
+            .radius(theme::FIELD_HEIGHT / 2.0)
+    };
     let actions = widgets::dialog_actions(
         &kit,
         [
-            controls::editor_cancel()
-                .on_press(AppState::close_container_editor)
-                .build(&kit)
-                .key("container-cancel"),
-            controls::editor_submit("Save")
-                .on_press_tx(AppState::save_container)
-                .build(&kit)
-                .key("container-save"),
+            action(
+                Button::new("Discard").on_press(AppState::close_container_editor),
+                "container-cancel",
+            ),
+            action(
+                Button::new(if editing { "Save" } else { "Create" })
+                    .variant(ButtonVariant::Submit)
+                    .on_press_tx(AppState::save_container),
+                "container-save",
+            ),
         ],
     );
-    let panel = col()
+    let panel = widgets::block_pointer(col())
         .key("container-editor")
         .role("dialog")
         .label(title)
         .w_full()
-        .max_w(theme::PAGE_DIALOG_WIDTH)
+        .max_w(spaces::EDITOR_WIDTH)
         .shrink()
         .min_h(0.0)
-        .radius(theme::DIALOG_RADIUS)
+        .radius(theme::DIALOG_ACTION_INSET + theme::FIELD_HEIGHT / 2.0)
         .continuous_corners()
         .border(1.0, theme.overlay_border)
         .fill(theme.overlay_panel)
-        .token_motion(kit.motion.overlay)
-        .child(body.child(intro).child(form))
+        .transition(theme::overlay_reveal(state.reduced_motion()))
+        .child(body)
         .child(actions);
     overlays.push(
         el().key("container-scrim")
@@ -136,7 +153,6 @@ pub(in crate::ui) fn view(state: &AppState, theme: &Theme, overlays: &mut Vec<El
             .w_full()
             .h_full()
             .fill(kit.c.scrim)
-            .token_motion(kit.motion.overlay)
             .a11y_hidden(),
     );
     overlays.push(

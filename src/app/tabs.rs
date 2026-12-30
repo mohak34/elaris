@@ -26,7 +26,7 @@ pub(super) enum CloseAction {
     SpaceProfile {
         edit: Box<elaris_session::spaces::Space>,
         target: crate::browser::SpaceTarget,
-        source: Option<u64>,
+        source: Option<(u64, elaris_core::context::ContainerId)>,
     },
     Tabs {
         keep: Option<TabId>,

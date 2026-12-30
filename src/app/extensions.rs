@@ -112,7 +112,8 @@ impl AppState {
     /// default profile's pages in an ordinary window.
     pub(crate) fn extension_controls_allowed(&self) -> bool {
         !self.browser.private
-            && self.browser.container_on_screen() == Some((ProfileId::DEFAULT, ContainerId::DEFAULT))
+            && self.browser.container_on_screen()
+                == Some((ProfileId::DEFAULT, ContainerId::DEFAULT))
     }
 
     /// Whether any extension may run in the page on screen, whose buttons can then be shown.

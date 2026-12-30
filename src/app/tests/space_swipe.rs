@@ -7,7 +7,6 @@ use elaris_ui::{Env, GesturePhase, Runtime, WheelEvent};
 use elaris_session::spaces::SpaceId;
 
 use super::*;
-use crate::app::space_actions::SpaceData;
 
 /// A window with two spaces, the first on screen, laid out.
 fn window() -> Runtime<AppState> {
@@ -1060,19 +1059,16 @@ fn new_space_modal_offers_data_choices_and_discards_without_creating() {
     for key in [
         "space-icon-button",
         "space-name",
-        "space-everything",
+        "space-separate-profile",
         "shared-space-field",
-        "space-data-description",
+        "space-profile-options",
     ] {
         let ([left, top, w, h], _) = window.presented(key).unwrap();
         assert!(left >= x && left + w <= x + width, "{key} outside panel");
         assert!(top >= y && top + h <= foot, "{key} under the actions");
     }
-    click(&mut window, "space-everything");
-    assert_eq!(
-        window.state.spaces_ui.editor.as_ref().unwrap().data,
-        SpaceData::Everything
-    );
+    click(&mut window, "space-separate-profile");
+    assert!(window.state.spaces_ui.editor.as_ref().unwrap().separate);
     assert!(window.presented("shared-space-field").is_none());
     click(&mut window, "space-cancel");
     assert!(!window.state.making_space());
@@ -1089,11 +1085,8 @@ fn separate_space_profiles_are_created_only_on_save_and_can_be_shared() {
     let count = || host.list().unwrap().len();
     let initial = count();
     window.update(|state, tx| state.open_space_editor(None, tx));
-    assert_eq!(
-        window.state.spaces_ui.editor.as_ref().unwrap().data,
-        SpaceData::Share
-    );
-    window.state.choose_space_data(SpaceData::Everything);
+    assert!(!window.state.spaces_ui.editor.as_ref().unwrap().separate);
+    window.state.toggle_separate_profile();
     window.update(|state, tx| state.save_space_editor(tx));
     assert!(
         window
@@ -1109,7 +1102,7 @@ fn separate_space_profiles_are_created_only_on_save_and_can_be_shared() {
     assert_eq!(count(), initial);
 
     window.update(|state, tx| state.open_space_editor(None, tx));
-    window.state.choose_space_data(SpaceData::Everything);
+    window.state.toggle_separate_profile();
     window.state.spaces_ui.editor.as_mut().unwrap().name = elaris_ui::TextEdit::new("Research");
     assert_eq!(count(), initial);
     window.update(|state, tx| state.save_space_editor(tx));
@@ -1134,7 +1127,7 @@ fn separate_space_profiles_are_created_only_on_save_and_can_be_shared() {
 }
 
 #[test]
-fn space_icon_popover_has_even_padding_around_the_grid() {
+fn space_icon_grid_expands_inside_the_editor() {
     let mut window = window();
     window.update(|state, tx| {
         state.open_space_editor(None, tx);
@@ -1142,12 +1135,14 @@ fn space_icon_popover_has_even_padding_around_the_grid() {
     });
     window.frame(1.0);
     let rect = |key: &str| window.presented(key).unwrap().0;
-    let [x, y, w, h] = rect("space-icon-picker-menu");
+    let [x, y, w, h] = rect("space-icon-button");
     let [left, top, _, _] = rect("space-icon-none");
     let [last_x, last_y, cell_w, cell_h] = rect("space-icon-grid");
     let right = x + w - last_x - cell_w;
     let bottom = y + h - last_y - cell_h;
-    assert_eq!([left - x, top - y, right, bottom], [20.0; 4]);
+    assert!((left - x - right).abs() < 1.0);
+    assert_eq!([top - y, bottom], [8.0; 2]);
+    assert!(y + h <= rect("space-name")[1]);
 }
 
 #[test]

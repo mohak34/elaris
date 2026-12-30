@@ -90,7 +90,7 @@ fn spacing_aligns_switches_and_dialog_actions() {
     let dir = tempfile::tempdir().unwrap();
     let _host =
         crate::profiles::host(elaris_core::paths::Paths::for_profile_root(dir.path())).unwrap();
-    use crate::ui::theme::ACTION_HEIGHT;
+    use crate::ui::theme;
     use elaris_ui::tok::space;
 
     for width in [640.0, 1280.0] {
@@ -125,7 +125,7 @@ fn spacing_aligns_switches_and_dialog_actions() {
         let [sx, sy, sw, sh] = rect(&ui, "container-save").unwrap();
         let [left, _, width, _] = rect(&ui, "container-editor").unwrap();
         assert!(x >= left && sx + sw <= left + width + 1.0);
-        assert_eq!((y, h, sh), (sy, ACTION_HEIGHT, ACTION_HEIGHT));
+        assert_eq!((y, h, sh), (sy, theme::FIELD_HEIGHT, theme::FIELD_HEIGHT));
         assert!((sx - x - w - space::S2).abs() <= 1.0);
     }
 }
@@ -1315,7 +1315,7 @@ fn space_editor_round_trip_from_settings() {
         click(&mut ui, "space-create");
         click(&mut ui, "space-name");
         ui.paste("Work");
-        click(&mut ui, "space-everything");
+        click(&mut ui, "space-separate-profile");
         assert_eq!(host.list().unwrap().len(), 1);
         click(&mut ui, "space-save");
         let work = host.list().unwrap().pop().unwrap();

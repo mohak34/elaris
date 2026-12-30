@@ -330,7 +330,8 @@ impl AppState {
             changed = true;
             match request.kind {
                 WindowAction::OpenWindow if request.tab.is_some() => {
-                    let tab = self.extension_tab(request.tab.unwrap_or_default(), request.container);
+                    let tab =
+                        self.extension_tab(request.tab.unwrap_or_default(), request.container);
                     if super::detach::pending()
                         || super::transfer::in_progress()
                         || self.browser.private != request.private
@@ -867,7 +868,9 @@ mod tests {
             })
             .collect();
         let of = |container| {
-            let mut own = reports.iter().filter(|report| report.container == container);
+            let mut own = reports
+                .iter()
+                .filter(|report| report.container == container);
             let report = own.next().unwrap();
             assert!(own.next().is_none());
             report
