@@ -13,6 +13,14 @@ use crate::ui::{components::widgets, icons};
 pub(in crate::ui) const EDITOR_WIDTH: f32 = 320.0;
 const PICKER_WIDTH: f32 = EDITOR_WIDTH - 2.0 * theme::DIALOG_ACTION_INSET - 124.0;
 
+pub(super) fn panel_key(creating: bool) -> &'static str {
+    if creating {
+        "space-creator"
+    } else {
+        "space-editor"
+    }
+}
+
 pub(super) fn field_height(state: &AppState) -> f32 {
     if crate::ui::window::size(state)[1] < 440.0 {
         theme::ACTION_HEIGHT
@@ -66,11 +74,7 @@ pub(in crate::ui) fn view(state: &AppState, theme: &Theme) -> Option<El> {
         .pt(if compact { 0.0 } else { space::S2 });
     if editor.confirm.is_none() {
         body = body
-            .child(row().w_full().center().child(icon_picker::button(
-                state,
-                theme,
-                editor.icon.as_deref(),
-            )))
+            .child(icon_picker::header(state, editor, theme, compact))
             .child(name_row);
     }
     if let Some(id) = editor.target {
@@ -142,11 +146,7 @@ pub(in crate::ui) fn view(state: &AppState, theme: &Theme) -> Option<El> {
     let actions =
         widgets::dialog_actions(&kit, [action(cancel, "space-cancel"), action(submit, key)]);
     let panel = widgets::block_pointer(col())
-        .key(if creating {
-            "space-creator"
-        } else {
-            "space-editor"
-        })
+        .key(panel_key(creating))
         .w_full()
         .max_w(EDITOR_WIDTH)
         .shrink()
@@ -159,17 +159,27 @@ pub(in crate::ui) fn view(state: &AppState, theme: &Theme) -> Option<El> {
         .transition(theme::overlay_reveal(state.reduced_motion()))
         .child(body.px(theme::DIALOG_ACTION_INSET))
         .child(actions);
+    let layer = col()
+        .key("space-editor-layer")
+        .role("dialog")
+        .label(title)
+        .modal(false, AppState::dismiss_space_editor)
+        .absolute(0.0, 0.0)
+        .w_full()
+        .h_full()
+        .padding(space::S3)
+        .center();
+    // Grow down from the closed panel's top and let the body scroll when it reaches the footer.
+    let layer = if icon_picker::showing(state)
+        && let Some(height) = editor.closed_height
+    {
+        let top = (crate::ui::window::size(state)[1] - height) / 2.0;
+        layer.justify_start().pt(top.max(space::S3))
+    } else {
+        layer
+    };
     Some(
-        col()
-            .key("space-editor-layer")
-            .role("dialog")
-            .label(title)
-            .modal(false, AppState::dismiss_space_editor)
-            .absolute(0.0, 0.0)
-            .w_full()
-            .h_full()
-            .padding(space::S3)
-            .center()
+        layer
             .child(
                 el().key("space-editor-dismiss")
                     .absolute(0.0, 0.0)

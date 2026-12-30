@@ -97,7 +97,7 @@ pub(in crate::ui) fn view(state: &AppState, theme: &Theme, overlays: &mut Vec<El
         .px(space::S3)
         .gap(space::S3)
         .center_y()
-        .radius(theme::HORIZONTAL_TAB_RADIUS)
+        .radius(space::S3)
         .fill(theme.window)
         .child(icon(&icons::GLOBE, theme::ICON).color(theme.text_muted))
         .child(

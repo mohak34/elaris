@@ -34,6 +34,8 @@ pub(crate) struct SpaceEditor {
     pub(crate) target: Option<SpaceId>,
     pub(crate) name: TextEdit,
     pub(crate) icon: Option<String>,
+    pub(crate) icon_in_flight: bool,
+    pub(crate) closed_height: Option<f32>,
     /// The provider the space searches with, by key, or `None` to follow the browser's.
     pub(crate) engine: Option<String>,
     /// The profile to use for the space's tabs.
@@ -340,6 +342,8 @@ impl AppState {
             target: existing.as_ref().map(|space| space.id),
             name: TextEdit::new(existing.as_ref().map_or("", |space| space.name.as_str())),
             icon: existing.as_ref().and_then(|space| space.icon.clone()),
+            icon_in_flight: false,
+            closed_height: None,
             engine: existing
                 .as_ref()
                 .and_then(|space| space.search_engine.clone()),

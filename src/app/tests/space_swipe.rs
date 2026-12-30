@@ -1126,35 +1126,108 @@ fn separate_space_profiles_are_created_only_on_save_and_can_be_shared() {
     assert_eq!(count(), initial + 1);
 }
 
+fn press_editor(window: &mut Runtime<AppState>, key: &str) {
+    let (x, y) = window.find(key).unwrap_or_else(|| panic!("missing {key}"));
+    window.pointer_move(x, y);
+    window.pointer_down(x, y);
+    window.pointer_up(x, y);
+}
+
 #[test]
-fn space_icon_grid_expands_inside_the_editor() {
+fn space_icon_drawer_reverses_mid_motion_and_returns_focus() {
     let mut window = window();
-    window.update(|state, tx| {
-        state.open_space_editor(None, tx);
-        state.open_keyed_dropdown(AppState::SPACE_ICON_PICKER);
+    window.update(|state, tx| state.open_space_editor(None, tx));
+    settle(&mut window);
+    let circle = window.presented("space-icon-button").unwrap().0;
+    let name = window.presented("space-name").unwrap().0;
+    press_editor(&mut window, "space-icon-button");
+    window.frame(0.08);
+    assert_eq!(
+        window.state.open_dropdown,
+        Some(AppState::SPACE_ICON_PICKER)
+    );
+    press_editor(&mut window, "space-icon-button");
+    settle(&mut window);
+    assert!(window.state.open_dropdown.is_none());
+    assert_eq!(window.presented("space-name").unwrap().0, name);
+    window.update(|_, tx| assert_eq!(tx.focused(), Some("space-icon-button")));
+    press_editor(&mut window, "space-icon-button");
+    settle(&mut window);
+    assert_eq!(window.presented("space-icon-button").unwrap().0, circle);
+    let [_, top, _, height] = window.presented("space-icons").unwrap().0;
+    assert!(circle[1] + circle[3] <= top);
+    assert!(top + height <= window.presented("space-name").unwrap().0[1]);
+    let cell = window.presented("space-icon-camera").unwrap().0;
+    press_editor(&mut window, "space-icon-camera");
+    window.frame(0.0);
+    window.frame(0.04);
+    let flight = window.presented("space-icon-flight").unwrap().0;
+    assert!(
+        flight[1] > circle[1] + circle[3] / 2.0 && flight[1] < cell[1],
+        "{flight:?}"
+    );
+    window.key(elaris_ui::KeyEvent {
+        key: elaris_ui::Key::Escape,
+        mods: Default::default(),
     });
-    window.frame(1.0);
-    let rect = |key: &str| window.presented(key).unwrap().0;
-    let [x, y, w, h] = rect("space-icon-button");
-    let [left, top, _, _] = rect("space-icon-none");
-    let [last_x, last_y, cell_w, cell_h] = rect("space-icon-grid");
-    let right = x + w - last_x - cell_w;
-    let bottom = y + h - last_y - cell_h;
-    assert!((left - x - right).abs() < 1.0);
-    assert_eq!([top - y, bottom], [8.0; 2]);
-    assert!(y + h <= rect("space-name")[1]);
+    settle(&mut window);
+    assert!(window.state.open_dropdown.is_none());
+    assert_eq!(
+        window
+            .state
+            .spaces_ui
+            .editor
+            .as_ref()
+            .unwrap()
+            .icon
+            .as_deref(),
+        Some("camera")
+    );
+    window.update(|_, tx| assert_eq!(tx.focused(), Some("space-icon-button")));
+    window.set_system_reduced_motion(true);
+    window.frame(0.0);
+    press_editor(&mut window, "space-icon-button");
+    window.frame(0.0);
+    assert_eq!(window.presented("space-icons").unwrap().0[3], height);
+    press_editor(&mut window, "space-icon-flask");
+    window.frame(0.0);
+    assert!(window.state.open_dropdown.is_none());
+    assert_eq!(window.presented("space-name").unwrap().0, name);
+}
+
+#[test]
+fn compact_space_drawer_keeps_the_grid_above_the_footer() {
+    let state = AppState::new(Some("elaris://newtab"));
+    let mut window = Runtime::new(
+        state,
+        crate::ui::view,
+        crate::ui::WINDOW_MIN_SIZE,
+        Env::default(),
+    );
+    window.update(|state, tx| state.open_space_editor(None, tx));
+    settle(&mut window);
+    let circle = window.presented("space-icon-button").unwrap().0;
+    press_editor(&mut window, "space-icon-button");
+    settle(&mut window);
+    assert_eq!(window.presented("space-icon-button").unwrap().0, circle);
+    let [_, y, _, h] = window.presented("space-icon-grid").unwrap().0;
+    let [_, footer, _, height] = window.presented("space-save").unwrap().0;
+    assert!(y + h <= footer && footer + height <= crate::ui::WINDOW_MIN_SIZE.1);
+    press_editor(&mut window, "space-icon-grid");
+    window.frame(0.04);
+    window.update(|state, _| state.close_space_editor());
+    settle(&mut window);
+    assert!(window.state.spaces_ui.editor.is_none() && window.state.open_dropdown.is_none());
+    assert!(window.presented("space-icon-flight").is_none());
 }
 
 #[test]
 fn space_icons_can_be_chosen_discarded_and_cleared() {
     let mut window = window();
     let click = |window: &mut Runtime<AppState>, key: &str| {
-        window.frame(1.0);
-        let (x, y) = window.find(key).unwrap();
-        window.pointer_move(x, y);
-        window.pointer_down(x, y);
-        window.pointer_up(x, y);
-        window.frame(1.0);
+        settle(window);
+        press_editor(window, key);
+        settle(window);
     };
     window.update(|state, tx| state.open_space_editor(None, tx));
     window.state.spaces_ui.editor.as_mut().unwrap().name = elaris_ui::TextEdit::new("Lab");
