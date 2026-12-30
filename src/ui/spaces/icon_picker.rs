@@ -385,9 +385,10 @@ pub(crate) fn panel<S: 'static>(
     };
     let choices = super::SYMBOLS
         .iter()
+        .filter(|&&(token, _, _)| tint.is_none() || token != "folder")
         .map(|&(token, name, _)| (Some(token), name))
         .chain(tint.is_none().then_some((None, "No icon")));
-    let count = if tint.is_some() { COUNT - 1 } else { COUNT };
+    let count = choices.clone().count();
     let mut grid = col()
         .key("space-icons")
         .role("radiogroup")

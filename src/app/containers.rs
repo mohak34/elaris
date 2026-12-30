@@ -110,7 +110,7 @@ impl AppState {
             container,
             space: space.map(|s| s.id),
             label,
-            icon,
+            icon: icon.filter(|&token| token != "folder"),
             color,
         })
     }

@@ -674,10 +674,13 @@ fn editing_containers_keeps_their_identity_and_updates_open_windows() {
     let host = crate::profiles::host(Paths::for_profile_root(root.path())).unwrap();
     let profile = ProfileId::DEFAULT;
     let lease = host.services(profile).unwrap().lease();
-    let named = lease.create_container("Old name", "blue").unwrap();
+    let named = lease
+        .create_styled_container("Old name", "blue", Some("folder"))
+        .unwrap();
     let mut state = AppState::new(Some(MAIL));
     let mut other = AppState::new(Some(MAIL));
     state.sync_profile_directory();
+    assert_eq!(state.container_info(profile, named).unwrap().icon, None);
     for (id, name) in [(ContainerId::DEFAULT, "Personal"), (named, "School")] {
         state.edit_existing_container(profile, id);
         let draft = state.container_editor.as_mut().unwrap();
