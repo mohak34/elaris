@@ -199,8 +199,6 @@ impl AppState {
     }
 
     pub(crate) fn close_container_editor(&mut self) {
-        self.open_dropdown
-            .take_if(|key| *key == Self::CONTAINER_ICON_PICKER);
         self.container_editor = None;
         self.profile_error = None;
     }

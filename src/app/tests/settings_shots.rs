@@ -295,7 +295,6 @@ fn settings_screenshots() {
                 "containers-grain",
                 "containers-horizontal",
                 "containers-editor",
-                "containers-editor-icons",
                 "containers-space",
                 "containers-new-space",
                 "containers-new-empty",
@@ -906,15 +905,12 @@ pub(super) fn fixture(key: &'static str) -> AppState {
                     .id();
                 state.browser.activate_tab(home);
             }
-            "containers-editor" | "containers-editor-icons" => {
+            "containers-editor" => {
                 state.edit_container(profile, None);
                 let editor = state.container_editor.as_mut().unwrap();
                 editor.name = elaris_ui::TextEdit::new("School");
                 editor.color = elaris_core::appearance::AccentColor::Orange;
                 editor.icon = Some("graduation".into());
-                if key == "containers-editor-icons" {
-                    state.open_keyed_dropdown(AppState::CONTAINER_ICON_PICKER);
-                }
             }
             "containers-space"
             | "containers-new-space"

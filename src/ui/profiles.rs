@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
+use elaris_core::appearance::AccentColor;
 use elaris_ui::{El, icon};
 
 mod editor;
@@ -19,8 +20,12 @@ pub(super) fn container_glyph(token: Option<&str>) -> &'static elaris_ui::Icon {
 }
 
 pub(super) fn container_icon(info: crate::app::Container, theme: &Theme) -> El {
-    icon(container_glyph(info.icon), 14.0)
-        .color(theme.text_muted.mix(theme::accent_color(info.color), 0.45))
+    marker(info.icon, info.color, theme)
+}
+
+fn marker(token: Option<&str>, color: AccentColor, theme: &Theme) -> El {
+    icon(container_glyph(token), 14.0)
+        .color(theme.text_muted.mix(theme::accent_color(color), 0.45))
         .inert()
         .a11y_hidden()
 }
@@ -49,7 +54,7 @@ pub(super) fn container_label(info: crate::app::Container, theme: &Theme) -> El 
 /// Painted over the normal fill so grain, selection and hover remain visible.
 pub(super) fn container_fade(
     surface: El,
-    color: Option<elaris_core::appearance::AccentColor>,
+    color: Option<AccentColor>,
     tile: bool,
     theme: &Theme,
 ) -> El {

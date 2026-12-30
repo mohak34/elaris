@@ -341,15 +341,8 @@ fn creating_a_container_returns_to_the_space_and_reloads_only_on_request() {
     click(&mut window, "space-container-field");
     click(&mut window, "space-container-item1");
     window.state.container_editor.as_mut().unwrap().name = elaris_ui::TextEdit::new("Work");
-    click(&mut window, "space-icon-button");
-    window.key(elaris_ui::KeyEvent {
-        key: elaris_ui::Key::Escape,
-        mods: Default::default(),
-    });
+    window.update(|_, tx| tx.focus("space-icon-planet", true));
     window.frame(1.0);
-    assert!(window.state.container_editor.is_some());
-    window.update(|_, tx| assert_eq!(tx.focused(), Some("space-icon-button")));
-    click(&mut window, "space-icon-button");
     for key in [elaris_ui::Key::Right, elaris_ui::Key::Enter] {
         window.key(elaris_ui::KeyEvent {
             key,
@@ -358,12 +351,12 @@ fn creating_a_container_returns_to_the_space_and_reloads_only_on_request() {
         super::settle(&mut window);
     }
     assert!(window.state.open_dropdown.is_none());
-    window.update(|_, tx| assert_eq!(tx.focused(), Some("space-icon-button")));
+    window.update(|_, tx| assert_eq!(tx.focused(), Some("space-icon-flask")));
     assert!(lease.containers().unwrap().is_empty());
     click(&mut window, "container-save");
     assert_eq!(
         lease.containers().unwrap()[0].icon.as_deref(),
-        Some("location")
+        Some("flask")
     );
     assert_eq!(lease.containers().unwrap().len(), 1);
     click(&mut window, "space-save");

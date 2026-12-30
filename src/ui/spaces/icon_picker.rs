@@ -28,36 +28,38 @@ fn close(state: &mut AppState, tx: &mut Tx) {
     tx.focus_when_shown(BUTTON, tx.focus_visible());
 }
 
-pub(in crate::ui) fn button(
-    state: &AppState,
-    theme: &Theme,
-    selected: Option<&str>,
-    tint: Option<Color>,
-) -> El {
-    let picker = if tint.is_some() {
-        AppState::CONTAINER_ICON_PICKER
-    } else {
-        AppState::SPACE_ICON_PICKER
-    };
-    let label = if tint.is_some() {
-        "Choose container icon"
-    } else {
-        "Choose space icon"
-    };
+pub(in crate::ui) fn container_grid(state: &AppState, theme: &Theme) -> El {
+    let editor = state.container_editor.as_ref().unwrap();
+    let color = theme::accent_color(editor.color);
+    panel(
+        editor.icon.as_deref(),
+        theme,
+        Some(color),
+        |state: &mut AppState, choice, _| {
+            if let Some(editor) = &mut state.container_editor {
+                editor.icon = choice.map(str::to_owned);
+            }
+        },
+    )
+    .w_full()
+    .items_center()
+    .padding(INSET)
+    .radius(20.0)
+    .fill(
+        theme
+            .overlay_panel
+            .mix(color, if theme.dark { 0.055 } else { 0.18 }),
+    )
+}
+
+pub(super) fn button(state: &AppState, theme: &Theme, selected: Option<&str>) -> El {
+    let picker = AppState::SPACE_ICON_PICKER;
+    let label = "Choose icon";
     let showing = state.open_dropdown == Some(picker);
-    let fill = tint.map_or_else(
-        || {
-            theme
-                .overlay_panel
-                .mix(theme.text, if theme.dark { 0.025 } else { 0.09 })
-        },
-        |color| {
-            theme
-                .overlay_panel
-                .mix(color, if theme.dark { 0.055 } else { 0.18 })
-        },
-    );
-    let ink = tint.map_or(theme.text_muted, |color| theme.text_muted.mix(color, 0.45));
+    let fill = theme
+        .overlay_panel
+        .mix(theme.text, if theme.dark { 0.025 } else { 0.09 });
+    let ink = theme.text_muted;
     let size = if crate::ui::window::size(state)[1] < 440.0 {
         40.0
     } else {
@@ -73,16 +75,12 @@ pub(in crate::ui) fn button(
             theme::SPACE_SETTLE,
         ));
     #[cfg(elaris_ui = "macos")]
-    let native = tint.is_none() && crate::platform::macos::space_icons::installed();
+    let native = crate::platform::macos::space_icons::installed();
     #[cfg(not(elaris_ui = "macos"))]
     let native = false;
     if showing && !native {
-        let grid = panel(selected, theme, tint, |state: &mut AppState, choice, tx| {
-            if let Some(editor) = &mut state.container_editor {
-                editor.icon = choice.map(str::to_owned);
-            } else {
-                state.pick_space_icon(choice);
-            }
+        let grid = panel(selected, theme, None, |state: &mut AppState, choice, tx| {
+            state.pick_space_icon(choice);
             close(state, tx);
         });
         return shell
@@ -120,11 +118,7 @@ pub(in crate::ui) fn button(
             tx.focus_when_shown(focus.clone(), tx.focus_visible());
         })
         .child(icon(mark, size * 0.46).color(ink).inert().a11y_hidden());
-    let button = if tint.is_none() {
-        button.border(1.0, theme.overlay_border)
-    } else {
-        button
-    };
+    let button = button.border(1.0, theme.overlay_border);
     #[cfg(elaris_ui = "macos")]
     if showing && native {
         return button.child(crate::platform::macos::space_icons::anchor(size));

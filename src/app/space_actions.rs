@@ -286,7 +286,6 @@ impl AppState {
     pub(crate) const SPACE_SEARCH_ENGINE_PICKER: &str = "space-search-engine";
     pub(crate) const SHARED_SPACE_PICKER: &str = "shared-space";
     pub(crate) const CONTAINER_PICKER: &str = "space-container";
-    pub(crate) const CONTAINER_ICON_PICKER: &str = "container-icon-picker";
     pub(crate) const SPACE_ICON_PICKER: &str = "space-icon-picker";
 
     fn dismiss_space_picker(&mut self) -> bool {

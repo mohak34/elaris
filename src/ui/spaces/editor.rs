@@ -70,7 +70,6 @@ pub(in crate::ui) fn view(state: &AppState, theme: &Theme) -> Option<El> {
                 state,
                 theme,
                 editor.icon.as_deref(),
-                None,
             )))
             .child(name_row);
     }

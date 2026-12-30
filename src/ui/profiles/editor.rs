@@ -23,7 +23,12 @@ pub(in crate::ui) fn view(state: &AppState, theme: &Theme, overlays: &mut Vec<El
     } else {
         "New Container"
     };
-    let height = theme::FIELD_HEIGHT + space::S1;
+    let compact = crate::ui::window::size(state)[1] < 440.0;
+    let height = if compact {
+        theme::ACTION_HEIGHT
+    } else {
+        theme::FIELD_HEIGHT + space::S1
+    };
     let field = widgets::search_editor(
         theme,
         &editor.name,
@@ -85,31 +90,54 @@ pub(in crate::ui) fn view(state: &AppState, theme: &Theme, overlays: &mut Vec<El
             .child(dot);
         colors = colors.child(swatch);
     }
-    let symbol = spaces::icon_picker::button(
-        state,
-        theme,
-        editor.icon.as_deref(),
-        Some(theme::accent_color(editor.color)),
-    );
-    let body = col()
+    let preview = row()
+        .key("container-preview")
         .w_full()
+        .h(height - 2.0)
+        .px(space::S3)
         .gap(space::S3)
+        .center_y()
+        .radius(theme::HORIZONTAL_TAB_RADIUS)
+        .fill(theme.window)
+        .child(icon(&icons::GLOBE, theme::ICON).color(theme.text_muted))
+        .child(
+            text("University Mail")
+                .grow(1.0)
+                .font(type_::BODY)
+                .color(theme.text_muted),
+        )
+        .child(super::marker(editor.icon.as_deref(), editor.color, theme))
+        .inert()
+        .a11y_hidden();
+    let grid = spaces::icon_picker::container_grid(state, theme);
+    let body = col()
+        .key("container-fields")
+        .w_full()
+        .gap(if compact { space::S1 } else { space::S3 })
         .px(theme::DIALOG_ACTION_INSET)
-        .pt(theme::DIALOG_ACTION_INSET + space::S2)
+        .pt(theme::DIALOG_ACTION_INSET)
         .shrink()
         .min_h(0.0)
         .scroll(elaris_ui::ScrollSpec::default())
-        .child(row().w_full().center().child(symbol))
+        .child(super::container_fade(
+            preview,
+            Some(editor.color),
+            false,
+            theme,
+        ))
         .child(row().w_full().child(field))
         .child(colors)
-        .children(state.profile_error.as_ref().map(|error| {
-            text(error.clone())
-                .role("alert")
-                .font(type_::LABEL)
-                .color(theme.danger)
-                .wrap()
-                .w_full()
-        }));
+        .child(grid);
+    let error = state.profile_error.as_ref().map(|error| {
+        text(error.clone())
+            .role("alert")
+            .font(type_::LABEL)
+            .color(theme.danger)
+            .px(theme::DIALOG_ACTION_INSET)
+            .mt(space::S2)
+            .wrap()
+            .w_full()
+    });
     let action = |button: Button, key| {
         button
             .build(&kit)
@@ -146,6 +174,7 @@ pub(in crate::ui) fn view(state: &AppState, theme: &Theme, overlays: &mut Vec<El
         .fill(theme.overlay_panel)
         .transition(theme::overlay_reveal(state.reduced_motion()))
         .child(body)
+        .children(error)
         .child(actions);
     overlays.push(
         el().key("container-scrim")
