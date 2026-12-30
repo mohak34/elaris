@@ -136,7 +136,8 @@ fn profiles_are_created_renamed_and_deleted_while_another_stays_live() {
     let work = profiles.create("Work").unwrap();
     let home = profiles.create("Home").unwrap();
     profiles
-        .save_details(Some(work), "Office", None, None)
+        .registry()
+        .update_details(work, Some("Office"), None, None)
         .unwrap();
     let names: Vec<_> = profiles
         .list()
@@ -192,7 +193,8 @@ fn history_and_saved_tabs_belong_to_the_profile_that_made_them_across_a_restart(
         }
         // Renaming shows at once, to anything that lists, and moves no data.
         profiles
-            .save_details(Some(work), "Office", None, None)
+            .registry()
+            .update_details(work, Some("Office"), None, None)
             .unwrap();
         assert!(profiles.list().unwrap().iter().any(|p| p.name == "Office"));
         (work, home)
