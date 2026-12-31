@@ -33,6 +33,45 @@ class WorkspaceLockfileTests(unittest.TestCase):
 
 @unittest.skipUnless(shutil.which("bash"), "requires bash")
 class CacheWorkflowTests(unittest.TestCase):
+    def test_windows_vcpkg_saves_only_useful_main_builds(self) -> None:
+        workflow = (ROOT / ".github/workflows/ladybird-bridge-windows.yml").read_text()
+        report, save = workflow.split("      - name: Report Windows caches\n")[1].split("      - name: Save vcpkg packages\n")
+        script = textwrap.dedent(report.split("        run: |\n")[1])
+        save = save.split("\n      - name:", 1)[0]
+        main = "github.event_name == 'push' && github.ref == 'refs/heads/main'"
+        self.assertIn(f"!cancelled() && {main} && steps.caches.outputs.save-key != ''", " ".join(save.split()))
+        self.assertIn("key: ${{ steps.caches.outputs.save-key }}", save)
+        self.assertIn("save-if: ${{ " + main + " }}", workflow)
+
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            output = root / "output"
+            archives = root / "vcpkg"
+
+            def saved(**changes: str) -> str:
+                output.write_text("")
+                env = dict(os.environ, GITHUB_OUTPUT=str(output), GITHUB_STEP_SUMMARY=str(root / "summary"),
+                           GITHUB_EVENT_NAME="push", GITHUB_REF="refs/heads/main", GITHUB_RUN_ID="7",
+                           GITHUB_RUN_ATTEMPT="1", VCPKG_ARCHIVES=str(archives), VCPKG_KEY="native",
+                           VCPKG_MATCH="fallback", RESTORED="0", BUILD="success", RUST_HIT="true")
+                subprocess.run(["bash", "-euo", "pipefail", "-c", script], env={**env, **changes}, check=True)
+                return output.read_text().strip()
+
+            self.assertEqual(saved(), "")
+            (archives / "ab").mkdir(parents=True)
+            (archives / "ab/one.zip").write_bytes(b"one")
+            self.assertEqual(saved(BUILD="failure", VCPKG_MATCH="miss"), "save-key=native-partial-7-1")
+            self.assertEqual(saved(BUILD="failure", RESTORED="1"), "")
+            self.assertEqual(saved(BUILD="failure", RESTORED=""), "")
+            (archives / "ab/two.zip").write_bytes(b"two")
+            self.assertEqual(saved(BUILD="failure", RESTORED="1", GITHUB_RUN_ATTEMPT="2"), "save-key=native-partial-7-2")
+            self.assertEqual(saved(BUILD="failure", GITHUB_RUN_ID="8"), "save-key=native-partial-8-1")
+            self.assertEqual(saved(RESTORED="2"), "save-key=native")
+            for case in ({"GITHUB_EVENT_NAME": "pull_request"}, {"GITHUB_EVENT_NAME": "workflow_dispatch"},
+                         {"GITHUB_REF": "refs/heads/topic"}, {"BUILD": "cancelled"}, {"BUILD": "skipped"},
+                         {"VCPKG_MATCH": "exact"}, {"VCPKG_KEY": ""}):
+                self.assertEqual(saved(**case), "", case)
+
     @unittest.skipUnless(shutil.which("jq"), "requires jq")
     def test_cache_reports_require_complete_api_responses(self) -> None:
         workflow = (ROOT / ".github/workflows/ci.yml").read_text()

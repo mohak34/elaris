@@ -84,6 +84,8 @@ jobs:
           VCPKG_MAX_CONCURRENCY: "4"
           CARGO_BUILD_JOBS: "3"
         run: |
+          $restored = @(Get-ChildItem -LiteralPath $env:VCPKG_ARCHIVES -Recurse -File -Filter *.zip -ErrorAction SilentlyContinue)
+          "restored=$($restored.Count)" >> $env:GITHUB_OUTPUT
           Import-Module "$env:VS_PATH\Common7\Tools\Microsoft.VisualStudio.DevShell.dll"
           Enter-VsDevShell -VsInstallPath $env:VS_PATH -SkipAutomaticLocation -DevCmdArguments '-arch=x64 -host_arch=x64'
           $env:Path = "$env:ProgramFiles\LLVM\bin;$env:Path;$env:ProgramFiles\Git\usr\bin"
@@ -104,24 +106,39 @@ jobs:
         id: caches
         if: ${{ !cancelled() && steps.rust-cache.outcome == 'success' }}
         continue-on-error: true
+        shell: bash
         env:
+          RUST_HIT: ${{ steps.rust-cache.outputs.cache-hit }}
+          VCPKG_KEY: ${{ steps.vcpkg.outputs.cache-primary-key }}
           VCPKG_MATCH: ${{ steps.vcpkg.outputs.cache-hit == 'true' && 'exact' || steps.vcpkg.outputs.cache-matched-key && 'fallback' || 'miss' }}
+          BUILD: ${{ steps.build.outcome }}
+          RESTORED: ${{ steps.build.outputs.restored }}
         run: |
-          "- Rust dependency cache exact hit: ${{ steps.rust-cache.outputs.cache-hit }}" >> $env:GITHUB_STEP_SUMMARY
-          if ('${{ steps.vcpkg.outcome }}' -ne 'success') { exit 0 }
-          $packages = @(Get-ChildItem -LiteralPath $env:VCPKG_ARCHIVES -Recurse -File -Filter *.zip -ErrorAction SilentlyContinue)
-          "- vcpkg restore: $env:VCPKG_MATCH. Packages on disk: $($packages.Count)." >> $env:GITHUB_STEP_SUMMARY
-          "packages=$($packages.Count)" >> $env:GITHUB_OUTPUT
+          echo "- Rust dependency cache exact hit: $RUST_HIT" >> "$GITHUB_STEP_SUMMARY"
+          [[ -n "$VCPKG_KEY" ]] || exit 0
+          packages=0
+          if [[ -d "$VCPKG_ARCHIVES" ]]; then
+            packages=$(find "$VCPKG_ARCHIVES" -type f -name '*.zip' | wc -l)
+          fi
+          echo "- vcpkg restore: $VCPKG_MATCH. Packages on disk: $packages." >> "$GITHUB_STEP_SUMMARY"
+          [[ "$GITHUB_EVENT_NAME" == push && "$GITHUB_REF" == refs/heads/main ]] || exit 0
+          [[ "$VCPKG_MATCH" != exact && "$packages" -gt 0 ]] || exit 0
+          case "$BUILD" in
+            success) echo "save-key=$VCPKG_KEY" >> "$GITHUB_OUTPUT" ;;
+            failure)
+              # Cache entries are immutable. Avoid uploading another copy if the retry made no progress.
+              [[ "$RESTORED" =~ ^[0-9]+$ && "$packages" -gt "$RESTORED" ]] || exit 0
+              echo "save-key=$VCPKG_KEY-partial-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT" >> "$GITHUB_OUTPUT"
+              ;;
+          esac
       - name: Save vcpkg packages
         if: >-
           !cancelled() && github.event_name == 'push' && github.ref == 'refs/heads/main' &&
-          steps.caches.outputs.packages > 0 && steps.vcpkg.outputs.cache-primary-key &&
-          steps.vcpkg.outputs.cache-hit != 'true' && (steps.build.outcome == 'success' || steps.build.outcome == 'failure')
+          steps.caches.outputs.save-key != ''
         uses: actions/cache/save@v4
         with:
           path: ${{ env.VCPKG_ARCHIVES }}
-          # A failed build may seed a retry, but must leave the complete key available.
-          key: ${{ steps.vcpkg.outputs.cache-primary-key }}${{ steps.build.outcome == 'failure' && '-partial' || '' }}
+          key: ${{ steps.caches.outputs.save-key }}
       - name: Link Elaris with Ladybird and verify the release icon
         if: inputs.native
         env:
