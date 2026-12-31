@@ -1202,12 +1202,7 @@ fn current_sidebar_section_follows_clicks_and_scrolling() {
     click(&mut ui, "jump-settings-section-Spaces");
     assert_eq!(selected(&ui), ["Spaces"]);
     click(&mut ui, "settings-bookmarks-nav");
-    let first = if rect(&ui, "settings-section-Import from a browser").is_some() {
-        "Import from a browser"
-    } else {
-        "Import options"
-    };
-    assert_eq!(selected(&ui), [first]);
+    assert_eq!(selected(&ui), ["Import options"]);
 }
 
 #[test]

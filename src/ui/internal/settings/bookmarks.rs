@@ -40,8 +40,9 @@ macro_rules! browser_entries {
         }
 
         pub(super) const ENTRIES: &[&Entry] = &[
+            &TABS, &HISTORY,
             $(browser_entry(Source::$browser),)+
-            &TABS, &HISTORY, &FILE, &ARC_TABS, &EXPORT,
+            &FILE, &ARC_TABS, &EXPORT,
         ];
     };
 }
@@ -123,7 +124,7 @@ pub(super) fn sections(cx: &mut PageContext) -> Vec<El> {
         |s, on| s.bookmark_import.include_history = on,
     );
     let options = section("Import options", cx.theme, [tabs, history]);
-    let mut sections = Vec::new();
+    let mut sections = vec![options];
     let mut available: Vec<_> = import_status(cx, false).into_iter().collect();
     for &source in BROWSERS {
         let entry = browser_entry(source);
@@ -134,7 +135,7 @@ pub(super) fn sections(cx: &mut PageContext) -> Vec<El> {
     if !available.is_empty() {
         sections.push(section("Import from a browser", cx.theme, available));
     }
-    sections.extend([options, from_file(cx), export(cx)]);
+    sections.extend([from_file(cx), export(cx)]);
     sections
 }
 
