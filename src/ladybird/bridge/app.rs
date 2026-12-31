@@ -327,7 +327,7 @@ impl Ladybird {
     }
 
     pub fn extension_windows_ready(&mut self) {
-        // SAFETY: The bridge is live on its owner thread.
+        // SAFETY: The owner keeps the bridge alive on its engine thread.
         unsafe { elaris_ladybird_extension_windows_ready(self.owner.raw.as_ptr()) };
     }
 

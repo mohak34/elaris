@@ -123,7 +123,6 @@ pub(super) fn start<B: Backend>(
     let (sender, updates) = channel();
     let wake = Wake::default();
     let updates = Arc::new(SharedUpdates {
-        startup_windows: Mutex::default(),
         tab_memory: Default::default(),
         extension_icons: Mutex::default(),
         extension_bindings: Mutex::default(),
@@ -217,11 +216,7 @@ fn run<B: Backend>(
                 }
                 startup.options.restore_session_cookies = true;
                 // Read here, as a lock taken among the arguments would be held while it serves.
-                let generation = *shared.restarts();
-                // The last window can close while the engine is restarting.
-                if restarting && shared.startup_windows().finish(generation) {
-                    runtime.apply(Command::ExtensionWindowsReady);
-                }
+                let generation = shared.restarts().count;
                 let outcome = catch_unwind(AssertUnwindSafe(|| {
                     serve(
                         &mut runtime,
@@ -363,8 +358,7 @@ fn begin_generation(
         if !drain(commands, |command| failed.extend(refusal(&command))) {
             return false;
         }
-        *restarts += 1;
-        *restarts
+        restarts.begin()
     };
     shared.tab_memory.reset();
     failed.into_iter().for_each(report);

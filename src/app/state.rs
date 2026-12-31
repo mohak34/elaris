@@ -146,7 +146,6 @@ type BookmarkHintCache = ((ProfileId, u64, Option<u64>), Rc<[omnibox::BookmarkHi
 pub(crate) struct AppState {
     pub(crate) window_id: u64,
     pub(super) extension_window: super::extension_windows::Window,
-    pub(super) startup_window: Option<crate::engine::StartupWindow>,
     pub(crate) omnibox: omnibox::State,
     pub(crate) gallery: crate::ui::internal::Gallery,
     pub(super) bookmark_hint_cache: RefCell<Option<BookmarkHintCache>>,

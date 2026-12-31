@@ -205,8 +205,7 @@ impl AppState {
         let window_id = NEXT_WINDOW_ID.fetch_add(1, Ordering::Relaxed);
         let mut state = Self {
             window_id,
-            extension_window: Default::default(),
-            startup_window: None,
+            extension_window: super::extension_windows::Window::new(restore),
             omnibox: omnibox::State::new(owner),
             gallery: Default::default(),
             bookmark_hint_cache: std::cell::RefCell::new(None),
@@ -770,11 +769,7 @@ impl AppState {
     /// profiles they name; a window whose session cannot be used opens nothing.
     pub(crate) fn new_window_from_session(&self, session: Session) -> Option<Self> {
         self.window_from_session(session, |state, session| {
-            // The first window may report before Rune starts this one's workers.
-            state.startup_window = self
-                .startup_window
-                .as_ref()
-                .map(|w| w.restored(state.window_id));
+            state.extension_window.startup = self.extension_window.startup.clone();
             if state.app_setting(|settings| settings.startup) == StartupMode::RestoreSession {
                 state.restore_session(session);
             } else {

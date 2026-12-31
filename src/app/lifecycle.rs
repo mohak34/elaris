@@ -111,7 +111,6 @@ fn bookmark_import_completes_in_an_idle_window() {
 #[cfg(feature = "ladybird-bridge")]
 fn start_engine(state: &mut AppState) {
     let Some(profile_dir) = state.profile_dir.clone() else {
-        state.startup_window = None;
         state.browser.fail(
             state
                 .storage_error
@@ -130,22 +129,15 @@ fn start_engine(state: &mut AppState) {
             global_privacy_control: state.global_privacy_control(),
         },
     ) {
-        Ok(engine) => {
-            state
-                .startup_window
-                .get_or_insert_with(|| crate::engine::StartupWindow::new(&engine, state.window_id));
-            if state._profile.is_none() {
-                return connect_engine(state, engine);
-            }
+        Ok(engine) if state._profile.is_some() => {
             // Initialize Ladybird alongside the profile workers. No views can open until
             // poll_shields has the first policy for every profile represented here.
+            engine.register_extension_window(state.window_id);
             state.shields.starting = Some(engine);
             crate::engine::wake_all_windows();
         }
-        Err(error) => {
-            state.startup_window = None;
-            state.browser.fail(error);
-        }
+        Ok(engine) => connect_engine(state, engine),
+        Err(error) => state.browser.fail(error),
     }
 }
 
@@ -163,13 +155,6 @@ pub(super) fn connect_engine(state: &mut AppState, engine: Engine) {
         crate::startup_perf::mark_once("browser_connected_to_engine");
         state.sync_engine_spare_renderer();
     });
-    if state.browser.engine_ready() {
-        // Shields can connect after this frame's reports. Even the first load may
-        // be waiting for a background query, so don't rely on it to wake the UI.
-        crate::engine::wake_window(state.window_id);
-    } else {
-        state.startup_window = None;
-    }
 }
 
 /// Headless tooling has no native `on_ready`, so connect workers during Rune's setup callback.
@@ -480,7 +465,6 @@ pub(super) fn cancel_deactivated_drag(state: &mut AppState, tx: &mut Tx) -> bool
 
 pub(crate) fn shut_down(state: &mut AppState, _: &mut Tx) {
     state.close_extension_window();
-    state.startup_window = None;
     state.filter_file_import.cancel();
     #[cfg(target_os = "macos")]
     crate::platform::macos::drag_overlay::hide(state.window_id);
@@ -556,7 +540,6 @@ pub(crate) fn window_closed(state: &mut AppState, _: &mut Tx) {
         return;
     }
     state.close_extension_window();
-    state.startup_window = None;
     state.filter_file_import.cancel();
     #[cfg(elaris_ui = "macos")]
     if let Some(setup) = &mut state.setup {

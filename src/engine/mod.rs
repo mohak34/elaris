@@ -440,74 +440,25 @@ impl Drop for CommandBatch<'_> {
 pub(crate) type ExtensionIcons = Arc<HashMap<String, Pixels>>;
 
 #[derive(Default)]
-struct StartupWindows {
-    reported: HashMap<u64, Option<u64>>,
-    finished: Option<u64>,
+struct Restarts {
+    count: u64,
+    windows: HashSet<u64>,
+    waiting: HashSet<u64>,
+    // Restored windows can still be waiting to connect when a restart takes its snapshot.
+    restoring: bool,
 }
 
-impl StartupWindows {
-    fn finish(&mut self, generation: u64) -> bool {
-        let generation = Some(generation);
-        if self.finished == generation || self.reported.values().any(|&seen| seen != generation) {
-            return false;
-        }
-        self.finished = generation;
-        true
-    }
-}
-
-/// A queued or open browser window. Each engine generation needs its own first snapshot.
-pub(crate) struct StartupWindow {
-    id: u64,
-    engine: Engine,
-    reported: Option<u64>,
-}
-
-impl StartupWindow {
-    pub(crate) fn new(engine: &Engine, id: u64) -> Self {
-        engine.updates.startup_windows().reported.insert(id, None);
-        Self {
-            id,
-            engine: engine.application().for_browser(),
-            reported: None,
-        }
-    }
-
-    pub(crate) fn restored(&self, id: u64) -> Self {
-        Self::new(&self.engine, id)
-    }
-
-    pub(crate) fn reported(&mut self, generation: u64) {
-        if self.reported != Some(generation) {
-            self.reported = Some(generation);
-            self.settle(false);
-        }
-    }
-
-    fn settle(&self, closed: bool) {
-        let mut windows = self.engine.updates.startup_windows();
-        if closed {
-            windows.reported.remove(&self.id);
-        } else {
-            windows.reported.insert(self.id, self.reported);
-        }
-        // An engine restarting now either sees this change or has already counted its restart.
-        self.engine.notice_restart();
-        if windows.finish(self.engine.generation()) {
-            drop(windows);
-            self.engine.send(Command::ExtensionWindowsReady);
-        }
-    }
-}
-
-impl Drop for StartupWindow {
-    fn drop(&mut self) {
-        self.settle(true);
+impl Restarts {
+    #[cfg(any(test, feature = "ladybird-bridge"))]
+    fn begin(&mut self) -> u64 {
+        self.count += 1;
+        // Snapshot before any window can notice the restart or report to the new engine.
+        self.waiting.clone_from(&self.windows);
+        self.count
     }
 }
 
 struct SharedUpdates {
-    startup_windows: Mutex<StartupWindows>,
     tab_memory: tab_memory::TabMemory,
     extension_icons: Mutex<ExtensionIcons>,
     extension_bindings: Mutex<Option<elaris::ladybird::ExtensionBindings>>,
@@ -518,7 +469,7 @@ struct SharedUpdates {
     /// How many times the engine has been restarted after failing. Every window compares it with
     /// the count it last saw, since an update would reach only one of them. Held while a command is
     /// queued and while a restart empties the queue, so none slips in between with an old count.
-    restarts: Mutex<u64>,
+    restarts: Mutex<Restarts>,
     failure: Mutex<(u64, String)>,
     /// Profiles whose private downloads the engine was told to forget, with the restart count at
     /// each request it has yet to answer, oldest first. Whatever arrives of them before the last
@@ -533,12 +484,6 @@ struct SharedUpdates {
 }
 
 impl SharedUpdates {
-    fn startup_windows(&self) -> std::sync::MutexGuard<'_, StartupWindows> {
-        self.startup_windows
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-    }
-
     fn forgetting(&self) -> std::sync::MutexGuard<'_, HashMap<ProfileId, Vec<u64>>> {
         self.forgetting
             .lock()
@@ -559,7 +504,7 @@ impl SharedUpdates {
         });
     }
 
-    fn restarts(&self) -> std::sync::MutexGuard<'_, u64> {
+    fn restarts(&self) -> std::sync::MutexGuard<'_, Restarts> {
         self.restarts
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
@@ -735,10 +680,53 @@ impl Engine {
     /// what it names is gone, and nothing may open before the new engine has its settings.
     fn queue(&self, command: Command) -> bool {
         let restarts = self.updates.restarts();
-        if *restarts != self.generation() && command.needs_noticed_engine() {
+        if restarts.count != self.generation() && command.needs_noticed_engine() {
             return false;
         }
+        self.queue_current(command)
+    }
+
+    /// Caller holds the restart lock through admission and send.
+    fn queue_current(&self, command: Command) -> bool {
         self.admit(&command) && self.commands.send(command).is_ok()
+    }
+
+    #[cfg(any(test, feature = "ladybird-bridge"))]
+    pub(crate) fn register_extension_window(&self, id: u64) {
+        self.updates.restarts().windows.insert(id);
+    }
+
+    pub(crate) fn set_restoring_windows(&self, restoring: bool) {
+        let mut restarts = self.updates.restarts();
+        restarts.restoring = restoring;
+        if !restoring {
+            self.check_windows_ready(restarts);
+        }
+    }
+
+    /// A window can close before noticing a restart. Its close counts for the current
+    /// generation, but a report to a previous engine never does.
+    pub(crate) fn finish_window_restart(&self, id: u64, closing: bool) {
+        let mut restarts = self.updates.restarts();
+        if closing {
+            restarts.windows.remove(&id);
+        } else if restarts.count != self.generation() {
+            return;
+        }
+        if restarts.waiting.remove(&id) {
+            self.check_windows_ready(restarts);
+        }
+    }
+
+    fn check_windows_ready(&self, restarts: std::sync::MutexGuard<'_, Restarts>) {
+        if restarts.restoring || !restarts.waiting.is_empty() {
+            return;
+        }
+        let sent = self.queue_current(Command::ExtensionWindowsReady);
+        drop(restarts);
+        if sent && let Some(wake) = self.wake.get() {
+            wake();
+        }
     }
 
     /// The restart count this handle's browser has caught up with.
@@ -1246,7 +1234,7 @@ impl Engine {
     /// How many times the engine has restarted after failing. A restart leaves every view closed,
     /// so a browser that sees this change opens its tabs again.
     pub(crate) fn restarts(&self) -> u64 {
-        *self.updates.restarts()
+        self.updates.restarts().count
     }
 
     /// Asks the engine to close every view and stop, without waiting for it; the process waits
@@ -1348,7 +1336,7 @@ pub(crate) struct FakeEngine {
 impl Engine {
     /// Plays the engine thread restarting Ladybird.
     pub(crate) fn fake_restart(&self) {
-        *self.updates.restarts() += 1;
+        self.updates.restarts().begin();
     }
 
     pub(crate) fn fake() -> (Self, FakeEngine) {
@@ -1363,7 +1351,6 @@ impl Engine {
             application: false,
             generation: Arc::default(),
             updates: Arc::new(SharedUpdates {
-                startup_windows: Mutex::default(),
                 tab_memory: Default::default(),
                 extension_icons: Mutex::default(),
                 extension_bindings: Mutex::default(),

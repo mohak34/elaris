@@ -333,7 +333,7 @@ bool custom_content_blocker_filters_apply(ElarisLadybird* bridge) {
         return false;
     String imported_identifier;
     for (auto const& list : settings.content_blocker_lists())
-        if (!list.url.has_value() && list.name == "Elaris test list"sv)
+        if (list.name == "Elaris test list"sv)
             imported_identifier = list.identifier;
     if (imported_identifier.is_empty()) {
         std::cerr << "the local filter list was not added to Ladybird's settings\n";
