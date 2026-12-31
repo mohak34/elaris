@@ -320,7 +320,6 @@ pub(crate) struct AppState {
     pub(crate) settings_search: TextEdit,
     pub(crate) layout_preview: crate::ui::internal::LayoutPreview,
     pub(crate) expanded_search_groups: Vec<&'static str>,
-    pub(crate) clear_on_quit_expanded: bool,
     pub(crate) route_editor: super::link_routes::RouteEditor,
     pub(super) launch_link: Option<String>,
     /// The host filter above Settings' list of saved site settings.

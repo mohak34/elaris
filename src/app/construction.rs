@@ -312,7 +312,6 @@ impl AppState {
             settings_search: TextEdit::default(),
             layout_preview: Default::default(),
             expanded_search_groups: Vec::new(),
-            clear_on_quit_expanded: false,
             route_editor: Default::default(),
             site_filter: TextEdit::default(),
             spaces_ui: Default::default(),

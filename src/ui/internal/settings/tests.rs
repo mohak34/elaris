@@ -478,12 +478,15 @@ fn privacy_exposes_filter_matches_and_only_clears_on_quit_by_choice() {
     let hit = search("cookie banners", &ui.state, CATEGORIES).remove(0);
     assert_eq!(hit.target, "setting-easyListCookie");
     assert!(rect(&ui, &hit.target).is_some());
-    let history = "page-switch-0-history";
-    assert!(rect(&ui, history).is_none());
-    click(&mut ui, "settings-clear-on-quit-options");
+    assert!(saved.is_empty());
+    let history = "clear-on-quit-history";
     assert!(rect(&ui, history).is_some());
-    click(&mut ui, "settings-clear-on-quit-options");
-    assert!(rect(&ui, history).is_none());
+    click(&mut ui, history);
+    assert_eq!(
+        ui.state.settings.clear_on_quit,
+        [elaris_core::settings::BrowsingDataKind::History].into()
+    );
+    click(&mut ui, history);
     assert_eq!(ui.state.settings.clear_on_quit, saved);
 }
 
