@@ -382,7 +382,7 @@ impl Browser {
     }
 
     /// The favourites on screen with `space` that no other space would show once it is deleted.
-    pub(crate) fn favourites_stranded_by(&self, space: SpaceId) -> Vec<String> {
+    pub(crate) fn favourites_stranded_by(&self, space: SpaceId) -> Vec<TabId> {
         let current = self.space_profile(space);
         if self
             .spaces
@@ -395,8 +395,47 @@ impl Browser {
         self.tabs
             .iter()
             .filter(|tab| tab.section() == TabSection::Favourite && tab.profile() == current)
-            .map(|tab| tab.label().to_owned())
+            .map(Tab::id)
             .collect()
+    }
+
+    /// Reopens the favourites only `space` shows with the site of its successor, which shows them
+    /// from then on. They keep their names and icons, since none loads until it is next opened.
+    /// None if there is no successor or its site is unavailable.
+    pub(crate) fn move_stranded_favourites(
+        &mut self,
+        space: SpaceId,
+    ) -> Option<HashMap<TabId, TabId>> {
+        let to = self.space_successor(space)?;
+        let site = self.space_site(to)?;
+        let favourites = self.favourites_stranded_by(space);
+        if self.active_space == space {
+            self.focus_space(to);
+        }
+        let mut targets = Vec::with_capacity(favourites.len());
+        let mut looks = Vec::with_capacity(favourites.len());
+        for id in favourites {
+            let index = self.tab_slot(id)?;
+            let tab = &self.tabs[index];
+            targets.push((index, id));
+            looks.push((
+                index,
+                tab.title.clone(),
+                tab.favicon_data.clone(),
+                tab.pinned_page().cloned(),
+            ));
+        }
+        let copies = self.replace_tab_sites(to, site, targets);
+        let home = self.separate_favourites.then_some(to);
+        for (index, title, favicon, pinned) in looks {
+            let tab = &mut self.tabs[index];
+            tab.title = title;
+            tab.set_favicon(favicon);
+            tab.set_pinned_page(pinned);
+            tab.set_favourite_space(home);
+        }
+        self.favourites_moved();
+        Some(copies)
     }
 
     /// Adds a space whose pages live in `profile`, which must be one this window registered.

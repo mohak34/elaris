@@ -66,8 +66,10 @@ tabs and finish downloads before erasing a container.
 
 ### Delete a Space
 
-Keep at least one Space. Move or remove favourites first if deleting the Space
-would leave them nowhere to appear. Read the confirmation before you continue.
+Keep at least one Space. If deleting the Space would leave its favourites nowhere
+to appear, choose whether they move to a neighbouring Space or are removed. Moved
+favourites use that Space's logins, so you may need to sign in again. Then read
+the confirmation before you continue.
 
 | Situation | What happens |
 | --- | --- |

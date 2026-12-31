@@ -110,18 +110,27 @@ impl SiteId {
 
 #[derive(PartialEq, Eq)]
 enum Action {
-    Move {
-        destination: String,
-        extra: Option<String>,
-    },
+    Move { extra: Option<String> },
     Erase,
+}
+
+/// The answer for favourites that no other Space would show.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum FavouriteFate {
+    Move,
+    Remove,
 }
 
 #[derive(PartialEq, Eq)]
 pub(crate) struct DeleteSpace {
     space: Space,
     site: SiteId,
+    /// The Space that takes the tabs, and the favourites if they move.
+    destination: String,
     tabs: Vec<TabId>,
+    favourites: Vec<TabId>,
+    /// None until the user answers. Only a Space with `favourites` asks.
+    fate: Option<FavouriteFate>,
     action: Action,
 }
 
@@ -144,17 +153,46 @@ impl DeleteSpace {
         }
     }
 
+    pub(crate) fn destination(&self) -> &str {
+        &self.destination
+    }
+
+    pub(crate) fn favourites(&self) -> &[TabId] {
+        &self.favourites
+    }
+
     pub(crate) fn message(&self) -> String {
         let name = &self.space.name;
+        let destination = &self.destination;
+        let favourites = match (self.fate, self.favourites.len()) {
+            (None, _) => String::new(),
+            (Some(FavouriteFate::Move), 1) => format!("Its favourite moves to “{destination}”. "),
+            (Some(FavouriteFate::Move), n) => {
+                format!("Its {n} favourites move to “{destination}”. ")
+            }
+            (Some(FavouriteFate::Remove), 1) => "Its favourite is removed. ".to_owned(),
+            (Some(FavouriteFate::Remove), n) => format!("Its {n} favourites are removed. "),
+        };
+        let no_tabs = if self.fate.is_some() {
+            "It has no other tabs."
+        } else {
+            "It has no tabs."
+        };
         let effect = match &self.action {
-            Action::Move { destination, extra } => {
+            Action::Move { extra } => {
                 let tabs = match self.tabs.len() {
-                    0 => "It has no tabs.".to_owned(),
+                    0 => no_tabs.to_owned(),
                     1 => format!("Its tab moves to “{destination}” and stays signed in."),
                     n => format!("Its {n} tabs move to “{destination}” and stay signed in."),
                 };
                 let kept = extra.as_ref().map_or_else(
-                    || "Nothing is erased.".to_owned(),
+                    || {
+                        if self.fate == Some(FavouriteFate::Remove) {
+                            "Its logins and site data stay.".to_owned()
+                        } else {
+                            "Nothing is erased.".to_owned()
+                        }
+                    },
                     |label| format!("Data for “{label}” stays because it’s still in use."),
                 );
                 format!("{tabs} {kept}")
@@ -166,14 +204,14 @@ impl DeleteSpace {
                     "logins and site data"
                 };
                 let tabs = match self.tabs.len() {
-                    0 => "It has no tabs. Its".to_owned(),
+                    0 => format!("{no_tabs} Its"),
                     1 => "Its tab closes and its".to_owned(),
                     n => format!("Its {n} tabs close and its"),
                 };
                 format!("{tabs} {data} are erased. Downloaded files and passkeys stay.")
             }
         };
-        format!("Delete “{name}”? {effect}")
+        format!("Delete “{name}”? {favourites}{effect}")
     }
 }
 
@@ -195,9 +233,16 @@ impl AppState {
 
     /// A history clear can leave an open tab out of the window's session snapshot.
     fn check_live_users(&self, site: SiteId, deleting: Option<SpaceId>) -> EraseResult {
+        // Favourites only this Space shows leave with it, moved or removed.
+        let favourites_leave =
+            deleting.is_some_and(|space| !self.browser.favourites_stranded_by(space).is_empty());
         if self.browser.tabs().iter().any(|tab| {
-            (tab.section() == TabSection::Favourite || Some(tab.space()) != deleting)
-                && site.includes(tab.profile().raw(), tab.container_id().raw())
+            let leaves = if tab.section() == TabSection::Favourite {
+                favourites_leave
+            } else {
+                Some(tab.space()) == deleting
+            };
+            !leaves && site.includes(tab.profile().raw(), tab.container_id().raw())
         }) {
             return Err(EraseRefusal::Window);
         }
@@ -260,6 +305,7 @@ impl AppState {
         &mut self,
         id: SpaceId,
         site: SiteId,
+        fate: Option<FavouriteFate>,
         others: EraseResult,
     ) -> Result<DeleteSpace, String> {
         if self.session_persistence_blocked() || super::transfer::in_progress() {
@@ -284,13 +330,6 @@ impl AppState {
         {
             return Err(CHANGED.into());
         }
-        let stranded = self.browser.favourites_stranded_by(id);
-        if !stranded.is_empty() {
-            return Err(format!(
-                "No other Space shows these favourites: {}. Move or remove them first.",
-                stranded.join(", ")
-            ));
-        }
         let next = self
             .browser
             .space_successor(id)
@@ -314,7 +353,6 @@ impl AppState {
                 | EraseRefusal::Transfer),
             ) => return Err(error.to_string()),
             Err(reason) => Action::Move {
-                destination: successor.name.clone(),
                 extra: (!shared && reason != EraseRefusal::Protected)
                     .then(|| self.container_name(site, &space.name)),
             },
@@ -329,7 +367,10 @@ impl AppState {
         Ok(DeleteSpace {
             space: space.clone(),
             site,
+            destination: successor.name.clone(),
             tabs,
+            favourites: self.browser.favourites_stranded_by(id),
+            fate,
             action,
         })
     }
@@ -366,11 +407,19 @@ impl AppState {
                 return;
             }
             state.spaces_ui.editor = editor;
-            let request = state.plan_space_deletion(target, site, others);
+            let request = state.plan_space_deletion(target, site, None, others);
             if let Some(editor) = state.spaces_ui.editor.as_mut() {
                 match request {
                     Ok(delete) => {
-                        editor.confirm = Some(SpaceConfirm::Delete(Box::new(delete)));
+                        let delete = Box::new(delete);
+                        editor.confirm = Some(if delete.favourites.is_empty() {
+                            SpaceConfirm::Delete(delete)
+                        } else {
+                            SpaceConfirm::Favourites {
+                                delete,
+                                expanded: false,
+                            }
+                        });
                         editor.error = None;
                         tx.focus_when_shown("space-cancel", true);
                     }
@@ -378,6 +427,30 @@ impl AppState {
                 }
             }
         });
+    }
+
+    pub(crate) fn show_all_stranded_favourites(&mut self, tx: &mut Tx) {
+        if let Some(editor) = self.spaces_ui.editor.as_mut()
+            && let Some(SpaceConfirm::Favourites { expanded, .. }) = &mut editor.confirm
+        {
+            *expanded = true;
+            tx.focus_when_shown("space-favourites", false);
+        }
+    }
+
+    /// Records the answer and asks for the final confirmation. Nothing changes before that.
+    pub(crate) fn choose_favourite_fate(&mut self, fate: FavouriteFate, tx: &mut Tx) {
+        let Some(editor) = self.spaces_ui.editor.as_mut() else {
+            return;
+        };
+        editor.confirm = match editor.confirm.take() {
+            Some(SpaceConfirm::Favourites { mut delete, .. }) => {
+                delete.fate = Some(fate);
+                tx.focus_when_shown("space-cancel", true);
+                Some(SpaceConfirm::Delete(delete))
+            }
+            other => other,
+        };
     }
 
     pub(crate) fn cancel_delete_space(&mut self) {
@@ -410,14 +483,20 @@ impl AppState {
     fn continue_space_deletion(&mut self, delete: Box<DeleteSpace>, approved: bool, tx: &mut Tx) {
         self.after_window_updates(delete.site, tx, move |state, tx, others| {
             if state
-                .plan_space_deletion(delete.space.id, delete.site, others)
+                .plan_space_deletion(delete.space.id, delete.site, delete.fate, others)
                 .as_ref()
                 != Ok(&*delete)
             {
                 state.toasts.show(tx, CHANGED);
-            } else if !approved && matches!(delete.action, Action::Erase) && !delete.tabs.is_empty()
-            {
-                state.begin_close(delete.tabs.clone(), CloseAction::DeleteSpace(delete));
+                return;
+            }
+            // Moved favourites reopen elsewhere, so their pages may object too.
+            let mut leaving = delete.favourites.clone();
+            if delete.action == Action::Erase {
+                leaving.extend(&delete.tabs);
+            }
+            if !approved && !leaving.is_empty() {
+                state.begin_close(leaving, CloseAction::DeleteSpace(delete));
                 state.finish_space_deletion(tx);
             } else {
                 state.remove_confirmed_space(*delete, tx);
@@ -427,9 +506,26 @@ impl AppState {
 
     fn remove_confirmed_space(&mut self, delete: DeleteSpace, tx: &mut Tx) {
         let name = &delete.space.name;
-        let count = delete.tabs.len();
-        if matches!(delete.action, Action::Erase) {
-            self.close_approved(delete.tabs, Instant::now());
+        let destination = &delete.destination;
+        let mut count = delete.tabs.len();
+        let mut closing = Vec::new();
+        match delete.fate {
+            Some(FavouriteFate::Move) => {
+                let Some(copies) = self.browser.move_stranded_favourites(delete.space.id) else {
+                    self.toasts.show(tx, CHANGED);
+                    return;
+                };
+                self.rebind_reloaded_tabs(&copies);
+                count += delete.favourites.len();
+            }
+            Some(FavouriteFate::Remove) => closing.extend(delete.favourites),
+            None => {}
+        }
+        if delete.action == Action::Erase {
+            closing.extend(delete.tabs);
+        }
+        if !closing.is_empty() {
+            self.close_approved(closing, Instant::now());
         }
         if self.browser.delete_space(delete.space.id).is_none() {
             return;
@@ -444,7 +540,7 @@ impl AppState {
         tx.motion(theme::SPACE_SETTLE);
         tx.focus(crate::ui::viewport::focus_key(&self.browser), false);
         match delete.action {
-            Action::Move { destination, extra } => {
+            Action::Move { extra } => {
                 let mut moved = match count {
                     0 => format!("Deleted “{name}”. No tabs moved"),
                     1 => format!("1 tab moved to “{destination}”"),
