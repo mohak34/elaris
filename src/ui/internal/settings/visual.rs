@@ -1,16 +1,131 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
-//! Layout miniatures in setup.
+//! Page style choices in Appearance and the layout miniatures in setup.
 
 use elaris_core::settings::{AddressBarPosition, LayoutPreset, PageStyle, SidebarSide, TabLayout};
-use elaris_ui::tok::{radius, space};
-use elaris_ui::{El, col, el, icon, row};
+use elaris_ui::tok::{radius, space, type_};
+use elaris_ui::{Color, El, col, el, icon, row, text};
 
+use crate::ui::components::widgets::row_title;
 use crate::ui::icons;
+use crate::ui::internal::PageContext;
 use crate::ui::theme::{self, Theme};
+
+use super::entry::Entry;
+use super::row::marked;
 
 const HEIGHT: f32 = 3.0 * theme::HORIZONTAL_STRIP_HEIGHT + theme::NAV_GAP;
 const INSET: f32 = theme::ROW_PADDING;
+
+/// One choice, drawn as `sketch` over its label. `index` and `count` place it in its group for
+/// assistive technology; the caller adds the press handler.
+pub(super) fn option(
+    theme: &Theme,
+    key: String,
+    label: &str,
+    selected: bool,
+    (index, count): (usize, usize),
+    sketch: El,
+) -> El {
+    let radius = theme::FIELD_RADIUS + theme::SELECTED_BORDER;
+    let frame = col()
+        .key("frame")
+        .w_full()
+        .radius(radius)
+        .continuous_corners()
+        .padding(theme::SELECTED_BORDER)
+        .border(
+            theme::SELECTED_BORDER,
+            if selected {
+                theme.accent
+            } else {
+                Color::TRANSPARENT
+            },
+        )
+        .child(sketch);
+    col()
+        .w(0.0)
+        .grow(1.0)
+        .key(key)
+        .role("radio")
+        .label(label)
+        .checked(selected)
+        .position_in_set(index + 1, count)
+        .focusable(true)
+        .focus_selected(selected)
+        .focus_ring(theme::FOCUS_WIDTH, 1.0, theme.focus)
+        .radius(radius)
+        .hover(theme.hover)
+        .press(theme.press)
+        .gap(space::S1)
+        .child(frame)
+        .child(
+            row().w_full().center().child(
+                text(label)
+                    .font(type_::LABEL)
+                    .color(if selected {
+                        theme.text
+                    } else {
+                        theme.text_muted
+                    })
+                    .shrink()
+                    .min_w(0.0)
+                    .single_line()
+                    .truncate()
+                    .a11y_hidden(),
+            ),
+        )
+}
+
+/// The choices side by side, wrapping when the pane is narrow. Tab reaches the chosen one and
+/// the arrow keys pick its neighbours.
+pub(super) fn group(key: &str, label: &str, options: impl IntoIterator<Item = El>) -> El {
+    row()
+        .key(key)
+        .role("radiogroup")
+        .label(label)
+        .focus_group()
+        .w_full()
+        .gap(theme::SETTINGS_OPTION_GAP)
+        .children(options)
+}
+
+pub(super) fn setting(cx: &PageContext, entry: &Entry, note: Option<&str>, options: El) -> El {
+    let theme = cx.theme;
+    let copy = col()
+        .gap(theme::PAGE_ROW_COPY_GAP)
+        .child(row_title(entry.title, theme).wrap())
+        .child(
+            text(entry.description)
+                .font(type_::BODY)
+                .color(theme.text_muted)
+                .wrap(),
+        )
+        .children(note.map(|note| text(note).font(type_::BODY).color(theme.text_muted).wrap()));
+    let inline = pane_width(cx) >= theme::PAGE_CONTENT_WIDTH;
+    let content = if inline {
+        row()
+            .w_full()
+            .gap(theme::PAGE_ROW_GAP)
+            .child(copy.grow(1.0).min_w(0.0).pt(space::S1))
+            .child(options.w(2.0 * theme::PAGE_LIST_MIN_WIDTH))
+    } else {
+        col()
+            .w_full()
+            .gap(theme::PAGE_ROW_PADDING)
+            .child(copy.w_full())
+            .child(options)
+    };
+    marked(cx, entry.key(), content)
+}
+
+fn pane_width(cx: &PageContext) -> f32 {
+    if cx.side_nav {
+        cx.width - theme::PAGE_NAV_WIDTH - space::S2
+    } else {
+        cx.width
+    }
+}
 
 fn frame(theme: &Theme, window: El) -> El {
     el().key("sketch")
@@ -166,4 +281,14 @@ pub(in crate::ui) fn layout_sketch(
             mini_window(theme, window.child(below_toolbar(theme, style)))
         }
     }
+}
+
+pub(super) fn page_style_sketch(theme: &Theme, style: PageStyle) -> El {
+    mini_sidebar(
+        theme,
+        SidebarSide::Left,
+        AddressBarPosition::Sidebar,
+        style,
+        tabs(theme),
+    )
 }

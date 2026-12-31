@@ -385,6 +385,7 @@ pub(crate) const PAGE_NAV_ROW_PADDING: f32 = space::S2;
 pub(crate) const PAGE_NAV_BREAKPOINT: f32 = 760.0;
 pub(crate) const PAGE_NAV_INSET: f32 = space::S1;
 pub(crate) const PAGE_NAV_GAP: f32 = space::S1;
+pub(crate) const SELECTED_BORDER: f32 = 2.0;
 pub(crate) const SETTINGS_HIGHLIGHT_SECONDS: f64 = 1.6;
 pub(crate) const PAGE_HIGHLIGHT_ALPHA: f32 = 0.16;
 pub(crate) const PRESS_RIPPLE_SECONDS: f64 = 0.42;
@@ -492,6 +493,7 @@ pub(crate) const CUSTOMIZE_FIELD: [f32; 2] = [276.0, 262.0];
 pub(crate) const CUSTOMIZE_RADII: [f32; 2] = [114.0, 82.0];
 pub(crate) const CUSTOMIZE_WAVE: f32 = 196.0;
 pub(crate) const CUSTOMIZE_DIAL: f32 = 44.0;
+pub(crate) const SETTINGS_OPTION_GAP: f32 = space::S2;
 /// Popover gap when drawn in-process by Elaris UI rather than native `NSPopover`.
 #[cfg(not(elaris_ui = "macos"))]
 pub(crate) const CUSTOMIZE_ANCHOR_GAP: f32 = space::S2;

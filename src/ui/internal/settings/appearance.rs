@@ -11,8 +11,6 @@ use elaris_core::settings::PageStyle;
 use elaris_ui::tok::{space, type_};
 use elaris_ui::{Drag, El, Key, Phase, col, el, row, text, text_input};
 
-use elaris_ui_kit::{SegmentedControl, State};
-
 use crate::app::AppState;
 use crate::platform::haptics::{self, Haptic};
 use crate::ui::components::menu::Dropdown;
@@ -22,6 +20,7 @@ use crate::ui::theme::{self, Theme};
 use super::entry::Entry;
 use super::row::{preference, setting, toggle};
 use super::section;
+use super::visual;
 
 const SLIDER_HEIGHT: f32 = 22.0;
 const SLIDER_TRACK: f32 = 18.0;
@@ -166,35 +165,31 @@ pub(super) fn sections(cx: &mut PageContext) -> Vec<El> {
     vec![interface(cx), material(cx), page(cx)]
 }
 
+/// How the page sits in the window, drawn as miniature windows.
 fn page(cx: &mut PageContext) -> El {
     let state = cx.state;
     let theme = cx.theme;
-    let mut styles = SegmentedControl::new(
-        &PageStyle::ALL.map(PageStyle::label),
-        PageStyle::ALL
-            .iter()
-            .position(|&style| style == state.page_style()),
-    )
-    .label(PAGE_STYLE.title)
-    .min_width(super::shell::control_width(cx))
-    .on_pick(|state: &mut AppState, index, tx| {
-        state.set_page_style(PageStyle::ALL[index]);
-        tx.animated();
+    let styles = PageStyle::ALL.iter().enumerate().map(|(index, &style)| {
+        visual::option(
+            theme,
+            format!("page-style-{}", style.config_key()),
+            style.label(),
+            state.page_style() == style,
+            (index, PageStyle::ALL.len()),
+            visual::page_style_sketch(theme, style),
+        )
+        .disabled(state.connected_tabs())
+        .on_press_tx(move |state: &mut AppState, tx| {
+            state.set_page_style(style);
+            tx.animated();
+        })
     });
-    let note = if state.connected_tabs() {
-        for index in 0..PageStyle::ALL.len() {
-            styles = styles.segment_state(index, State::Disabled);
-        }
-        "Connected tabs require edge-to-edge pages. Turn off “Connect tabs to the toolbar” in Tabs & sidebar to change the page style."
-    } else {
-        ""
-    };
-    let styles = styles.build(&cx.kit).key("page-style-options");
+    let styles = visual::group("page-style-options", PAGE_STYLE.title, styles);
     section(
         "Websites",
         theme,
         [
-            super::row::described(cx, &PAGE_STYLE, note, styles),
+            visual::setting(cx, &PAGE_STYLE, state.connected_tabs().then_some("Connected tabs require edge-to-edge pages. Turn off “Connect tabs to the toolbar” in Tabs & sidebar to change the page style."), styles),
             preference(
                 cx,
                 &FORCE_DARK,
@@ -246,7 +241,7 @@ fn glass_rows(cx: &mut PageContext) -> Vec<El> {
 fn glass_style(cx: &PageContext) -> El {
     use elaris_core::appearance::GlassStyle;
 
-    SegmentedControl::new(
+    elaris_ui_kit::SegmentedControl::new(
         &GlassStyle::ALL.map(GlassStyle::label),
         GlassStyle::ALL
             .iter()

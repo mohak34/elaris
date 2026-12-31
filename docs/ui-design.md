@@ -334,7 +334,10 @@ read live state and use the same setter. In settings, `widgets::switch_setting`
 keeps the label beside the switch and exposes its optional explanation on screen and to
 assistive technology. `widgets::padded_rows` owns the row insets and aligns the dividers with the content.
 
-Run `cargo test --locked --bin elaris spacing_` to check the
+Use `visual::option` for illustrated radio options. Give each option an equal
+share of the row. An accent border marks the selection, without a tick. The frame
+reserves that border even when unchecked so changing the selection never
+moves the preview. Run `cargo test --locked --bin elaris spacing_` to check the
 rendered geometry without opening a window. These tests also run in `./elaris check`.
 
 ### Motion and verification
