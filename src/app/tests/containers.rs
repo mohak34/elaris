@@ -786,6 +786,55 @@ fn moving_spaces_back_keeps_a_page_edited_while_another_prompts() {
 }
 
 #[test]
+fn moving_spaces_back_checks_the_initiating_profiles_current_setting_after_a_prompt() {
+    for reenabled in [false, true] {
+        let root = tempfile::tempdir().unwrap();
+        let host = crate::profiles::host(Paths::for_profile_root(root.path())).unwrap();
+        let home = ProfileId::DEFAULT;
+        let school = host.create("School").unwrap();
+        let lease = host.services(home).unwrap().lease();
+        let named = lease.create_container("Work", "blue").unwrap();
+        let mut state = AppState::new(None);
+        state.set_containers_enabled(!reenabled);
+        let first = state.browser.active_space();
+        state.browser.set_space_container(first, Some(named.raw()));
+        let asking = state.browser.open_tab(MAIL).unwrap();
+        state.represent_profile(school.raw()).unwrap();
+        let second = state
+            .browser
+            .create_space("School", None, None, school)
+            .unwrap();
+        let mut tx = Tx::default();
+        state.switch_space(second, &mut tx);
+        state.follow_space_profile();
+        assert_eq!(state.window_profile(), school);
+        state.browser.open_tab("elaris://settings").unwrap();
+        state.publish_spaces();
+        let (engine, fake) = Engine::fake();
+        state.browser.connect(engine);
+        state.browser.tab_mut(asking).unwrap().engine.pending_load = None;
+
+        state.ask_move_spaces();
+        state.move_spaces_back(&mut tx);
+        show_leave_prompt(&mut state, &fake, asking);
+        state.follow_space_profile();
+        assert_eq!(state.window_profile(), home);
+        assert_eq!(state.settings.containers_enabled, !reenabled);
+        if reenabled {
+            state.change_profile_settings(school, |settings| {
+                settings.containers_enabled = true;
+                Some(elaris_core::settings::SettingsChange::Containers(true))
+            });
+        }
+        accept_leave_prompt(&mut state, &fake, asking);
+        assert!(state.poll_container_move(&mut tx));
+        assert!(state.browser.tab(asking).is_none());
+        assert_eq!(state.browser.space_container(), reenabled.then_some(named));
+        crate::app::unregister_window(state.window_id);
+    }
+}
+
+#[test]
 fn an_unfinished_move_keeps_the_shared_containers_so_it_can_be_repeated() {
     let root = tempfile::tempdir().unwrap();
     let host = crate::profiles::host(Paths::for_profile_root(root.path())).unwrap();

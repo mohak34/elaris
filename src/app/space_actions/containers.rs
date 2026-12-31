@@ -20,6 +20,8 @@ const BUSY: &str =
 /// containers until every window has finished, so an unfinished move can be repeated.
 pub(super) struct PendingMove {
     shared: Arc<ProfileShared>,
+    // A page's unload prompt can switch the window to a different profile.
+    initiator: Arc<ProfileShared>,
     catalog: Arc<SpaceCatalog>,
     replies: mpsc::Receiver<u64>,
     moved: HashSet<u64>,
@@ -105,6 +107,7 @@ impl AppState {
         }
         self.spaces_ui.moving = Some(PendingMove {
             shared,
+            initiator: Arc::clone(&self.shared),
             catalog: catalog.clone(),
             replies,
             moved: HashSet::new(),
@@ -239,15 +242,14 @@ impl AppState {
         let windows = self.other_windows();
         if pending.moved.len() != pending.others.len() + 1 {
             self.toasts.show(tx, BUSY);
-        } else if self.settings.containers_enabled
-            || self.session_shared().sessions().catalog.entries() != pending.catalog.entries()
+        } else if pending.initiator.read_settings(|s| s.containers_enabled) != Some(false)
+            || pending.shared.sessions().catalog.entries() != pending.catalog.entries()
             || windows.keys().any(|id| !pending.moved.contains(id))
         {
             self.toasts.show(tx, CHANGED);
         } else {
             // Include saved Spaces outside this window's limit.
-            let shared = self.session_shared();
-            Arc::make_mut(&mut shared.sessions().catalog).reset_containers();
+            Arc::make_mut(&mut pending.shared.sessions().catalog).reset_containers();
         }
         self.reload_shared_spaces();
         self.persist_session();
