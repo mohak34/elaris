@@ -19,6 +19,8 @@ jobs:
       CARGO_INCREMENTAL: "0"
       CARGO_PROFILE_DEV_DEBUG: "0"
       PYTHONUTF8: "1"
+      LLVM_VERSION: "22.1.8"
+      VCPKG_ARCHIVES: .git/modules/Build/caches/vcpkg-binary-cache
     steps:
       - uses: actions/checkout@v4
         with:
@@ -28,9 +30,11 @@ jobs:
           toolchain: 1.98.0
           components: clippy
       - uses: Swatinem/rust-cache@v2
+        id: rust-cache
         with:
           key: windows-x64
-          save-if: ${{ github.event_name != 'pull_request' && github.ref == 'refs/heads/main' }}
+          save-if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
+          cache-on-failure: true
       - name: Refresh workspace lockfile version
         run: python -c "from tools.elaris_cli.version import sync_workspace_lockfile; sync_workspace_lockfile()"
       - name: Check shared and Windows Rust code
@@ -49,36 +53,75 @@ jobs:
         if: inputs.native
         shell: bash
         run: bash .github/fetch-engine.sh ladybird
-      - name: Cache vcpkg packages
+      - name: Install LLVM and identify the Windows toolchain
+        id: toolchain
         if: inputs.native
-        uses: actions/cache@v4
+        run: |
+          # The VS 18 STL requires Clang 22 or newer.
+          choco upgrade llvm -y --no-progress --allow-downgrade --version=$env:LLVM_VERSION
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
+          $vs = & $vswhere -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -format json | ConvertFrom-Json
+          if (-not $vs.installationPath) { throw "Visual Studio C++ tools not found" }
+          "vs=$($vs.installationPath)" >> $env:GITHUB_OUTPUT
+          "prefix=windows-vcpkg-x64-windows-llvm$env:LLVM_VERSION-vs$($vs.installationVersion)-" >> $env:GITHUB_OUTPUT
+          $inputs = python -c "from tools.elaris_cli.engine import dependencies_fingerprint; print(dependencies_fingerprint())"
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          "inputs=$inputs" >> $env:GITHUB_OUTPUT
+      - name: Restore vcpkg packages
+        id: vcpkg
+        if: inputs.native
+        uses: actions/cache/restore@v4
         with:
-          path: .git/modules/Build/caches/vcpkg-binary-cache
-          key: windows-vcpkg-${{ hashFiles('vendor/ladybird/vcpkg*.json', 'bridge/vcpkg/**', 'bridge/patches/native-dependencies.patch') }}
-          restore-keys: windows-vcpkg-
+          path: ${{ env.VCPKG_ARCHIVES }}
+          key: ${{ steps.toolchain.outputs.prefix }}${{ steps.toolchain.outputs.inputs }}
+          restore-keys: ${{ steps.toolchain.outputs.prefix }}
       - name: Build the native engine and test session storage
+        id: build
         if: inputs.native
         env:
+          VS_PATH: ${{ steps.toolchain.outputs.vs }}
           VCPKG_MAX_CONCURRENCY: "4"
           CARGO_BUILD_JOBS: "3"
         run: |
-          # Match Ladybird's Windows toolchain. The VS 18 STL requires Clang 22 or newer.
-          $llvmVersion = '22.1.8'
-          choco upgrade llvm -y --no-progress --allow-downgrade --version=$llvmVersion
-          if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          $vs = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
-          Import-Module "$vs\Common7\Tools\Microsoft.VisualStudio.DevShell.dll"
-          Enter-VsDevShell -VsInstallPath $vs -SkipAutomaticLocation -DevCmdArguments '-arch=x64 -host_arch=x64'
+          Import-Module "$env:VS_PATH\Common7\Tools\Microsoft.VisualStudio.DevShell.dll"
+          Enter-VsDevShell -VsInstallPath $env:VS_PATH -SkipAutomaticLocation -DevCmdArguments '-arch=x64 -host_arch=x64'
           $env:Path = "$env:ProgramFiles\LLVM\bin;$env:Path;$env:ProgramFiles\Git\usr\bin"
           clang-cl --version | Tee-Object -Variable compiler
-          if ($LASTEXITCODE -or -not ($compiler -like "clang version $llvmVersion*")) {
-            throw "Expected clang-cl $llvmVersion after entering the Visual Studio developer shell"
+          if ($LASTEXITCODE -or -not ($compiler -like "clang version $env:LLVM_VERSION*")) {
+            throw "Expected clang-cl $env:LLVM_VERSION after entering the Visual Studio developer shell"
           }
+          # The CLI times vcpkg, CMake configuration and compilation separately.
           python tools/cli.py build --ladybird --jobs 4
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $timer = [Diagnostics.Stopwatch]::StartNew()
           cmake --build build/cpp-ladybird --target elaris_windows_sessions_test
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           ctest --test-dir build/cpp-ladybird -R elaris_windows_sessions_test --no-tests=error --output-on-failure
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          "Session test build and run took $($timer.Elapsed)." >> $env:GITHUB_STEP_SUMMARY
+      - name: Report Windows caches
+        id: caches
+        if: ${{ !cancelled() && steps.rust-cache.outcome == 'success' }}
+        continue-on-error: true
+        env:
+          VCPKG_MATCH: ${{ steps.vcpkg.outputs.cache-hit == 'true' && 'exact' || steps.vcpkg.outputs.cache-matched-key && 'fallback' || 'miss' }}
+        run: |
+          "- Rust dependency cache exact hit: ${{ steps.rust-cache.outputs.cache-hit }}" >> $env:GITHUB_STEP_SUMMARY
+          if ('${{ steps.vcpkg.outcome }}' -ne 'success') { exit 0 }
+          $packages = @(Get-ChildItem -LiteralPath $env:VCPKG_ARCHIVES -Recurse -File -Filter *.zip -ErrorAction SilentlyContinue)
+          "- vcpkg restore: $env:VCPKG_MATCH. Packages on disk: $($packages.Count)." >> $env:GITHUB_STEP_SUMMARY
+          "packages=$($packages.Count)" >> $env:GITHUB_OUTPUT
+      - name: Save vcpkg packages
+        if: >-
+          !cancelled() && github.event_name == 'push' && github.ref == 'refs/heads/main' &&
+          steps.caches.outputs.packages > 0 && steps.vcpkg.outputs.cache-primary-key &&
+          steps.vcpkg.outputs.cache-hit != 'true' && (steps.build.outcome == 'success' || steps.build.outcome == 'failure')
+        uses: actions/cache/save@v4
+        with:
+          path: ${{ env.VCPKG_ARCHIVES }}
+          # A failed build may seed a retry, but must leave the complete key available.
+          key: ${{ steps.vcpkg.outputs.cache-primary-key }}${{ steps.build.outcome == 'failure' && '-partial' || '' }}
       - name: Link Elaris with Ladybird and verify the release icon
         if: inputs.native
         env:

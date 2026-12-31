@@ -152,7 +152,8 @@ class ChangedPathsTests(unittest.TestCase):
 
     def test_platform_gate_only_accepts_an_intentional_skip(self):
         workflow = (ROOT / ".github/workflows/ci.yml").read_text()
-        gate = textwrap.dedent(workflow.split("  gate:\n")[1].split("        run: |\n")[1])
+        gate = workflow.split("      - name: Require all applicable checks\n")[1].split("        run: |\n")[1]
+        gate = textwrap.dedent(gate.split("\n      - name:", 1)[0])
         for result, skip, passed in (("success", "", True), ("skipped", "true", True),
                                      ("skipped", "", False), ("failure", "true", False), ("cancelled", "", False)):
             env = dict.fromkeys(("CHANGES", "SOURCE", "PLATFORMS", "TESTS", "UPDATER"), "success")
