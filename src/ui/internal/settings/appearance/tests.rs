@@ -145,6 +145,26 @@ fn glass_controls_and_search_follow_compositor_support_without_losing_settings()
 }
 
 #[test]
+fn reduce_motion_explains_its_effect_to_screen_readers_and_in_search() {
+    use super::super::{CATEGORIES, search::search};
+
+    let ui = appearance(1280., false);
+    let description = "Turn off most animations and transitions in Elaris.";
+    let tree = ui.accessibility_tree();
+    let (_, switch) = tree
+        .nodes
+        .iter()
+        .find(|(_, node)| node.author_id() == Some("page-switch-0-reduce-motion"))
+        .unwrap();
+    assert_eq!(switch.description(), Some(description));
+    let hits = search("animations", &ui.state, CATEGORIES);
+    assert!(
+        hits.iter()
+            .any(|hit| hit.target == "setting-reduce-motion" && hit.detail == description)
+    );
+}
+
+#[test]
 fn customize_describes_the_colours_shown_in_settings() {
     use super::super::{CATEGORIES, search::search};
     use crate::ui::customize::preset;

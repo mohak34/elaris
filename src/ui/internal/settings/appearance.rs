@@ -94,12 +94,12 @@ const UI_SCALE: Entry = Entry::new(
 .keywords(&["interface", "size", "scaling", "accessibility", "density"]);
 const FONT: Entry = Entry::new("font", "Interface font", "")
     .keywords(&["typeface", "text", "family", "tabs", "menus"]);
-const REDUCE_MOTION: Entry = Entry::new("reduce-motion", "Reduce motion", "").keywords(&[
-    "animation",
-    "animations",
-    "transitions",
-    "accessibility",
-]);
+const REDUCE_MOTION: Entry = Entry::new(
+    "reduce-motion",
+    "Reduce motion",
+    "Turn off most animations and transitions in Elaris.",
+)
+.keywords(&["animation", "animations", "transitions", "accessibility"]);
 
 const COLOURS_DOT: f32 = 22.0;
 
