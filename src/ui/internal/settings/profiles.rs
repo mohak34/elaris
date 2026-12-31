@@ -17,7 +17,6 @@ use crate::ui::components::{
 use crate::ui::internal::PageContext;
 use crate::ui::{icons, profiles, spaces, theme};
 
-use super::captioned_section;
 use super::entry::Entry;
 
 pub(super) static SPACES: Entry = Entry::new(
@@ -159,7 +158,12 @@ pub(super) fn section(cx: &mut PageContext) -> El {
                 .map(|container| container_row(cx, container)),
         );
     }
-    captioned_section(cx, SPACES.title, &SPACES, None, Some(create), rows)
+    super::section_content(
+        SPACES.title,
+        cx.theme,
+        Some(super::row::target(cx, &SPACES, create)),
+        super::settings_rows(cx.theme, rows),
+    )
 }
 
 fn alert(cx: &PageContext, error: String) -> El {

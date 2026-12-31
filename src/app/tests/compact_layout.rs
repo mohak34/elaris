@@ -159,10 +159,21 @@ fn split_settings_keep_search_and_general_controls_in_reach() {
         for key in [
             "settings-strip",
             "settings-search-field",
-            "settings-startup-field",
+            "settings-startup",
         ] {
             inside(ui.presented(key).unwrap().0, pane);
         }
+        assert!(
+            !ui.elements()
+                .iter()
+                .any(|e| e.label.as_deref() == Some("Restore Default"))
+        );
+        let folder = tempfile::tempdir().unwrap();
+        ui.update(|state, _| {
+            state.settings.download_directory =
+                elaris_core::settings::DownloadDirectory::Custom(folder.path().to_owned())
+        });
+        ui.frame(1.0);
         for target in ["Restore Default", "New Space"] {
             let area = button(&ui, target);
             assert!(area[0] >= pane[0] && area[0] + area[2] <= pane[0] + pane[2]);

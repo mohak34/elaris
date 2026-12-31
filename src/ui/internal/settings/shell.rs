@@ -167,9 +167,10 @@ fn content(
 }
 
 pub(super) fn control_width(cx: &PageContext) -> f32 {
+    let padding = inset(cx) + theme::PAGE_GROUP_PADDING + space::S1;
     cx.theme
-        .widen(theme::PAGE_CONTROL_WIDTH)
-        .min(cx.width - 2.0 * (inset(cx) + theme::PAGE_GROUP_PADDING + space::S1))
+        .widen(272.0)
+        .min(cx.width.max(theme::PAGE_MIN_WIDTH) - 2.0 * padding)
 }
 
 pub(super) fn heading(cx: &PageContext, title: &str) -> El {

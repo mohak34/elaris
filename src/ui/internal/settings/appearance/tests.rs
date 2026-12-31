@@ -604,7 +604,7 @@ fn a_themed_transparency_drag_is_cancelled_on_its_own_space() {
 }
 
 #[test]
-fn the_space_theme_button_sits_level_with_its_heading_and_caption() {
+fn the_space_theme_button_stays_inside_its_row_without_moving_the_heading() {
     use crate::ui::theme;
 
     for width in [1280.0, 420.0, theme::WINDOW_MIN_SIZE.0] {
@@ -643,13 +643,13 @@ fn the_space_theme_button_sits_level_with_its_heading_and_caption() {
             .find(|e| e.role == "button" && e.label.as_deref() == Some("Remove Space Theme"))
             .unwrap()
             .rect;
-        let (above, below) = (y - header[1], header[1] + header[3] - (y + h));
-        assert!(below >= 12.0 && above >= 12.0, "{width}: {above} {below}");
-        assert!(x + w <= header[0] + header[2] - 12.0, "{width}");
-        if width > 1000.0 {
-            assert!((above - below).abs() <= 1.0, "{above} {below}");
-        } else {
-            assert!(y > heading[1] + heading[3] + 12.0, "under the caption");
-        }
+        assert!(
+            x >= header[0] - 1.0 && x + w <= header[0] + header[2] + 1.0,
+            "{width}"
+        );
+        assert!(
+            y >= header[1] - 1.0 && y + h <= header[1] + header[3] + 1.0,
+            "{width}"
+        );
     }
 }

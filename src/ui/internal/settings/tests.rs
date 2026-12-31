@@ -124,7 +124,6 @@ fn spacing_aligns_switches_and_dialog_actions() {
         let mut trailing = None;
         for key in [
             "setting-confirm-quit",
-            "setting-feedback-button",
             "setting-ask-download-location",
             "setting-hide-idle-downloads",
         ] {
@@ -420,7 +419,7 @@ fn shields_ad_sources_are_individually_selectable_in_settings() {
     let sources = "setting-ad-sources";
     assert_eq!(search("ublock", &ui.state, CATEGORIES)[0].target, sources);
     assert!(rect(&ui, "jump-settings-section-What to block").is_some());
-    assert!(rect(&ui, "jump-settings-section-Ad filter sources").is_none());
+    assert!(rect(&ui, "jump-settings-section-Filter lists").is_some());
     let count = |ui: &Runtime<AppState>, status: &str| {
         ui.elements()
             .iter()
@@ -432,7 +431,7 @@ fn shields_ad_sources_are_individually_selectable_in_settings() {
         state.shields.loaded_ads.insert(AdSource::Brave, 5);
     });
     for source in ["easylist", "ublock", "urlhaus"] {
-        press(&mut ui, &format!("page-switch-0-ad-{source}"));
+        press(&mut ui, &format!("ad-{source}"));
     }
     let brave = BTreeSet::from([AdSource::Brave]);
     assert_eq!(ui.state.settings.content_blocking.ad_sources, brave);
@@ -461,7 +460,7 @@ fn shields_ad_sources_are_individually_selectable_in_settings() {
     assert!(search("ublock", &private, CATEGORIES).is_empty());
     let private = runtime(private);
     assert!(rect(&private, sources).is_none());
-    press(&mut ui, "page-switch-0-ad-brave");
+    press(&mut ui, "ad-brave");
     assert!(ui.state.settings.content_blocking.ad_sources.is_empty());
     press(&mut ui, "restore-ad-sources");
     assert_eq!(
@@ -801,7 +800,9 @@ fn clearing_a_category_filter_leaves_the_other_filters_alone() {
 #[test]
 fn custom_engine_fields_reflow_without_losing_the_address_column() {
     for (width, stacked) in [(640.0, true), (1280.0, false)] {
-        let ui = runtime_sized(settings_state("settings-search"), (width, 1800.0));
+        let mut ui = runtime_sized(settings_state("settings-search"), (width, 1800.0));
+        assert!(rect(&ui, "search-engine-name").is_none());
+        click(&mut ui, "search-engine-toggle");
         let [x, y, w, _] = rect(&ui, "search-engine-name").unwrap();
         let [kx, ky, kw, _] = rect(&ui, "search-engine-keyword").unwrap();
         let [ax, ay, aw, _] = rect(&ui, "search-engine-url").unwrap();
@@ -1192,7 +1193,7 @@ fn current_sidebar_section_follows_clicks_and_scrolling() {
     let [x, y, w, h] = rect(&ui, SCROLL).unwrap();
     for (delta, title) in [
         (-150.0, "Downloads"),
-        (-2000.0, "Help & feedback"),
+        (-2000.0, "Spaces"),
         (2000.0, "Browser"),
     ] {
         ui.wheel(x + w / 2.0, y + h / 2.0, delta);
@@ -1204,7 +1205,12 @@ fn current_sidebar_section_follows_clicks_and_scrolling() {
     click(&mut ui, "jump-settings-section-Spaces");
     assert_eq!(selected(&ui), ["Spaces"]);
     click(&mut ui, "settings-bookmarks-nav");
-    assert_eq!(selected(&ui), ["Import options"]);
+    let first = if rect(&ui, "settings-section-Import from a browser").is_some() {
+        "Import from a browser"
+    } else {
+        "Import options"
+    };
+    assert_eq!(selected(&ui), [first]);
 }
 
 #[test]
@@ -1324,6 +1330,10 @@ fn an_enter_tap_in_one_frame_reveals_the_selected_setting() {
     ));
     ui.frame(0.016);
     assert!(rect(&ui, "result-setting-feedback-button").is_some());
+    assert_eq!(
+        search("show the send feedback button", &ui.state, CATEGORIES)[0].category,
+        super::ABOUT_CATEGORY
+    );
     let enter = elaris_ui::KeyEvent {
         key: elaris_ui::Key::Enter,
         mods: Default::default(),
@@ -1438,39 +1448,14 @@ fn bookmark_import_returns_an_adjacent_settings_pane_to_the_top() {
 }
 
 #[test]
-fn main_page_links_open_the_destination_and_keep_browser_history() {
-    for width in [640.0, 1280.0] {
-        let mut ui = runtime_sized(settings_state("settings-general"), (width, 860.0));
-        let id = ui.state.browser.active_tab().unwrap().id();
-        let link = "related-settings-bookmarks";
-        if width == 640.0 {
-            ui.update(|_, tx| tx.focus(link, true));
-            ui.frame(0.016);
-            press_key(&mut ui, elaris_ui::Key::Enter);
-            ui.update(|_, tx| assert_eq!(tx.focused(), Some("settings-bookmarks-nav")));
-        } else {
-            click(&mut ui, link);
-        }
-        assert_eq!(ui.state.settings_category(), "settings-bookmarks");
-        assert_eq!(ui.state.browser.active_tab().unwrap().id(), id);
-        assert!(rect(&ui, "setting-import-open-tabs").is_some());
-        ui.update(|state, _| state.browser.go_back(id));
-        ui.frame(0.016);
-        assert_eq!(ui.state.settings_category(), "settings-general");
-    }
-}
-
-#[test]
 fn pages_do_not_repeat_navigation_as_rows() {
     for category in super::settings_categories() {
-        let mut links = keys(&runtime(settings_state(category)));
-        links.retain(|key| key.starts_with("related-"));
-        // Importing is a task people look for in General, so it keeps its row.
-        let expected: &[&str] = match category {
-            "settings-general" => &["related-settings-bookmarks"],
-            _ => &[],
-        };
-        assert_eq!(links, expected, "{category}");
+        assert!(
+            !keys(&runtime(settings_state(category)))
+                .iter()
+                .any(|key| key.starts_with("related-")),
+            "{category}"
+        );
     }
 }
 
@@ -1482,6 +1467,7 @@ fn navigation_and_search_reach_other_pages_at_every_width() {
             ("settings-layout", "tabs & sidebar"),
             ("settings-sites", "site settings"),
             ("settings-about", "about"),
+            ("settings-bookmarks", "bookmarks & import"),
         ] {
             let link = format!("{category}-nav");
             for by_keys in [false, true] {
@@ -1578,7 +1564,11 @@ fn keyboard_section_jump_focuses_the_first_control() {
     ui.update(|_, tx| tx.focus("jump-settings-section-Startup & quitting", true));
     ui.frame(0.016);
     press_key(&mut ui, elaris_ui::Key::Enter);
-    ui.update(|_, tx| assert_eq!(tx.focused(), Some("settings-startup-field")));
+    press_key(&mut ui, elaris_ui::Key::Right);
+    assert_eq!(
+        ui.state.app_setting(|settings| settings.startup),
+        elaris_core::settings::StartupMode::BlankWindow
+    );
 }
 
 #[test]

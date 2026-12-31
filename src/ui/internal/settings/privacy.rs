@@ -72,11 +72,11 @@ pub(super) const ENTRIES: &[&Entry] = &[
     &GPC,
     &blocking::BLOCKING,
     &blocking::MODE,
-    &blocking::UPDATES,
     &blocking::filter(ContentBlockList::EasyList),
     &blocking::filter(ContentBlockList::EasyPrivacy),
     &blocking::filter(ContentBlockList::CookieNotices),
     &blocking::filter(ContentBlockList::Annoyances),
+    &blocking::UPDATES,
     &blocking::AD_SOURCES,
     &blocking::filter(ContentBlockList::German),
     &blocking::filter(ContentBlockList::French),
@@ -121,7 +121,7 @@ fn website_privacy(cx: &mut PageContext) -> El {
             text(value).font(type_::BODY).color(cx.theme.text_muted),
         )
     };
-    section("Website privacy", "All Spaces", cx.theme, [row])
+    section("Website privacy", cx.theme, [row])
 }
 
 fn notice(cx: &mut PageContext) -> El {
@@ -130,12 +130,7 @@ fn notice(cx: &mut PageContext) -> El {
         .on_press_tx(app::open_privacy_notice)
         .build(&cx.kit)
         .key("settings-privacy-notice");
-    section(
-        "Privacy notice",
-        "",
-        cx.theme,
-        [setting(cx, &NOTICE, control)],
-    )
+    section("Privacy notice", cx.theme, [setting(cx, &NOTICE, control)])
 }
 
 fn browsing_data(cx: &mut PageContext) -> El {
@@ -192,7 +187,7 @@ fn browsing_data(cx: &mut PageContext) -> El {
     if expanded {
         rows.extend(clear_on_quit(cx));
     }
-    section("Browsing data", "Clear now or on quit", cx.theme, rows)
+    section("Browsing data", cx.theme, rows)
 }
 
 fn clear_on_quit(cx: &mut PageContext) -> [El; 4] {
