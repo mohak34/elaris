@@ -564,12 +564,29 @@ impl Browser {
         self.release_view(&tab);
     }
 
-    /// A view's identity belongs to one engine session for life. Reopen the address
-    /// under a fresh identity, leaving the old page's history, title, icon and storage behind.
-    pub(super) fn reopen_in_site(&mut self, index: usize, site: Site) -> TabId {
+    /// A view's identity belongs to one engine session for life. Reopen under a fresh identity.
+    pub(super) fn reopen_in_site(&mut self, index: usize, space: SpaceId, site: Site) -> TabId {
         let old = &self.tabs[index];
         self.decline_pending_install(old);
-        let mut page = if let Some(route) = &old.internal {
+        let moving = old.section() == TabSection::Favourite && old.profile() != site.profile;
+        let mut page = if moving {
+            // A redirect landing or a later navigation can contain private data from the old profile.
+            let pin = old.pinned_page().expect("checked favourite");
+            let (title, favicon) = if old.url == pin.url {
+                (
+                    &old.title,
+                    old.favicon_data.as_ref().or(pin.favicon.as_ref()),
+                )
+            } else {
+                (&pin.title, pin.favicon.as_ref())
+            };
+            let mut page = self
+                .prepare_page(&pin.url, title, true, (space, site))
+                .expect("checked favourite destination");
+            page.set_favicon(favicon.cloned());
+            self.keep_favourite_in(&mut page, space);
+            page
+        } else if let Some(route) = &old.internal {
             let mut page = Tab::new_internal(TabId::next_in(self.window.id), route.clone());
             page.set_space(old.space());
             page.set_site(site);
@@ -586,14 +603,16 @@ impl Browser {
             page.asleep = old.asleep;
             page
         };
-        page.set_pinned_page(old.pinned_page().map(|pinned| PinnedPage {
-            url: pinned.url.clone(),
-            title: String::new(),
-            favicon: None,
-            landing: pinned.landing.clone(),
-        }));
+        if !moving {
+            page.set_favourite_space(old.favourite_space());
+            page.set_pinned_page(old.pinned_page().map(|pinned| PinnedPage {
+                url: pinned.url.clone(),
+                title: String::new(),
+                favicon: None,
+                landing: pinned.landing.clone(),
+            }));
+        }
         page.set_section(old.section());
-        page.set_favourite_space(old.favourite_space());
         page.set_folder(old.folder());
         page.set_custom_title(old.custom_title());
         page.muted = old.muted;

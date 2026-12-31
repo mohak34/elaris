@@ -364,6 +364,135 @@ fn stranded_favourites_move_with_their_names_and_icons_before_the_space_goes() {
 }
 
 #[test]
+fn stranded_favourites_reject_the_whole_move_before_switching_spaces() {
+    for url in ["file:///private/report", "https://user:pass@example.org/"] {
+        for pinned in [false, true] {
+            let mut desk = Desk::new();
+            let (_, space, favourites, _) = with_favourites(&mut desk);
+            let browser = &mut desk.state.browser;
+            let active = browser.active_tab().unwrap().id();
+            browser.navigate(favourites[1], url).unwrap();
+            if pinned {
+                browser.tab_mut(favourites[1]).unwrap().pin_current_page();
+                browser.navigate(favourites[1], MAIL).unwrap();
+            }
+            assert!(browser.move_stranded_favourites(space).is_none());
+            assert_eq!(browser.active_space(), space);
+            assert_eq!(browser.active_tab().unwrap().id(), active);
+            assert_eq!(browser.favourites_stranded_by(space), favourites);
+        }
+    }
+}
+
+#[test]
+fn stranded_favourites_can_still_be_removed_if_moving_is_blocked() {
+    let mut desk = Desk::new();
+    let (_, space, [mail, _], _) = with_favourites(&mut desk);
+    let state = &mut desk.state;
+    state
+        .browser
+        .navigate(mail, "file:///private/report")
+        .unwrap();
+    ask_about_favourites(state, space);
+    state.choose_favourite_fate(FavouriteFate::Move, &mut Tx::default());
+    let editor = state.spaces_ui.editor.as_ref().unwrap();
+    assert!(matches!(
+        editor.confirm,
+        Some(SpaceConfirm::Favourites { .. })
+    ));
+    assert!(editor.error.is_some());
+    answer(state, FavouriteFate::Remove);
+    assert!(state.spaces_ui.editor.as_ref().unwrap().error.is_none());
+    state.cancel_delete_space();
+    assert!(state.browser.tab(mail).is_some());
+}
+
+#[test]
+fn stranded_favourites_reopen_only_the_pinned_page_in_the_new_profile() {
+    let mut desk = Desk::new();
+    let (_, space, [mail, chat], _) = with_favourites(&mut desk);
+    let browser = &mut desk.state.browser;
+    let landing = "https://mail.example/inbox?private";
+    let icon = std::sync::Arc::new(elaris_session::SessionFavicon::new(1, 1, vec![255; 4]));
+    let tab = browser.tab_mut(mail).unwrap();
+    tab.set_custom_title(Some("Office"));
+    let mut pin = tab.pinned_page().unwrap().clone();
+    pin.landing = Some(landing.into());
+    pin.favicon = Some(icon.clone());
+    tab.set_pinned_page(Some(pin));
+    browser.navigate(mail, landing).unwrap();
+    let tab = browser.tab_mut(mail).unwrap();
+    tab.title = "Private message".into();
+    tab.set_favicon(None);
+    browser
+        .navigate_internal(
+            chat,
+            elaris_session::internal::InternalRoute::parse("elaris://newtab").unwrap(),
+        )
+        .unwrap();
+
+    let copies = browser.move_stranded_favourites(space).unwrap();
+    let tab = browser.tab(copies[&mail]).unwrap();
+    assert_eq!(tab.url, MAIL);
+    assert_eq!(tab.engine.pending_load.as_deref(), Some(MAIL));
+    assert_eq!(tab.title, "Inbox");
+    assert_eq!(tab.custom_title(), Some("Office"));
+    assert_eq!(tab.favicon_data.as_ref(), Some(&icon));
+    assert_eq!(tab.pinned_page().unwrap().landing, None);
+    let tab = browser.tab(copies[&chat]).unwrap();
+    assert!(!tab.is_internal());
+    assert_eq!(
+        tab.engine.pending_load.as_deref(),
+        Some("https://chat.example/")
+    );
+}
+
+#[test]
+fn stranded_favourites_cannot_duplicate_settings_in_the_receiving_space() {
+    let mut desk = Desk::new();
+    let (work, space, _, _) = with_favourites(&mut desk);
+    let browser = &mut desk.state.browser;
+    browser.set_space_container(desk.space, None);
+    let settings = "elaris://settings";
+    let pin = browser
+        .restore_tab_into(settings, "", true, TabSection::Favourite, space, work)
+        .unwrap();
+    browser.navigate(pin, MAIL).unwrap();
+    let open = browser
+        .restore_tab_into(settings, "", true, TabSection::Regular, desk.space, HOME)
+        .unwrap();
+    let before = browser.favourites_stranded_by(space);
+    assert!(browser.move_stranded_favourites(space).is_none());
+    assert_eq!(browser.favourites_stranded_by(space), before);
+    assert_eq!(browser.active_space(), space);
+
+    browser.close_tab(open);
+    let copies = browser.move_stranded_favourites(space).unwrap();
+    let tab = browser.tab(copies[&pin]).unwrap();
+    assert!(tab.is_internal());
+    assert_eq!(tab.url, settings);
+    assert!(tab.engine.pending_load.is_none());
+}
+
+#[test]
+fn stranded_favourites_require_a_new_confirmation_after_repinning() {
+    let mut desk = Desk::new();
+    let (_, space, [mail, _], _) = with_favourites(&mut desk);
+    let state = &mut desk.state;
+    ask_about_favourites(state, space);
+    answer(state, FavouriteFate::Move);
+    state
+        .browser
+        .navigate(mail, "https://other.example/")
+        .unwrap();
+    state.browser.tab_mut(mail).unwrap().pin_current_page();
+    state.delete_space_confirmed(&mut Tx::default());
+    assert!(state.browser.spaces().contains(space));
+    assert!(state.browser.tab(mail).is_some());
+    assert!(toast(state).contains("changed"));
+}
+
+#[test]
 fn stranded_favourites_can_be_removed_with_the_space() {
     let mut desk = Desk::new();
     let (work, space, favourites, _) = with_favourites(&mut desk);

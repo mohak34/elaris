@@ -6,6 +6,7 @@ use std::collections::HashMap;
 use std::rc::Rc;
 
 use elaris_core::address::compact_address;
+use elaris_session::internal::InternalRoute;
 use elaris_ui::tok::{space, type_};
 use elaris_ui::{El, GrowthSpec, ScrollSpec, TextStyle, col, el, icon, row, text};
 
@@ -43,10 +44,13 @@ pub(super) fn action(verb: &str, delete: &DeleteSpace) -> String {
 }
 
 fn site(tab: &Tab) -> &str {
-    if tab.is_internal() {
+    let Some(pin) = tab.pinned_page() else {
         return tab_labels(tab).0;
+    };
+    if InternalRoute::is_internal_address(&pin.url) {
+        return tab.custom_title().unwrap_or(&pin.title);
     }
-    compact_address(tab.pinned_page().map_or(&tab.url, |page| &page.url))
+    compact_address(&pin.url)
 }
 
 pub(super) fn list(state: &AppState, favourites: &[TabId], expanded: bool, theme: &Theme) -> El {
@@ -123,8 +127,21 @@ fn favourite(state: &AppState, rows: &[(TabId, bool)], index: usize, theme: &The
     let Some(tab) = state.browser.tab(id) else {
         return el().h(ROW);
     };
-    let name = if by_title {
-        tab_labels(tab).0
+    let (title, symbol) = if let Some(pin) = tab.pinned_page().filter(|pin| pin.url != tab.url) {
+        let title = tab.custom_title().unwrap_or(&pin.title);
+        let symbol = if let Some(favicon) = &pin.favicon {
+            el().size(SYMBOL, SYMBOL)
+                .pixels(&crate::tab::favicon_pixels(favicon))
+        } else {
+            let route = InternalRoute::parse(&pin.url);
+            icon(crate::ui::internal::page_icon(route.as_ref()), SYMBOL).color(theme.icon)
+        };
+        (title, symbol)
+    } else {
+        (tab_labels(tab).0, tab_symbol(tab, SYMBOL, theme))
+    };
+    let name = if by_title && !title.is_empty() {
+        title
     } else {
         site(tab)
     };
@@ -132,7 +149,7 @@ fn favourite(state: &AppState, rows: &[(TabId, bool)], index: usize, theme: &The
         .key(key(id))
         .role("listitem")
         .position_in_set(index + 1, rows.len())
-        .child(tab_symbol(tab, SYMBOL, theme).a11y_hidden())
+        .child(symbol.a11y_hidden())
         .child(
             text(name)
                 .font(TextStyle::new(13.0, 500.0))

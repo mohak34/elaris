@@ -16,6 +16,7 @@ use elaris_session::internal::InternalPage;
 use elaris_session::spaces::{SpaceId, SpaceTheme, Spaces};
 
 use super::folders::Node;
+use super::lifecycle::RestoreTarget;
 use super::{Browser, Error};
 use crate::tab::{Site, Tab, TabId, TabSection};
 
@@ -399,41 +400,58 @@ impl Browser {
             .collect()
     }
 
-    /// Reopens the favourites only `space` shows with the site of its successor, which shows them
-    /// from then on. They keep their names and icons, since none loads until it is next opened.
-    /// None if there is no successor or its site is unavailable.
+    /// Check the whole batch before changing focus or releasing any views.
+    pub(crate) fn check_favourite_move(
+        &self,
+        to: SpaceId,
+        favourites: &[TabId],
+    ) -> Result<Site, &'static str> {
+        let site = self
+            .space_site(to)
+            .ok_or("This container is unavailable.")?;
+        let target = SpaceTarget::Existing(site.clone());
+        let mut settings = false;
+        for &id in favourites {
+            let tab = self.tab(id).ok_or("The favourites changed. Try again.")?;
+            if !target.replaces(tab) {
+                return Err("Some favourites can’t open in this container.");
+            }
+            let pin = tab
+                .pinned_page()
+                .ok_or("This favourite has no pinned page.")?;
+            if let RestoreTarget::Internal(route) =
+                self.restore_target(&pin.url, to, site.profile)?
+                && route.page() == Some(InternalPage::Settings)
+            {
+                if settings {
+                    return Err("Only one Settings tab can open in a Space.");
+                }
+                settings = true;
+            }
+        }
+        Ok(site)
+    }
+
+    /// Reopen the favourites only `space` shows on their pinned pages in its successor.
     pub(crate) fn move_stranded_favourites(
         &mut self,
         space: SpaceId,
     ) -> Option<HashMap<TabId, TabId>> {
         let to = self.space_successor(space)?;
-        let site = self.space_site(to)?;
         let favourites = self.favourites_stranded_by(space);
+        if favourites.is_empty() {
+            return Some(HashMap::new());
+        }
+        let site = self.check_favourite_move(to, &favourites).ok()?;
         if self.active_space == space {
             self.focus_space(to);
         }
-        let mut targets = Vec::with_capacity(favourites.len());
-        let mut looks = Vec::with_capacity(favourites.len());
-        for id in favourites {
-            let index = self.tab_slot(id)?;
-            let tab = &self.tabs[index];
-            targets.push((index, id));
-            looks.push((
-                index,
-                tab.title.clone(),
-                tab.favicon_data.clone(),
-                tab.pinned_page().cloned(),
-            ));
-        }
+        // Switching Spaces reorders the tabs.
+        let targets = favourites
+            .into_iter()
+            .map(|id| (self.tab_slot(id).expect("checked favourite"), id))
+            .collect();
         let copies = self.replace_tab_sites(to, site, targets);
-        let home = self.separate_favourites.then_some(to);
-        for (index, title, favicon, pinned) in looks {
-            let tab = &mut self.tabs[index];
-            tab.title = title;
-            tab.set_favicon(favicon);
-            tab.set_pinned_page(pinned);
-            tab.set_favourite_space(home);
-        }
         self.favourites_moved();
         Some(copies)
     }
@@ -788,7 +806,7 @@ impl Browser {
         }
         let mut copies = HashMap::with_capacity(targets.len());
         for (index, old) in targets {
-            copies.insert(old, self.reopen_in_site(index, site.clone()));
+            copies.insert(old, self.reopen_in_site(index, space, site.clone()));
         }
         let rebind = |id: &mut TabId| {
             if let Some(&copy) = copies.get(id) {

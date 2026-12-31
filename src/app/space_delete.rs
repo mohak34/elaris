@@ -131,6 +131,8 @@ pub(crate) struct DeleteSpace {
     destination_site: (SpaceId, Option<SiteId>),
     tabs: Vec<TabId>,
     favourites: Vec<TabId>,
+    /// Re-pinning changes what crosses profiles without changing the tab's identity.
+    favourite_urls: Vec<String>,
     /// None until the user answers. Only a Space with `favourites` asks.
     fate: Option<FavouriteFate>,
     action: Action,
@@ -366,13 +368,23 @@ impl AppState {
             .filter(|tab| tab.space() == id && tab.section() != TabSection::Favourite)
             .map(Tab::id)
             .collect();
+        let favourites = self.browser.favourites_stranded_by(id);
+        if fate == Some(FavouriteFate::Move) {
+            self.browser.check_favourite_move(next, &favourites)?;
+        }
+        let favourite_urls = favourites
+            .iter()
+            .filter_map(|&id| self.browser.tab(id)?.pinned_page())
+            .map(|page| page.url.clone())
+            .collect();
         Ok(DeleteSpace {
             space: space.clone(),
             site,
             destination: successor.name.clone(),
             destination_site: (next, SiteId::of(self, next)),
             tabs,
-            favourites: self.browser.favourites_stranded_by(id),
+            favourites,
+            favourite_urls,
             fate,
             action,
         })
@@ -446,8 +458,18 @@ impl AppState {
         let Some(editor) = self.spaces_ui.editor.as_mut() else {
             return;
         };
+        if fate == FavouriteFate::Move
+            && let Some(SpaceConfirm::Favourites { delete, .. }) = &editor.confirm
+            && let Err(error) = self
+                .browser
+                .check_favourite_move(delete.destination_site.0, &delete.favourites)
+        {
+            editor.error = Some(error.into());
+            return;
+        }
         editor.confirm = match editor.confirm.take() {
             Some(SpaceConfirm::Favourites { mut delete, .. }) => {
+                editor.error = None;
                 delete.fate = Some(fate);
                 tx.focus_when_shown("space-cancel", true);
                 Some(SpaceConfirm::Delete(delete))
@@ -459,6 +481,7 @@ impl AppState {
     pub(crate) fn cancel_delete_space(&mut self) {
         if let Some(editor) = self.spaces_ui.editor.as_mut() {
             editor.confirm = None;
+            editor.error = None;
         }
     }
 
