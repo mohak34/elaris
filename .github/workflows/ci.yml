@@ -80,13 +80,15 @@ jobs:
           fi
           if [[ "$GITHUB_EVENT_NAME" == push && "$GITHUB_REF" != refs/heads/main ]]; then exit 0; fi
           shared_native=(bridge vendor/ladybird .gitmodules .clang-tidy .cargo Cargo.toml Cargo.lock rust-toolchain.toml \
-            build.rs elaris tools/cli.py tools/elaris_cli tools/pgo src/ladybird src/engine examples 'tests/ladybird_*' \
+            build.rs elaris tools/cli.py tools/elaris_cli src/ladybird src/engine \
             .github/fetch-engine.sh ':(exclude,glob)bridge/**/*.md')
-          native=("${shared_native[@]}" .github/actions/bridge-runtime .github/actions/release-engine \
+          # Release builds alone consume tools/pgo. Windows links the browser and runs the C++ session test.
+          bridge_tests=(examples 'tests/ladybird_*')
+          native=("${shared_native[@]}" "${bridge_tests[@]}" .github/actions/bridge-runtime .github/actions/release-engine \
             .github/actions/release-setup-macos .github/workflows/ladybird-bridge-macos.yml .github/workflows/release-engine.yml)
           windows_native=("${shared_native[@]}" src/platform/windows .github/workflows/ladybird-bridge-windows.yml)
           unchanged skip-windows-native "${windows_native[@]}"
-          unchanged skip-windows "${windows_native[@]}" src crates vendor packaging/windows packaging/linux/icons \
+          unchanged skip-windows "${windows_native[@]}" "${bridge_tests[@]}" src crates vendor packaging/windows packaging/linux/icons \
             packaging/linux/icons-dev 'assets/brand-kit/apple/Icon Exports/Graphite.png' .clippy.toml clippy.toml \
             .github/workflows/ci.yml .github/actions/ui-package tools/check_windows_executable.py \
             ':(exclude)src/platform/macos' ':(exclude)src/platform/linux' \

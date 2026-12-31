@@ -65,6 +65,9 @@ class ChangedPathsTests(unittest.TestCase):
                 ("packaging/windows/honey.ico", False, False, False, True, False),
                 ("tools/check_windows_executable.py", False, False, False, True, False),
                 (".github/workflows/ladybird-bridge-windows.yml", False, False, False, True, True),
+                ("tools/pgo/pin/linux-x86_64.zip", False, False, False, False, False),
+                ("examples/ladybird_smoke.rs", False, True, True, True, False),
+                ("tests/ladybird_forms.rs", False, True, True, True, False),
                 ("src/lib.rs", False, True, False, True, False),
                 ("unknown", False, False, False, False, False),
                 ("src/browser/history.rs", False, True, False, True, False),
@@ -96,7 +99,7 @@ class ChangedPathsTests(unittest.TestCase):
                 self.assertEqual("skip-windows-native=true" not in output.read_text(), windows_native, path)
                 git("rm", "--cached", path)
 
-    def test_skill_only_and_mixed_changes(self):
+    def test_cumulative_changes_on_push_and_pull_request(self):
         workflow = (ROOT / ".github/workflows/ci.yml").read_text()
         script = workflow.split("      - id: changes\n", 1)[1].split("        run: |\n", 1)[1]
         script = textwrap.dedent(script.split("\n  codeql:", 1)[0])
@@ -134,6 +137,18 @@ class ChangedPathsTests(unittest.TestCase):
                 outputs = skips(event)
                 self.assertNotIn("skip-codeql=true", outputs)
                 self.assertNotIn("skip-browser=true", outputs)
+
+            base = git("rev-parse", "HEAD")
+            for path, skip_native in (("tools/pgo/pin/SHA256SUMS", True), ("bridge/src/bridge.cpp", False)):
+                file = Path(folder) / path
+                file.parent.mkdir(parents=True, exist_ok=True)
+                file.write_text("fixture")
+                git("add", path)
+                git("commit", "-qm", "fixture")
+                for event in ("push", "pull_request"):
+                    outputs = skips(event)
+                    for job in ("macos", "native", "windows", "windows-native"):
+                        self.assertEqual(f"skip-{job}=true" in outputs, skip_native, (event, path, job))
 
     def test_platform_gate_only_accepts_an_intentional_skip(self):
         workflow = (ROOT / ".github/workflows/ci.yml").read_text()
@@ -179,4 +194,5 @@ class ChangedPathsTests(unittest.TestCase):
             for item in ("src/platform/macos/Gallery.swift", "elaris"):
                 self.assertNotIn("skip-framework=true", changes(base, item))
             for missing in ("0" * 40, "", "a" * 40):
-                self.assertEqual(changes(missing, "."), set())
+                for event in ("push", "pull_request"):
+                    self.assertEqual(changes(missing, "tools/pgo", event), set())
