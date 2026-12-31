@@ -485,13 +485,14 @@ impl StartupWindow {
     }
 
     fn settle(&self, closed: bool) {
-        self.engine.notice_restart();
         let mut windows = self.engine.updates.startup_windows();
         if closed {
             windows.reported.remove(&self.id);
         } else {
             windows.reported.insert(self.id, self.reported);
         }
+        // An engine restarting now either sees this change or has already counted its restart.
+        self.engine.notice_restart();
         if windows.finish(self.engine.generation()) {
             drop(windows);
             self.engine.send(Command::ExtensionWindowsReady);
