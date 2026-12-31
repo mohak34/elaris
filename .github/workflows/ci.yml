@@ -57,8 +57,11 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         shell: bash
         run: |
-          gh api --paginate "repos/$GITHUB_REPOSITORY/actions/caches?ref=refs/heads/main&per_page=100" |
-            jq -sr '"ids=\([.[].actions_caches[].id])"' >> "$GITHUB_OUTPUT"
+          if ! pages=$(gh api --paginate "repos/$GITHUB_REPOSITORY/actions/caches?ref=refs/heads/main&per_page=100") || [[ -z "$pages" ]]; then
+            echo "Cache inventory unavailable before builds." >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          jq -sr '"ids=\([.[].actions_caches[].id])"' <<< "$pages" >> "$GITHUB_OUTPUT"
       - id: changes
         if: github.event_name == 'pull_request' || github.event_name == 'push'
         env:
@@ -351,9 +354,12 @@ jobs:
           BEFORE: ${{ needs.changes.outputs.main-caches }}
         shell: bash
         run: |
-          gh api --paginate "repos/$GITHUB_REPOSITORY/actions/caches?per_page=100" |
-            jq -sr --argjson before "$BEFORE" '
-              [.[].actions_caches[]] as $all |
-              ($before - [$all[].id]) as $removed |
-              "Repository cache usage: \(($all | map(.size_in_bytes) | add // 0) / 1048576 | round) MiB. Main entries removed during CI: \($removed | length) of \($before | length)."
-            ' >> "$GITHUB_STEP_SUMMARY"
+          if ! pages=$(gh api --paginate "repos/$GITHUB_REPOSITORY/actions/caches?per_page=100") || [[ -z "$pages" ]]; then
+            echo "Cache inventory unavailable after builds." >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          jq -sr --argjson before "$BEFORE" '
+            [.[].actions_caches[]] as $all |
+            ($before - [$all[].id]) as $removed |
+            "Repository cache usage: \(($all | map(.size_in_bytes) | add // 0) / 1048576 | round) MiB. Main entries removed during CI: \($removed | length) of \($before | length)."
+          ' <<< "$pages" >> "$GITHUB_STEP_SUMMARY"

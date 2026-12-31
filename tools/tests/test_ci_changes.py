@@ -32,6 +32,37 @@ class WorkspaceLockfileTests(unittest.TestCase):
 
 
 @unittest.skipUnless(shutil.which("bash"), "requires bash")
+class CacheWorkflowTests(unittest.TestCase):
+    @unittest.skipUnless(shutil.which("jq"), "requires jq")
+    def test_cache_reports_require_complete_api_responses(self) -> None:
+        workflow = (ROOT / ".github/workflows/ci.yml").read_text()
+        for name, ids, summary in (
+            ("Record main cache IDs before builds", "ids=[2,3]", ""),
+            ("Report cache usage after builds", "", "Repository cache usage: 3 MiB. Main entries removed during CI: 1 of 2."),
+        ):
+            step = workflow.split(f"      - name: {name}\n")[1].split("\n      - ", 1)[0]
+            script = textwrap.dedent(step.split("        run: |\n")[1])
+            pages = ('{"actions_caches":[{"id":2,"size_in_bytes":1048576}]}\n'
+                     '{"actions_caches":[{"id":3,"size_in_bytes":2097152}]}')
+            for response, status in (("", 1), (pages.splitlines()[0], 1), (pages, 0)):
+                with self.subTest(name=name, status=status, response=response), tempfile.TemporaryDirectory() as folder:
+                    output = Path(folder) / "output"
+                    report = Path(folder) / "summary"
+                    output.touch()
+                    report.touch()
+                    env = dict(os.environ, GITHUB_REPOSITORY="org/repo", GITHUB_OUTPUT=str(output),
+                               GITHUB_STEP_SUMMARY=str(report), BEFORE="[1,2]", RESPONSE=response, STATUS=str(status))
+                    mock = 'gh() { echo "$RESPONSE"; return "$STATUS"; }\n'
+                    subprocess.run(["bash", "-euo", "pipefail", "-c", mock + script], env=env, check=True)
+                    self.assertEqual(output.read_text().strip(), "" if status else ids)
+                    if status:
+                        self.assertIn("unavailable", report.read_text())
+                        self.assertNotIn("MiB", report.read_text())
+                    else:
+                        self.assertEqual(report.read_text().strip(), summary)
+
+
+@unittest.skipUnless(shutil.which("bash"), "requires bash")
 class ChangedPathsTests(unittest.TestCase):
     def test_main_uses_last_successful_baseline(self):
         workflow = (ROOT / ".github/workflows/ci.yml").read_text()
