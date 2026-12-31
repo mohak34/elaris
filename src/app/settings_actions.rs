@@ -65,14 +65,16 @@ impl EffectOwner {
         state.browser.set_space_theme(id, Some(mix));
     }
 
-    pub(crate) fn grain(self, state: &super::AppState) -> (bool, u8) {
+    pub(crate) fn grain(self, state: &super::AppState) -> u8 {
         match self {
-            Self::Space(_) => self
-                .theme(state)
-                .map_or((false, 0), |mix| (mix.noise > 0, mix.noise)),
+            Self::Space(_) => self.theme(state).map_or(0, |mix| mix.noise),
             Self::Profile(id) => {
                 let settings = state.settings_of(id);
-                (settings.grain_enabled, settings.grain)
+                if settings.grain_enabled {
+                    settings.grain
+                } else {
+                    0
+                }
             }
         }
     }
@@ -80,7 +82,12 @@ impl EffectOwner {
     pub(crate) fn set_grain(self, state: &mut super::AppState, grain: u8) {
         match self {
             Self::Profile(id) => {
-                let _ = state.as_profile(id, |state| state.set_grain(grain));
+                let _ = state.as_profile(id, |state| {
+                    state.set_grain_enabled(grain > 0);
+                    if grain > 0 {
+                        state.set_grain(grain);
+                    }
+                });
             }
             Self::Space(_) => self.edit_theme(state, |mix| mix.noise = grain.min(100)),
         }
@@ -808,34 +815,6 @@ impl super::AppState {
         } else {
             EffectOwner::Profile(self.window_profile())
         }
-    }
-
-    /// Whether grain is on, and its strength, for the active space: its own, else the profile's.
-    pub(crate) fn space_grain(&self) -> (bool, u8) {
-        self.grain_owner().grain(self)
-    }
-
-    /// Turns grain on or off where [`Self::space_grain`] reads it.
-    pub(crate) fn set_space_grain_enabled(&mut self, enabled: bool) {
-        let Some(mix) = self.own_space_theme() else {
-            self.set_grain_enabled(enabled);
-            return;
-        };
-        if enabled == (mix.noise > 0) {
-            return;
-        }
-        let space = self.browser.active_space();
-        let grain = if enabled {
-            self.space_grain
-                .get(&space)
-                .copied()
-                .or(Some(self.settings.grain).filter(|grain| *grain > 0))
-                .unwrap_or(SpaceTheme::default().noise)
-        } else {
-            self.space_grain.insert(space, mix.noise);
-            0
-        };
-        EffectOwner::Space(space).set_grain(self, grain);
     }
 
     /// The accent the user gave the space on screen, if it is one Elaris knows.

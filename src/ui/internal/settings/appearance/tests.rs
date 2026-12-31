@@ -188,23 +188,17 @@ fn grain_controls_edit_the_active_spaces_own_grain() {
             state.set_space_theme(themed(30, noise_only));
         });
         ui.frame(0.016);
-        assert_eq!(ui.state.space_grain(), (true, 30));
+        assert_eq!(ui.state.grain_owner().grain(&ui.state), 30);
 
         click(&mut ui, "grain-slider");
         assert_eq!(ui.state.space_theme(), themed(50, noise_only));
         press(&mut ui, Key::Right);
         assert_eq!(ui.state.space_theme(), themed(51, noise_only));
 
-        // Off is 0%, where the dial shows it too, and on brings the strength back.
-        click_switch(&mut ui, "Grain");
-        assert_eq!(ui.state.space_theme(), themed(0, noise_only));
-        click_switch(&mut ui, "Grain");
-        assert_eq!(ui.state.space_theme(), themed(51, noise_only));
-
         // Reaching 0% keeps the slider under the pointer.
         click(&mut ui, "grain-slider");
         press(&mut ui, Key::Home);
-        assert_eq!(ui.state.space_grain(), (false, 0));
+        assert_eq!(ui.state.grain_owner().grain(&ui.state), 0);
         press(&mut ui, Key::Right);
         assert_eq!(ui.state.space_theme(), themed(1, noise_only));
 
@@ -214,49 +208,22 @@ fn grain_controls_edit_the_active_spaces_own_grain() {
 }
 
 #[test]
-fn each_space_remembers_its_own_grain() {
-    let mut state = AppState::new(None);
-    let first = state.browser.active_space();
-    state.set_space_theme(themed(70, false));
-    state.set_space_grain_enabled(false);
-
-    let second = state
-        .browser
-        .create_space("Second", None, None, ProfileId::DEFAULT)
-        .unwrap();
-    state.browser.focus_space(second);
-    assert_eq!(state.browser.active_space(), second);
-    state.set_space_theme(themed(20, false));
-    state.set_space_grain_enabled(false);
-    state.set_space_grain_enabled(true);
-    assert_eq!(state.space_grain(), (true, 20));
-
-    // Previewing another strength, then cancelling, keeps the one to bring back.
-    state.set_space_grain_enabled(false);
-    state.open_customize();
-    state.apply_customize(crate::ui::customize::Change::Noise(60));
-    state.apply_customize(crate::ui::customize::Change::Cancel);
-    assert_eq!(state.space_grain(), (false, 0));
-    state.set_space_grain_enabled(true);
-    assert_eq!(state.space_grain(), (true, 20));
-
-    // A space whose grain was never turned off here starts from the profile's strength.
-    let third = state
-        .browser
-        .create_space("Third", None, None, ProfileId::DEFAULT)
-        .unwrap();
-    state.browser.focus_space(third);
-    for (profile, expected) in [(45, 45), (0, SpaceTheme::default().noise)] {
-        state.set_space_theme(themed(0, false));
-        state.settings.grain = profile;
-        state.set_space_grain_enabled(true);
-        assert_eq!(state.space_grain(), (true, expected));
-    }
-
-    state.browser.focus_space(first);
-    assert_eq!(state.space_grain(), (false, 0));
-    state.set_space_grain_enabled(true);
-    assert_eq!(state.space_grain(), (true, 70));
+fn disabled_profile_grain_starts_at_zero_even_with_a_saved_strength() {
+    let mut ui = appearance(1280.0, true);
+    ui.update(|state, _| {
+        state.settings.grain_enabled = false;
+        state.settings.grain = 72;
+    });
+    ui.frame(0.016);
+    assert_eq!(ui.state.grain_owner().grain(&ui.state), 0);
+    assert_eq!(ui.state.settings.grain, 72);
+    click(&mut ui, "grain-slider");
+    assert!(ui.state.settings.grain_enabled);
+    assert_eq!(ui.state.settings.grain, 50);
+    press(&mut ui, Key::Home);
+    assert!(!ui.state.settings.grain_enabled);
+    press(&mut ui, Key::Right);
+    assert_eq!(ui.state.grain_owner().grain(&ui.state), 1);
 }
 
 #[test]
@@ -267,7 +234,7 @@ fn customize_and_appearance_share_a_themed_spaces_grain() {
     state.set_space_theme(themed(10, false));
     state.open_customize();
     state.apply_customize(Change::Noise(64));
-    assert_eq!(state.space_grain(), (true, 64));
+    assert_eq!(state.grain_owner().grain(&state), 64);
 
     // Neither Escape nor the mixer's older copy may undo the edit made in Appearance.
     state.grain_owner().set_grain(&mut state, 35);
@@ -284,9 +251,8 @@ fn grain_stays_the_profiles_without_a_space_theme_or_with_webpage_themes() {
     let mut state = AppState::new(Some("https://one.example/"));
     let tab = state.browser.active_tab().unwrap().id();
     let grain = |state: &mut AppState, strength| {
-        state.set_space_grain_enabled(false);
+        state.grain_owner().set_grain(state, 0);
         assert!(!state.settings.grain_enabled);
-        state.set_space_grain_enabled(true);
         state.grain_owner().set_grain(state, strength);
         assert!(state.settings.grain_enabled);
         assert_eq!(state.settings.grain, strength);
@@ -345,7 +311,7 @@ fn switching_spaces_cancels_grain_on_the_original_owner() {
         ui.pointer_move(x, y + h / 2.0);
         ui.pointer_down(x, y + h / 2.0);
         ui.frame(0.016);
-        assert_eq!(ui.state.space_grain(), (true, 40));
+        assert_eq!(ui.state.grain_owner().grain(&ui.state), 40);
 
         ui.update(|state, tx| dispatch(state, Shortcut::NextSpace, tx));
         ui.frame(0.016);
@@ -359,24 +325,21 @@ fn switching_spaces_cancels_grain_on_the_original_owner() {
 }
 
 #[test]
-fn cancelling_a_grain_drag_keeps_the_strength_to_turn_back_on_at() {
+fn cancelling_a_grain_drag_returns_to_off() {
     let mut ui = appearance(1280.0, true);
     ui.update(|state, _| {
-        state.set_space_theme(themed(70, false));
-        state.set_space_grain_enabled(false);
+        state.set_space_theme(themed(0, false));
     });
     ui.frame(0.016);
     let [x, y, w, h] = rect(&ui, "grain-slider");
     ui.pointer_move(x + w / 2.0, y + h / 2.0);
     ui.pointer_down(x + w / 2.0, y + h / 2.0);
     ui.frame(0.016);
-    assert_eq!(ui.state.space_grain(), (true, 50));
+    assert_eq!(ui.state.grain_owner().grain(&ui.state), 50);
     press(&mut ui, Key::Escape);
     ui.pointer_up(x + w / 2.0, y + h / 2.0);
     ui.frame(0.016);
-    assert_eq!(ui.state.space_grain(), (false, 0));
-    ui.update(|state, _| state.set_space_grain_enabled(true));
-    assert_eq!(ui.state.space_grain(), (true, 70));
+    assert_eq!(ui.state.grain_owner().grain(&ui.state), 0);
 }
 
 fn themed_glass() -> Runtime<AppState> {
@@ -433,26 +396,21 @@ fn transparency_and_glass_change_a_themed_spaces_window() {
 }
 
 #[test]
-fn grain_and_glass_switches_leave_each_other_alone() {
+fn grain_and_glass_leave_each_other_alone() {
     let mut ui = themed_glass();
     let look = |ui: &Runtime<AppState>| {
         let mix = ui.state.space_theme().unwrap();
         (mix.noise, mix.glass, mix.intensity)
     };
     assert_eq!(look(&ui), (24, true, 68));
-    click_switch(&mut ui, "Grain");
+    click(&mut ui, "grain-slider");
+    press(&mut ui, Key::Home);
     assert_eq!(look(&ui), (0, true, 68));
     click_switch(&mut ui, "Glass");
     assert_eq!(look(&ui), (0, false, 68));
-    // Grain comes back at its own strength, on a solid window and on glass.
-    click_switch(&mut ui, "Grain");
-    assert_eq!(look(&ui), (24, false, 68));
-    click_switch(&mut ui, "Grain");
     click_switch(&mut ui, "Glass");
     click(&mut ui, "transparency-slider");
     assert_eq!(look(&ui), (0, true, 50));
-    click_switch(&mut ui, "Grain");
-    assert_eq!(look(&ui), (24, true, 50));
     click(&mut ui, "grain-slider");
     assert_eq!(look(&ui), (50, true, 50));
 }
@@ -461,12 +419,8 @@ fn grain_and_glass_switches_leave_each_other_alone() {
 fn a_switch_dragged_while_changing_space_leaves_both_spaces_alone() {
     use crate::shortcuts::{Shortcut, dispatch};
 
-    for (name, redraw_before_release) in [
-        ("Glass", false),
-        ("Glass", true),
-        ("Grain", false),
-        ("Grain", true),
-    ] {
+    let name = "Glass";
+    for redraw_before_release in [false, true] {
         let mut ui = themed_glass();
         let first = ui.state.browser.active_space();
         ui.update(|state, _| {

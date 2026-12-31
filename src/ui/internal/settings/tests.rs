@@ -530,7 +530,7 @@ fn entry_ids_are_unique_across_pages() {
 }
 
 #[test]
-fn search_finds_titles_keywords_and_shortcuts_and_skips_hidden_rows() {
+fn search_finds_titles_keywords_shortcuts_and_grain_intensity() {
     let state = AppState::new(None);
     let first = |query: &str| search(query, &state, CATEGORIES).into_iter().next();
 
@@ -543,16 +543,10 @@ fn search_finds_titles_keywords_and_shortcuts_and_skips_hidden_rows() {
     assert!(shortcut.target.starts_with("shortcut-"));
     assert!(first("zzzz-no-such-setting").is_none());
 
-    // Grain's strength has no row while grain is off, so it can't be a result.
-    let hits = search("grain intensity", &state, CATEGORIES);
-    assert!(
-        hits.iter()
-            .all(|hit| hit.target != "setting-grain-intensity")
+    assert_eq!(
+        search("grain intensity", &state, CATEGORIES)[0].target,
+        "setting-grain"
     );
-    let mut grainy = AppState::new(None);
-    grainy.settings.grain_enabled = true;
-    let hits = search("grain intensity", &grainy, CATEGORIES);
-    assert_eq!(hits[0].target, "setting-grain-intensity");
 }
 
 #[test]

@@ -79,26 +79,15 @@ const GRAIN: Entry = Entry::new(
     "Grain",
     "Add a subtle paper-like texture to the window.",
 )
-.keywords(&["noise", "texture"]);
-const GRAIN_INTENSITY: Entry = Entry::new(
-    "grain-intensity",
-    "Grain intensity",
-    "Higher values make the texture more visible.",
-)
-.keywords(&["noise", "strength"])
-.when(grain_intensity_shown);
-const FONT: Entry = Entry::new(
-    "font",
-    "Interface font",
-    "Change the font in tabs and menus without affecting websites.",
-)
-.keywords(&["typeface", "text", "family"]);
-const REDUCE_MOTION: Entry = Entry::new(
-    "reduce-motion",
-    "Reduce motion",
-    "Turn off most animations and transitions in Elaris.",
-)
-.keywords(&["animation", "transitions", "accessibility"]);
+.keywords(&["noise", "texture", "grain intensity", "strength"]);
+const FONT: Entry = Entry::new("font", "Interface font", "")
+    .keywords(&["typeface", "text", "family", "tabs", "menus"]);
+const REDUCE_MOTION: Entry = Entry::new("reduce-motion", "Reduce motion", "").keywords(&[
+    "animation",
+    "animations",
+    "transitions",
+    "accessibility",
+]);
 
 const ACCENT_SWATCH_SIZE: f32 = (theme::PAGE_CONTROL_WIDTH
     - ACCENT_GAP * (AccentColor::ALL.len() - 1) as f32)
@@ -159,15 +148,6 @@ fn glass_style_shown(state: &AppState) -> bool {
     glass_on(state) && state.own_space_theme().is_none_or(|mix| mix.noise_only)
 }
 
-fn grain_on(state: &AppState) -> bool {
-    state.space_grain().0
-}
-
-/// A space theme's grain is off at 0%, so its slider stays: hiding it would end a drag to 0%.
-fn grain_intensity_shown(state: &AppState) -> bool {
-    grain_on(state) || state.own_space_theme().is_some()
-}
-
 pub(super) const ENTRIES: &[&Entry] = &[
     &ACCENT,
     &FONT,
@@ -178,7 +158,6 @@ pub(super) const ENTRIES: &[&Entry] = &[
     &GLASS_STYLE,
     &TRANSPARENCY,
     &GRAIN,
-    &GRAIN_INTENSITY,
     &PAGE_STYLE,
     &FORCE_DARK,
 ];
@@ -284,28 +263,19 @@ fn material(cx: &mut PageContext) -> El {
     let state = cx.state;
     let mut rows = glass_rows(cx);
     let owner = state.grain_owner();
-    let key = owner.key(GRAIN.id);
-    let grain = cx.switch(&key, GRAIN.title, grain_on, move |state, next, tx| {
-        if state.grain_owner() == owner {
-            state.set_space_grain_enabled(next);
-            tx.animated();
-        }
-    });
-    rows.push(toggle(cx, &GRAIN, grain));
-    if grain_intensity_shown(state) {
-        let control = material_slider(
-            cx,
-            &GRAIN_INTENSITY,
-            "grain-slider",
-            move |state| owner.grain(state).1,
-            move |state, value| owner.set_grain(state, value),
-        );
-        rows.push(setting(
-            cx,
-            &GRAIN_INTENSITY,
-            control.key(owner.key("grain")),
-        ));
-    }
+    let control = material_slider(
+        cx,
+        &GRAIN,
+        "grain-slider",
+        move |state| owner.grain(state),
+        move |state, value| owner.set_grain(state, value),
+    );
+    rows.push(super::row::described(
+        cx,
+        &GRAIN,
+        "",
+        control.key(owner.key("grain")),
+    ));
     if let Some(mix) = state.own_space_theme() {
         let reset = crate::ui::components::controls::settings_button("Remove Space Theme")
             .on_press(|s: &mut AppState| s.set_space_theme(None))
@@ -474,10 +444,14 @@ fn material_slider(
         fallback,
         move |state, value, _| set_with_haptic(state, value, get, set),
     );
-    let percent = text(format!("{value}%"))
-        .font(type_::LABEL)
-        .color(theme.text_muted)
-        .a11y_hidden();
+    let percent = text(if key == "grain-slider" && value == 0 {
+        "Off".to_owned()
+    } else {
+        format!("{value}%")
+    })
+    .font(type_::LABEL)
+    .color(theme.text_muted)
+    .a11y_hidden();
     if cx.compact {
         col()
             .gap(theme::PAGE_ROW_COPY_GAP)
