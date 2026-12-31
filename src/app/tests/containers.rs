@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
+use super::pinned_tabs::{approve_close, show_leave_prompt};
 use super::*;
-use crate::engine::{Command, Engine, SessionCommand, ViewCommand};
+use crate::engine::{Command, Engine, FakeEngine, SessionCommand, ViewCommand};
 use crate::tab::TabSection;
 use elaris_core::context::{ContainerId, ContextKey, ProfileId};
 use elaris_core::paths::Paths;
@@ -715,6 +716,72 @@ fn declining_a_reload_keeps_this_windows_tabs_and_explains_why() {
             .message
             .contains("stayed open")
     );
+    crate::app::unregister_window(state.window_id);
+}
+
+fn accept_leave_prompt(state: &mut AppState, fake: &FakeEngine, tab: TabId) {
+    let page = state.browser.tab_mut(tab).unwrap();
+    let dialog = page.page_dialog.take().unwrap();
+    state.page_prompt_answered(tab, false);
+    state.browser.send(
+        tab,
+        ViewCommand::ReplyToDialog {
+            request_id: dialog.request_id,
+            response: Some(String::new()),
+        },
+    );
+    approve_close(state, fake, tab);
+}
+
+#[test]
+fn moving_spaces_back_keeps_a_page_edited_while_another_prompts() {
+    let root = tempfile::tempdir().unwrap();
+    let host = crate::profiles::host(Paths::for_profile_root(root.path())).unwrap();
+    let lease = host.services(ProfileId::DEFAULT).unwrap().lease();
+    let named = lease.create_container("Work", "blue").unwrap();
+    let mut state = AppState::new(Some("elaris://settings"));
+    let space = state.browser.active_space();
+    state.browser.set_space_container(space, Some(named.raw()));
+    let edited = state.browser.open_tab(MAIL).unwrap();
+    let asking = state.browser.open_tab("https://other.example/").unwrap();
+    state.publish_spaces();
+    let (engine, fake) = Engine::fake();
+    state.browser.connect(engine);
+    for id in [edited, asking] {
+        state.browser.tab_mut(id).unwrap().engine.pending_load = None;
+    }
+
+    let mut tx = Tx::default();
+    state.ask_move_spaces();
+    state.move_spaces_back(&mut tx);
+    approve_close(&mut state, &fake, edited);
+    show_leave_prompt(&mut state, &fake, asking);
+    assert_eq!(state.browser.active_tab().unwrap().id(), asking);
+    state.activate(edited);
+    let key = KeyEvent {
+        key: Key::Text("x".into()),
+        mods: Default::default(),
+    };
+    assert!(state.browser.key(&key, true, false, None));
+    state.activate(asking);
+    accept_leave_prompt(&mut state, &fake, asking);
+    assert!(
+        fake.commands.try_iter().any(
+            |command| matches!(command, Command::View(id, ViewCommand::Key(_)) if id == edited)
+        )
+    );
+    assert!(state.poll_container_move(&mut tx));
+    assert_eq!(state.container_space_count(), 1);
+    for id in [edited, asking] {
+        assert_eq!(state.browser.tab(id).unwrap().container_id(), named);
+    }
+
+    state.ask_move_spaces();
+    state.move_spaces_back(&mut tx);
+    approve_close(&mut state, &fake, edited);
+    approve_close(&mut state, &fake, asking);
+    assert!(state.poll_container_move(&mut tx));
+    assert_eq!(state.container_space_count(), 0);
     crate::app::unregister_window(state.window_id);
 }
 

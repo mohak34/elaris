@@ -107,8 +107,11 @@ impl ClosingTabs {
                 return false;
             }
         }
-        self.targets.iter().all(|&id| {
+        self.targets.iter().enumerate().all(|(index, &id)| {
             browser.tab(id).is_some_and(|tab| {
+                if matches!(self.action, CloseAction::MoveSpaces(..)) && index <= self.checking {
+                    return tab.move_preflight_intact.get();
+                }
                 self.regular_space.is_none_or(|space| {
                     tab.section() == TabSection::Regular && tab.space() == space
                 })
@@ -822,8 +825,11 @@ impl super::AppState {
     /// every page agreed. Returns true when the host should close the window.
     fn advance_close(&mut self, mut close: ClosingTabs) -> bool {
         while let Some(&tab) = close.targets.get(close.checking) {
-            if self.browser.tab(tab).is_none() {
+            let Some(page) = self.browser.tab(tab) else {
                 return false;
+            };
+            if matches!(close.action, CloseAction::MoveSpaces(..)) {
+                page.move_preflight_intact.set(true);
             }
             if self.browser.preflight_close(tab) {
                 close.asked = Instant::now();
