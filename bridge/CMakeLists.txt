@@ -452,7 +452,7 @@ function(elaris_add_ladybird_bridge)
 
         add_executable(elaris_ladybird_engine_features "${ELARIS_BRIDGE_DIR}/tests/engine_features.cpp")
         target_compile_features(elaris_ladybird_engine_features PRIVATE cxx_std_20)
-        target_link_libraries(elaris_ladybird_engine_features PRIVATE elaris_ladybird AK LibWebView LibWebCommon LibIPC LibURL)
+        target_link_libraries(elaris_ladybird_engine_features PRIVATE elaris_session_probes AK LibWebView LibWebCommon LibIPC LibURL)
         if(UNIX AND ELARIS_VCPKG_PREFIX)
             set_property(TARGET elaris_ladybird_engine_features APPEND PROPERTY BUILD_RPATH "${ELARIS_VCPKG_PREFIX}/lib")
             target_link_options(elaris_ladybird_engine_features PRIVATE "-Wl,-rpath,${ELARIS_VCPKG_PREFIX}/lib")
@@ -481,10 +481,10 @@ function(elaris_add_ladybird_bridge)
         )
         if(APPLE)
             set_tests_properties(elaris_ladybird_engine_features elaris_ladybird_extension_startup PROPERTIES
-                ENVIRONMENT "DYLD_LIBRARY_PATH=${CMAKE_BINARY_DIR}/lib:${ELARIS_VCPKG_PREFIX}/lib")
+                ENVIRONMENT "DYLD_LIBRARY_PATH=$<TARGET_FILE_DIR:elaris_session_probes>:${CMAKE_BINARY_DIR}/lib:${ELARIS_VCPKG_PREFIX}/lib")
         elseif(UNIX)
             set_tests_properties(elaris_ladybird_engine_features elaris_ladybird_extension_startup PROPERTIES
-                ENVIRONMENT "LD_LIBRARY_PATH=${CMAKE_BINARY_DIR}/lib:${ELARIS_VCPKG_PREFIX}/lib")
+                ENVIRONMENT "LD_LIBRARY_PATH=$<TARGET_FILE_DIR:elaris_session_probes>:${CMAKE_BINARY_DIR}/lib:${ELARIS_VCPKG_PREFIX}/lib")
         endif()
 
     endif()

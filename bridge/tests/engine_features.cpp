@@ -37,6 +37,7 @@
 #include "../src/file_drag.h"
 #include "../src/shields/YouTubeFilter.h"
 #include "dev_options.h"
+#include "private_session.h"
 
 namespace {
 
@@ -849,6 +850,8 @@ bool extension_runs_only_in_granted_sessions(ElarisLadybird* bridge, Events& eve
 
 bool extension_startup(ElarisLadybird* bridge) {
     elaris_ladybird_watch_extension_windows(bridge);
+    if (!check(elaris_ladybird_test_disable_extension_startup_fallback(bridge), "disable extension startup fallback"))
+        return false;
     auto extension = WebView::Application::extension_registry().find_by_id("toolbar@example.com"sv);
     if (!extension)
         return false;
