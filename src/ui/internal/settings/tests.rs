@@ -831,14 +831,16 @@ fn a_long_search_keyword_stays_inside_its_button() {
     let [x, y, w, h] = rect(&ui, &format!("search-keyword-edit-{key}")).unwrap();
     let inside =
         |[left, top, _, _]: [f32; 4]| (x..x + w).contains(&left) && (y..y + h).contains(&top);
-    let [left, _, width, _] = ui
+    let label = ui
         .elements()
         .into_iter()
-        .filter(|element| element.key.as_deref() == Some("label"))
-        .map(|element| element.rect)
-        .find(|label| inside(*label))
+        .find(|element| element.key.as_deref() == Some("label") && inside(element.rect))
         .unwrap();
+    let [left, _, width, _] = label.rect;
     assert!(left + width <= x + w, "{left} + {width} past {x} + {w}");
+    assert!(label.text_cut, "long keyword should be truncated");
+    let [text_width, _] = label.text_size.expect("keyword text size");
+    assert!(text_width <= width + 1.0, "{text_width} exceeds {width}");
 }
 
 #[test]
