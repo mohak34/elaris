@@ -33,6 +33,13 @@ class WorkspaceLockfileTests(unittest.TestCase):
 
 @unittest.skipUnless(shutil.which("bash"), "requires bash")
 class CacheWorkflowTests(unittest.TestCase):
+    def test_rust_cache_can_survive_native_failures_only_after_rust_checks(self) -> None:
+        workflow = (ROOT / ".github/workflows/ladybird-bridge-windows.yml").read_text()
+        self.assertNotIn("cache-on-failure: true", workflow)
+        enable = workflow.index("CACHE_ON_FAILURE=true")
+        self.assertLess(workflow.index("cargo test --locked --bin elaris"), enable)
+        self.assertLess(enable, workflow.index("bash .github/fetch-engine.sh ladybird"))
+
     def test_windows_vcpkg_saves_only_useful_main_builds(self) -> None:
         workflow = (ROOT / ".github/workflows/ladybird-bridge-windows.yml").read_text()
         report, save = workflow.split("      - name: Report Windows caches\n")[1].split("      - name: Save vcpkg packages\n")

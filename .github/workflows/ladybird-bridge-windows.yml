@@ -29,12 +29,11 @@ jobs:
         with:
           toolchain: 1.98.0
           components: clippy
-      - uses: Swatinem/rust-cache@v2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         id: rust-cache
         with:
           key: windows-x64
           save-if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
-          cache-on-failure: true
       - name: Refresh workspace lockfile version
         run: python -c "from tools.elaris_cli.version import sync_workspace_lockfile; sync_workspace_lockfile()"
       - name: Check shared and Windows Rust code
@@ -49,6 +48,11 @@ jobs:
         env:
           RUNE_PAINT_KEEP_STRICT: "1"
         run: cargo test --locked --bin elaris -- --test-threads=2
+      # The pinned action checks this flag in post-if. An earlier failure must leave the immutable Rust key free.
+      - name: Preserve Rust dependencies if native validation fails
+        if: inputs.native && github.event_name == 'push' && github.ref == 'refs/heads/main'
+        shell: bash
+        run: echo "CACHE_ON_FAILURE=true" >> "$GITHUB_ENV"
       - name: Fetch pinned Ladybird
         if: inputs.native
         shell: bash
