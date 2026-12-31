@@ -7,6 +7,7 @@ use crate::tab::{Tab, TabId, TabSection};
 use crate::ui::theme;
 use elaris_core::context::{ContainerId, ProfileId};
 use elaris_core::profiles::ProfileState;
+use elaris_session::internal::{InternalPage, InternalRoute};
 use elaris_session::spaces::{Space, SpaceId};
 use elaris_ui::{AppHandle, Tx};
 use std::time::{Duration, Instant};
@@ -149,6 +150,33 @@ pub(super) struct PendingErase {
 }
 
 impl DeleteSpace {
+    fn check_favourite_move(&self, state: &AppState) -> Result<(), &'static str> {
+        let to = self.destination_site.0;
+        let (site, settings) = state.browser.check_favourite_move(to, &self.favourites)?;
+        if !settings {
+            return Ok(());
+        }
+        for tab in state.browser.tabs() {
+            let arriving = self.action != Action::Erase
+                && tab.section() != TabSection::Favourite
+                && tab.space() == self.space.id;
+            if !arriving && !state.browser.shares_favourite(tab, to, site.profile) {
+                continue;
+            }
+            let pinned = tab
+                .pinned_page()
+                .and_then(|pin| InternalRoute::parse(&pin.url));
+            let is_settings = |route: &InternalRoute| route.page() == Some(InternalPage::Settings);
+            if (arriving && tab.internal.as_ref().is_some_and(is_settings))
+                || (pinned.as_ref().is_some_and(is_settings)
+                    && state.profile_settings(tab.profile()).pinned_restore_home)
+            {
+                return Err("Only one Settings tab can open in a Space.");
+            }
+        }
+        Ok(())
+    }
+
     pub(crate) fn button(&self) -> &'static str {
         match self.action {
             Action::Move { .. } => "Delete Space",
@@ -373,15 +401,12 @@ impl AppState {
             .map(Tab::id)
             .collect();
         let favourites = self.browser.favourites_stranded_by(id);
-        if fate == Some(FavouriteFate::Move) {
-            self.browser.check_favourite_move(next, &favourites)?;
-        }
         let favourite_urls = favourites
             .iter()
             .filter_map(|&id| self.browser.tab(id)?.pinned_page())
             .map(|page| page.url.clone())
             .collect();
-        Ok(DeleteSpace {
+        let delete = DeleteSpace {
             space: space.clone(),
             site,
             destination: successor.name.clone(),
@@ -391,7 +416,11 @@ impl AppState {
             favourite_urls,
             fate,
             action,
-        })
+        };
+        if fate == Some(FavouriteFate::Move) {
+            delete.check_favourite_move(self)?;
+        }
+        Ok(delete)
     }
 
     pub(crate) fn ask_delete_space(&mut self, tx: &mut Tx) {
@@ -459,27 +488,29 @@ impl AppState {
 
     /// Records the answer and asks for the final confirmation. Nothing changes before that.
     pub(crate) fn choose_favourite_fate(&mut self, fate: FavouriteFate, tx: &mut Tx) {
-        let Some(editor) = self.spaces_ui.editor.as_mut() else {
+        let Some(mut editor) = self.spaces_ui.editor.take() else {
             return;
         };
-        if fate == FavouriteFate::Move
-            && let Some(SpaceConfirm::Favourites { delete, .. }) = &editor.confirm
-            && let Err(error) = self
-                .browser
-                .check_favourite_move(delete.destination_site.0, &delete.favourites)
-        {
-            editor.error = Some(error.into());
-            return;
-        }
         editor.confirm = match editor.confirm.take() {
-            Some(SpaceConfirm::Favourites { mut delete, .. }) => {
-                editor.error = None;
-                delete.fate = Some(fate);
-                tx.focus_when_shown("space-cancel", true);
-                Some(SpaceConfirm::Delete(delete))
+            Some(SpaceConfirm::Favourites {
+                mut delete,
+                expanded,
+            }) => {
+                if fate == FavouriteFate::Move
+                    && let Err(error) = delete.check_favourite_move(self)
+                {
+                    editor.error = Some(error.into());
+                    Some(SpaceConfirm::Favourites { delete, expanded })
+                } else {
+                    editor.error = None;
+                    delete.fate = Some(fate);
+                    tx.focus_when_shown("space-cancel", true);
+                    Some(SpaceConfirm::Delete(delete))
+                }
             }
             other => other,
         };
+        self.spaces_ui.editor = Some(editor);
     }
 
     pub(crate) fn cancel_delete_space(&mut self) {

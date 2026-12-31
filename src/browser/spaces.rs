@@ -12,7 +12,7 @@
 use std::collections::HashMap;
 
 use elaris_core::context::{ContainerId, ProfileId};
-use elaris_session::internal::InternalPage;
+use elaris_session::internal::{InternalPage, InternalRoute};
 use elaris_session::spaces::{SpaceId, SpaceTheme, Spaces};
 
 use super::folders::Node;
@@ -400,12 +400,22 @@ impl Browser {
             .collect()
     }
 
-    /// Check the whole batch before changing focus or releasing any views.
+    /// A shared favourite will appear alongside the tabs of every Space using this profile.
+    pub(crate) fn shares_favourite(&self, tab: &Tab, to: SpaceId, profile: ProfileId) -> bool {
+        if self.separate_favourites || tab.section() == TabSection::Favourite {
+            self.tab_in_space(tab, to, profile)
+        } else {
+            self.space_has_profile(tab.space(), profile)
+        }
+    }
+
+    /// Check the whole batch before changing focus or releasing any views. The caller also
+    /// checks saved Settings pages against their profiles' restore preferences.
     pub(crate) fn check_favourite_move(
         &self,
         to: SpaceId,
         favourites: &[TabId],
-    ) -> Result<Site, &'static str> {
+    ) -> Result<(Site, bool), &'static str> {
         let site = self
             .space_site(to)
             .ok_or("This container is unavailable.")?;
@@ -424,7 +434,13 @@ impl Browser {
                     return Err("This favourite can’t reopen at its pinned address.");
                 }
                 RestoreTarget::Internal(route) if route.page() == Some(InternalPage::Settings) => {
-                    if settings {
+                    if settings
+                        || self.tabs.iter().any(|tab| {
+                            tab.internal.as_ref().and_then(InternalRoute::page)
+                                == Some(InternalPage::Settings)
+                                && self.shares_favourite(tab, to, site.profile)
+                        })
+                    {
                         return Err("Only one Settings tab can open in a Space.");
                     }
                     settings = true;
@@ -432,7 +448,7 @@ impl Browser {
                 _ => {}
             }
         }
-        Ok(site)
+        Ok((site, settings))
     }
 
     /// Reopen the favourites only `space` shows on their pinned pages in its successor.
@@ -445,7 +461,7 @@ impl Browser {
         if favourites.is_empty() {
             return Some(HashMap::new());
         }
-        let site = self.check_favourite_move(to, &favourites).ok()?;
+        let (site, _) = self.check_favourite_move(to, &favourites).ok()?;
         if self.active_space == space {
             self.focus_space(to);
         }

@@ -515,6 +515,63 @@ fn stranded_favourites_cannot_duplicate_settings_in_the_receiving_space() {
 }
 
 #[test]
+fn stranded_favourites_check_settings_in_each_space_that_will_show_them() {
+    let mut desk = Desk::new();
+    let (work, space, _, _) = with_favourites(&mut desk);
+    let browser = &mut desk.state.browser;
+    browser.set_space_container(desk.space, None);
+    let sibling = browser.spaces().first();
+    let settings = "elaris://settings";
+    let pin = browser
+        .restore_tab_into(settings, "", true, TabSection::Favourite, space, work)
+        .unwrap();
+    let existing = browser
+        .restore_tab_into(settings, "", true, TabSection::Regular, sibling, HOME)
+        .unwrap();
+    assert_eq!(browser.space_successor(space), Some(desk.space));
+    assert!(browser.move_stranded_favourites(space).is_none());
+    assert!(browser.tab(pin).is_some());
+    assert_eq!(browser.active_space(), space);
+
+    browser.set_separate_favourites(true);
+    let copies = browser.move_stranded_favourites(space).unwrap();
+    assert_eq!(
+        browser.tab(copies[&pin]).unwrap().favourite_space(),
+        Some(desk.space)
+    );
+    assert_eq!(browser.tab(existing).unwrap().space(), sibling);
+}
+
+#[test]
+fn stranded_favourites_recheck_the_receiving_profiles_settings_restore_preference() {
+    let mut desk = Desk::new();
+    let (work, space, _, _) = with_favourites(&mut desk);
+    let state = &mut desk.state;
+    state.browser.set_space_container(desk.space, None);
+    state.browser.focus_space(desk.space);
+    state.follow_space_profile();
+    let settings = "elaris://settings";
+    let pin = state
+        .browser
+        .restore_tab_into(settings, "", true, TabSection::Favourite, space, work)
+        .unwrap();
+    let existing = state
+        .browser
+        .restore_tab_into(settings, "", true, TabSection::Pinned, desk.space, HOME)
+        .unwrap();
+    state.browser.navigate(existing, MAIL).unwrap();
+    state.settings.pinned_restore_home = false;
+    ask_about_favourites(state, space);
+    answer(state, FavouriteFate::Move);
+    state.settings.pinned_restore_home = true;
+    state.delete_space_confirmed(&mut Tx::default());
+    assert!(state.browser.spaces().contains(space));
+    assert!(state.browser.tab(pin).is_some());
+    assert_eq!(state.browser.tab(existing).unwrap().url, MAIL);
+    assert!(toast(state).contains("changed"));
+}
+
+#[test]
 fn stranded_favourites_require_a_new_confirmation_after_repinning() {
     let mut desk = Desk::new();
     let (_, space, [mail, _], _) = with_favourites(&mut desk);
