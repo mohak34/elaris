@@ -204,6 +204,11 @@ extern "C" void elaris_ladybird_watch_extension_windows(ElarisLadybird* bridge) 
     });
 }
 
+extern "C" void elaris_ladybird_extension_windows_ready(ElarisLadybird* bridge) {
+    if (bridge && on_owner_thread(bridge) && s_application && s_application->host == bridge)
+        WebView::ExtensionTabs::ui_did_start();
+}
+
 extern "C" int32_t elaris_ladybird_report_window(ElarisLadybird* bridge, uint64_t session, uint64_t key,
                                                  uint64_t const* tabs, size_t count, size_t pinned, int32_t current,
                                                  int32_t const bounds[4], uint8_t state, uint8_t popup, uint8_t focused,

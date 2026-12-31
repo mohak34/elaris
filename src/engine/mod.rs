@@ -439,7 +439,74 @@ impl Drop for CommandBatch<'_> {
 
 pub(crate) type ExtensionIcons = Arc<HashMap<String, Pixels>>;
 
+#[derive(Default)]
+struct StartupWindows {
+    reported: HashMap<u64, Option<u64>>,
+    finished: Option<u64>,
+}
+
+impl StartupWindows {
+    fn finish(&mut self, generation: u64) -> bool {
+        let generation = Some(generation);
+        if self.finished == generation || self.reported.values().any(|&seen| seen != generation) {
+            return false;
+        }
+        self.finished = generation;
+        true
+    }
+}
+
+/// A queued or open browser window. Each engine generation needs its own first snapshot.
+pub(crate) struct StartupWindow {
+    id: u64,
+    engine: Engine,
+    reported: Option<u64>,
+}
+
+impl StartupWindow {
+    pub(crate) fn new(engine: &Engine, id: u64) -> Self {
+        engine.updates.startup_windows().reported.insert(id, None);
+        Self {
+            id,
+            engine: engine.application().for_browser(),
+            reported: None,
+        }
+    }
+
+    pub(crate) fn restored(&self, id: u64) -> Self {
+        Self::new(&self.engine, id)
+    }
+
+    pub(crate) fn reported(&mut self, generation: u64) {
+        if self.reported != Some(generation) {
+            self.reported = Some(generation);
+            self.settle(false);
+        }
+    }
+
+    fn settle(&self, closed: bool) {
+        self.engine.notice_restart();
+        let mut windows = self.engine.updates.startup_windows();
+        if closed {
+            windows.reported.remove(&self.id);
+        } else {
+            windows.reported.insert(self.id, self.reported);
+        }
+        if windows.finish(self.engine.generation()) {
+            drop(windows);
+            self.engine.send(Command::ExtensionWindowsReady);
+        }
+    }
+}
+
+impl Drop for StartupWindow {
+    fn drop(&mut self) {
+        self.settle(true);
+    }
+}
+
 struct SharedUpdates {
+    startup_windows: Mutex<StartupWindows>,
     tab_memory: tab_memory::TabMemory,
     extension_icons: Mutex<ExtensionIcons>,
     extension_bindings: Mutex<Option<elaris::ladybird::ExtensionBindings>>,
@@ -465,6 +532,12 @@ struct SharedUpdates {
 }
 
 impl SharedUpdates {
+    fn startup_windows(&self) -> std::sync::MutexGuard<'_, StartupWindows> {
+        self.startup_windows
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
     fn forgetting(&self) -> std::sync::MutexGuard<'_, HashMap<ProfileId, Vec<u64>>> {
         self.forgetting
             .lock()
@@ -1289,6 +1362,7 @@ impl Engine {
             application: false,
             generation: Arc::default(),
             updates: Arc::new(SharedUpdates {
+                startup_windows: Mutex::default(),
                 tab_memory: Default::default(),
                 extension_icons: Mutex::default(),
                 extension_bindings: Mutex::default(),

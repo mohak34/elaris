@@ -284,6 +284,12 @@ impl AppState {
         }
     }
 
+    fn finish_extension_startup(&mut self) {
+        if let (Some(window), Some(engine)) = (&mut self.startup_window, self.browser.engine()) {
+            window.reported(engine.generation());
+        }
+    }
+
     pub(super) fn poll_extension_windows(&mut self, restarted: bool, tx: &mut Tx) -> bool {
         if self.window_was_closed {
             return false;
@@ -294,6 +300,7 @@ impl AppState {
         let containers = self.extension_containers();
         let Some(engine) = self.extension_router().filter(|_| !containers.is_empty()) else {
             self.leave_extension_windows();
+            self.finish_extension_startup();
             return false;
         };
         self.extension_window.engine = Some(engine.clone());
@@ -309,6 +316,7 @@ impl AppState {
             return false;
         }
         self.report_window(false, None);
+        self.finish_extension_startup();
         for (id, key) in std::mem::take(&mut self.extension_window.resizing) {
             self.answer_window(id, Ok(key));
         }
@@ -577,7 +585,79 @@ impl AppState {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::engine::{Engine, Update};
+    use crate::engine::{Engine, StartupWindow, Update};
+
+    #[test]
+    fn startup_queries_wait_for_each_restored_window_but_not_for_page_loads() {
+        let (engine, fake) = Engine::fake();
+        let mut first = AppState::new(Some("elaris://settings"));
+        first.startup_window = Some(StartupWindow::new(&engine, first.window_id));
+        let mut saved = AppState::new(Some("https://active.example"));
+        saved
+            .browser
+            .restore_tab("later.example", "Later", true)
+            .unwrap();
+        let mut other = first
+            .new_window_from_session(saved.session_snapshot())
+            .unwrap();
+        let active = other.browser.active_tab().unwrap().id();
+        let poll = |window: &mut AppState| {
+            let restarted = window.browser.poll().engine_restarted;
+            window.poll_extension_windows(restarted, &mut Tx::default());
+            fake.commands
+                .try_iter()
+                .filter(|command| {
+                    matches!(
+                        command,
+                        Command::Open(..)
+                            | Command::ReportWindow(_)
+                            | Command::ExtensionWindowsReady
+                    )
+                })
+                .collect::<Vec<_>>()
+        };
+        first.browser.connect(engine.clone());
+        assert!(matches!(poll(&mut first).as_slice(), [Command::ReportWindow(r)] if r.tabs == [0]));
+        assert!(poll(&mut other).is_empty());
+        other.browser.connect(engine.clone());
+        assert!(matches!(poll(&mut other).as_slice(),
+            [Command::Open(id, ..), Command::ReportWindow(r), Command::ExtensionWindowsReady]
+                if *id == active && r.tabs == [active.raw(), 0]));
+        assert!(poll(&mut first).is_empty());
+        engine.fake_restart();
+        assert!(matches!(
+            poll(&mut first).as_slice(),
+            [Command::ReportWindow(_)]
+        ));
+        super::super::unregister_window(other.window_id);
+        drop(other);
+        assert_eq!(
+            fake.commands.try_iter().collect::<Vec<_>>(),
+            [Command::ExtensionWindowsReady]
+        );
+        super::super::unregister_window(first.window_id);
+    }
+
+    #[test]
+    fn startup_finishes_even_when_no_window_participates_in_extensions() {
+        let (_root, _host, mut state, home, _, fake) = mixed_window();
+        state.startup_window = Some(StartupWindow::new(
+            &state.extension_router().unwrap(),
+            state.window_id,
+        ));
+        let personal = state.browser.tab(home).unwrap().space();
+        state.browser.close_tab(home);
+        state.browser.delete_space(personal);
+        state.browser.retire_unused_profiles(|_| false);
+        assert!(state.extension_containers().is_empty());
+        fake.commands.try_iter().for_each(drop);
+        state.poll_extension_windows(false, &mut Tx::default());
+        assert_eq!(
+            fake.commands.try_iter().collect::<Vec<_>>(),
+            [Command::ExtensionWindowsReady]
+        );
+        super::super::unregister_window(state.window_id);
+    }
 
     fn request(kind: WindowAction) -> WindowRequest {
         WindowRequest {

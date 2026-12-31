@@ -470,11 +470,18 @@ function(elaris_add_ladybird_bridge)
                 "${ELARIS_BRIDGE_DIR}/tests/sample.pdf"
                 "${extension_fixture}"
         )
+        add_test(NAME elaris_ladybird_extension_startup
+            COMMAND elaris_ladybird_engine_features
+                "${LADYBIRD_SOURCE_DIR}/Base/res"
+                "${CMAKE_BINARY_DIR}/elaris-extension-startup-profile"
+                --extension-startup
+                "${extension_fixture}"
+        )
         if(APPLE)
-            set_tests_properties(elaris_ladybird_engine_features PROPERTIES
+            set_tests_properties(elaris_ladybird_engine_features elaris_ladybird_extension_startup PROPERTIES
                 ENVIRONMENT "DYLD_LIBRARY_PATH=${CMAKE_BINARY_DIR}/lib:${ELARIS_VCPKG_PREFIX}/lib")
         elseif(UNIX)
-            set_tests_properties(elaris_ladybird_engine_features PROPERTIES
+            set_tests_properties(elaris_ladybird_engine_features elaris_ladybird_extension_startup PROPERTIES
                 ENVIRONMENT "LD_LIBRARY_PATH=${CMAKE_BINARY_DIR}/lib:${ELARIS_VCPKG_PREFIX}/lib")
         endif()
 

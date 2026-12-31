@@ -32,7 +32,10 @@ ordinary tabs of a container the extension runs in.
 An extension sidebar has its own view alongside the active page. It stays open across tab
 switches and can be resized without adding a tab to the user's session.
 
-`elaris_ladybird_watch_extension_windows` opts the browser into Ladybird's window model.
+`elaris_ladybird_watch_extension_windows` enables Ladybird's window model and pauses
+background tab and window queries. Elaris calls `elaris_ladybird_extension_windows_ready`
+after queuing the first reports for all startup windows, including restored ones. This
+doesn't wait for page loads or successful reports, and runs even if no window participates.
 Elaris reports tab-strip order, selection, pinning, focus, bounds and privacy, including a
 final report before closing the views. The bridge translates between Elaris tab IDs and
 Ladybird view IDs. Window requests are delivered as application events and answered on

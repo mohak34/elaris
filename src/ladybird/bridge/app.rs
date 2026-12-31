@@ -326,6 +326,11 @@ impl Ladybird {
         unsafe { elaris_ladybird_watch_extension_windows(self.owner.raw.as_ptr()) };
     }
 
+    pub fn extension_windows_ready(&mut self) {
+        // SAFETY: The bridge is live on its owner thread.
+        unsafe { elaris_ladybird_extension_windows_ready(self.owner.raw.as_ptr()) };
+    }
+
     pub fn report_window(&mut self, report: &crate::ladybird::WindowReport) -> Result<(), String> {
         let session = match report.container {
             // A session that has closed took its extensions with it.
