@@ -260,6 +260,25 @@ fn deleting_a_space_names_its_favourites_and_every_choice() {
 }
 
 #[test]
+fn stranded_favourites_name_an_untitled_internal_pin_by_its_route() {
+    let mut state = super::settings_shots::fixture("spaces-delete-favourites-few");
+    let id = state
+        .browser
+        .favourites_stranded_by(state.browser.active_space())[0];
+    let tab = state.browser.tab_mut(id).unwrap();
+    tab.set_pinned_page(Some(elaris_session::PinnedPage {
+        url: InternalPage::Settings.address().into(),
+        title: String::new(),
+        favicon: None,
+        landing: None,
+    }));
+    let runtime = scene(state, (1080.0, 720.0));
+    let tree = runtime.accessibility_json();
+    let row = key_of(&tree, &format!("space-favourite-{}", id.raw()));
+    assert_eq!(row["name"], InternalPage::Settings.title());
+}
+
+#[test]
 fn new_tab_button_offers_containers_without_space_destinations() {
     let mut state = super::settings_shots::fixture("containers-new-tab-menu");
     state.open_new_tab_menu(elaris_ui::PointerPress { x: 100.0, y: 120.0 });

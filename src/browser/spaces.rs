@@ -419,14 +419,17 @@ impl Browser {
             let pin = tab
                 .pinned_page()
                 .ok_or("This favourite has no pinned page.")?;
-            if let RestoreTarget::Internal(route) =
-                self.restore_target(&pin.url, to, site.profile)?
-                && route.page() == Some(InternalPage::Settings)
-            {
-                if settings {
-                    return Err("Only one Settings tab can open in a Space.");
+            match self.restore_target(&pin.url, to, site.profile)? {
+                RestoreTarget::Web(url) if url != pin.url => {
+                    return Err("This favourite can’t reopen at its pinned address.");
                 }
-                settings = true;
+                RestoreTarget::Internal(route) if route.page() == Some(InternalPage::Settings) => {
+                    if settings {
+                        return Err("Only one Settings tab can open in a Space.");
+                    }
+                    settings = true;
+                }
+                _ => {}
             }
         }
         Ok(site)

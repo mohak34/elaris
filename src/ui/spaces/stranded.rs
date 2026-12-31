@@ -47,8 +47,13 @@ fn site(tab: &Tab) -> &str {
     let Some(pin) = tab.pinned_page() else {
         return tab_labels(tab).0;
     };
-    if InternalRoute::is_internal_address(&pin.url) {
-        return tab.custom_title().unwrap_or(&pin.title);
+    if let Some(route) = InternalRoute::parse(&pin.url) {
+        let title = tab.custom_title().unwrap_or(&pin.title);
+        return if title.trim().is_empty() {
+            route.page().map_or(pin.url.as_str(), |page| page.title())
+        } else {
+            title
+        };
     }
     compact_address(&pin.url)
 }
@@ -127,7 +132,7 @@ fn favourite(state: &AppState, rows: &[(TabId, bool)], index: usize, theme: &The
     let Some(tab) = state.browser.tab(id) else {
         return el().h(ROW);
     };
-    let (title, symbol) = if let Some(pin) = tab.pinned_page().filter(|pin| pin.url != tab.url) {
+    let (title, symbol) = if let Some(pin) = tab.pinned_page() {
         let title = tab.custom_title().unwrap_or(&pin.title);
         let symbol = if let Some(favicon) = &pin.favicon {
             el().size(SYMBOL, SYMBOL)
@@ -140,7 +145,7 @@ fn favourite(state: &AppState, rows: &[(TabId, bool)], index: usize, theme: &The
     } else {
         (tab_labels(tab).0, tab_symbol(tab, SYMBOL, theme))
     };
-    let name = if by_title && !title.is_empty() {
+    let name = if by_title && !title.trim().is_empty() {
         title
     } else {
         site(tab)
@@ -148,6 +153,7 @@ fn favourite(state: &AppState, rows: &[(TabId, bool)], index: usize, theme: &The
     line(index == 0, theme)
         .key(key(id))
         .role("listitem")
+        .label(name)
         .position_in_set(index + 1, rows.len())
         .child(symbol.a11y_hidden())
         .child(

@@ -320,11 +320,9 @@ fn stranded_favourites_move_with_their_names_and_icons_before_the_space_goes() {
     let state = &mut desk.state;
     let to = state.browser.space_successor(space).unwrap();
     let icon = std::sync::Arc::new(elaris_session::SessionFavicon::new(1, 1, vec![255; 4]));
-    state
-        .browser
-        .tab_mut(favourites[0])
-        .unwrap()
-        .set_favicon(Some(icon));
+    let inbox = state.browser.tab_mut(favourites[0]).unwrap();
+    inbox.set_favicon(Some(icon));
+    inbox.pin_current_page();
     assert_eq!(ask_about_favourites(state, space), 2);
     let message = answer(state, FavouriteFate::Move);
     assert!(
@@ -446,6 +444,47 @@ fn stranded_favourites_reopen_only_the_pinned_page_in_the_new_profile() {
         tab.engine.pending_load.as_deref(),
         Some("https://chat.example/")
     );
+}
+
+#[test]
+fn stranded_favourites_ignore_stale_metadata_while_returning_to_the_pin() {
+    let mut desk = Desk::new();
+    let (_, space, [mail, _], _) = with_favourites(&mut desk);
+    let browser = &mut desk.state.browser;
+    browser
+        .navigate(mail, "https://mail.example/private")
+        .unwrap();
+    let tab = browser.tab_mut(mail).unwrap();
+    tab.title = "Private message".into();
+    tab.set_favicon(Some(std::sync::Arc::new(
+        elaris_session::SessionFavicon::new(1, 1, vec![255; 4]),
+    )));
+    tab.set_custom_title(Some("Office"));
+    browser.navigate(mail, MAIL).unwrap();
+    assert_eq!(browser.tab(mail).unwrap().title, "Private message");
+
+    let copies = browser.move_stranded_favourites(space).unwrap();
+    let tab = browser.tab(copies[&mail]).unwrap();
+    assert_eq!(tab.title, "Inbox");
+    assert_eq!(tab.custom_title(), Some("Office"));
+    assert!(tab.favicon_data.is_none());
+    let pin = tab.pinned_page().unwrap();
+    assert_eq!(pin.title, "Inbox");
+    assert!(pin.favicon.is_none());
+}
+
+#[test]
+fn stranded_favourites_never_reopen_an_address_as_a_search() {
+    let mut desk = Desk::new();
+    let (_, space, favourites, _) = with_favourites(&mut desk);
+    let browser = &mut desk.state.browser;
+    browser.set_space_container(desk.space, None);
+    let tab = browser.tab_mut(favourites[1]).unwrap();
+    tab.url = "blob:null/private-document".into();
+    tab.pin_current_page();
+    assert!(browser.move_stranded_favourites(space).is_none());
+    assert_eq!(browser.favourites_stranded_by(space), favourites);
+    assert_eq!(browser.active_space(), space);
 }
 
 #[test]

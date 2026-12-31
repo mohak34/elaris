@@ -570,20 +570,12 @@ impl Browser {
         self.decline_pending_install(old);
         let moving = old.section() == TabSection::Favourite && old.profile() != site.profile;
         let mut page = if moving {
-            // A redirect landing or a later navigation can contain private data from the old profile.
+            // Navigation changes the URL before the previous page's title and icon are replaced.
             let pin = old.pinned_page().expect("checked favourite");
-            let (title, favicon) = if old.url == pin.url {
-                (
-                    &old.title,
-                    old.favicon_data.as_ref().or(pin.favicon.as_ref()),
-                )
-            } else {
-                (&pin.title, pin.favicon.as_ref())
-            };
             let mut page = self
-                .prepare_page(&pin.url, title, true, (space, site))
+                .prepare_page(&pin.url, &pin.title, true, (space, site))
                 .expect("checked favourite destination");
-            page.set_favicon(favicon.cloned());
+            page.set_favicon(pin.favicon.clone());
             self.keep_favourite_in(&mut page, space);
             page
         } else if let Some(route) = &old.internal {
