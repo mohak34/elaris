@@ -114,6 +114,7 @@ impl AppState {
                     self.browser.neighbour_outside_split(active, |tab| {
                         !tab.asleep
                             && !tab.engine.sleep_requested
+                            && self.browser.can_follow_close(tab)
                             && !self
                                 .browser
                                 .split_members(tab.id())
