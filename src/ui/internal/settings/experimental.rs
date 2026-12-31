@@ -2,7 +2,10 @@
 
 use super::{PageContext, entry::Entry, row::preference, settings_rows};
 use crate::app::AppState;
+use crate::ui::components::widgets;
+use crate::ui::theme;
 use elaris_ui::El;
+use elaris_ui_kit::{Button, ButtonVariant, Dialog};
 
 struct Experiment {
     entry: Entry,
@@ -52,8 +55,62 @@ pub(super) const ENTRIES: &[&Entry] = &{
 
 pub(super) fn sections(cx: &mut PageContext) -> Vec<El> {
     let theme = cx.theme;
-    let rows = EXPERIMENTS
+    let mut rows: Vec<_> = EXPERIMENTS
         .iter()
-        .map(|feature| preference(cx, &feature.entry, feature.enabled, feature.set));
+        .map(|feature| preference(cx, &feature.entry, feature.enabled, feature.set))
+        .collect();
+    let count = cx.state.container_space_count();
+    if count > 0 {
+        let (title, description) = if count == 1 {
+            (
+                "1 Space still uses a container".to_owned(),
+                "Return it to its profile’s original container.",
+            )
+        } else {
+            (
+                format!("{count} Spaces still use containers"),
+                "Return each Space to its profile’s original container.",
+            )
+        };
+        let action = Button::new("Move Back…")
+            .disabled(cx.state.moving_spaces())
+            .on_press(AppState::ask_move_spaces)
+            .build(&cx.kit)
+            .key("move-spaces");
+        rows.push(widgets::setting(cx, &title, description, action));
+        if cx.state.spaces_ui.move_confirm.is_some() {
+            move_dialog(cx, count);
+        }
+    }
     vec![settings_rows(theme, rows)]
+}
+
+fn move_dialog(cx: &mut PageContext, count: usize) {
+    let kit = cx.theme.dialog_kit();
+    let cancel = |state: &mut AppState| state.spaces_ui.move_confirm = None;
+    let keep = Button::new("Cancel")
+        .on_press(cancel)
+        .build(&kit)
+        .autofocus();
+    let confirm = Button::new("Move Back")
+        .variant(ButtonVariant::Submit)
+        .on_press_tx(AppState::move_spaces_back)
+        .build(&kit)
+        .key("move-spaces-confirm");
+    let title = if count == 1 {
+        "Move 1 Space back?".to_owned()
+    } else {
+        format!("Move {count} Spaces back?")
+    };
+    Dialog::new("move-spaces-dialog", title)
+        .open(true)
+        .fit()
+        .width(theme::PAGE_DIALOG_WIDTH)
+        .on_close(cancel)
+        .child(widgets::dialog_message(
+            cx.theme,
+            "Save your work first. Affected tabs will reload in all windows and you may need to sign in again. Your containers and their data stay saved.",
+        ))
+        .child(widgets::dialog_actions(&kit, [keep, confirm]))
+        .build(&kit, cx.overlays);
 }

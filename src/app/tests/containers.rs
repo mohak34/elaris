@@ -558,6 +558,167 @@ fn a_cancelled_container_change_keeps_the_default_and_every_tab() {
 }
 
 #[test]
+fn moving_spaces_back_reloads_each_profiles_tabs_and_keeps_the_containers() {
+    let root = tempfile::tempdir().unwrap();
+    let host = crate::profiles::host(Paths::for_profile_root(root.path())).unwrap();
+    let home = ProfileId::DEFAULT;
+    let school = host.create("School").unwrap();
+    let mut state = AppState::new(Some("elaris://settings"));
+    state.represent_profile(school.raw()).unwrap();
+    let first = state.browser.active_space();
+    let second = state
+        .browser
+        .create_space("School", None, None, school)
+        .unwrap();
+    let pages = [(first, home), (second, school)].map(|(space, profile)| {
+        let lease = host.services(profile).unwrap().lease();
+        let named = lease.create_container("Work", "blue").unwrap();
+        state.browser.set_space_container(space, Some(named.raw()));
+        state.browser.focus_space(space);
+        let tab = state.browser.open_tab(MAIL).unwrap();
+        (space, profile, named, tab)
+    });
+    state.browser.focus_space(first);
+    state.publish_spaces();
+    state.set_containers_enabled(true);
+    assert_eq!(state.container_space_count(), 0);
+    state.set_containers_enabled(false);
+    assert_eq!(state.container_space_count(), 2);
+    for (_, _, named, tab) in pages {
+        assert_eq!(state.browser.tab(tab).unwrap().container_id(), named);
+    }
+    state.ask_move_spaces();
+    state.move_spaces_back(&mut Tx::default());
+    assert_eq!(state.container_space_count(), 0);
+    for (space, profile, named, tab) in pages {
+        assert!(state.browser.tab(tab).is_none());
+        let page = state
+            .browser
+            .tabs()
+            .iter()
+            .find(|t| t.space() == space && t.url == MAIL)
+            .unwrap();
+        assert_eq!(
+            (page.profile(), page.container_id()),
+            (profile, ContainerId::DEFAULT)
+        );
+        assert!(
+            host.services(profile)
+                .unwrap()
+                .lease()
+                .in_container(named)
+                .is_ok()
+        );
+    }
+    crate::app::unregister_window(state.window_id);
+}
+
+#[test]
+fn moving_spaces_back_includes_saved_spaces_beyond_the_window_limit() {
+    use elaris_session::spaces::Spaces;
+    let root = tempfile::tempdir().unwrap();
+    let host = crate::profiles::host(Paths::for_profile_root(root.path())).unwrap();
+    let home = ProfileId::DEFAULT;
+    let named = host
+        .services(home)
+        .unwrap()
+        .lease()
+        .create_container("Work", "blue")
+        .unwrap();
+    let mut state = AppState::new(Some("elaris://settings"));
+    while state.browser.spaces().can_create() {
+        state
+            .browser
+            .create_space("Local", None, None, home)
+            .unwrap();
+    }
+    state.publish_spaces();
+    let mut closed = Spaces::starting_in(home.raw());
+    let id = closed.first();
+    closed.rename(id, "Closed");
+    closed.set_default_container(id, Some(named.raw()));
+    let shared = state.session_shared();
+    std::sync::Arc::make_mut(&mut shared.sessions().catalog).publish(&mut closed, None, id);
+    state.sync_space_catalog();
+    assert!(
+        !state
+            .browser
+            .spaces()
+            .all()
+            .iter()
+            .any(|s| s.name == "Closed")
+    );
+    assert_eq!(state.container_space_count(), 1);
+    state.ask_move_spaces();
+    state.move_spaces_back(&mut Tx::default());
+    let sessions = shared.sessions();
+    let saved = sessions
+        .catalog
+        .entries()
+        .iter()
+        .find(|s| s.name == "Closed")
+        .unwrap();
+    assert_eq!(saved.default_container, None);
+    drop(sessions);
+    crate::app::unregister_window(state.window_id);
+}
+
+#[test]
+fn declining_a_reload_cancels_the_whole_move_and_explains_why() {
+    let root = tempfile::tempdir().unwrap();
+    let host = crate::profiles::host(Paths::for_profile_root(root.path())).unwrap();
+    let home = ProfileId::DEFAULT;
+    let named = host
+        .services(home)
+        .unwrap()
+        .lease()
+        .create_container("Work", "blue")
+        .unwrap();
+    let mut state = AppState::new(Some("elaris://settings"));
+    let second = state
+        .browser
+        .create_space("Work", None, None, home)
+        .unwrap();
+    for space in [state.browser.active_space(), second] {
+        state.browser.set_space_container(space, Some(named.raw()));
+    }
+    state.publish_spaces();
+    let tab = state.browser.open_tab(MAIL).unwrap();
+    state.browser.activate_tab(tab);
+    let (engine, fake) = Engine::fake();
+    state.browser.connect(engine);
+    state.browser.tab_mut(tab).unwrap().engine.pending_load = None;
+    let mut tx = Tx::default();
+    state.ask_move_spaces();
+    state.move_spaces_back(&mut tx);
+    assert!(
+        fake.commands
+            .try_iter()
+            .any(|c| c == Command::PreflightClose(tab))
+    );
+    assert_eq!(state.container_space_count(), 2);
+    fake.updates
+        .send(crate::engine::Update::CloseDecision(tab, false))
+        .unwrap();
+    let polled = state.browser.poll();
+    state.poll_tab_close(&polled, &mut tx);
+    assert!(state.poll_container_move(&mut tx));
+    assert_eq!(state.container_space_count(), 2);
+    assert_eq!(state.browser.tab(tab).unwrap().container_id(), named);
+    assert!(
+        state
+            .toasts
+            .shown
+            .last()
+            .unwrap()
+            .toast
+            .message
+            .contains("stayed open")
+    );
+    crate::app::unregister_window(state.window_id);
+}
+
+#[test]
 fn links_open_in_the_preferred_space_but_keep_their_source_login() {
     let root = tempfile::tempdir().unwrap();
     let host = crate::profiles::host(Paths::for_profile_root(root.path())).unwrap();

@@ -115,7 +115,9 @@ sharing it. **Reset…** resets shared groups in all Spaces.
 
 **Settings → Experimental → Containers** saves `containers = true` under
 `[experimental]` for the current profile. It defaults to off. Turning it off
-hides the controls without changing saved containers or extension access.
+keeps Space assignments, saved containers and extension access. If any Spaces
+still use named containers, the setting shows how many. **Move Back…** returns
+them to their profiles’ original containers after confirmation.
 
 See [Spaces and containers](browsing-contexts.md) to choose what to share, open a
 page in a different container, or delete a Space. On a focused tab, press Shift+F10
