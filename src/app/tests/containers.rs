@@ -731,16 +731,21 @@ fn an_unfinished_move_keeps_the_shared_containers_so_it_can_be_repeated() {
     let tab = state.browser.open_tab(MAIL).unwrap();
     state.publish_spaces();
     // This window never runs, so it never answers.
-    let silent = AppState::new_window();
+    let mut silent = AppState::new_window();
     let other = silent.window_id;
     let app = elaris_ui::App::new(crate::app_spec(AppState::new_window, false))
         .init(AppState::new_window);
     crate::app::register_app_handle(other, app.handle());
-    drop(silent);
 
     let mut tx = Tx::default();
     state.ask_move_spaces();
+    silent.ask_move_spaces();
     state.move_spaces_back(&mut tx);
+    // Only one window can run the move. Closing a window that had started one would end it.
+    silent.move_spaces_back(&mut tx);
+    assert!(silent.moving_spaces());
+    drop(silent);
+    assert!(state.moving_spaces());
     assert!(state.browser.tab(tab).is_none());
     let page = state.browser.open_tab(MAIL).unwrap();
     assert!(state.browser.tab(page).unwrap().default_context());

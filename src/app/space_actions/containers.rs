@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 use std::collections::{HashMap, HashSet};
+use std::sync::atomic::Ordering;
 use std::sync::{Arc, mpsc};
 use std::time::Duration;
 
@@ -8,6 +9,7 @@ use elaris_session::SpaceCatalog;
 use elaris_ui::{AppHandle, Tx};
 
 use super::{AppState, CloseAction, Space, SpaceTarget};
+use crate::profiles::ProfileShared;
 use crate::tab::{Site, TabId};
 
 const CHANGED: &str = "Couldn’t finish moving Spaces. They changed or a window opened. Try again.";
@@ -17,6 +19,7 @@ const BUSY: &str =
 /// Each window moves its own tabs as soon as their pages agree. The shared list keeps its
 /// containers until every window has finished, so an unfinished move can be repeated.
 pub(super) struct PendingMove {
+    shared: Arc<ProfileShared>,
     catalog: Arc<SpaceCatalog>,
     replies: mpsc::Receiver<u64>,
     moved: HashSet<u64>,
@@ -27,6 +30,7 @@ pub(super) struct PendingMove {
 impl Drop for PendingMove {
     /// Also runs when the window that asked closes before the others finish.
     fn drop(&mut self) {
+        self.shared.moving_spaces.store(false, Ordering::Release);
         for (id, handle) in crate::app::registry::app_handles() {
             if self.others.contains(&id) {
                 handle.update(|state, _| state.reload_shared_spaces());
@@ -50,7 +54,7 @@ impl AppState {
     }
 
     pub(crate) fn moving_spaces(&self) -> bool {
-        self.spaces_ui.moving.is_some()
+        self.session_shared().moving_spaces.load(Ordering::Acquire)
     }
 
     pub(crate) fn ask_move_spaces(&mut self) {
@@ -73,7 +77,7 @@ impl AppState {
         let Some(catalog) = self.spaces_ui.move_confirm.take() else {
             return;
         };
-        if self.container_space_count() == 0 || self.moving_spaces() {
+        if self.container_space_count() == 0 {
             return;
         }
         for space in catalog.container_spaces() {
@@ -88,6 +92,10 @@ impl AppState {
                 return;
             }
         }
+        let shared = self.session_shared();
+        if shared.moving_spaces.swap(true, Ordering::AcqRel) {
+            return;
+        }
         let others = self.other_windows();
         let (send, replies) = mpsc::channel();
         for handle in others.values() {
@@ -96,6 +104,7 @@ impl AppState {
             handle.update(move |state, _| state.begin_container_move(catalog, send));
         }
         self.spaces_ui.moving = Some(PendingMove {
+            shared,
             catalog: catalog.clone(),
             replies,
             moved: HashSet::new(),
