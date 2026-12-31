@@ -328,9 +328,10 @@ fn stranded_favourites_move_with_their_names_and_icons_before_the_space_goes() {
     assert_eq!(ask_about_favourites(state, space), 2);
     let message = answer(state, FavouriteFate::Move);
     assert!(
-        message.contains("Its 2 favourites move to “University”. Its tab closes"),
+        message.contains("Its 2 favourites reopen at their pinned pages in “University”."),
         "{message}"
     );
+    assert!(message.contains("Unsaved changes and tab history are lost. Its tab closes"));
     state.delete_space_confirmed(&mut Tx::default());
     finish_erase(state);
 
@@ -490,6 +491,40 @@ fn stranded_favourites_require_a_new_confirmation_after_repinning() {
     assert!(state.browser.spaces().contains(space));
     assert!(state.browser.tab(mail).is_some());
     assert!(toast(state).contains("changed"));
+}
+
+#[test]
+fn stranded_favourites_warn_before_reopening_and_can_still_refuse_to_leave() {
+    let mut desk = Desk::new();
+    let work = desk.host.create("Client").unwrap();
+    let state = &mut desk.state;
+    let home = state.browser.spaces().first();
+    state.browser.focus_space(home);
+    state.represent_profile(work.raw()).unwrap();
+    state.browser.set_space_profile(desk.space, work);
+    let tab = state.browser.active_tab().unwrap().id();
+    state
+        .browser
+        .move_tab_to(tab, TabSection::Favourite, 0)
+        .unwrap();
+    let (engine, fake) = Engine::fake();
+    state.browser.connect(engine);
+    state.browser.tab_mut(tab).unwrap().engine.pending_load = None;
+
+    ask_about_favourites(state, home);
+    let message = answer(state, FavouriteFate::Move);
+    assert!(message.contains("Its favourite reopens at its pinned page"));
+    assert!(message.contains("Unsaved changes and tab history are lost."));
+    assert!(!message.contains("Nothing is erased."));
+    state.delete_space_confirmed(&mut Tx::default());
+    assert!(state.browser.tab(tab).unwrap().awaiting_close);
+    fake.updates
+        .send(Update::CloseDecision(tab, false))
+        .unwrap();
+    let polled = state.browser.poll();
+    state.poll_tab_close(&polled, &mut Tx::default());
+    assert!(state.browser.spaces().contains(home));
+    assert_eq!(state.browser.favourites_stranded_by(home), [tab]);
 }
 
 #[test]

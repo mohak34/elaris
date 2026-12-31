@@ -67,9 +67,11 @@ tabs and finish downloads before erasing a container.
 ### Delete a Space
 
 Keep at least one Space. If deleting the Space would leave its favourites nowhere
-to appear, choose whether they move to a neighbouring Space or are removed. Moved
-favourites use that Space's logins, so you may need to sign in again. Then read
-the confirmation before you continue.
+to appear, choose whether they move to a neighbouring Space or are removed.
+Moved favourites reopen at their pinned pages and lose unsaved changes and tab
+history. They use the new Space's logins, so you may need to sign in again.
+If any favourite can't open there, the whole move stops. You can still cancel
+or remove the favourites.
 
 | Situation | What happens |
 | --- | --- |

@@ -53,8 +53,10 @@ pending edits. Elaris checks the catalog, live and saved windows, favourites,
 active downloads, and sibling containers. A transfer can block deletion. A changed
 plan invalidates the confirmation. For a move, `Browser::space_successor` prefers
 a Space using the same pair, then a neighbour. Favourites that only the deleted
-Space shows need an answer first: `Browser::move_stranded_favourites` reopens them
-with the successor's site, or they close with the Space.
+Space shows need an answer first. They close with the Space or
+`Browser::move_stranded_favourites` reopens their pinned pages with the
+successor's site. The whole batch must pass container and restore checks before
+any view is replaced.
 
 Erasure waits for normal tab close approval and the session write. If the engine
 still holds a lease, Elaris retries for up to ten seconds and checks for new users

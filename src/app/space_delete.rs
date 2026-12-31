@@ -170,9 +170,13 @@ impl DeleteSpace {
         let destination = &self.destination;
         let favourites = match (self.fate, self.favourites.len()) {
             (None, _) => String::new(),
-            (Some(FavouriteFate::Move), 1) => format!("Its favourite moves to “{destination}”. "),
             (Some(FavouriteFate::Move), n) => {
-                format!("Its {n} favourites move to “{destination}”. ")
+                let pages = if n == 1 {
+                    "Its favourite reopens at its pinned page".to_owned()
+                } else {
+                    format!("Its {n} favourites reopen at their pinned pages")
+                };
+                format!("{pages} in “{destination}”. Unsaved changes and tab history are lost. ")
             }
             (Some(FavouriteFate::Remove), 1) => "Its favourite is removed. ".to_owned(),
             (Some(FavouriteFate::Remove), n) => format!("Its {n} favourites are removed. "),
@@ -191,7 +195,7 @@ impl DeleteSpace {
                 };
                 let kept = extra.as_ref().map_or_else(
                     || {
-                        if self.fate == Some(FavouriteFate::Remove) {
+                        if self.fate.is_some() {
                             "Its logins and site data stay.".to_owned()
                         } else {
                             "Nothing is erased.".to_owned()
