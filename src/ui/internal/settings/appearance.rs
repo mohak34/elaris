@@ -78,7 +78,7 @@ const GLASS_STYLE: Entry = Entry::new(
 .keywords(&["frosted", "liquid"])
 .when(glass_style_shown);
 const TRANSPARENCY: Entry = Entry::new("glass-transparency", "Transparency", "")
-    .keywords(&["opacity", "tint", "glass"])
+    .keywords(&["opacity", "tint", "glass", "desktop"])
     .when(glass_on);
 const GRAIN: Entry = Entry::new(
     "grain",
@@ -93,7 +93,7 @@ const UI_SCALE: Entry = Entry::new(
 )
 .keywords(&["interface", "size", "scaling", "accessibility", "density"]);
 const FONT: Entry = Entry::new("font", "Interface font", "")
-    .keywords(&["typeface", "text", "family", "tabs", "menus"]);
+    .keywords(&["typeface", "text", "family", "tabs", "menus", "websites"]);
 const REDUCE_MOTION: Entry = Entry::new(
     "reduce-motion",
     "Reduce motion",

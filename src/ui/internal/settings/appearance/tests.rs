@@ -145,6 +145,28 @@ fn glass_controls_and_search_follow_compositor_support_without_losing_settings()
 }
 
 #[test]
+fn appearance_search_finds_font_and_only_shows_transparency_with_glass_on() {
+    use super::super::{CATEGORIES, search::search};
+
+    let mut ui = appearance(1280.0, false);
+    ui.set_window_backdrop_supported(elaris_ui::WindowBackdrop::Blur, true);
+    for enabled in [true, false] {
+        ui.update(|state, _| state.settings.glass_enabled = enabled);
+        ui.frame(0.016);
+        let finds = |query: &str, target: &str| {
+            search(query, &ui.state, CATEGORIES)
+                .iter()
+                .any(|hit| hit.target == target)
+        };
+        assert!(finds("font websites", "setting-font"));
+        assert_eq!(
+            finds("transparency desktop", "setting-glass-transparency"),
+            enabled
+        );
+    }
+}
+
+#[test]
 fn reduce_motion_explains_its_effect_to_screen_readers_and_in_search() {
     use super::super::{CATEGORIES, search::search};
 
