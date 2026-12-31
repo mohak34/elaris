@@ -742,46 +742,55 @@ fn moving_spaces_back_keeps_a_page_edited_while_another_prompts() {
     let mut state = AppState::new(Some("elaris://settings"));
     let space = state.browser.active_space();
     state.browser.set_space_container(space, Some(named.raw()));
-    let edited = state.browser.open_tab(MAIL).unwrap();
-    let asking = state.browser.open_tab("https://other.example/").unwrap();
+    let first = state.browser.open_tab(MAIL).unwrap();
+    let second = state.browser.open_tab("https://other.example/").unwrap();
     state.publish_spaces();
     let (engine, fake) = Engine::fake();
     state.browser.connect(engine);
-    for id in [edited, asking] {
-        state.browser.tab_mut(id).unwrap().engine.pending_load = None;
+    for id in [first, second] {
+        let tab = state.browser.tab_mut(id).unwrap();
+        assert!(tab.engine.opened);
+        tab.engine.pending_load = None;
     }
 
     let mut tx = Tx::default();
-    state.ask_move_spaces();
-    state.move_spaces_back(&mut tx);
-    approve_close(&mut state, &fake, edited);
-    show_leave_prompt(&mut state, &fake, asking);
-    assert_eq!(state.browser.active_tab().unwrap().id(), asking);
-    state.activate(edited);
-    let key = KeyEvent {
-        key: Key::Text("x".into()),
-        mods: Default::default(),
-    };
-    assert!(state.browser.key(&key, true, false, None));
-    state.activate(asking);
-    accept_leave_prompt(&mut state, &fake, asking);
-    assert!(
-        fake.commands.try_iter().any(
+    for (asking, edited) in [(first, second), (second, first)] {
+        state.ask_move_spaces();
+        state.move_spaces_back(&mut tx);
+        if asking == second {
+            approve_close(&mut state, &fake, first);
+        }
+        assert!(state.browser.tab(asking).unwrap().awaiting_close);
+        assert!(!state.browser.tab(edited).unwrap().awaiting_close);
+        show_leave_prompt(&mut state, &fake, asking);
+        assert_eq!(state.browser.active_tab().unwrap().id(), asking);
+        state.activate(edited);
+        let key = KeyEvent {
+            key: Key::Text("x".into()),
+            mods: Default::default(),
+        };
+        assert!(state.browser.key(&key, true, false, None));
+        state.activate(asking);
+        accept_leave_prompt(&mut state, &fake, asking);
+        assert!(fake.commands.try_iter().any(
             |command| matches!(command, Command::View(id, ViewCommand::Key(_)) if id == edited)
-        )
-    );
-    assert!(state.poll_container_move(&mut tx));
-    assert_eq!(state.container_space_count(), 1);
-    for id in [edited, asking] {
-        assert_eq!(state.browser.tab(id).unwrap().container_id(), named);
+        ));
+        assert!(state.poll_container_move(&mut tx));
+        assert_eq!(state.container_space_count(), 1);
+        for id in [first, second] {
+            assert_eq!(state.browser.tab(id).unwrap().container_id(), named);
+        }
     }
 
     state.ask_move_spaces();
     state.move_spaces_back(&mut tx);
-    approve_close(&mut state, &fake, edited);
-    approve_close(&mut state, &fake, asking);
+    approve_close(&mut state, &fake, first);
+    approve_close(&mut state, &fake, second);
     assert!(state.poll_container_move(&mut tx));
     assert_eq!(state.container_space_count(), 0);
+    for id in [first, second] {
+        assert!(state.browser.tab(id).is_none());
+    }
     crate::app::unregister_window(state.window_id);
 }
 
