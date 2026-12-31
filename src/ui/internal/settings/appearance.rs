@@ -17,7 +17,7 @@ use crate::ui::customize::{PRESETS, selected_preset, swatch};
 use crate::ui::internal::PageContext;
 use crate::ui::theme;
 use elaris_core::appearance::Accent;
-use elaris_core::settings::PageStyle;
+use elaris_core::settings::{PageStyle, UI_SCALES};
 
 use super::entry::Entry;
 use super::row::{preference, setting, toggle};
@@ -86,6 +86,12 @@ const GRAIN: Entry = Entry::new(
     "Add a subtle paper-like texture to the window.",
 )
 .keywords(&["noise", "texture", "grain intensity", "strength"]);
+const UI_SCALE: Entry = Entry::new(
+    "ui-scale",
+    "UI scale",
+    "Resize tabs, menus and controls without changing website zoom.",
+)
+.keywords(&["interface", "size", "scaling", "accessibility", "density"]);
 const FONT: Entry = Entry::new("font", "Interface font", "")
     .keywords(&["typeface", "text", "family", "tabs", "menus"]);
 const REDUCE_MOTION: Entry = Entry::new("reduce-motion", "Reduce motion", "").keywords(&[
@@ -153,6 +159,7 @@ fn glass_style_shown(state: &AppState) -> bool {
 
 pub(super) const ENTRIES: &[&Entry] = &[
     &SPACE_COLOURS,
+    &UI_SCALE,
     &FONT,
     &REDUCE_MOTION,
     &SPACE_THEME,
@@ -328,6 +335,12 @@ fn interface(cx: &mut PageContext) -> El {
     } else {
         vec![state.settings.font.clone()]
     };
+    let scale = Dropdown::setting(UI_SCALE.id, UI_SCALE.title)
+        .width(super::shell::control_width(cx))
+        .options(UI_SCALES.into_iter().map(|n| (n, format!("{n}%"))))
+        .current(state.settings.ui_scale)
+        .on_choose(AppState::set_ui_scale)
+        .build(state, cx.theme, cx.overlays);
     let font = Dropdown::setting(AppState::FONT_PICKER, FONT.title)
         .width(super::shell::control_width(cx))
         .options(families.into_iter().map(|family| (family.clone(), family)))
@@ -344,6 +357,7 @@ fn interface(cx: &mut PageContext) -> El {
         cx.theme,
         [
             super::row::described(cx, &SPACE_COLOURS, "", space_colours(cx)),
+            setting(cx, &UI_SCALE, scale),
             setting(cx, &FONT, font),
             preference(
                 cx,
