@@ -735,6 +735,8 @@ fn accept_leave_prompt(state: &mut AppState, fake: &FakeEngine, tab: TabId) {
 
 #[test]
 fn moving_spaces_back_keeps_a_page_edited_while_another_prompts() {
+    use elaris::engine_api::devtools::{Command as DevTools, Event};
+
     let root = tempfile::tempdir().unwrap();
     let host = crate::profiles::host(Paths::for_profile_root(root.path())).unwrap();
     let lease = host.services(ProfileId::DEFAULT).unwrap().lease();
@@ -782,10 +784,43 @@ fn moving_spaces_back_keeps_a_page_edited_while_another_prompts() {
         }
     }
 
+    state.browser.toggle_devtools(first, false);
+    state
+        .browser
+        .devtools_mut(first)
+        .unwrap()
+        .receive(9, Event::Reset);
+    for edit in [
+        DevTools::Evaluate {
+            text: "document.title = 'draft'".into(),
+        },
+        DevTools::Attribute {
+            node: 1,
+            name: "title".into(),
+            text: "draft".into(),
+        },
+        DevTools::Text {
+            node: 2,
+            text: "draft".into(),
+        },
+    ] {
+        state.ask_move_spaces();
+        state.move_spaces_back(&mut tx);
+        approve_close(&mut state, &fake, first);
+        show_leave_prompt(&mut state, &fake, second);
+        state.browser.inspect(first, edit);
+        accept_leave_prompt(&mut state, &fake, second);
+        assert!(state.poll_container_move(&mut tx));
+        assert_eq!(state.container_space_count(), 1);
+        assert_eq!(state.browser.tab(first).unwrap().container_id(), named);
+    }
+
     state.ask_move_spaces();
     state.move_spaces_back(&mut tx);
     approve_close(&mut state, &fake, first);
-    approve_close(&mut state, &fake, second);
+    show_leave_prompt(&mut state, &fake, second);
+    state.browser.inspect(first, DevTools::Inspect { node: 1 });
+    accept_leave_prompt(&mut state, &fake, second);
     assert!(state.poll_container_move(&mut tx));
     assert_eq!(state.container_space_count(), 0);
     for id in [first, second] {
