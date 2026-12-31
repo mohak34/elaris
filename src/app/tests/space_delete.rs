@@ -419,22 +419,36 @@ fn stranded_favourites_stay_without_a_final_confirmation_of_the_same_list() {
 
 #[test]
 fn favourites_do_not_move_to_a_container_the_user_did_not_confirm() {
-    let mut desk = Desk::new();
-    let (_, space, favourites, tab) = with_favourites(&mut desk);
-    let state = &mut desk.state;
-    assert_eq!(state.browser.space_successor(space), Some(desk.space));
-    ask_about_favourites(state, space);
-    answer(state, FavouriteFate::Move);
-    state.browser.set_space_container(desk.space, None);
-    state.delete_space_confirmed(&mut Tx::default());
-    assert!(state.browser.spaces().contains(space));
-    assert!(
-        favourites
-            .iter()
-            .chain([&tab])
-            .all(|id| state.browser.tab(*id).is_some())
-    );
-    assert!(toast(state).contains("changed"), "{}", toast(state));
+    for closing in [true, false] {
+        let mut desk = Desk::new();
+        let (_, space, favourites, tab) = with_favourites(&mut desk);
+        let state = &mut desk.state;
+        let (engine, fake) = Engine::fake();
+        state.browser.connect(engine);
+        state.browser.tab_mut(tab).unwrap().engine.pending_load = None;
+        assert_eq!(state.browser.space_successor(space), Some(desk.space));
+        ask_about_favourites(state, space);
+        answer(state, FavouriteFate::Move);
+        if closing {
+            state.delete_space_confirmed(&mut Tx::default());
+            assert!(state.browser.tab(tab).unwrap().awaiting_close);
+            state.browser.set_space_container(desk.space, None);
+            fake.updates.send(Update::CloseDecision(tab, true)).unwrap();
+            let polled = state.browser.poll();
+            state.poll_tab_close(&polled, &mut Tx::default());
+        } else {
+            state.browser.set_space_container(desk.space, None);
+            state.delete_space_confirmed(&mut Tx::default());
+        }
+        assert!(state.browser.spaces().contains(space));
+        assert!(
+            favourites
+                .iter()
+                .chain([&tab])
+                .all(|id| state.browser.tab(*id).is_some())
+        );
+        assert!(toast(state).contains("changed"), "{}", toast(state));
+    }
 }
 
 #[test]
