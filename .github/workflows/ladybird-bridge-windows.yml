@@ -33,6 +33,7 @@ jobs:
           save-if: ${{ github.event_name != 'pull_request' && github.ref == 'refs/heads/main' }}
       - name: Refresh workspace lockfile version
         run: python -c "from tools.elaris_cli.version import sync_workspace_lockfile; sync_workspace_lockfile()"
+      - uses: ./.github/actions/rust-path-cache
       - name: Check shared and Windows Rust code
         run: cargo clippy --workspace --all-targets --locked -- -D warnings
       - name: Build and smoke-test the Windows UI package

@@ -89,6 +89,7 @@ jobs:
           unchanged skip-windows "${windows_native[@]}" src crates vendor packaging/windows packaging/linux/icons \
             packaging/linux/icons-dev 'assets/brand-kit/apple/Icon Exports/Graphite.png' .clippy.toml clippy.toml \
             .github/workflows/ci.yml .github/actions/ui-package tools/check_windows_executable.py \
+            .github/actions/rust-path-cache tools/ci_rust_cache.py \
             ':(exclude)src/platform/macos' ':(exclude)src/platform/linux' \
             ':(exclude,glob)crates/**/platform/macos/**' ':(exclude,glob)crates/**/platform/linux/**' \
             ':(exclude,glob)crates/**/platform/wayland/**' ':(exclude,glob)crates/**/platform/x11/**'

@@ -63,6 +63,8 @@ class ChangedPathsTests(unittest.TestCase):
                 ("src/platform/windows/mod.rs", False, False, False, True, True),
                 ("crates/elaris-ui/src/platform/win32/taskbar.rs", False, False, False, True, False),
                 ("packaging/windows/honey.ico", False, False, False, True, False),
+                ("tools/ci_rust_cache.py", False, True, False, True, False),
+                (".github/actions/rust-path-cache/action.yml", False, True, False, True, False),
                 ("tools/check_windows_executable.py", False, False, False, True, False),
                 (".github/workflows/ladybird-bridge-windows.yml", False, False, False, True, True),
                 ("src/lib.rs", False, True, False, True, False),
