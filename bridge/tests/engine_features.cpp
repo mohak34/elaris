@@ -50,6 +50,7 @@ struct Events {
     uint64_t popup{};
     uint64_t sidebar{};
     bool sidebar_loaded{};
+    bool options_loaded{};
     bool sidebar_closed{};
     uint64_t source_request{};
     uint64_t activated{};
@@ -168,6 +169,7 @@ void on_event(void* context, ElarisLadybirdEvent const* event) {
     events.popup_loaded |= events.title == "Extension popup";
     events.windows_completed |= events.title == "Window requests completed";
     events.sidebar_loaded |= event->view_id == 7 && events.title == "Extension sidebar";
+    events.options_loaded |= event->view_id == 2 && events.title == "Extension sidebar";
     events.picker_ready |= events.title == "Picker ready";
     events.login_filled |= events.title == "Login filled";
     events.page_wrote |= events.title == "Page wrote";
@@ -331,7 +333,7 @@ bool custom_content_blocker_filters_apply(ElarisLadybird* bridge) {
         return false;
     String imported_identifier;
     for (auto const& list : settings.content_blocker_lists())
-        if (!list.built_in && list.name == "Elaris test list"sv)
+        if (!list.url.has_value() && list.name == "Elaris test list"sv)
             imported_identifier = list.identifier;
     if (imported_identifier.is_empty()) {
         std::cerr << "the local filter list was not added to Ladybird's settings\n";
@@ -934,23 +936,44 @@ bool extension_lifecycle(ElarisLadybird*& bridge, Events& events, char const* pa
     elaris_ladybird_destroy(bridge);
     bridge = nullptr;
     events = {};
-    if (!check(elaris_ladybird_create(resources, profile.c_str(), on_event, &events, &bridge), "restart") ||
-        !check(elaris_ladybird_create_view(bridge, 2, &tab), "new tab after restart") ||
-        !wait(events.icon, "restored icon"))
+    if (!check(elaris_ladybird_create(resources, profile.c_str(), on_event, &events, &bridge), "restart"))
         return false;
 
-    // The same load serial gives neither a private view nor a different persistent session an action.
+    // The manager is a native page. It has no view to use as an opener.
+    auto options = [&] { return manage(ELARIS_EXTENSION_OPTIONS, "toolbar@example.com", 0); };
+    auto without_tabs = options();
     auto root = fs::path(profile) / "other";
     fs::create_directories(root);
     fs::permissions(root, fs::perms::owner_all);
     uint64_t session{};
     ElarisLadybirdView* other{};
     ElarisLadybirdView* private_tab{};
-    if (!check(elaris_ladybird_create_private_view(bridge, 4, &private_tab), "private tab") ||
-        !check(elaris_ladybird_open_session_at(bridge, (root / "Identity-data").c_str(),
+    if (!check(elaris_ladybird_open_session_at(bridge, (root / "Identity-data").c_str(),
                                                (root / "Identity-cache").c_str(), &session),
                "other session") ||
-        !check(elaris_ladybird_session_view(bridge, session, 5, &other), "other tab") || events.isolated_event ||
+        !check(elaris_ladybird_session_view(bridge, session, 5, &other), "other tab"))
+        return false;
+    auto other_only = options();
+    auto installed = WebView::Application::extension_registry().find_by_id("toolbar@example.com"sv);
+    if (!installed || !installed->options_url().has_value())
+        return false;
+    std::string url = installed->options_url()->serialize().to_byte_string().characters();
+    auto expected = "\"options_url\":\"" + url + "\"";
+    if (without_tabs.find(expected) == std::string::npos || other_only.find(expected) == std::string::npos) {
+        std::cerr << "Options without tabs: " << without_tabs << "\nOptions with another session: " << other_only
+                  << '\n';
+        return false;
+    }
+    if (manage(ELARIS_EXTENSION_OPTIONS, "missing", 0).find("This extension has no options page.") == std::string::npos)
+        return false;
+
+    if (!check(elaris_ladybird_create_view(bridge, 2, &tab), "new tab after restart") ||
+        !wait(events.icon, "restored icon") || !check(elaris_ladybird_load(tab, url.c_str()), "open options") ||
+        !wait(events.options_loaded, "options content"))
+        return false;
+
+    // The same load serial gives neither a private view nor a different persistent session an action.
+    if (!check(elaris_ladybird_create_private_view(bridge, 4, &private_tab), "private tab") || events.isolated_event ||
         elaris_ladybird_extension(private_tab, ELARIS_EXTENSION_CLICK, events.serial) == 0 ||
         elaris_ladybird_extension(other, ELARIS_EXTENSION_REMOVE, events.serial) == 0 ||
         !shields_isolate_sessions(bridge, tab, private_tab, session))
@@ -1272,7 +1295,7 @@ int main(int argc, char** argv) {
     // The fixture package is unsigned, and the pinned engine rejects those unless this is on. The setting is
     // saved in the profile, so the restart in the lifecycle test keeps it.
     constexpr auto unsigned_extensions = WebView::ConfigVariableID::AllowUnsignedExtensions;
-    WebView::Application::settings().set_config_variable(unsigned_extensions, JsonValue{true});
+    WebView::Application::settings().set_config_variable(unsigned_extensions, 1);
 
     auto installed = WebView::Application::extension_registry().installed();
     bool restored = installed.size() == 1 && !installed.first().enabled && !installed.first().is_loaded;

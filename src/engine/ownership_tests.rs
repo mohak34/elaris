@@ -797,6 +797,7 @@ fn a_removal_reply_outlives_the_tab_only_in_the_default_ordinary_session() {
                 visit: Some(1),
             },
             Ok(elaris::ladybird::ExtensionList {
+                options_url: None,
                 extensions: vec![],
                 prompt: None,
             }),
