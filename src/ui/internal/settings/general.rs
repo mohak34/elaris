@@ -9,6 +9,7 @@ use elaris_ui::{El, text};
 use elaris_ui_kit::{Button, ButtonVariant, SegmentedControl};
 
 use crate::app::AppState;
+use crate::ui::components::menu::Dropdown;
 use crate::ui::components::widgets::actions;
 use crate::ui::internal::PageContext;
 use elaris_core::settings::{DownloadDirectory, StartupMode};
@@ -116,11 +117,21 @@ fn startup(cx: &mut PageContext) -> El {
             "Start with no page open. Only favourites and pinned tabs come back."
         }
     };
+    let width = super::shell::shrinking_control_width(cx);
+    if cx.narrow() {
+        let select = Dropdown::setting("settings-startup", STARTUP.title)
+            .width(width)
+            .options(OPTIONS.map(|option| (option, option.label())))
+            .current(startup)
+            .on_choose(AppState::set_startup)
+            .build(cx.state, cx.theme, cx.overlays);
+        return described(cx, &STARTUP, description, select);
+    }
     let select = SegmentedControl::new(
         &["Last session", "Blank window"],
         OPTIONS.iter().position(|&mode| mode == startup),
     )
-    .min_width(super::shell::control_width(cx))
+    .min_width(width)
     .label(STARTUP.title)
     .description(0, OPTIONS[0].label())
     .description(1, OPTIONS[1].label())

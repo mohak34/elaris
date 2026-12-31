@@ -159,7 +159,7 @@ fn split_settings_keep_search_and_general_controls_in_reach() {
         for key in [
             "settings-strip",
             "settings-search-field",
-            "settings-startup",
+            "settings-startup-field",
         ] {
             inside(ui.presented(key).unwrap().0, pane);
         }
@@ -174,6 +174,11 @@ fn split_settings_keep_search_and_general_controls_in_reach() {
                 elaris_core::settings::DownloadDirectory::Custom(folder.path().to_owned())
         });
         ui.frame(1.0);
+        for key in ["settings-startup-field", "settings-start-in-field"] {
+            let field = ui.presented(key).unwrap().0;
+            let edge = pane[0] + pane[2] - theme::PAGE_GROUP_PADDING;
+            assert!(field[0] + field[2] <= edge, "{key}: {field:?}");
+        }
         for target in ["Restore Default", "New Space"] {
             let area = button(&ui, target);
             assert!(area[0] >= pane[0] && area[0] + area[2] <= pane[0] + pane[2]);

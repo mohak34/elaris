@@ -261,12 +261,12 @@ fn section_content(title: &str, theme: &Theme, action: Option<El>, content: El) 
         .font(theme::PAGE_SECTION_TITLE)
         .color(theme.text)
         .role("heading")
-        .wrap();
+        .wrap_anywhere();
     let mut heading = widgets::heading_row();
     if let Some(action) = action {
         heading = heading.flex_wrap().child(label.grow(1.0)).child(action);
     } else {
-        heading = heading.child(label);
+        heading = heading.child(label.w(0.0).grow(1.0));
     }
     widgets::section_frame(theme)
         .key(format!("{SECTION_PREFIX}{title}"))

@@ -1169,7 +1169,7 @@ fn sidebar_section_links_stay_still_and_reveal_only_offscreen_groups() {
 
 #[test]
 fn current_sidebar_section_follows_clicks_and_scrolling() {
-    let mut ui = runtime(settings_state("settings-general"));
+    let mut ui = runtime_sized(settings_state("settings-general"), (1280.0, 620.0));
     let selected = |ui: &Runtime<AppState>| {
         ui.elements()
             .into_iter()
