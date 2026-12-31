@@ -382,20 +382,28 @@ fn switching_spaces_cancels_grain_on_the_original_owner() {
 
 #[test]
 fn cancelling_a_grain_drag_returns_to_off() {
-    let mut ui = appearance(1280.0, true);
-    ui.update(|state, _| {
-        state.set_space_theme(themed(0, false));
-    });
-    ui.frame(0.016);
-    let [x, y, w, h] = rect(&ui, "grain-slider");
-    ui.pointer_move(x + w / 2.0, y + h / 2.0);
-    ui.pointer_down(x + w / 2.0, y + h / 2.0);
-    ui.frame(0.016);
-    assert_eq!(ui.state.grain_owner().grain(&ui.state), 50);
-    press(&mut ui, Key::Escape);
-    ui.pointer_up(x + w / 2.0, y + h / 2.0);
-    ui.frame(0.016);
-    assert_eq!(ui.state.grain_owner().grain(&ui.state), 0);
+    for theme in [themed(0, false), None] {
+        let mut ui = appearance(1280.0, true);
+        ui.update(|state, _| {
+            state.settings.grain_enabled = false;
+            state.settings.grain = 72;
+            state.set_space_theme(theme);
+        });
+        ui.frame(0.016);
+        let [x, y, w, h] = rect(&ui, "grain-slider");
+        let (x, y) = (x + w / 2.0, y + h / 2.0);
+        ui.pointer_move(x, y);
+        ui.pointer_down(x, y);
+        ui.frame(0.016);
+        assert_eq!(ui.state.grain_owner().grain(&ui.state), 50);
+        press(&mut ui, Key::Escape);
+        ui.pointer_up(x, y);
+        ui.frame(0.016);
+        assert_eq!(ui.state.grain_owner().grain(&ui.state), 0);
+        assert_eq!(ui.state.space_theme(), theme);
+        assert!(!ui.state.settings.grain_enabled);
+        assert_eq!(ui.state.settings.grain, 72);
+    }
 }
 
 fn themed_glass() -> Runtime<AppState> {

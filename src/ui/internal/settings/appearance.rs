@@ -240,6 +240,7 @@ fn glass_rows(cx: &mut PageContext) -> Vec<El> {
             "transparency-slider",
             move |state| owner.transparency(state),
             move |state, value| owner.set_transparency(state, value),
+            move |state| owner.begin_transparency_drag(state),
         );
         let control = control.key(owner.key("transparency"));
         rows.push(setting(cx, &TRANSPARENCY, control));
@@ -275,6 +276,7 @@ fn material(cx: &mut PageContext) -> El {
         "grain-slider",
         move |state| owner.grain(state),
         move |state, value| owner.set_grain(state, value),
+        move |state| owner.begin_grain_drag(state),
     );
     rows.push(super::row::described(
         cx,
@@ -390,6 +392,7 @@ fn material_slider(
     key: &'static str,
     get: impl Fn(&AppState) -> u8 + Copy + 'static,
     set: impl Fn(&mut AppState, u8) + Copy + 'static,
+    begin_drag: impl Fn(&mut AppState) + 'static,
 ) -> El {
     let theme = cx.theme;
     let value = get(cx.state).min(100);
@@ -407,12 +410,11 @@ fn material_slider(
         .on_drag(
             move |state: &mut AppState, drag: &mut Drag, _| match drag.phase {
                 Phase::Down => {
-                    drag.data = f32::from(get(state));
+                    begin_drag(state);
                     set(state, slider_value_at(drag.x));
                 }
                 Phase::Move => set_with_haptic(state, slider_value_at(drag.x), get, set),
-                Phase::Up if drag.cancelled() => set(state, drag.data.clamp(0.0, 100.0) as u8),
-                Phase::Up => {}
+                Phase::Up => state.finish_material_drag(drag.cancelled()),
             },
         )
         .child(

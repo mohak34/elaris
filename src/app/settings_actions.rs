@@ -33,6 +33,13 @@ pub(crate) enum EffectOwner {
     Profile(ProfileId),
 }
 
+/// A profile can remember a strength even while its slider reads Off.
+pub(super) enum MaterialDrag {
+    ProfileGrain(ProfileId, bool, u8),
+    SpaceGrain(SpaceId, u8),
+    Transparency(EffectOwner, u8),
+}
+
 impl EffectOwner {
     /// Tells controls of different owners apart. A held drag follows a rebuilt control with the
     /// same key, and a new owner ends it.
@@ -63,6 +70,20 @@ impl EffectOwner {
         };
         edit(&mut mix);
         state.browser.set_space_theme(id, Some(mix));
+    }
+
+    pub(crate) fn begin_grain_drag(self, state: &mut super::AppState) {
+        state.material_drag = Some(match self {
+            Self::Space(id) => MaterialDrag::SpaceGrain(id, self.grain(state)),
+            Self::Profile(id) => {
+                let settings = state.settings_of(id);
+                MaterialDrag::ProfileGrain(id, settings.grain_enabled, settings.grain)
+            }
+        });
+    }
+
+    pub(crate) fn begin_transparency_drag(self, state: &mut super::AppState) {
+        state.material_drag = Some(MaterialDrag::Transparency(self, self.transparency(state)));
     }
 
     pub(crate) fn grain(self, state: &super::AppState) -> u8 {
@@ -798,6 +819,22 @@ impl super::AppState {
     /// The theme saved on the active space, or `None` while webpages choose the theme.
     pub(crate) fn own_space_theme(&self) -> Option<SpaceTheme> {
         self.space_theme().filter(|_| !self.settings.webpage_themes)
+    }
+
+    pub(crate) fn finish_material_drag(&mut self, cancelled: bool) {
+        let Some(start) = self.material_drag.take().filter(|_| cancelled) else {
+            return;
+        };
+        match start {
+            MaterialDrag::ProfileGrain(id, enabled, grain) => {
+                let _ = self.as_profile(id, |state| {
+                    state.set_grain_enabled(enabled);
+                    state.set_grain(grain);
+                });
+            }
+            MaterialDrag::SpaceGrain(id, grain) => EffectOwner::Space(id).set_grain(self, grain),
+            MaterialDrag::Transparency(owner, value) => owner.set_transparency(self, value),
+        }
     }
 
     pub(crate) fn grain_owner(&self) -> EffectOwner {
