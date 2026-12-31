@@ -406,7 +406,9 @@ impl AppState {
 
     fn show_extension_options(&mut self, url: String, tx: &mut Tx) {
         let existing = self.browser.tabs().iter().find(|tab| {
-            tab.default_context() && tab.url.split('#').next() == url.split('#').next()
+            tab.default_context()
+                && self.browser.home_space(tab).is_some()
+                && tab.url.split('#').next() == url.split('#').next()
         });
         if let Some(tab) = existing {
             self.activate(tab.id());

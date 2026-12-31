@@ -212,6 +212,27 @@ fn options_use_the_original_session_and_reuse_the_tab_in_the_requesting_window()
         assert_eq!(page.sent(), [ExtensionManagement::List]);
         page.answer(list(vec![extension(NOTES, true)]));
     }
+    // A Favourite stays hidden while no Space has its profile, so it can't be the tab shown.
+    let hidden = opened.unwrap();
+    let state = &mut page.runtime.state;
+    state.represent_profile(signed.work.raw()).unwrap();
+    let browser = &mut state.browser;
+    let tab = browser.tab_mut(hidden).unwrap();
+    tab.set_section(crate::tab::TabSection::Favourite);
+    browser.set_space_profile(space, signed.work);
+    assert_eq!(browser.home_space(browser.tab(hidden).unwrap()), None);
+    page.runtime
+        .update(|_, tx| tx.scroll_into_view(format!("extension-options-{NOTES}")));
+    page.frame();
+    page.press(&format!("extension-options-{NOTES}"));
+    page.answer(Ok(ExtensionList {
+        extensions: vec![extension(NOTES, true)],
+        options_url: Some(URL.into()),
+        prompt: None,
+    }));
+    let shown = page.runtime.state.browser.active_tab().unwrap();
+    assert_ne!(shown.id(), hidden);
+    assert_eq!((shown.url.as_str(), shown.space()), (URL, space));
     signed.close();
 }
 
