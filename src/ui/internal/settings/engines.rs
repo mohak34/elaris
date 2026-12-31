@@ -51,7 +51,7 @@ const ADD_ENGINE: Entry = Entry::new(
     "website",
 ]);
 
-pub(super) const ENTRIES: &[&Entry] = &[&ENGINE, &KEYWORDS, &ADD_ENGINE];
+pub(super) const ENTRIES: &[&Entry] = &[&ADD_ENGINE, &ENGINE, &KEYWORDS];
 
 pub(super) fn sections(cx: &mut PageContext) -> Vec<El> {
     let settings = &cx.state.settings;
