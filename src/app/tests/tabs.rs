@@ -1660,3 +1660,17 @@ fn hibernate_menu_key_reaches_a_focused_web_form() {
     )));
     assert!(ui.state.closing_tabs.is_empty());
 }
+
+#[test]
+fn escape_dismisses_the_tab_menu_while_a_web_page_has_focus() {
+    let (mut ui, _fake) = super::page_undo::window();
+    ui.set_on_key_capture(Some(crate::shortcuts::capture));
+    let id = ui.state.browser.input_page().unwrap();
+    right_click_tab(&mut ui, id);
+    ui.key(KeyEvent {
+        key: Key::Escape,
+        mods: Mods::default(),
+    });
+    ui.frame(0.1);
+    assert!(ui.state.context_menu().is_none());
+}
