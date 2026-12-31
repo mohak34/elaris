@@ -210,6 +210,46 @@ pub(crate) fn follow_keybindings(window: u64, focused: bool, overrides: &KeyBind
     crate::platform::macos::menu::apply_key_equivalents();
 }
 
+fn accepts_menu_letter(state: &AppState, tx: &Tx) -> bool {
+    state.shortcut_recorder.recording.is_none()
+        && matches!(state.context_menu(), Some((Some(_), _)))
+        && state.open_menu_submenu.is_none()
+        && !tx.text_focused()
+        && ui::viewport::ime_target(state, tx).is_none()
+}
+
+/// AppKit tracks the menu itself, so window key capture won't see these bindings.
+pub(crate) fn native_menu_bindings(state: &AppState, tx: &Tx) -> Vec<(Shortcut, Chord)> {
+    let Some((Some(tab), _)) = state.context_menu() else {
+        return Vec::new();
+    };
+    if state.browser.private || state.is_mini() || state.shortcut_recorder.recording.is_some() {
+        return Vec::new();
+    }
+    let actions = [
+        (!state.hibernate_targets(None).is_empty()).then_some(Shortcut::SleepTab),
+        (accepts_menu_letter(state, tx) && !state.hibernate_targets(Some(tab)).is_empty())
+            .then_some(Shortcut::SleepTabMenu),
+    ];
+    let mut bindings = Vec::new();
+    for action in actions.into_iter().flatten() {
+        let configured = action
+            .name()
+            .and_then(|name| state.settings.keybindings.get(name));
+        for chord in configured
+            .into_iter()
+            .flatten()
+            .copied()
+            .chain(action.default_chords())
+        {
+            if owner(chord) == Some(action) {
+                bindings.push((action, chord));
+            }
+        }
+    }
+    bindings
+}
+
 pub(crate) fn capture(state: &mut AppState, event: &KeyEvent, tx: &mut Tx) -> bool {
     state.cancel_pending_bookmark_focus();
     if state.shortcut_recorder.recording.is_none()
@@ -223,12 +263,8 @@ pub(crate) fn capture(state: &mut AppState, event: &KeyEvent, tx: &mut Tx) -> bo
     }
     // A pointer menu can leave focus on the page. Give it the letter before the
     // page, while keeping typing in focused editors.
-    if state.shortcut_recorder.recording.is_none()
-        && matches!(state.context_menu(), Some((Some(_), _)))
-        && state.open_menu_submenu.is_none()
-        && let Some(letter) = menu_letter(event)
-        && !tx.text_focused()
-        && ui::viewport::ime_target(state, tx).is_none()
+    if let Some(letter) = menu_letter(event)
+        && accepts_menu_letter(state, tx)
     {
         state.claim_keybindings();
         if owner(letter) == Some(Shortcut::SleepTabMenu) {

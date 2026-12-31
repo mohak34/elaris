@@ -150,7 +150,10 @@ pub(crate) fn context_menu(state: &AppState, theme: &Theme, layer: &mut Vec<El>)
                 } else {
                     "Hibernate"
                 })
-                .shortcut_of(Shortcut::SleepTabMenu)
+                .shortcut_if(
+                    active && targets == state.hibernate_targets(None),
+                    Shortcut::SleepTab,
+                )
                 .disabled(state.browser.private || state.is_mini())
                 .on_select(move |state: &mut AppState| state.hibernate(Some(tab))),
             );
@@ -933,7 +936,7 @@ mod tests {
                 ("Duplicate", keys(Shortcut::DuplicateTab)),
                 ("Mute Tab", keys(Shortcut::ToggleMute)),
                 ("Bookmark Tab", keys(Shortcut::BookmarkPage)),
-                ("Hibernate", keys(Shortcut::SleepTabMenu)),
+                ("Hibernate", keys(Shortcut::SleepTab)),
                 ("Add to Favourites", keys(Shortcut::ToggleFavourite)),
                 ("Pin Tab", keys(Shortcut::TogglePin)),
                 ("New Folder with Tab", keys(Shortcut::FolderWithTab)),
@@ -943,18 +946,32 @@ mod tests {
     }
 
     #[test]
-    fn another_tabs_menu_shows_only_its_local_key_and_a_folder_shows_none() {
+    fn hibernate_omits_the_shortcut_when_the_selection_excludes_the_active_tab() {
+        let mut state = AppState::new(Some("https://one.example/"));
+        let active = state.browser.active_tab().unwrap().id();
+        let second = state.browser.open_tab("https://two.example/").unwrap();
+        let third = state.browser.open_tab("https://three.example/").unwrap();
+        state.browser.activate_tab(active);
+        state.tab_selection = vec![second, third];
+        state.open_context_menu(Some(active), PointerPress { x: 120.0, y: 60.0 });
+        assert!(rows(state).contains(&("Hibernate".to_owned(), None)));
+    }
+
+    #[test]
+    fn another_tabs_menu_and_a_folders_show_no_shortcuts() {
         let mut state = AppState::new(Some("https://one.example/"));
         let other = state.browser.active_tab().unwrap().id();
         let tab = state.browser.open_tab("https://two.example/").unwrap();
         state.browser.activate_tab(tab);
+        state.tab_selection = vec![other, tab];
         state.open_context_menu(Some(other), PointerPress { x: 120.0, y: 60.0 });
         let shown = rows(state);
-        assert!(shown.iter().any(|(label, _)| label == "Close Tab"));
-        assert_eq!(
-            hinted(&shown),
-            [("Hibernate", keys(Shortcut::SleepTabMenu))]
+        assert!(
+            shown
+                .iter()
+                .any(|(label, _)| label == "Hibernate Selected Tabs")
         );
+        assert_eq!(hinted(&shown), []);
 
         let mut state = AppState::new(Some("https://one.example/"));
         let tab = state.browser.active_tab().unwrap().id();
