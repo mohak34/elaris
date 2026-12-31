@@ -418,6 +418,26 @@ fn stranded_favourites_stay_without_a_final_confirmation_of_the_same_list() {
 }
 
 #[test]
+fn favourites_do_not_move_to_a_container_the_user_did_not_confirm() {
+    let mut desk = Desk::new();
+    let (_, space, favourites, tab) = with_favourites(&mut desk);
+    let state = &mut desk.state;
+    assert_eq!(state.browser.space_successor(space), Some(desk.space));
+    ask_about_favourites(state, space);
+    answer(state, FavouriteFate::Move);
+    state.browser.set_space_container(desk.space, None);
+    state.delete_space_confirmed(&mut Tx::default());
+    assert!(state.browser.spaces().contains(space));
+    assert!(
+        favourites
+            .iter()
+            .chain([&tab])
+            .all(|id| state.browser.tab(*id).is_some())
+    );
+    assert!(toast(state).contains("changed"), "{}", toast(state));
+}
+
+#[test]
 fn separate_favourites_move_to_the_space_that_takes_them() {
     let mut desk = Desk::new();
     let (_, space, _, _) = with_favourites(&mut desk);

@@ -127,6 +127,8 @@ pub(crate) struct DeleteSpace {
     site: SiteId,
     /// The Space that takes the tabs, and the favourites if they move.
     destination: String,
+    /// Moved favourites use this site's logins, so a change to it needs a new confirmation.
+    destination_site: (SpaceId, Option<SiteId>),
     tabs: Vec<TabId>,
     favourites: Vec<TabId>,
     /// None until the user answers. Only a Space with `favourites` asks.
@@ -368,6 +370,7 @@ impl AppState {
             space: space.clone(),
             site,
             destination: successor.name.clone(),
+            destination_site: (next, SiteId::of(self, next)),
             tabs,
             favourites: self.browser.favourites_stranded_by(id),
             fate,
