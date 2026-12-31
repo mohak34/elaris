@@ -166,6 +166,7 @@ impl AppState {
             return;
         }
         if left != id {
+            self.dismiss_context_menu();
             self.close_customize();
         }
         self.refresh_active_page();

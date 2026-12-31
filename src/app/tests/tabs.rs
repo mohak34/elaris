@@ -1674,3 +1674,19 @@ fn escape_dismisses_the_tab_menu_while_a_web_page_has_focus() {
     ui.frame(0.1);
     assert!(ui.state.context_menu().is_none());
 }
+
+#[test]
+fn switching_spaces_retires_the_previous_tab_menu_and_its_targets() {
+    let (mut state, tabs) = six_tabs();
+    let work = state
+        .browser
+        .create_space("Work", None, None, state.browser.active_profile())
+        .unwrap();
+    state.tab_selection = tabs[..2].to_vec();
+    let mut ui = sidebar_window(state);
+    right_click_tab(&mut ui, tabs[0]);
+    ui.update(|state, tx| state.switch_space(work, tx));
+    settle(&mut ui);
+    assert!(ui.state.context_menu().is_none());
+    assert!(ui.state.hibernate_targets(Some(tabs[0])).is_empty());
+}

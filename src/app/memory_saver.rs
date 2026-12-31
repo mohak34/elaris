@@ -66,6 +66,14 @@ impl AppState {
     /// The menu acts on its own tab unless it belongs to the selection. The global
     /// shortcut uses the selection even when another tab's menu is open.
     pub(crate) fn hibernate_targets(&self, menu_tab: Option<TabId>) -> Vec<TabId> {
+        if let Some(id) = menu_tab
+            && self
+                .browser
+                .tab(id)
+                .is_none_or(|tab| !self.browser.shows(tab))
+        {
+            return Vec::new();
+        }
         let mut targets = if menu_tab.is_none_or(|id| self.tab_selected(id)) {
             self.selected_tabs()
         } else {
