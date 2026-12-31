@@ -111,7 +111,17 @@ fn keyword(cx: &PageContext, engine: SearchEngine) -> El {
         Some(value) => format!("Edit the keyword for {name}: {value}"),
         None => format!("Add a keyword for {name}"),
     };
-    let edit = Button::new(current.unwrap_or("Add keyword"))
+    let value = current.unwrap_or("Add keyword").to_owned();
+    let edit = Button::new(value.clone())
+        .label_with(move |font, ink| {
+            text(value)
+                .key("label")
+                .font(font)
+                .color(ink)
+                .shrink()
+                .single_line()
+                .truncate()
+        })
         .control_size(elaris_ui_kit::ControlSize::Small)
         .variant(ButtonVariant::Neutral)
         .on_press_tx(move |state: &mut AppState, tx| {

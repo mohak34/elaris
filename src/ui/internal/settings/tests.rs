@@ -814,6 +814,34 @@ fn custom_engine_fields_reflow_without_losing_the_address_column() {
 }
 
 #[test]
+fn a_long_search_keyword_stays_inside_its_button() {
+    let mut state = settings_state("settings-search");
+    state
+        .settings
+        .add_custom_search_engine(
+            "Example",
+            "https://example.org/?q=%s",
+            "@averyveryverylongsearchkeywordthatdoesnotfit",
+        )
+        .unwrap();
+    let ui = runtime(state);
+    let key = elaris_core::address::SearchEngine::Custom(0)
+        .config_key(&ui.state.settings.custom_search_engines)
+        .to_owned();
+    let [x, y, w, h] = rect(&ui, &format!("search-keyword-edit-{key}")).unwrap();
+    let inside =
+        |[left, top, _, _]: [f32; 4]| (x..x + w).contains(&left) && (y..y + h).contains(&top);
+    let [left, _, width, _] = ui
+        .elements()
+        .into_iter()
+        .filter(|element| element.key.as_deref() == Some("label"))
+        .map(|element| element.rect)
+        .find(|label| inside(*label))
+        .unwrap();
+    assert!(left + width <= x + w, "{left} + {width} past {x} + {w}");
+}
+
+#[test]
 fn the_engine_picker_and_keyword_rows_list_the_same_engines_in_order() {
     use elaris_core::address::SearchEngine;
 
