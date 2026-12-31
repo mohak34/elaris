@@ -224,12 +224,14 @@ pub(crate) fn capture(state: &mut AppState, event: &KeyEvent, tx: &mut Tx) -> bo
     // A pointer menu can leave focus on the page. Give it the letter before the
     // page, while keeping typing in focused editors.
     if state.shortcut_recorder.recording.is_none()
-        && !tx.text_focused()
         && matches!(state.context_menu(), Some((Some(_), _)))
         && state.open_menu_submenu.is_none()
+        && let Some(letter) = menu_letter(event)
+        && !tx.text_focused()
+        && ui::viewport::ime_target(state, tx).is_none()
     {
         state.claim_keybindings();
-        if menu_letter(event).and_then(owner) == Some(Shortcut::SleepTabMenu) {
+        if owner(letter) == Some(Shortcut::SleepTabMenu) {
             dispatch(state, Shortcut::SleepTabMenu, tx);
             return true;
         }

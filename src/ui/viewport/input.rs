@@ -243,22 +243,25 @@ pub(crate) fn redo(state: &mut AppState, tx: &mut Tx) -> bool {
     true
 }
 
-pub(crate) fn ime(state: &mut AppState, event: &Ime, tx: &mut Tx) -> bool {
+pub(crate) fn ime_target(state: &AppState, tx: &Tx) -> Option<TabId> {
     if tx.focused() != Some(page_focus_key(&state.browser))
         || state.omnibox.open
         || state.page_menu.open()
     {
-        return false;
+        return None;
     }
-    let Some(tab) = state
+    state
         .browser
         .input_page()
         .and_then(|id| state.browser.page(id))
         .filter(|tab| tab.ime_caret.is_some())
-    else {
+        .map(|tab| tab.id())
+}
+
+pub(crate) fn ime(state: &mut AppState, event: &Ime, tx: &mut Tx) -> bool {
+    let Some(id) = ime_target(state, tx) else {
         return false;
     };
-    let id = tab.id();
     if state.picking_element(id) {
         return true;
     }

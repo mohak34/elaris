@@ -1636,3 +1636,27 @@ fn hibernate_shortcut_ignores_an_unselected_tabs_menu() {
     assert!(ui.state.closing_tabs.is_empty());
     assert!(ui.state.context_menu().is_none());
 }
+
+#[test]
+fn hibernate_menu_key_reaches_a_focused_web_form() {
+    use crate::engine::{Command, TabUpdate, ViewCommand};
+
+    let (mut ui, fake) = super::page_undo::window();
+    ui.set_on_key_capture(Some(crate::shortcuts::capture));
+    let id = ui.state.browser.input_page().unwrap();
+    ui.state
+        .browser
+        .tab_mut(id)
+        .unwrap()
+        .update(TabUpdate::ImeCaret(Some([1, 1, 1, 1])));
+    right_click_tab(&mut ui, id);
+    ui.key(KeyEvent {
+        key: Key::Text("z".into()),
+        mods: Mods::default(),
+    });
+    ui.frame(0.1);
+    assert!(fake.commands.try_iter().any(|command| matches!(command,
+        Command::View(tab, ViewCommand::Key(key)) if tab == id && key.pressed
+    )));
+    assert!(ui.state.closing_tabs.is_empty());
+}
