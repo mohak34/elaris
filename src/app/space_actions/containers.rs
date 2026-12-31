@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, mpsc};
 use std::time::Duration;
 
@@ -8,21 +8,36 @@ use elaris_session::SpaceCatalog;
 use elaris_ui::{AppHandle, Tx};
 
 use super::{AppState, CloseAction, Space, SpaceTarget};
-use crate::tab::TabId;
+use crate::tab::{Site, TabId};
 
-const CHANGED: &str = "Couldn’t move Spaces. The Spaces or their tabs changed. Try again.";
-const BUSY: &str = "Couldn’t move Spaces. A window was busy or a tab stayed open.";
+const CHANGED: &str = "Couldn’t finish moving Spaces. They changed or a window opened. Try again.";
+const BUSY: &str =
+    "Couldn’t finish moving Spaces. A window was busy or a tab stayed open. Try again.";
 
+/// Each window moves its own tabs as soon as their pages agree. The shared list keeps its
+/// containers until every window has finished, so an unfinished move can be repeated.
 pub(super) struct PendingMove {
     catalog: Arc<SpaceCatalog>,
-    replies: mpsc::Receiver<(u64, Vec<TabId>)>,
-    approved: HashMap<u64, Vec<TabId>>,
-    windows: usize,
+    replies: mpsc::Receiver<u64>,
+    moved: HashSet<u64>,
+    // Not their handles: those would keep a closed window's unanswered request alive.
+    others: HashSet<u64>,
+}
+
+impl Drop for PendingMove {
+    /// Also runs when the window that asked closes before the others finish.
+    fn drop(&mut self) {
+        for (id, handle) in crate::app::registry::app_handles() {
+            if self.others.contains(&id) {
+                handle.update(|state, _| state.reload_shared_spaces());
+            }
+        }
+    }
 }
 
 struct SpaceMove {
     space: Space,
-    target: SpaceTarget,
+    site: Site,
     tabs: Vec<TabId>,
 }
 
@@ -73,20 +88,20 @@ impl AppState {
                 return;
             }
         }
-        let handles = self.other_windows();
+        let others = self.other_windows();
         let (send, replies) = mpsc::channel();
+        for handle in others.values() {
+            let send = send.clone();
+            let catalog = catalog.clone();
+            handle.update(move |state, _| state.begin_container_move(catalog, send));
+        }
         self.spaces_ui.moving = Some(PendingMove {
             catalog: catalog.clone(),
             replies,
-            approved: HashMap::new(),
-            windows: handles.len() + 1,
+            moved: HashSet::new(),
+            others: others.into_keys().collect(),
         });
-        for handle in handles.into_values() {
-            let send = send.clone();
-            let catalog = catalog.clone();
-            handle.update(move |state, _| state.check_container_move(&catalog, send));
-        }
-        self.check_container_move(&catalog, send);
+        self.begin_container_move(catalog, send);
         self.poll_container_move(tx);
     }
 
@@ -117,35 +132,81 @@ impl AppState {
                 return None;
             }
             let profile = self.browser.profile_by_raw(entry.profile)?;
-            let target = SpaceTarget::Existing(profile.into());
+            let site = Site::from(profile);
             let tabs = self
                 .browser
-                .space_tab_targets(space.id, &target)
+                .space_tab_targets(space.id, &SpaceTarget::Existing(site.clone()))
                 .map(|(_, tab)| tab)
                 .collect();
             moves.push(SpaceMove {
                 space: space.clone(),
-                target,
+                site,
                 tabs,
             });
         }
         Some(moves)
     }
 
-    // A cancelled unload or a closing window drops its sender without granting approval.
-    fn check_container_move(
-        &mut self,
-        catalog: &SpaceCatalog,
-        send: mpsc::Sender<(u64, Vec<TabId>)>,
-    ) {
+    // A cancelled unload or a closing window drops its sender without replying.
+    fn begin_container_move(&mut self, catalog: Arc<SpaceCatalog>, send: mpsc::Sender<u64>) {
         self.publish_spaces();
         self.sync_space_catalog();
         if self.browser.catalog.entries() == catalog.entries()
-            && let Some(moves) = self.container_moves(catalog)
+            && let Some(moves) = self.container_moves(&catalog)
         {
             let tabs = moves.into_iter().flat_map(|space| space.tabs).collect();
-            self.begin_close(tabs, CloseAction::MoveSpaces(send));
+            self.begin_close(tabs, CloseAction::MoveSpaces(catalog, send));
         }
+    }
+
+    pub(in crate::app) fn finish_container_move(
+        &mut self,
+        catalog: &SpaceCatalog,
+        approved: &[TabId],
+        send: &mpsc::Sender<u64>,
+    ) {
+        if self.move_container_tabs(catalog, approved) && send.send(self.window_id).is_err() {
+            self.reload_shared_spaces();
+        }
+    }
+
+    fn move_container_tabs(&mut self, catalog: &SpaceCatalog, approved: &[TabId]) -> bool {
+        self.publish_spaces();
+        self.sync_space_catalog();
+        if self.browser.catalog.entries() != catalog.entries() {
+            return false;
+        }
+        let Some(moves) = self
+            .container_moves(catalog)
+            .filter(|moves| moves.iter().flat_map(|space| &space.tabs).eq(approved))
+        else {
+            return false;
+        };
+        for SpaceMove { space, site, tabs } in moves {
+            if !tabs.is_empty() {
+                let Some(copies) = self.browser.reopen_space_tabs(space.id, site, &tabs) else {
+                    return false;
+                };
+                self.rebind_reloaded_tabs(&copies);
+                if self.browser.active_space() == space.id {
+                    crate::ui::dismiss_tab_preview(self);
+                    self.refresh_active_page();
+                }
+            }
+            // New tabs here must not use the container while other windows are still moving.
+            // Change the published copy too, or the next save would share this early.
+            self.browser.set_space_container(space.id, None);
+            if let Some((published, _)) = &mut self.spaces_ui.published {
+                published.set_default_container(space.id, None);
+            }
+        }
+        true
+    }
+
+    fn reload_shared_spaces(&mut self) {
+        self.publish_spaces();
+        self.browser.catalog = Arc::clone(&self.session_shared().sessions().catalog);
+        self.load_catalog_spaces(self.browser.active_profile(), false);
     }
 
     pub(in crate::app) fn poll_container_move(&mut self, tx: &mut Tx) -> bool {
@@ -154,8 +215,8 @@ impl AppState {
         };
         loop {
             match pending.replies.try_recv() {
-                Ok((window, tabs)) => {
-                    pending.approved.insert(window, tabs);
+                Ok(window) => {
+                    pending.moved.insert(window);
                 }
                 Err(mpsc::TryRecvError::Empty) => {
                     tx.wake_after(Duration::from_millis(50));
@@ -164,63 +225,23 @@ impl AppState {
                 Err(mpsc::TryRecvError::Disconnected) => break,
             }
         }
-        let mut pending = self.spaces_ui.moving.take().unwrap();
-        let handles = self.other_windows();
-        if pending.approved.len() != pending.windows {
+        let pending = self.spaces_ui.moving.take().unwrap();
+        self.publish_spaces();
+        let windows = self.other_windows();
+        if pending.moved.len() != pending.others.len() + 1 {
             self.toasts.show(tx, BUSY);
         } else if self.settings.containers_enabled
             || self.session_shared().sessions().catalog.entries() != pending.catalog.entries()
-            || handles.len() + 1 != pending.windows
-            || handles.keys().any(|id| !pending.approved.contains_key(id))
+            || windows.keys().any(|id| !pending.moved.contains(id))
         {
             self.toasts.show(tx, CHANGED);
-        } else if self.apply_container_move(
-            &pending.catalog,
-            &pending.approved[&self.window_id],
-            tx,
-        ) {
+        } else {
             // Include saved Spaces outside this window's limit.
             let shared = self.session_shared();
             Arc::make_mut(&mut shared.sessions().catalog).reset_containers();
-            self.sync_space_catalog();
-            self.persist_session();
-            for (id, handle) in handles {
-                let catalog = pending.catalog.clone();
-                let tabs = pending.approved.remove(&id).unwrap();
-                handle.update(move |state, tx| {
-                    state.sync_space_catalog();
-                    state.apply_container_move(&catalog, &tabs, tx);
-                });
-            }
         }
-        true
-    }
-
-    fn apply_container_move(
-        &mut self,
-        catalog: &SpaceCatalog,
-        approved: &[TabId],
-        tx: &mut Tx,
-    ) -> bool {
-        let Some(moves) = self
-            .container_moves(catalog)
-            .filter(|moves| moves.iter().flat_map(|space| &space.tabs).eq(approved))
-        else {
-            self.toasts.show(tx, CHANGED);
-            return false;
-        };
-        for SpaceMove {
-            space,
-            target,
-            tabs,
-        } in moves
-        {
-            let approved = (!tabs.is_empty()).then_some(tabs.as_slice());
-            if let Err(error) = self.commit_space_edit(space, target, approved) {
-                self.toasts.show(tx, error);
-                return false;
-            }
-        }
+        self.reload_shared_spaces();
+        self.persist_session();
         true
     }
 }

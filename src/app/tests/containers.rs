@@ -664,7 +664,7 @@ fn moving_spaces_back_includes_saved_spaces_beyond_the_window_limit() {
 }
 
 #[test]
-fn declining_a_reload_cancels_the_whole_move_and_explains_why() {
+fn declining_a_reload_keeps_this_windows_tabs_and_explains_why() {
     let root = tempfile::tempdir().unwrap();
     let host = crate::profiles::host(Paths::for_profile_root(root.path())).unwrap();
     let home = ProfileId::DEFAULT;
@@ -715,6 +715,53 @@ fn declining_a_reload_cancels_the_whole_move_and_explains_why() {
             .message
             .contains("stayed open")
     );
+    crate::app::unregister_window(state.window_id);
+}
+
+#[test]
+fn an_unfinished_move_keeps_the_shared_containers_so_it_can_be_repeated() {
+    let root = tempfile::tempdir().unwrap();
+    let host = crate::profiles::host(Paths::for_profile_root(root.path())).unwrap();
+    let home = ProfileId::DEFAULT;
+    let lease = host.services(home).unwrap().lease();
+    let named = Some(lease.create_container("Work", "blue").unwrap().raw());
+    let mut state = AppState::new(Some("elaris://settings"));
+    let space = state.browser.active_space();
+    state.browser.set_space_container(space, named);
+    let tab = state.browser.open_tab(MAIL).unwrap();
+    state.publish_spaces();
+    // This window never runs, so it never answers.
+    let silent = AppState::new_window();
+    let other = silent.window_id;
+    let app = elaris_ui::App::new(crate::app_spec(AppState::new_window, false))
+        .init(AppState::new_window);
+    crate::app::register_app_handle(other, app.handle());
+    drop(silent);
+
+    let mut tx = Tx::default();
+    state.ask_move_spaces();
+    state.move_spaces_back(&mut tx);
+    assert!(state.browser.tab(tab).is_none());
+    let page = state.browser.open_tab(MAIL).unwrap();
+    assert!(state.browser.tab(page).unwrap().default_context());
+    state.publish_spaces();
+    let shared = state.session_shared();
+    let saved = || shared.sessions().catalog.entries()[0].default_container;
+    assert_eq!(saved(), named);
+    assert!(!state.poll_container_move(&mut tx));
+
+    crate::app::unregister_window(other);
+    drop(app);
+    assert!(state.poll_container_move(&mut tx));
+    let toast = &state.toasts.shown.last().unwrap().toast.message;
+    assert!(toast.contains("Try again"));
+    assert_eq!(saved(), named);
+    let current = state.browser.spaces().get(space).unwrap();
+    assert_eq!(current.default_container, named);
+
+    state.ask_move_spaces();
+    state.move_spaces_back(&mut tx);
+    assert_eq!((state.container_space_count(), saved()), (0, None));
     crate::app::unregister_window(state.window_id);
 }
 

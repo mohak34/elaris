@@ -22,7 +22,10 @@ pub(super) enum CloseAction {
     DeleteSpace(Box<super::space_delete::DeleteSpace>),
     Archive,
     ReloadAs(SpaceId, crate::tab::Site),
-    MoveSpaces(std::sync::mpsc::Sender<(u64, Vec<TabId>)>),
+    MoveSpaces(
+        std::sync::Arc<elaris_session::SpaceCatalog>,
+        std::sync::mpsc::Sender<u64>,
+    ),
     /// Reopen the Space’s tabs with fresh identities after all their pages agree.
     SpaceProfile {
         edit: Box<elaris_session::spaces::Space>,
@@ -772,7 +775,7 @@ impl super::AppState {
         let (closes, keep) = match action {
             CloseAction::Tabs { keep } => (true, keep),
             CloseAction::Archive
-            | CloseAction::MoveSpaces(_)
+            | CloseAction::MoveSpaces(..)
             | CloseAction::SpaceProfile { .. }
             | CloseAction::DeleteSpace(_)
             | CloseAction::ReloadAs(..)
@@ -831,8 +834,8 @@ impl super::AppState {
         }
 
         let keep = match close.action {
-            CloseAction::MoveSpaces(approved) => {
-                let _ = approved.send((self.window_id, close.targets));
+            CloseAction::MoveSpaces(catalog, moved) => {
+                self.finish_container_move(&catalog, &close.targets, &moved);
                 return false;
             }
             CloseAction::DeleteSpace(delete) => {
@@ -1031,7 +1034,7 @@ impl super::AppState {
                     !matches!(
                         close.action,
                         CloseAction::Archive
-                            | CloseAction::MoveSpaces(_)
+                            | CloseAction::MoveSpaces(..)
                             | CloseAction::SpaceProfile { .. }
                             | CloseAction::DeleteSpace(_)
                             | CloseAction::ReloadAs(..)
