@@ -63,8 +63,8 @@ pub(super) fn note_tab_memory(polled: &Polled) {
 }
 
 impl AppState {
-    /// The menu acts on its own tab unless that tab belongs to the selection. Without
-    /// a menu the keyboard acts on the selection, even if the active tab was deselected.
+    /// The menu acts on its own tab unless it belongs to the selection. The global
+    /// shortcut uses the selection even when another tab's menu is open.
     pub(crate) fn hibernate_targets(&self, menu_tab: Option<TabId>) -> Vec<TabId> {
         let mut targets = if menu_tab.is_none_or(|id| self.tab_selected(id)) {
             self.selected_tabs()
@@ -83,7 +83,7 @@ impl AppState {
         if targets.is_empty() || self.browser.private || self.is_mini() {
             return;
         }
-        if menu_tab.is_some() {
+        if self.context_menu().is_some() {
             self.dismiss_context_menu();
         }
         if self.browser.engine_ready() {

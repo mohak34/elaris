@@ -1608,3 +1608,31 @@ fn hibernate_shortcut_waits_for_every_page_before_moving_to_an_unselected_tab() 
         }
     }
 }
+
+#[test]
+fn hibernate_shortcut_ignores_an_unselected_tabs_menu() {
+    let (mut state, tabs) = six_tabs();
+    let (engine, fake) = crate::engine::Engine::fake();
+    state.browser.connect(engine);
+    state.tab_selection = tabs[1..3].to_vec();
+    let mut ui = sidebar_window(state);
+    ui.set_on_key_capture(Some(crate::shortcuts::capture));
+    ui.on_key = Some(crate::shortcuts::on_key);
+    for &id in &tabs[1..4] {
+        ui.state.browser.tab_mut(id).unwrap().engine.pending_load = None;
+    }
+    right_click_tab(&mut ui, tabs[3]);
+    ui.key(KeyEvent {
+        key: Key::Command('s'),
+        mods: Mods {
+            alt: true,
+            ..command()
+        },
+    });
+    ui.frame(0.1);
+    for &id in &tabs[1..3] {
+        answer_hibernate(&mut ui.state, &fake, id, true);
+    }
+    assert!(ui.state.closing_tabs.is_empty());
+    assert!(ui.state.context_menu().is_none());
+}

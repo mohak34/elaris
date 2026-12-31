@@ -229,9 +229,7 @@ pub(crate) fn capture(state: &mut AppState, event: &KeyEvent, tx: &mut Tx) -> bo
         && state.open_menu_submenu.is_none()
     {
         state.claim_keybindings();
-        if menu_letter(event).and_then(owner) == Some(Shortcut::SleepTabMenu)
-            || shortcut(event, tx) == Some(Shortcut::SleepTab)
-        {
+        if menu_letter(event).and_then(owner) == Some(Shortcut::SleepTabMenu) {
             dispatch(state, Shortcut::SleepTabMenu, tx);
             return true;
         }
@@ -529,10 +527,11 @@ pub(crate) fn dispatch_with_repeat(
             }
         }
         Shortcut::SleepTab | Shortcut::SleepTabMenu => {
-            let target = state.context_menu().and_then(|(tab, _)| tab);
-            if shortcut == Shortcut::SleepTabMenu && target.is_none() {
-                return;
-            }
+            let target = match (shortcut, state.context_menu()) {
+                (Shortcut::SleepTab, _) => None,
+                (_, Some((Some(tab), _))) => Some(tab),
+                _ => return,
+            };
             state.hibernate(target);
             if state.browser.active_tab().map(Tab::id) != active {
                 tx.focus(ui::viewport::focus_key(&state.browser), false);
