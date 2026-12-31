@@ -616,6 +616,38 @@ fn stranded_favourites_recheck_settings_after_a_history_clear() {
 }
 
 #[test]
+fn stranded_favourites_restore_settings_alongside_another_profiles_settings() {
+    let mut desk = Desk::new();
+    let (work, space, _, _) = with_favourites(&mut desk);
+    let receiving = desk.host.create("Research").unwrap();
+    let state = &mut desk.state;
+    state.represent_profile(receiving.raw()).unwrap();
+    state.browser.set_space_profile(desk.space, receiving);
+    let settings = "elaris://settings";
+    state
+        .browser
+        .restore_tab_into(settings, "", true, TabSection::Favourite, space, work)
+        .unwrap();
+    // Keep the first Space active so its regular Settings tab precedes the hidden favourite.
+    let first = state.browser.spaces().first();
+    state.browser.focus_space(first);
+    state.follow_space_profile();
+    state.browser.open_tab(settings).unwrap();
+    ask_about_favourites(state, space);
+    answer(state, FavouriteFate::Move);
+    state.delete_space_confirmed(&mut Tx::default());
+    finish_erase(state);
+    assert!(!state.browser.spaces().contains(space));
+    assert_eq!(
+        restored_settings_tabs(state),
+        [
+            (HOME, TabSection::Regular),
+            (receiving, TabSection::Favourite)
+        ]
+    );
+}
+
+#[test]
 fn stranded_favourites_require_a_new_confirmation_after_repinning() {
     let mut desk = Desk::new();
     let (_, space, [mail, _], _) = with_favourites(&mut desk);

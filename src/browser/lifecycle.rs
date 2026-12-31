@@ -234,11 +234,18 @@ impl Browser {
             let container =
                 elaris_core::context::ContainerId::from_raw(session.tab_container(index)?)?;
             let kept = kept_favourites.get(&index).copied();
-            let space = kept.filter(|space| self.spaces.contains(*space));
-            let owner = (
-                space.unwrap_or(spaces[index]),
-                self.site(profile, container)?,
-            );
+            // Shared favourites aren't listed under a Space. Check singleton pages in a
+            // Space that shows this favourite, even when the first has another profile.
+            let saved_space = spaces[index];
+            let space = if let Some(space) = kept.filter(|space| self.spaces.contains(*space)) {
+                space
+            } else if section == TabSection::Favourite && self.space_profile(saved_space) != profile
+            {
+                self.last_space_of(profile).unwrap_or(saved_space)
+            } else {
+                saved_space
+            };
+            let owner = (space, self.site(profile, container)?);
             let home = restore_home.contains(&profile);
             let mut tab = self.saved_page(saved, deferred, section, owner, home)?;
             tab.set_favourite_space(kept);
