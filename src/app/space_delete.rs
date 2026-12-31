@@ -168,8 +168,7 @@ impl DeleteSpace {
                 .and_then(|pin| InternalRoute::parse(&pin.url));
             let is_settings = |route: &InternalRoute| route.page() == Some(InternalPage::Settings);
             if (arriving && tab.internal.as_ref().is_some_and(is_settings))
-                || (pinned.as_ref().is_some_and(is_settings)
-                    && state.profile_settings(tab.profile()).pinned_restore_home)
+                || (pinned.as_ref().is_some_and(is_settings) && state.restores_pinned_page(tab))
             {
                 return Err("Only one Settings tab can open in a Space.");
             }

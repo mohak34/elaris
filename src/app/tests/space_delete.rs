@@ -542,10 +542,23 @@ fn stranded_favourites_check_settings_in_each_space_that_will_show_them() {
     assert_eq!(browser.tab(existing).unwrap().space(), sibling);
 }
 
-#[test]
-fn stranded_favourites_recheck_the_receiving_profiles_settings_restore_preference() {
-    let mut desk = Desk::new();
-    let (work, space, _, _) = with_favourites(&mut desk);
+fn restored_settings_tabs(state: &AppState) -> Vec<(ProfileId, TabSection)> {
+    let bytes = elaris_session::encode(&[state.session_snapshot()], true).unwrap();
+    let saved = elaris_session::decode(&bytes).unwrap().unwrap().remove(0);
+    let mut restored = AppState::build(None, false);
+    restored.restore_session(&saved);
+    crate::app::unregister_window(restored.window_id);
+    restored
+        .browser
+        .tabs()
+        .iter()
+        .filter(|tab| tab.url == "elaris://settings")
+        .map(|tab| (tab.profile(), tab.section()))
+        .collect()
+}
+
+fn confirm_settings_move(desk: &mut Desk) -> (SpaceId, TabId, TabId) {
+    let (work, space, _, _) = with_favourites(desk);
     let state = &mut desk.state;
     state.browser.set_space_container(desk.space, None);
     state.browser.focus_space(desk.space);
@@ -563,12 +576,43 @@ fn stranded_favourites_recheck_the_receiving_profiles_settings_restore_preferenc
     state.settings.pinned_restore_home = false;
     ask_about_favourites(state, space);
     answer(state, FavouriteFate::Move);
+    (space, pin, existing)
+}
+
+#[test]
+fn stranded_favourites_recheck_the_receiving_profiles_settings_restore_preference() {
+    let mut desk = Desk::new();
+    let (space, pin, existing) = confirm_settings_move(&mut desk);
+    let state = &mut desk.state;
     state.settings.pinned_restore_home = true;
     state.delete_space_confirmed(&mut Tx::default());
     assert!(state.browser.spaces().contains(space));
     assert!(state.browser.tab(pin).is_some());
     assert_eq!(state.browser.tab(existing).unwrap().url, MAIL);
     assert!(toast(state).contains("changed"));
+}
+
+#[test]
+fn stranded_favourites_recheck_settings_after_a_history_clear() {
+    let mut desk = Desk::new();
+    let (space, pin, existing) = confirm_settings_move(&mut desk);
+    let state = &mut desk.state;
+    let work = state.browser.space_profile(space);
+    state.clear_saved_history(HOME).unwrap();
+    assert_eq!(state.browser.tab(existing).unwrap().url, MAIL);
+    state.delete_space_confirmed(&mut Tx::default());
+    assert!(state.browser.tab(pin).is_some());
+    let restored = restored_settings_tabs(state);
+    assert!(restored.contains(&(HOME, TabSection::Pinned)));
+    assert!(restored.contains(&(work, TabSection::Favourite)));
+
+    // A new navigation after the cutoff can be saved again.
+    state
+        .browser
+        .navigate(existing, "https://new.example/")
+        .unwrap();
+    ask_about_favourites(state, space);
+    answer(state, FavouriteFate::Move);
 }
 
 #[test]
