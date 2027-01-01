@@ -8,7 +8,7 @@ import json
 import os
 import re
 import subprocess
-from datetime import datetime
+from datetime import datetime, timedelta
 
 REPOSITORY = "obliqueco/elaris"
 GIB = 1024**3
@@ -20,6 +20,13 @@ JOBS = {
     "Browser tests": "browser-tests-Linux-x64",
     "Linux updater security tests (x86_64)": "linux-updater-Linux-x64",
     "Linux updater security tests (aarch64)": "linux-updater-Linux-arm64",
+}
+PATH_JOBS = {
+    "windows / Windows x64": "windows-Windows-X64",
+    "macos / macOS validation": "macos-macOS-ARM64",
+    "Check (ubuntu-26.04)": "check-Linux-X64",
+    "Check (ubuntu-26.04-arm)": "check-Linux-ARM64",
+    "Browser tests": "browser-tests-Linux-X64",
 }
 
 
@@ -39,11 +46,15 @@ def inventory() -> list[dict]:
     return caches
 
 
-def exact_restore(job: dict) -> str | None:
-    # rust-cache exposes only a boolean output. The restore log identifies the exact key.
+def exact_restores(job: dict) -> list[str]:
     log = api(f"jobs/{int(job['id'])}/logs", "--allow-escape-sequences")
-    matches = re.findall(rb'^\S+Z Restored from cache key "([\w-]+)" full match: true\.\r?$', log, re.MULTILINE)
-    return matches[0].decode() if len(matches) == 1 else None
+    matches = re.findall(rb'^\S+Z Restored from cache key "(v0-rust-[\w-]+)" full match: true\.\r?$', log, re.MULTILINE)
+    keys = [matches[0].decode()] if len(matches) == 1 else []
+    # Only the timestamp validator prints this, after the exact workspace restore succeeds.
+    paths = re.findall(rb"^\S+Z Restored Rust path dependencies from (rust-path-v2-[\w-]+)\r?$", log, re.MULTILINE)
+    if len(paths) == 1 and b"Not reusing Rust path dependencies" not in log:
+        keys.append(paths[0].decode())
+    return keys
 
 
 def timestamp(value: str) -> datetime:
@@ -54,16 +65,23 @@ def candidates(caches: list[dict], job: dict, *, restored_key: str | None = None
     family = JOBS.get(job["name"])
     if not family or job["conclusion"] != "success":
         return []
-    pattern = re.compile(rf"v0-rust-{family}-[0-9a-f]{{8}}-[0-9a-f]{{8}}")
+    patterns = [rf"v0-rust-{family}-[0-9a-f]{{8}}-[0-9a-f]{{8}}"]
+    if path_job := PATH_JOBS.get(job["name"]):
+        patterns.append(rf"rust-path-v2-{path_job}-[0-9a-f]{{16}}-[0-9a-f]{{64}}")
+    pattern = re.compile("|".join(patterns))
     entries = [c for c in caches if c["ref"] == "refs/heads/main" and pattern.fullmatch(c["key"])]
-    if len(entries) < 2:
+    workspaces = sum(c["key"].startswith("rust-path-v2-") for c in entries)
+    if len(entries) - workspaces < 2 and workspaces < 3:
         return []
-    key = exact_restore(job) if restored_key is None else restored_key
+    keys = exact_restores(job) if restored_key is None else [restored_key]
+    return [pair for key in keys for pair in older_entries(entries, key, timestamp(job["started_at"]))]
+
+
+def older_entries(entries: list[dict], key: str, started: datetime) -> list[tuple[dict, dict]]:
     matches = [c for c in entries if c["key"] == key]
     if len(matches) != 1:
         return []
     keep = matches[0]
-    started = timestamp(job["started_at"])
     if not keep["version"] or not timestamp(keep["created_at"]) < started <= timestamp(keep["last_accessed_at"]):
         return []
     # Only the dependency hash may change. Keep other toolchains and archive formats.
@@ -74,6 +92,11 @@ def candidates(caches: list[dict], job: dict, *, restored_key: str | None = None
     ]
     if any(timestamp(c["created_at"]) >= timestamp(keep["created_at"]) for c in siblings):
         return []
+    if key.startswith("rust-path-v2-") and siblings:
+        # PRs based on slightly older main commits can still need the previous workspace.
+        previous = max(timestamp(c["created_at"]) for c in siblings)
+        siblings = [c for c in siblings if timestamp(c["created_at"]) < previous]
+        started -= timedelta(hours=1)
     return [(c, keep) for c in siblings if timestamp(c["last_accessed_at"]) < started]
 
 

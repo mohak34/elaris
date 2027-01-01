@@ -23,6 +23,32 @@ HIT = f'2027-01-01T03:00:15.223Z Restored from cache key "{NEW["key"]}" full mat
 
 
 class CacheRetentionTests(unittest.TestCase):
+    def test_workspace_pruning_requires_a_verified_hit_and_preserves_recent_builds(self) -> None:
+        prefix = "rust-path-v2-check-Linux-X64-0123456789abcdef-"
+        old = {**OLD, "id": 21, "key": prefix + "1" * 64}
+        recent = {**old, "id": 22, "key": prefix + "2" * 64, "last_accessed_at": "2027-01-01T02:50:00Z"}
+        previous = {**old, "id": 23, "key": prefix + "3" * 64, "created_at": "2027-01-01T01:20:00Z"}
+        newest = {**NEW, "id": 24, "key": prefix + "4" * 64}
+        hit = f'2027-01-01T03:00:15Z Restored Rust path dependencies from {newest["key"]}\r\n'.encode()
+        caches = [old, recent, previous, newest,
+                  {**old, "id": 25, "key": old["key"].replace("X64", "ARM64")},
+                  {**old, "id": 26, "key": old["key"].replace("0123", "abcd")},
+                  {**old, "id": 27, "version": "other"},
+                  {**old, "id": 28, "ref": "refs/pull/2/merge"},
+                  {**old, "id": 29, "key": "rust-path-v1-" + "5" * 64}]
+        with patch.object(retention, "api", return_value=hit + HIT) as api:
+            self.assertEqual(retention.candidates(caches, JOB), [(old, newest)])
+            api.assert_called_once()
+            self.assertEqual(retention.candidates([OLD, NEW, *caches], JOB), [(OLD, NEW), (old, newest)])
+            self.assertEqual(retention.candidates(caches, {**JOB, "name": "Browser tests"}), [])
+            self.assertEqual(retention.candidates([old, newest], JOB), [])
+        for log in (HIT, hit * 2, hit + b"Not reusing Rust path dependencies: mismatch",
+                    hit.replace(newest["key"].encode(), previous["key"].encode())):
+            with patch.object(retention, "api", return_value=log):
+                self.assertEqual(retention.candidates(caches, JOB), [])
+        changed = {**old, "last_accessed_at": JOB["started_at"]}
+        self.assertEqual(retention.candidates([changed, previous, newest], JOB, restored_key=newest["key"]), [])
+
     def test_each_platform_prunes_only_its_own_verified_dependencies(self) -> None:
         for job, family in (("windows / Windows x64", "windows-x64-windows-Windows_NT-x64"),
                             ("macos / macOS validation", "bridge-macos-macos-Darwin-arm64")):
