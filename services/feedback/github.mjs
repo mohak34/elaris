@@ -39,10 +39,10 @@ export function issueContent(report) {
     .replaceAll(">", "&gt;")
     .replace(/[@#](?=\w)|\bGH-(?=\d)/gi, "<span>$&</span>")
     .replaceAll("\n", "<br>");
-  const setup = report.version && report.os ? `Elaris: ${report.version}\nOS: ${report.os}\n\n` : "";
+  const setup = report.version && report.os ? `\n\nElaris: ${report.version}\nOS: ${report.os}` : "";
   return {
     title: `[${report.kind === "bug" ? "Bug" : "Feedback"}] ${report.title.replaceAll("@", "＠")}`,
-    body: `Submitted from Elaris.\n\n${setup}<p>${description}</p>`,
+    body: `<p>${description}</p>\n\n---\n\nSubmitted from Elaris.${setup}`,
   };
 }
 

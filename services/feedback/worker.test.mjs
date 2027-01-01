@@ -46,28 +46,31 @@ test("publishes only approved report fields and returns the issue link", async (
 
 test("only suggestions can omit setup, without publishing placeholders or extra fields", async () => {
   const suggestion = { kind: "suggestion", title: "Extension shortcuts", description: "Bind a key to an extension action.", public: true };
+  let ticket;
   const response = await handle(request(suggestion), environment(), async (_, value) => {
-    assert.deepEqual(issueContent(value), {
-      title: "[Feedback] Extension shortcuts", body: `Submitted from Elaris.\n\n<p>${suggestion.description}</p>`,
-    });
+    ticket = issueContent(value);
     return expected;
   });
   assert.equal(response.status, 201);
+  assert.deepEqual(ticket, {
+    title: "[Feedback] Extension shortcuts",
+    body: `<p>${suggestion.description}</p>\n\n---\n\nSubmitted from Elaris.`,
+  });
   assert.ok(validate({ ...report, kind: "suggestion" }));
   for (const extra of [{ kind: "bug" }, { public: false }, { os: "linux" }, { version: "0.1.0" }, { author: "someone" }]) {
     assert.equal(validate({ ...suggestion, ...extra }), null);
   }
 });
 
-test("accepts prerelease and stable versions with the same public-issue flow", async () => {
+test("puts the version and OS below the report for prerelease and stable builds", async () => {
   for (const version of ["0.1.0-alpha.7", "0.1.0-beta.1", "0.1.0", "0.1.0-dev.1"]) {
+    let ticket;
     const response = await handle(request({ ...report, version }), environment(), async (_env, value) => {
-      const ticket = issueContent(value);
-      assert.ok(ticket.body.includes(`Elaris: ${version}`));
-      assert.ok(ticket.body.startsWith("Submitted from Elaris."));
+      ticket = issueContent(value);
       return expected;
     });
     assert.equal(response.status, 201);
+    assert.equal(ticket.body, `<p>${report.description}</p>\n\n---\n\nSubmitted from Elaris.\n\nElaris: ${version}\nOS: ${report.os}`);
   }
 });
 
