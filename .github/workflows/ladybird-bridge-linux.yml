@@ -224,6 +224,11 @@ jobs:
           ccache --zero-stats
           trap 'ccache --show-stats || true' EXIT
           runuser -u elaris-builder -- ./elaris engine build --jobs 4
+          runuser -u elaris-builder -- python3 - <<'PY'
+          from tools.elaris_cli.engine import local_runtime_is_current
+          if not local_runtime_is_current():
+              raise SystemExit("The freshly built Ladybird runtime was rejected by --fast")
+          PY
 
       - name: Run clang-tidy on Elaris C++ sources
         if: steps.runtime.outputs.hit != 'true'
