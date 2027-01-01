@@ -65,6 +65,7 @@ pub(super) struct ClosingTabs {
     targets: Vec<TabId>,
     action: CloseAction,
     regular_space: Option<SpaceId>,
+    extension_actions_at_preflight: Option<u64>,
     checking: usize,
     cancelled: bool,
     started: Instant,
@@ -94,6 +95,14 @@ impl ClosingTabs {
     }
 
     fn targets_intact(&self, browser: &Browser) -> bool {
+        if let Some(generation) = self.extension_actions_at_preflight {
+            return generation == Browser::extension_action_generation()
+                && self.targets.iter().all(|&id| {
+                    browser
+                        .tab(id)
+                        .is_some_and(|tab| tab.move_preflight_intact.get())
+                });
+        }
         if let CloseAction::Tabs { keep: Some(id) } = self.action {
             let Some(tab) = browser.tab(id) else {
                 return false;
@@ -106,9 +115,6 @@ impl ClosingTabs {
         }
         self.targets.iter().all(|&id| {
             browser.tab(id).is_some_and(|tab| {
-                if matches!(self.action, CloseAction::MoveSpaces(..)) {
-                    return tab.move_preflight_intact.get();
-                }
                 self.regular_space.is_none_or(|space| {
                     tab.section() == TabSection::Regular && tab.space() == space
                 })
@@ -810,11 +816,28 @@ impl super::AppState {
                 }
             }
         }
+        let extension_actions_at_preflight = if matches!(action, CloseAction::MoveSpaces(..)) {
+            // Ladybird may dismiss an existing dialog when asked to check beforeunload.
+            let tabs = targets.iter().map(|&id| self.browser.tab(id));
+            if tabs
+                .clone()
+                .any(|tab| tab.is_none_or(|tab| tab.page_dialog.is_some()))
+            {
+                return false;
+            }
+            for tab in tabs.flatten() {
+                tab.move_preflight_intact.set(true);
+            }
+            Some(Browser::extension_action_generation())
+        } else {
+            None
+        };
         self.cancel_tab_drag();
         self.advance_close(ClosingTabs {
             targets,
             action,
             regular_space,
+            extension_actions_at_preflight,
             checking: 0,
             cancelled: false,
             started: Instant::now(),

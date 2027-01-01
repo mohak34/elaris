@@ -166,14 +166,7 @@ impl AppState {
         if self.browser.catalog.entries() == catalog.entries()
             && let Some(moves) = self.container_moves(&catalog)
         {
-            let tabs: Vec<_> = moves.into_iter().flat_map(|space| space.tabs).collect();
-            // Even the first unload prompt leaves every other target editable.
-            for &id in &tabs {
-                let Some(tab) = self.browser.tab(id) else {
-                    return;
-                };
-                tab.move_preflight_intact.set(true);
-            }
+            let tabs = moves.into_iter().flat_map(|space| space.tabs).collect();
             self.begin_close(tabs, CloseAction::MoveSpaces(catalog, send));
         }
     }

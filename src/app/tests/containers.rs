@@ -733,12 +733,9 @@ fn accept_leave_prompt(state: &mut AppState, fake: &FakeEngine, tab: TabId) {
     approve_close(state, fake, tab);
 }
 
-#[test]
-fn moving_spaces_back_keeps_a_page_edited_while_another_prompts() {
-    use elaris::engine_api::devtools::{Command as DevTools, Event};
-
-    let root = tempfile::tempdir().unwrap();
-    let host = crate::profiles::host(Paths::for_profile_root(root.path())).unwrap();
+fn move_back_pages(
+    host: &crate::profiles::Profiles,
+) -> (AppState, FakeEngine, ContainerId, [TabId; 2]) {
     let lease = host.services(ProfileId::DEFAULT).unwrap().lease();
     let named = lease.create_container("Work", "blue").unwrap();
     let mut state = AppState::new(Some("elaris://settings"));
@@ -754,6 +751,66 @@ fn moving_spaces_back_keeps_a_page_edited_while_another_prompts() {
         assert!(tab.engine.opened);
         tab.engine.pending_load = None;
     }
+    (state, fake, named, [first, second])
+}
+
+#[test]
+fn moving_spaces_back_preserves_an_ordinary_page_prompt() {
+    use crate::engine::{TabUpdate, Update};
+    use elaris::engine_api::{PageDialog, PageDialogKind};
+
+    for already_moving in [false, true] {
+        let root = tempfile::tempdir().unwrap();
+        let host = crate::profiles::host(Paths::for_profile_root(root.path())).unwrap();
+        let (mut state, fake, named, [first, second]) = move_back_pages(&host);
+        let mut tx = Tx::default();
+        if already_moving {
+            state.ask_move_spaces();
+            state.move_spaces_back(&mut tx);
+            show_leave_prompt(&mut state, &fake, first);
+        }
+        let prompt = PageDialog {
+            request_id: 42,
+            kind: PageDialogKind::Prompt,
+            message: "Subject".into(),
+            default_text: String::new(),
+        };
+        fake.updates
+            .send(Update::Tab(second, TabUpdate::PageDialog(Some(prompt))))
+            .unwrap();
+        let polled = state.browser.poll();
+        state.poll_tab_close(&polled, &mut tx);
+        let page = state.browser.tab_mut(second).unwrap();
+        let dialog = page.page_dialog.as_mut().unwrap();
+        dialog.response.replace_text("draft");
+        if already_moving {
+            accept_leave_prompt(&mut state, &fake, first);
+            state.poll_container_move(&mut tx);
+        } else {
+            state.ask_move_spaces();
+            state.move_spaces_back(&mut tx);
+        }
+        // Native preflight can dismiss an ordinary prompt before asking the page to leave.
+        let mut commands = fake.commands.try_iter();
+        assert!(!commands.any(|c| matches!(c, Command::PreflightClose(_))));
+        assert!(!state.moving_spaces());
+        assert_eq!(state.container_space_count(), 1);
+        let page = state.browser.tab(second).unwrap();
+        assert_eq!(page.container_id(), named);
+        let dialog = page.page_dialog.as_ref().unwrap();
+        assert_eq!(dialog.request_id, 42);
+        assert_eq!(dialog.response.text, "draft");
+        crate::app::unregister_window(state.window_id);
+    }
+}
+
+#[test]
+fn moving_spaces_back_keeps_a_page_edited_while_another_prompts() {
+    use elaris::engine_api::devtools::{Command as DevTools, Event};
+
+    let root = tempfile::tempdir().unwrap();
+    let host = crate::profiles::host(Paths::for_profile_root(root.path())).unwrap();
+    let (mut state, fake, named, [first, second]) = move_back_pages(&host);
 
     let mut tx = Tx::default();
     for (asking, edited) in [(first, second), (second, first)] {
@@ -784,23 +841,34 @@ fn moving_spaces_back_keeps_a_page_edited_while_another_prompts() {
         }
     }
 
-    for command in [
-        ViewCommand::ExtensionShortcut("Alt+Shift+Y".into()),
-        ViewCommand::ExtensionMenuItem(41),
-        ViewCommand::Extension(elaris::ladybird::ExtensionCommand::Click(7)),
-    ] {
-        state.ask_move_spaces();
-        state.move_spaces_back(&mut tx);
-        approve_close(&mut state, &fake, first);
-        show_leave_prompt(&mut state, &fake, second);
-        state.activate(first);
-        state.browser.send(first, command);
-        state.activate(second);
-        accept_leave_prompt(&mut state, &fake, second);
-        assert!(state.poll_container_move(&mut tx));
-        assert_eq!(state.container_space_count(), 1);
-        for id in [first, second] {
-            assert_eq!(state.browser.tab(id).unwrap().container_id(), named);
+    // A Favourite stays in the container, but its extension can still edit either target.
+    let favourite = state.browser.open_tab("https://fav.example/").unwrap();
+    state
+        .browser
+        .move_tab_to(favourite, TabSection::Favourite, 0)
+        .unwrap();
+    let page = state.browser.tab_mut(favourite).unwrap();
+    assert!(page.engine.opened);
+    page.engine.pending_load = None;
+    for source in [first, favourite] {
+        for command in [
+            ViewCommand::ExtensionShortcut("Alt+Shift+Y".into()),
+            ViewCommand::ExtensionMenuItem(41),
+            ViewCommand::Extension(elaris::ladybird::ExtensionCommand::Click(7)),
+        ] {
+            state.ask_move_spaces();
+            state.move_spaces_back(&mut tx);
+            approve_close(&mut state, &fake, first);
+            show_leave_prompt(&mut state, &fake, second);
+            state.activate(source);
+            state.browser.send(source, command);
+            state.activate(second);
+            accept_leave_prompt(&mut state, &fake, second);
+            assert!(state.poll_container_move(&mut tx));
+            assert_eq!(state.container_space_count(), 1);
+            for id in [first, second] {
+                assert_eq!(state.browser.tab(id).unwrap().container_id(), named);
+            }
         }
     }
 
@@ -846,6 +914,7 @@ fn moving_spaces_back_keeps_a_page_edited_while_another_prompts() {
     for id in [first, second] {
         assert!(state.browser.tab(id).is_none());
     }
+    assert_eq!(state.browser.tab(favourite).unwrap().container_id(), named);
     crate::app::unregister_window(state.window_id);
 }
 
