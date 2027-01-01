@@ -48,7 +48,7 @@ def timestamp(value: str) -> datetime:
     return datetime.fromisoformat(value.replace("Z", "+00:00"))
 
 
-def candidates(caches: list[dict], job: dict) -> list[tuple[dict, dict]]:
+def candidates(caches: list[dict], job: dict, *, restored_key: str | None = None) -> list[tuple[dict, dict]]:
     family = JOBS.get(job["name"])
     if not family or job["conclusion"] != "success":
         return []
@@ -56,7 +56,7 @@ def candidates(caches: list[dict], job: dict) -> list[tuple[dict, dict]]:
     entries = [c for c in caches if c["ref"] == "refs/heads/main" and pattern.fullmatch(c["key"])]
     if len(entries) < 2:
         return []
-    key = exact_restore(job)
+    key = exact_restore(job) if restored_key is None else restored_key
     matches = [c for c in entries if c["key"] == key]
     if len(matches) != 1:
         return []
@@ -91,17 +91,17 @@ def main() -> None:
     print(f"Repository cache usage is {used / GIB:.2f} GiB.")
     if used >= 8 * GIB:
         print("::warning::Repository cache usage has reached 8 GiB.")
-    pairs = [(old, keep) for job in jobs for old, keep in candidates(caches, job)]
+    pairs = [(job, old, keep) for job in jobs for old, keep in candidates(caches, job)]
     approved = set(args.prune.split()) if args.prune else set()
-    # Fetching job logs can take time. Skip any pair that changed while we verified it.
-    current = {c["id"]: c for c in inventory()} if approved and pairs else {}
+    # A newer sibling can appear while we fetch job logs, even if both records are unchanged.
+    current = inventory() if approved and pairs else []
     report = []
     saved = 0
     action = "Removed" if args.prune is not None else "Would remove"
-    for old, keep in pairs:
+    for job, old, keep in pairs:
         pair = f"{int(old['id'])}:{int(keep['id'])}"
         if args.prune is not None:
-            if pair not in approved or current.get(old["id"]) != old or current.get(keep["id"]) != keep:
+            if pair not in approved or (old, keep) not in candidates(current, job, restored_key=keep["key"]):
                 continue
             api(f"caches/{int(old['id'])}", "--method", "DELETE")
         report.append(pair)
