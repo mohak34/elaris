@@ -90,6 +90,30 @@ class CacheRetentionTests(unittest.TestCase):
                 retention.main()
                 self.assertEqual(caches, [OLD, NEW, extra])
 
+    def test_pruning_skips_second_delete_when_shared_replacement_disappears(self) -> None:
+        second = {**OLD, "id": 12, "key": PREFIX + "aaaaaaaa"}
+        caches = [OLD, second, NEW]
+        deleted = []
+
+        def request(endpoint: str, *options: str) -> bytes:
+            if options == ("--method", "DELETE"):
+                deleted.append(endpoint)
+                caches[:] = [second]
+                return b""
+            if endpoint == "jobs/20/logs":
+                return HIT
+            responses = {
+                "runs/1": RUN,
+                "runs/1/jobs?per_page=100": {"jobs": [JOB]},
+                "caches?per_page=100": [{"total_count": len(caches), "actions_caches": caches}],
+            }
+            return json.dumps(responses[endpoint]).encode()
+
+        with patch.object(sys, "argv", ["report", "1", "--prune", "10:11 12:11"]), \
+                patch.object(retention, "api", side_effect=request), redirect_stdout(io.StringIO()):
+            retention.main()
+        self.assertEqual(deleted, ["caches/10"])
+
     def test_report_is_read_only_and_pruning_rechecks_both_ids(self) -> None:
         deleted = []
         other = {**OLD, "id": 42, "key": "windows-vcpkg-x64-windows-llvm22", "size_in_bytes": 7 * retention.GIB}

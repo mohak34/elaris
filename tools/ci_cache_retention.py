@@ -93,15 +93,14 @@ def main() -> None:
         print("::warning::Repository cache usage has reached 8 GiB.")
     pairs = [(job, old, keep) for job in jobs for old, keep in candidates(caches, job)]
     approved = set(args.prune.split()) if args.prune else set()
-    # A newer sibling can appear while we fetch job logs, even if both records are unchanged.
-    current = inventory() if approved and pairs else []
     report = []
     saved = 0
     action = "Removed" if args.prune is not None else "Would remove"
     for job, old, keep in pairs:
         pair = f"{int(old['id'])}:{int(keep['id'])}"
         if args.prune is not None:
-            if pair not in approved or (old, keep) not in candidates(current, job, restored_key=keep["key"]):
+            # A newer sibling can appear during log lookup or between deletions.
+            if pair not in approved or (old, keep) not in candidates(inventory(), job, restored_key=keep["key"]):
                 continue
             api(f"caches/{int(old['id'])}", "--method", "DELETE")
         report.append(pair)
