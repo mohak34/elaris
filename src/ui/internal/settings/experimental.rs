@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
-use super::{PageContext, entry::Entry, row::preference, section};
+use super::row::{marked, preference};
+use super::{PageContext, entry::Entry, section};
 use crate::app::AppState;
 use crate::ui::components::widgets;
 use crate::ui::theme;
@@ -43,10 +44,17 @@ const EXPERIMENTS: &[Experiment] = &[
     },
 ];
 
+const MOVE_SPACES: Entry = Entry::new(
+    "move-spaces",
+    "Move Back…",
+    "Return each Space to its profile’s original container.",
+)
+.when(|state| state.container_space_count() > 0);
+
 pub(super) const ENTRIES: &[&Entry] = &{
-    let mut entries = [&EXPERIMENTS[0].entry; EXPERIMENTS.len()];
+    let mut entries = [&MOVE_SPACES; EXPERIMENTS.len() + 1];
     let mut i = 0;
-    while i < entries.len() {
+    while i < EXPERIMENTS.len() {
         entries[i] = &EXPERIMENTS[i].entry;
         i += 1;
     }
@@ -69,15 +77,16 @@ pub(super) fn sections(cx: &mut PageContext) -> Vec<El> {
         } else {
             (
                 format!("{count} Spaces still use containers"),
-                "Return each Space to its profile’s original container.",
+                MOVE_SPACES.description,
             )
         };
-        let action = Button::new("Move Back…")
+        let action = Button::new(MOVE_SPACES.title)
             .disabled(cx.state.moving_spaces())
             .on_press(AppState::ask_move_spaces)
             .build(&cx.kit)
-            .key("move-spaces");
-        rows.push(widgets::setting(cx, &title, description, action));
+            .key(MOVE_SPACES.id);
+        let row = widgets::setting(cx, &title, description, action);
+        rows.push(marked(cx, MOVE_SPACES.key(), row));
         if cx.state.spaces_ui.move_confirm.is_some() {
             move_dialog(cx, count);
         }
