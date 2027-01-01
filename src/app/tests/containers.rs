@@ -784,6 +784,26 @@ fn moving_spaces_back_keeps_a_page_edited_while_another_prompts() {
         }
     }
 
+    for command in [
+        ViewCommand::ExtensionShortcut("Alt+Shift+Y".into()),
+        ViewCommand::ExtensionMenuItem(41),
+        ViewCommand::Extension(elaris::ladybird::ExtensionCommand::Click(7)),
+    ] {
+        state.ask_move_spaces();
+        state.move_spaces_back(&mut tx);
+        approve_close(&mut state, &fake, first);
+        show_leave_prompt(&mut state, &fake, second);
+        state.activate(first);
+        state.browser.send(first, command);
+        state.activate(second);
+        accept_leave_prompt(&mut state, &fake, second);
+        assert!(state.poll_container_move(&mut tx));
+        assert_eq!(state.container_space_count(), 1);
+        for id in [first, second] {
+            assert_eq!(state.browser.tab(id).unwrap().container_id(), named);
+        }
+    }
+
     state.browser.toggle_devtools(first, false);
     state
         .browser
