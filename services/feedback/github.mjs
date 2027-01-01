@@ -31,13 +31,13 @@ async function github(path, token, body) {
 }
 
 export function issueContent(report) {
-  // A single HTML block keeps Markdown literal. Split @ and # from their targets
-  // because GitHub still auto-links mentions and issue references inside HTML.
+  // A single HTML block keeps Markdown literal. GitHub still auto-links mentions
+  // and issue references inside HTML, so separate their prefixes from the text.
   const description = report.description
     .replaceAll("&", "&amp;")
     .replaceAll("<", "&lt;")
     .replaceAll(">", "&gt;")
-    .replace(/[@#](?=\w)/g, "<span>$&</span>")
+    .replace(/[@#](?=\w)|\bGH-(?=\d)/gi, "<span>$&</span>")
     .replaceAll("\n", "<br>");
   const setup = report.version && report.os ? `Elaris: ${report.version}\nOS: ${report.os}\n\n` : "";
   return {

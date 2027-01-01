@@ -106,10 +106,11 @@ test("long reports wrap as prose and keep the author's line breaks", () => {
 });
 
 test("keeps mentions, references, markup and HTML inert in the GitHub issue", () => {
-  const description = "@org/team #123\n# Heading\n```\n</p><img src=x> &lt;tag&gt;\n![image](https://example.org)";
+  const description = "@org/team #123 GH-1179 gh-42\n# Heading\n```\n</p><img src=x> &lt;tag&gt;\n![image](https://example.org)";
   const ticket = issueContent(validate({ ...report, title: "@name", description }));
   assert.equal(ticket.title, "[Bug] ＠name");
-  assert.ok(ticket.body.includes("<p><span>@</span>org/team <span>#</span>123<br># Heading<br>```<br>" +
+  assert.ok(ticket.body.includes("<p><span>@</span>org/team <span>#</span>123 " +
+    "<span>GH-</span>1179 <span>gh-</span>42<br># Heading<br>```<br>" +
     "&lt;/p&gt;&lt;img src=x&gt; &amp;lt;tag&amp;gt;<br>![image](https://example.org)</p>"));
 });
 
