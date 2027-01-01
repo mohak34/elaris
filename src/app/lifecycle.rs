@@ -296,6 +296,7 @@ pub(crate) fn open_history(state: &mut AppState, tx: &mut Tx) {
         });
     state.activate_internal_tab(tab, tx);
     state.bind_history_page();
+    state.scroll_history_to_top(tx);
     tx.focus(crate::ui::HISTORY_SEARCH, false);
 }
 
@@ -485,7 +486,7 @@ pub(crate) fn shut_down(state: &mut AppState, _: &mut Tx) {
     }
     #[cfg(target_os = "macos")]
     crate::platform::macos::menu::unregister_window(state.window_id);
-    state.release_bookmark_fetches();
+    state.flush_bookmark_details();
     state.finish_bookmark_saves();
     state.persist_session();
     for storage in closing_stores(state) {
@@ -573,7 +574,7 @@ pub(crate) fn window_closed(state: &mut AppState, _: &mut Tx) {
     crate::platform::macos::menu::unregister_window(state.window_id);
     state.keep_import_tabs_on_close();
     state.persist_session();
-    state.release_bookmark_fetches();
+    state.flush_bookmark_details();
     state.browser.close_window_views();
     if last_private {
         // The engine keeps the last policy it was sent, private filters and pauses included.
