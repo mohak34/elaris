@@ -102,7 +102,7 @@ fn displaying_bookmarks_only_loads_a_page_when_opened() {
         } else {
             InternalPage::NewTab
         };
-        let mut state = AppState::new(Some(page.address()));
+        let mut state = AppState::new_in(&ProfileShared::detached(), Some(page.address()));
         if surface == "bar" {
             state.set_tab_layout(TabLayout::Horizontal);
             state.set_bookmarks_bar(BookmarksBar::Always);
