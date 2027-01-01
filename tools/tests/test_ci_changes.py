@@ -2,6 +2,7 @@ import json
 import os
 import shutil
 import subprocess
+import sys
 import tempfile
 import textwrap
 import unittest
@@ -108,6 +109,7 @@ class CacheWorkflowTests(unittest.TestCase):
         self.assertIn("github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.space.outputs.save == 'true'", save)
         script = textwrap.dedent(report.split("        run: |\n")[1])
         mock = """
+        python() { "$TEST_PYTHON" "$@"; }
         curl() { echo "download" >> "$GITHUB_OUTPUT"; exit 0; }
         ccache() { if [[ "$1" == --print-stats ]]; then echo "files_in_cache $FILES"; fi; }
         du() { echo "$BYTES"; }
@@ -134,6 +136,7 @@ exit "$STATUS"
             def allowed(step: str = script, **changes: str) -> bool:
                 output.write_text("")
                 env = dict(os.environ, PATH=folder + os.pathsep + os.environ["PATH"], GITHUB_WORKSPACE=str(ROOT),
+                           TEST_PYTHON=sys.executable,
                            GITHUB_OUTPUT=str(output), GITHUB_STEP_SUMMARY=str(root / "summary"), GITHUB_REPOSITORY="org/repo",
                            HIT="false", PAGES=below, STATUS="0", FILES="32", BYTES=str(512 * 1024**2))
                 subprocess.run(["bash", "-euo", "pipefail", "-c", mock + step], check=True,
