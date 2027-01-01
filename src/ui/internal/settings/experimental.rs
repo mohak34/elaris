@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
-use super::{PageContext, entry::Entry, row::preference, settings_rows};
+use super::{PageContext, entry::Entry, row::preference, section};
 use crate::app::AppState;
 use crate::ui::components::widgets;
 use crate::ui::theme;
@@ -82,7 +82,7 @@ pub(super) fn sections(cx: &mut PageContext) -> Vec<El> {
             move_dialog(cx, count);
         }
     }
-    vec![settings_rows(theme, rows)]
+    vec![section("Experiments", theme, rows)]
 }
 
 fn move_dialog(cx: &mut PageContext, count: usize) {
