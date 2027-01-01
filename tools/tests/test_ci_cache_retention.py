@@ -92,8 +92,19 @@ class CacheRetentionTests(unittest.TestCase):
 
     def test_reject_incomplete_or_overlapping_pages(self) -> None:
         page = {"total_count": 2, "actions_caches": [OLD]}
-        for pages in ([], [page], [page, page]):
-            with patch.object(retention, "api", return_value=json.dumps(pages)), self.assertRaises(ValueError):
+        for pages in ([], [page], [page, page], [page, {"total_count": 1, "actions_caches": [NEW]}],
+                      [{"actions_caches": []}], [{"total_count": False, "actions_caches": []}],
+                      [{"total_count": 0, "actions_caches": {}}], [{"message": "Unavailable"}]):
+            with self.subTest(pages=pages), patch.object(retention, "api", return_value=json.dumps(pages)), \
+                    self.assertRaises(ValueError):
+                retention.inventory()
+
+    def test_reject_invalid_cache_ids_and_sizes(self) -> None:
+        for cache in ({"id": 1}, {"size_in_bytes": 1}, {**OLD, "id": True},
+                      *({**OLD, "size_in_bytes": size} for size in (None, True, "1", 1.0, -1))):
+            pages = [{"total_count": 1, "actions_caches": [cache]}]
+            with self.subTest(cache=cache), patch.object(retention, "api", return_value=json.dumps(pages)), \
+                    self.assertRaises(ValueError):
                 retention.inventory()
 
     def test_reject_untrusted_or_unsuccessful_runs_before_reading_jobs(self) -> None:
@@ -106,7 +117,8 @@ class CacheRetentionTests(unittest.TestCase):
             self.assertEqual(api.call_count, 1)
 
     def test_pruning_rechecks_newest_and_unambiguous_restore_after_log_lookup(self) -> None:
-        def request(endpoint: str, *options: str) -> bytes:
+        def request(endpoint: str, *options: str, repository: str = retention.REPOSITORY) -> bytes:
+            self.assertEqual(repository, retention.REPOSITORY)
             self.assertNotIn("DELETE", options)
             if endpoint == "jobs/20/logs":
                 caches.append(extra)
@@ -133,7 +145,8 @@ class CacheRetentionTests(unittest.TestCase):
         caches = [OLD, second, NEW]
         deleted = []
 
-        def request(endpoint: str, *options: str) -> bytes:
+        def request(endpoint: str, *options: str, repository: str = retention.REPOSITORY) -> bytes:
+            self.assertEqual(repository, retention.REPOSITORY)
             if options == ("--method", "DELETE"):
                 deleted.append(endpoint)
                 caches[:] = [second]
@@ -158,7 +171,8 @@ class CacheRetentionTests(unittest.TestCase):
         caches = [OLD, NEW, other]
         evict_during_lookup = False
 
-        def request(endpoint: str, *options: str) -> bytes:
+        def request(endpoint: str, *options: str, repository: str = retention.REPOSITORY) -> bytes:
+            self.assertEqual(repository, retention.REPOSITORY)
             if options == ("--method", "DELETE"):
                 deleted.append(endpoint)
                 return b""

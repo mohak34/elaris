@@ -1,3 +1,4 @@
+import json
 import os
 import shutil
 import subprocess
@@ -100,30 +101,54 @@ class CacheWorkflowTests(unittest.TestCase):
 
     def test_windows_compiler_cache_respects_storage_limits(self) -> None:
         workflow = (ROOT / ".github/workflows/ladybird-bridge-windows.yml").read_text()
+        setup = workflow.split("      - name: Set up Windows compiler cache\n")[1].split("      - name:", 1)[0]
+        setup = textwrap.dedent(setup.split("        run: |\n")[1])
         report, save = workflow.split("      - name: Report Windows compiler cache and check available space\n")[1].split(
             "      - name: Save Windows compiler cache\n")
         self.assertIn("github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.space.outputs.save == 'true'", save)
         script = textwrap.dedent(report.split("        run: |\n")[1])
         mock = """
+        curl() { echo "download" >> "$GITHUB_OUTPUT"; exit 0; }
         ccache() { if [[ "$1" == --print-stats ]]; then echo "files_in_cache $FILES"; fi; }
         du() { echo "$BYTES"; }
-        gh() { echo "$USAGE"; }
         """
+        main = {"id": 1, "ref": "refs/heads/main", "size_in_bytes": 7 * 1024**3}
+        pull = {"id": 2, "ref": "refs/pull/8/merge", "size_in_bytes": 1024**3}
+        page = {"total_count": 2, "actions_caches": [main]}
+        full = json.dumps([page, {**page, "actions_caches": [pull]}])
+        below = json.dumps([page, {**page, "actions_caches": [{**pull, "size_in_bytes": 1024**3 - 1}]}])
         with tempfile.TemporaryDirectory() as folder:
-            output = Path(folder) / "output"
+            root = Path(folder)
+            output = root / "output"
+            gh = root / "gh"
+            gh.write_text("""#!/bin/bash
+case "$*" in
+  *actions/cache/usage*) echo $((7 * 1024**3)) ;;
+  'api --hostname github.com --paginate --slurp repos/org/repo/actions/caches?per_page=100') echo "$PAGES" ;;
+  *) exit 1 ;;
+esac
+exit "$STATUS"
+""")
+            gh.chmod(0o755)
 
-            def allowed(**changes: str) -> bool:
+            def allowed(step: str = script, **changes: str) -> bool:
                 output.write_text("")
-                env = dict(os.environ, GITHUB_OUTPUT=str(output), GITHUB_STEP_SUMMARY=str(Path(folder) / "summary"),
-                           GITHUB_REPOSITORY="org/repo", HIT="false", USAGE=str(7 * 1024**3), FILES="32", BYTES=str(512 * 1024**2))
-                subprocess.run(["bash", "-euo", "pipefail", "-c", mock + script], check=True,
-                               env={**env, **changes}, capture_output=True)
-                return "save=true" in output.read_text()
+                env = dict(os.environ, PATH=folder + os.pathsep + os.environ["PATH"], GITHUB_WORKSPACE=str(ROOT),
+                           GITHUB_OUTPUT=str(output), GITHUB_STEP_SUMMARY=str(root / "summary"), GITHUB_REPOSITORY="org/repo",
+                           HIT="false", PAGES=below, STATUS="0", FILES="32", BYTES=str(512 * 1024**2))
+                subprocess.run(["bash", "-euo", "pipefail", "-c", mock + step], check=True,
+                               cwd=root, env={**env, **changes}, capture_output=True)
+                return output.read_text().strip() == ("download" if step == setup else "save=true")
 
+            self.assertTrue(allowed(setup))
+            self.assertFalse(allowed(setup, PAGES=full))
+            self.assertTrue(allowed(setup, HIT="true", STATUS="1"))
             self.assertTrue(allowed())
             for case in ({"HIT": "true"}, {"FILES": "0"}, {"BYTES": str(512 * 1024**2 + 1)},
-                         {"USAGE": str(8 * 1024**3)}, {"USAGE": "null"}, {"USAGE": ""}):
-                self.assertFalse(allowed(**case), case)
+                         {"PAGES": full}, {"BYTES": "0"},
+                         {"PAGES": json.dumps([page])}, {"PAGES": "null"}, {"PAGES": ""}, {"STATUS": "1"}):
+                with self.subTest(case=case):
+                    self.assertFalse(allowed(**case))
 
     @unittest.skipUnless(shutil.which("jq"), "requires jq")
     def test_cache_reports_require_complete_api_responses(self) -> None:

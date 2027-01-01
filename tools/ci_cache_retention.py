@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-only
-"""Report older Rust dependency caches only after a successful main build used their replacement."""
+"""Check cache space and report older Rust caches after a successful main build used their replacement."""
 
 from __future__ import annotations
 
@@ -8,10 +8,12 @@ import json
 import os
 import re
 import subprocess
+import sys
 from datetime import datetime, timedelta
 
 REPOSITORY = "obliqueco/elaris"
 GIB = 1024**3
+CACHE_LIMIT = 8 * GIB
 JOBS = {
     "windows / Windows x64": "windows-x64-windows-Windows_NT-x64",
     "macos / macOS validation": "bridge-macos-macos-Darwin-arm64",
@@ -30,19 +32,31 @@ PATH_JOBS = {
 }
 
 
-def api(endpoint: str, *options: str) -> bytes:
+def api(endpoint: str, *options: str, repository: str = REPOSITORY) -> bytes:
     return subprocess.check_output(
-        ["gh", "api", "--hostname", "github.com", *options, f"repos/{REPOSITORY}/actions/{endpoint}"],
+        ["gh", "api", "--hostname", "github.com", *options, f"repos/{repository}/actions/{endpoint}"],
         timeout=30,
     )
 
 
-def inventory() -> list[dict]:
-    pages = json.loads(api("caches?per_page=100", "--paginate", "--slurp"))
-    caches = [cache for page in pages for cache in page["actions_caches"]]
-    ids = {cache["id"] for cache in caches}
-    if not pages or len(ids) != len(caches) or any(page["total_count"] != len(ids) for page in pages):
+def inventory(repository: str = REPOSITORY) -> list[dict]:
+    pages = json.loads(api("caches?per_page=100", "--paginate", "--slurp", repository=repository))
+    if not isinstance(pages, list) or not pages:
+        raise ValueError("Missing cache inventory")
+    caches = []
+    for page in pages:
+        if not isinstance(page, dict) or not isinstance(page.get("actions_caches"), list):
+            raise ValueError("Invalid cache page")
+        caches.extend(page["actions_caches"])
+    if any(type(page.get("total_count")) is not int or page["total_count"] != len(caches) for page in pages):
         raise ValueError("Incomplete cache inventory")
+    ids = set()
+    for cache in caches:
+        if not isinstance(cache, dict) or type(cache.get("id")) is not int or cache["id"] <= 0 or cache["id"] in ids:
+            raise ValueError("Invalid or duplicate cache ID")
+        if type(cache.get("size_in_bytes")) is not int or cache["size_in_bytes"] < 0:
+            raise ValueError("Invalid cache size")
+        ids.add(cache["id"])
     return caches
 
 
@@ -101,6 +115,15 @@ def older_entries(entries: list[dict], key: str, started: datetime) -> list[tupl
 
 
 def main() -> None:
+    if sys.argv[1:] == ["--check-compiler-cache"]:
+        try:
+            caches = inventory(os.environ["GITHUB_REPOSITORY"])
+        except (KeyError, OSError, ValueError, subprocess.SubprocessError):
+            raise SystemExit("Repository cache inventory unavailable.")
+        if sum(c["size_in_bytes"] for c in caches) >= CACHE_LIMIT:
+            raise SystemExit("Repository cache usage has reached 8 GiB.")
+        return
+
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("run_id", type=int)
     parser.add_argument("--prune", help="Only remove previously reported old:replacement ID pairs")
@@ -114,7 +137,7 @@ def main() -> None:
     caches = inventory()
     used = sum(c["size_in_bytes"] for c in caches)
     print(f"Repository cache usage is {used / GIB:.2f} GiB.")
-    if used >= 8 * GIB:
+    if used >= CACHE_LIMIT:
         print("::warning::Repository cache usage has reached 8 GiB.")
     pairs = [(job, old, keep) for job in jobs for old, keep in candidates(caches, job)]
     approved = set(args.prune.split()) if args.prune else set()
