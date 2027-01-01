@@ -48,7 +48,7 @@ test("only suggestions can omit setup, without publishing placeholders or extra 
   const suggestion = { kind: "suggestion", title: "Extension shortcuts", description: "Bind a key to an extension action.", public: true };
   const response = await handle(request(suggestion), environment(), async (_, value) => {
     assert.deepEqual(issueContent(value), {
-      title: "[Feedback] Extension shortcuts", body: `Submitted from Elaris.\n\n    ${suggestion.description}`,
+      title: "[Feedback] Extension shortcuts", body: `Submitted from Elaris.\n\n<p>${suggestion.description}</p>`,
     });
     return expected;
   });
@@ -99,10 +99,18 @@ test("reports only fixed failure reason codes", async () => {
   }
 });
 
-test("keeps report text inert in the GitHub issue", () => {
-  const ticket = issueContent({ ...validate(report), title: "@name", description: "@org/team\n\n# Heading\n```" });
+test("long reports wrap as prose and keep the author's line breaks", () => {
+  const line = "Select a favourite tab, switch to an existing tab and close that tab. ".repeat(4).trim();
+  const ticket = issueContent(validate({ ...report, description: `${line}\r\n\r\n    Expected: return to the favourite.` }));
+  assert.ok(ticket.body.includes(`<p>${line}<br><br>    Expected: return to the favourite.</p>`));
+});
+
+test("keeps mentions, references, markup and HTML inert in the GitHub issue", () => {
+  const description = "@org/team #123\n# Heading\n```\n</p><img src=x> &lt;tag&gt;\n![image](https://example.org)";
+  const ticket = issueContent(validate({ ...report, title: "@name", description }));
   assert.equal(ticket.title, "[Bug] ＠name");
-  assert.match(ticket.body, /\n    @org\/team\n    \n    # Heading\n    ```$/);
+  assert.ok(ticket.body.includes("<p><span>@</span>org/team <span>#</span>123<br># Heading<br>```<br>" +
+    "&lt;/p&gt;&lt;img src=x&gt; &amp;lt;tag&amp;gt;<br>![image](https://example.org)</p>"));
 });
 
 test("limits each source and the whole repository's daily intake", async () => {
