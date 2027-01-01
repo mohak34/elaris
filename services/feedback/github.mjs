@@ -37,7 +37,7 @@ export function issueContent(report) {
     .replaceAll("&", "&amp;")
     .replaceAll("<", "&lt;")
     .replaceAll(">", "&gt;")
-    .replace(/[@#](?=\w)|\bGH-(?=\d)/gi, "<span>$&</span>")
+    .replace(/[@#](?=\w)|(?:\bGH-|\/(?:issues|pull)\/)(?=\d)/gi, "<span>$&</span>")
     .replaceAll("\n", "<br>");
   const setup = report.version && report.os ? `\n\nElaris: ${report.version}\nOS: ${report.os}` : "";
   return {

@@ -117,6 +117,13 @@ test("keeps mentions, references, markup and HTML inert in the GitHub issue", ()
     "&lt;/p&gt;&lt;img src=x&gt; &amp;lt;tag&amp;gt;<br>![image](https://example.org)</p>"));
 });
 
+test("keeps full GitHub issue and pull request URLs as plain text", () => {
+  const repo = "https://github.com/obliqueco/elaris";
+  const description = `${repo}/issues/1179 ${repo}/pull/1210`;
+  const ticket = issueContent(validate({ ...report, description }));
+  assert.ok(ticket.body.includes(`<p>${repo}<span>/issues/</span>1179 ${repo}<span>/pull/</span>1210</p>`));
+});
+
 test("limits each source and the whole repository's daily intake", async () => {
   const map = new Map();
   const storage = {
