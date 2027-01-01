@@ -2,12 +2,12 @@
 
 //! Saves single settings and site permissions without losing comments, then replaces the file atomically.
 
-use std::fs::{self, File, OpenOptions};
+use std::fs::{self, File};
 use std::io::{self, Write};
 use std::path::Path;
-use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, PoisonError};
 
+use tempfile::NamedTempFile;
 use toml_edit::{DocumentMut, Item, Table, Value};
 
 use crate::address::{CustomSearchEngine, SearchEngine};
@@ -20,8 +20,6 @@ use crate::settings::{
 use crate::shared_settings::SharedSettings;
 
 use super::{AUTOPLAY_KEY, DEFAULT_CONFIG, SHARING_GROUPS, SHARING_TABLE, editable_document};
-
-pub(super) static NEXT_TEMP_FILE: AtomicU64 = AtomicU64::new(1);
 
 /// Why a change was not saved.
 #[derive(Debug)]
@@ -856,56 +854,30 @@ fn set_value(table: &mut Table, key: &str, mut new_value: Value) {
 }
 
 pub(super) fn write_atomic(path: &Path, original: Option<&str>, contents: &str) -> io::Result<()> {
-    if let Some(parent) = path.parent() {
-        fs::create_dir_all(parent)?;
-    }
-    let id = NEXT_TEMP_FILE.fetch_add(1, Ordering::Relaxed);
-    let timestamp = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .unwrap_or_default()
-        .as_nanos();
-    let temp = path.with_file_name(format!(
-        ".config-{}-{timestamp}-{id}.tmp",
-        std::process::id()
-    ));
-    let mut options = OpenOptions::new();
-    options.write(true).create_new(true);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::OpenOptionsExt;
-        options.mode(0o600);
-    }
-    let mut file = options.open(&temp)?;
-    let result = (|| {
-        file.write_all(contents.as_bytes())?;
-        file.sync_all()?;
-        #[cfg(test)]
-        super::tests::before_commit(path);
-        if let Some(original) = original {
-            // Two Elaris writers must not both verify the old contents before either renames.
-            static REPLACE: Mutex<()> = Mutex::new(());
-            let _guard = REPLACE.lock().unwrap_or_else(PoisonError::into_inner);
-            if fs::read_to_string(path)? != original {
-                return Err(io::Error::other(
-                    "configuration changed on disk. Reload and try again.",
-                ));
-            }
-            fs::rename(&temp, path)?;
-        } else {
-            fs::hard_link(&temp, path)?;
-            let _ = fs::remove_file(&temp);
+    let parent = path.parent().ok_or(io::ErrorKind::InvalidInput)?;
+    fs::create_dir_all(parent)?;
+    let mut file = NamedTempFile::new_in(parent)?;
+    file.write_all(contents.as_bytes())?;
+    file.as_file().sync_all()?;
+    #[cfg(test)]
+    super::tests::before_commit(path);
+    if let Some(original) = original {
+        // Two Elaris writers must not both verify the old contents before either renames.
+        static REPLACE: Mutex<()> = Mutex::new(());
+        let _guard = REPLACE.lock().unwrap_or_else(PoisonError::into_inner);
+        if fs::read_to_string(path)? != original {
+            return Err(io::Error::other(
+                "configuration changed on disk. Reload and try again.",
+            ));
         }
-        if let Some(parent) = path.parent()
-            && let Ok(directory) = File::open(parent)
-        {
-            let _ = directory.sync_all();
-        }
-        Ok(())
-    })();
-    if result.is_err() {
-        let _ = fs::remove_file(&temp);
+        file.persist(path)?;
+    } else {
+        file.persist_noclobber(path)?;
     }
-    result
+    if let Ok(directory) = File::open(parent) {
+        let _ = directory.sync_all();
+    }
+    Ok(())
 }
 
 /// Sets `key` in `section`, keeping the old value's comments and spacing.

@@ -4,7 +4,7 @@
 
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::Ordering;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use crate::address::{CustomSearchEngine, SearchEngine};
 use crate::appearance::GlassStyle;
@@ -18,8 +18,9 @@ use crate::settings::{
 
 use crate::shared_settings::{SettingsGroup, SharedSettings};
 
-use super::write::NEXT_TEMP_FILE;
 use super::*;
+
+static NEXT_TEMP_FILE: AtomicU64 = AtomicU64::new(1);
 
 fn write_one(path: &Path, change: ConfigChange) -> Result<(), WriteError> {
     write_changes(path, &[change])?.into_iter().collect()
@@ -1506,9 +1507,11 @@ fn only_a_change_it_takes_creates_a_missing_file() {
     assert!(!path.exists());
 
     let default = Settings::default().address_bar;
+    EDIT.set(Some(|path| assert!(!path.try_exists().unwrap())));
     write_change(&path, &SettingsChange::AddressBar(default)).unwrap();
     let created = parse(&fs::read_to_string(&path).unwrap()).unwrap();
     assert_eq!(created.settings, Settings::default());
+    assert_eq!(fs::read_dir(directory.path()).unwrap().count(), 1);
 }
 
 #[test]
