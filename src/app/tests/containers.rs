@@ -941,6 +941,55 @@ fn moving_spaces_back_keeps_a_page_edited_while_another_prompts() {
 }
 
 #[test]
+fn moving_spaces_back_cancels_on_input_in_another_windows_extension_views() {
+    use crate::engine::Update;
+    use elaris::engine_api::Edit;
+
+    let root = tempfile::tempdir().unwrap();
+    let host = crate::profiles::host(Paths::for_profile_root(root.path())).unwrap();
+    let (mut state, fake, named, [first, second]) = move_back_pages(&host);
+    let mut other = crate::browser::Browser::default();
+    let ordinary = other.open_tab(MAIL).unwrap();
+    let options = other.insert_tab(
+        "moz-extension://00000000-0000-4000-8000-000000000001/options.html".into(),
+        ProfileId::DEFAULT,
+    );
+    let (engine, views) = Engine::fake();
+    other.connect(engine);
+    views
+        .updates
+        .send(Update::ExtensionSidebarOpen(ordinary, 1, "Notes".into()))
+        .unwrap();
+    views
+        .updates
+        .send(Update::ExtensionPopup(ordinary, 2, "Notes".into()))
+        .unwrap();
+    other.poll();
+    let sidebar = other.shown_sidebar().unwrap().page.id();
+    let popup = other.peek.as_ref().unwrap().page.id();
+
+    let mut tx = Tx::default();
+    for source in [sidebar, popup, options, ordinary] {
+        state.ask_move_spaces();
+        state.move_spaces_back(&mut tx);
+        approve_close(&mut state, &fake, first);
+        show_leave_prompt(&mut state, &fake, second);
+        other.send(sidebar, ViewCommand::Focus(true));
+        other.send(source, ViewCommand::Edit(Edit::Commit("draft".into())));
+        accept_leave_prompt(&mut state, &fake, second);
+        assert!(state.poll_container_move(&mut tx));
+        if source != ordinary {
+            assert_eq!(state.browser.tab(first).unwrap().container_id(), named);
+            assert_eq!(state.browser.tab(second).unwrap().container_id(), named);
+        }
+    }
+    assert_eq!(state.container_space_count(), 0);
+    assert!(state.browser.tab(first).is_none());
+    assert!(state.browser.tab(second).is_none());
+    crate::app::unregister_window(state.window_id);
+}
+
+#[test]
 fn moving_spaces_back_checks_the_initiating_profiles_current_setting_after_a_prompt() {
     for reenabled in [false, true] {
         let root = tempfile::tempdir().unwrap();
